@@ -7414,6 +7414,27 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: schedule-console / One row
+    await check('schedule filters stay on one row at 1874 wide', async () => {
+      const { context, page } = await fixture(browser, { schedules: true });
+      await page.setViewportSize({ width: 1874, height: 900 });
+      const rows = Array.from({ length: 12 }, (_, index) => ({ id: index + 1, title: `排程 ${index + 1}`, is_recurring: true, cron: '0 9 * * *', status: 'active', paused_at: null, last_result: 'ok', next_run: '2026-11-10 01:00:00', kind: 'static' }));
+      await context.route('**/api/schedules?status=all', route => route.fulfill({ json: { ok: true, schedules: rows } }));
+      await context.route('**/api/schedules/*', route => route.fulfill({ json: { ok: true, schedule: rows[0] } }));
+      await page.goto('http://telebrain.test/?view=schedule');
+      const tabs = page.locator('#schedule-list-filters [role="tab"]');
+      await tabs.first().waitFor({ state: 'visible' });
+      await page.waitForFunction(() => document.querySelector('#schedule-list-filters [role="tab"]').textContent.replace(/\s/g, '') === '全部12');
+      const boxes = await tabs.evaluateAll(nodes => nodes.map(node => ({ top: node.offsetTop, right: node.getBoundingClientRect().right })));
+      const container = await page.locator('#schedule-list-filters').evaluate(node => ({ right: node.getBoundingClientRect().right }));
+      assert.equal(boxes.length, 5);
+      assert.deepEqual([...new Set(boxes.map(box => box.top))].length, 1, 'all five filters share a row');
+      assert.ok(boxes.at(-1).right <= container.right + 0.5, 'the last filter is not cut off');
+      await context.close();
+    });
+    // spectra-scenario: schedule-console / Filter counts
+    // spectra-scenario: schedule-console / Paused failure counts as paused
+    // spectra-scenario: schedule-console / Empty filter
     await check('schedule list with status filters', async () => {
       const { context, page } = await fixture(browser);
       const mockSchedules = [
@@ -7438,15 +7459,17 @@ async function check(name, body) {
       const tabs = page.locator('#schedule-list-filters [role="tab"]');
       await tabs.first().waitFor({ state: 'visible' });
       const tabTexts = await tabs.allInnerTexts();
-      assert.deepEqual(tabTexts, ['全部 4', '啟用中 1', '已暫停 1', '上次失敗 1', '已結束 1']);
+      assert.deepEqual(tabTexts, ['全部 4', '啟用 1', '暫停 1', '失敗 1', '結束 1']);
+      assert.deepEqual(await tabs.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))), ['全部 4', '啟用中 1', '已暫停 1', '上次失敗 1', '已結束 1']);
+      assert.deepEqual(await tabs.evaluateAll(nodes => nodes.map(node => node.querySelector('span.schedule-filter-count')?.textContent)), ['4', '1', '1', '1', '1']);
       assert.equal(await page.locator('#schedule-total-count').innerText(), '4 個');
 
       // 2. Default selected tab is 全部 and has 4 rows
       const items = page.locator('#schedule-list-items button');
       assert.equal(await items.count(), 4);
 
-      // 3. Paused failure counts as paused: select 上次失敗
-      await page.locator('#schedule-list-filters [role="tab"]:has-text("上次失敗")').click();
+      // 3. Paused failure counts as paused: select 失敗
+      await page.locator('#schedule-list-filters [role="tab"]:has-text("失敗")').click();
       const failedItems = page.locator('#schedule-list-items button');
       assert.equal(await failedItems.count(), 1);
       assert.match(await failedItems.first().innerText(), /失敗排程/);
@@ -7461,7 +7484,7 @@ async function check(name, body) {
         })
       }));
       await page.evaluate(() => window.refreshSchedules());
-      await page.locator('#schedule-list-filters [role="tab"]:has-text("已暫停")').click();
+      await page.locator('#schedule-list-filters [role="tab"]:has-text("暫停")').click();
       const emptyMsg = page.locator('#schedule-list-empty');
       assert.equal(await emptyMsg.isVisible(), true);
       assert.equal(await emptyMsg.innerText(), '沒有「已暫停」的排程。');
@@ -7702,7 +7725,7 @@ async function check(name, body) {
       assert.equal(await page.locator('#schedule-field-project').count(), 0);
 
       // 9. Done schedule cannot edit rule
-      await page.locator('#schedule-list-filters [role="tab"]:has-text("已結束")').click();
+      await page.locator('#schedule-list-filters [role="tab"]:has-text("結束")').click();
       await page.locator('#schedule-list-items button[data-id="3"]').click();
       await page.waitForFunction(() => document.getElementById('schedule-detail-title')?.textContent === '已結束排程');
       assert.equal(await page.locator('#schedule-field-rule button:has-text("修改")').count(), 0);
@@ -7898,7 +7921,7 @@ async function check(name, body) {
       assert.equal(await page.locator('#schedule-action-status').innerText(), '已恢復');
 
       // 1c. Under "啟用中" filter, pausing preserves edits on schedule 1 and does not jump or PUT to schedule 3
-      await page.locator('#schedule-list-filters [role="tab"]:has-text("啟用中")').click();
+      await page.locator('#schedule-list-filters [role="tab"]:has-text("啟用")').click();
       assert.equal(await page.evaluate(() => selectedScheduleId), 1);
 
       await page.locator('#schedule-field-title .schedule-btn-edit').click();
@@ -10430,7 +10453,7 @@ async function check(name, body) {
       assert.equal(await page.locator('#automation-followups').isVisible(), false);
       assert.equal(await page.locator('#automation-sync').isVisible(), false);
       assert.equal(await page.locator('#automation-summary-schedule').textContent(), '2');
-      assert.deepEqual(await page.locator('#schedule-list-filters button').allInnerTexts(), ['全部 2', '啟用中 1', '已暫停 1', '上次失敗 0', '已結束 0']);
+      assert.deepEqual(await page.locator('#schedule-list-filters button').allInnerTexts(), ['全部 2', '啟用 1', '暫停 1', '失敗 0', '結束 0']);
       await context.close();
     });
 

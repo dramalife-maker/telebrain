@@ -714,6 +714,18 @@
   #view-schedule .schedule-filter-tab[aria-selected="true"]:hover {
     background: #18181B;
   }
+  /* 排程的狀態篩選固定一排；欄寬不足時可左右捲動 */
+  #schedule-list-filters {
+    flex-wrap: nowrap;
+    gap: 4px;
+    overflow-x: auto;
+  }
+  .schedule-filter-count {
+    color: var(--subtle);
+  }
+  #view-schedule .schedule-filter-tab[aria-selected="true"] .schedule-filter-count {
+    color: #D4D4D8;
+  }
   .schedule-items {
     flex: 1;
     overflow-y: auto;

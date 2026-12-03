@@ -3,6 +3,8 @@ let activeScheduleFilter = '全部';
 let selectedScheduleId = null;
 
 const SCHEDULE_FILTER_NAMES = ['全部', '啟用中', '已暫停', '上次失敗', '已結束'];
+// 篩選按鈕上顯示的短名稱；aria-label 用完整名稱。
+const SCHEDULE_FILTER_LABELS = { '全部': '全部', '啟用中': '啟用', '已暫停': '暫停', '上次失敗': '失敗', '已結束': '結束' };
 
 function deriveScheduleStatus(s) {
   if (s.status === 'done') return '已結束';
@@ -32,7 +34,11 @@ function renderScheduleFilters() {
     btn.setAttribute('role', 'tab');
     const isSelected = activeScheduleFilter === name;
     btn.setAttribute('aria-selected', isSelected ? 'true' : 'false');
-    btn.textContent = `${name} ${counts[name] || 0}`;
+    const count = document.createElement('span');
+    count.className = 'schedule-filter-count';
+    count.textContent = String(counts[name] || 0);
+    btn.append(`${SCHEDULE_FILTER_LABELS[name]} `, count);
+    btn.setAttribute('aria-label', `${name} ${count.textContent}`);
     btn.addEventListener('click', () => {
       if (activeScheduleFilter === name) return;
       guardScheduleUnsaved(() => {
