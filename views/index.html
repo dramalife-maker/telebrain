@@ -381,7 +381,8 @@
             <button type="button" id="inbox-disconnected-relogin" class="secondary">重新登入</button>
           </div>
           <div class="inbox-tabs" role="tablist" aria-label="收件匣設定">
-            <button type="button" role="tab" id="tab-inbox-watch" data-inbox-tab="watch" aria-selected="true" class="active">監聽的對話</button>
+            <button type="button" role="tab" id="tab-inbox-dm" data-inbox-tab="dm" aria-selected="true" class="active">私訊 <span data-inbox-count="dm">0</span></button>
+            <button type="button" role="tab" id="tab-inbox-group" data-inbox-tab="group" aria-selected="false">群組 <span data-inbox-count="group">0</span></button>
             <button type="button" role="tab" id="tab-inbox-digest" data-inbox-tab="digest" aria-selected="false">摘要與保留</button>
             <button type="button" role="tab" id="tab-inbox-account" data-inbox-tab="account" aria-selected="false">帳號連線</button>
           </div>
@@ -415,20 +416,21 @@
                   <div class="actions"><button type="button" id="inbox-manual-add">加入並儲存</button><button type="button" id="inbox-manual-cancel" class="secondary">取消</button></div>
                 </div>
               </div>
-              <div class="settings-card"><h3>私訊</h3><div id="inbox-watch-dms" class="inbox-watch-list"></div></div>
-              <div class="settings-card"><h3>群組</h3><div id="inbox-watch-groups" class="inbox-watch-list"></div></div>
-              <div class="settings-card">
-                <h3>主動建議</h3>
-                <div class="row">
-                  <label for="f-inbox.advice_enabled">啟用主動建議</label>
-                  <input id="f-inbox.advice_enabled" type="checkbox">
-                </div>
-                <p class="hint" style="margin-left:0">收到值得處理的訊息時，大腦會在主場提出建議和回覆草稿，不會代你回覆。</p>
-              </div>
+              <div class="settings-card" data-inbox-kind="dm"><div id="inbox-watch-dms" class="inbox-watch-list" role="group" aria-label="私訊"></div></div>
+              <div class="settings-card" data-inbox-kind="group" hidden><div id="inbox-watch-groups" class="inbox-watch-list" role="group" aria-label="群組"></div></div>
               <p class="hint" style="margin-left:0">勾選後立即生效，不用按儲存。</p>
             </div>
           </div>
           <div data-inbox-tab-panel="digest" hidden>
+            <div class="settings-card">
+              <h3>主動建議 <span class="ctx-live">立即生效</span></h3>
+              <div class="row">
+                <label for="f-inbox.advice_enabled">啟用主動建議</label>
+                <input id="f-inbox.advice_enabled" type="checkbox">
+              </div>
+              <p class="hint" style="margin-left:0">收到值得處理的訊息時，大腦會在主場提出建議和回覆草稿，不會代你回覆。</p>
+              <p id="inbox-advice-error" class="field-error" role="alert" hidden></p>
+            </div>
             <div class="settings-card">
               <h3>摘要與資料保留</h3>
               <div class="row">

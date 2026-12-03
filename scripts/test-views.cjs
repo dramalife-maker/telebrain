@@ -1087,13 +1087,14 @@ async function check(name, body) {
       const { context, page, calls } = await fixture(browser, { config: whitelistConfig, userClientConnected: true, recentDialogs });
       await page.locator('[data-tool="settings"]').click();
       await page.locator('[data-section="inbox"]').click();
-      assert.equal(await page.locator('#tab-inbox-watch').getAttribute('aria-selected'), 'true');
+      assert.equal(await page.locator('#tab-inbox-dm').getAttribute('aria-selected'), 'true');
       assert.equal(await page.locator('#settings-effect').textContent(), '立即生效');
-      await page.locator('#inbox-watch-groups .inbox-watch-row[data-chat-id="333"]').waitFor();
+      await page.locator('#inbox-watch-dms .inbox-watch-row[data-chat-id="444"]').waitFor();
       const rows = async slot => page.locator(slot + ' .inbox-watch-row').evaluateAll(nodes => nodes.map(n => [n.dataset.chatId, n.querySelector('.inbox-watch-name').textContent, n.querySelector('input').checked]));
       assert.deepEqual(await rows('#inbox-watch-dms'), [['111', '小美', true], ['444', '阿明', false]]);
       assert.deepEqual(await rows('#inbox-watch-groups'), [['222', '工作組', true], ['333', '讀書會', false]]);
-      assert.equal(await page.locator('#inbox-watch-count').textContent(), '已勾選 2 個');
+      assert.equal(await page.locator('#inbox-watch-count').textContent(), '已勾選 1 個');
+      await page.locator('#tab-inbox-group').click();
 
       // other fields that are still unsaved stay unsaved
       await page.evaluate(() => { setVal('f-inbox.raw_retention_days', 99); updateSettingsState(); });
@@ -1102,16 +1103,18 @@ async function check(name, body) {
       await page.locator('#inbox-watch-search').fill('讀書');
       assert.deepEqual(await page.locator('#inbox-watch-groups .inbox-watch-row').evaluateAll(nodes => nodes.map(n => n.dataset.chatId)), ['333']);
       await page.locator('#inbox-watch-groups .inbox-watch-row[data-chat-id="333"] input').check();
-      await page.waitForFunction(() => document.getElementById('inbox-watch-count').textContent === '已勾選 3 個');
+      await page.waitForFunction(() => document.getElementById('inbox-watch-count').textContent === '已勾選 2 個');
+      assert.equal(await page.locator('#tab-inbox-group').innerText(), '群組 2', 'the tab label follows the tick');
       await page.waitForFunction(() => settingsChanges().length === 1);
       const saves = () => calls.filter(c => c.path === '/settings/api/setup/inbox');
       assert.deepEqual(saves().at(-1).body, { dm_whitelist: [{ chat_id: 111, label: '小美' }], group_whitelist: [{ chat_id: 222, label: '工作組' }, { chat_id: 333, label: '讀書會' }], advice_enabled: false });
       assert.equal(await page.evaluate(() => settingsChanges().join(',')), 'inbox.raw_retention_days', 'saving chats leaves the other unsaved edit alone');
       assert.equal(calls.filter(c => c.path === '/settings/api/config').length, 0, 'ticking does not go through the settings save');
-      assert.equal(await page.locator('#tab-inbox-watch').getAttribute('aria-selected'), 'true', 'the page stays on the watched chats');
+      assert.equal(await page.locator('#tab-inbox-group').getAttribute('aria-selected'), 'true', 'the page stays on the groups');
 
       // the advice switch saves at once too
       await page.locator('#inbox-watch-search').fill('');
+      await page.locator('#tab-inbox-digest').click();
       await page.locator('[id="f-inbox.advice_enabled"]').check();
       await page.waitForFunction(() => document.querySelector('[id="f-inbox.advice_enabled"]').checked);
       await page.waitForFunction(count => count === 2, saves().length);
@@ -1124,6 +1127,7 @@ async function check(name, body) {
         return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
       });
       const before = saves().length;
+      await page.locator('#tab-inbox-dm').click();
       await page.locator('#inbox-watch-dms .inbox-watch-row[data-chat-id="444"] input').check();
       await page.locator('#inbox-watch-dms .inbox-watch-row[data-chat-id="111"] input').uncheck();
       await page.waitForFunction(count => count >= 2, saves().length - before).catch(() => {});
@@ -1151,7 +1155,7 @@ async function check(name, body) {
       { chat_id: 111, title: '小美', is_group: false },
     ];
 
-    // 開啟「監聽的對話」；search 決定 search-dialogs 的回應，searches 記下送出的搜尋文字。
+    // 開啟收件匣的「群組」分頁；search 決定 search-dialogs 的回應，searches 記下送出的搜尋文字。
     async function openInboxWatchSearch(search) {
       const fx = await fixture(browser, { config: searchWatchConfig, userClientConnected: true, recentDialogs: searchRecentDialogs });
       fx.searches = [];
@@ -1162,6 +1166,7 @@ async function check(name, body) {
       });
       await fx.page.locator('[data-tool="settings"]').click();
       await fx.page.locator('[data-section="inbox"]').click();
+      await fx.page.locator('#tab-inbox-group').click();
       await fx.page.locator('#inbox-watch-groups .inbox-watch-row[data-chat-id="333"]').waitFor();
       fx.saves = () => fx.calls.filter(call => call.path === '/settings/api/setup/inbox');
       return fx;
@@ -1191,7 +1196,8 @@ async function check(name, body) {
       assert.deepEqual(fx.searches, ['舊同事']);
       assert.equal(await page.locator('#inbox-watch-manual').isHidden(), true);
       await page.locator('#inbox-watch-groups .inbox-watch-row[data-chat-id="-100555"] input').check();
-      await page.waitForFunction(() => document.getElementById('inbox-watch-count').textContent === '已勾選 3 個');
+      await page.waitForFunction(() => document.getElementById('inbox-watch-count').textContent === '已勾選 2 個');
+      assert.equal(await page.locator('#inbox-watch-dms .inbox-watch-row[data-chat-id="-100555"]').count(), 0, 'a found group is not a direct chat');
       await page.waitForFunction(count => count >= 1, fx.saves().length);
       assert.deepEqual(fx.saves().at(-1).body.group_whitelist, [{ chat_id: -100123, label: '客戶群' }, { chat_id: -100555, label: '舊同事群' }]);
       await fx.context.close();
@@ -1224,7 +1230,7 @@ async function check(name, body) {
       assert.deepEqual(fx.searches, ['-100999']);
       await page.locator('#inbox-manual-open').click();
       assert.equal(await page.locator('#inbox-manual-id').inputValue(), '-100999');
-      await page.locator('input[name="inbox-manual-kind"][value="group"]').check();
+      assert.equal(await page.locator('input[name="inbox-manual-kind"][value="group"]').isChecked(), true, 'the kind is preset to the current tab');
       await page.locator('#inbox-manual-label').fill('新客戶群');
       await page.locator('#inbox-manual-add').click();
       await page.locator('#inbox-watch-groups .inbox-watch-row[data-chat-id="-100999"]').waitFor();
@@ -1245,6 +1251,52 @@ async function check(name, body) {
       await fx.context.close();
     });
 
+    // spectra-scenario: settings-web-ui / Tabs list one kind each
+    await check('inbox tabs list direct chats and groups apart, with counts, a shared search and a preset kind', async () => {
+      const fx = await openInboxWatchSearch(foundNothing);
+      const { page } = fx;
+      const tabs = page.locator('[data-inbox-tab]');
+      assert.deepEqual(await tabs.allInnerTexts(), ['私訊 1', '群組 1', '摘要與保留', '帳號連線']);
+      assert.equal(await page.locator('#inbox-watch-dms').isVisible(), false, 'the group tab lists no direct chats');
+      assert.equal(await page.locator('#inbox-watch-groups').isVisible(), true);
+
+      await page.locator('#tab-inbox-dm').click();
+      assert.equal(await page.locator('#inbox-watch-dms').isVisible(), true);
+      assert.equal(await page.locator('#inbox-watch-groups').isVisible(), false, 'the direct chat tab lists no groups');
+      assert.equal(await page.locator('.inbox-watch-toolbar').isVisible(), true);
+
+      await page.locator('#inbox-watch-search').fill('沒有這個');
+      await page.locator('#inbox-manual-open').waitFor({ state: 'visible' });
+      await page.locator('#inbox-manual-open').click();
+      const kind = () => page.locator('input[name="inbox-manual-kind"]:checked').inputValue();
+      assert.equal(await kind(), 'dm', 'preset on the direct chat tab');
+      await page.locator('#tab-inbox-group').click();
+      assert.equal(await page.locator('#inbox-watch-search').inputValue(), '沒有這個', 'the search text is shared');
+      assert.equal(await kind(), 'group', 'preset follows the tab');
+      await fx.context.close();
+    });
+
+    // spectra-scenario: settings-web-ui / Advice switch on the digest tab
+    await check('inbox advice switch sits on the digest tab, saves at once with the watched chats and reports a failed save', async () => {
+      const fx = await openInboxWatchSearch(foundNothing);
+      const { page } = fx;
+      await page.locator('#tab-inbox-digest').click();
+      const card = page.locator('[data-inbox-tab-panel="digest"] .settings-card').first();
+      assert.match(await card.innerText(), /主動建議[\s\S]*立即生效/);
+      const toggle = page.locator('[id="f-inbox.advice_enabled"]');
+      await toggle.check();
+      await page.waitForFunction(count => count >= 1, fx.saves().length);
+      assert.deepEqual(fx.saves().at(-1).body, { dm_whitelist: [{ chat_id: 111, label: '小美' }], group_whitelist: [{ chat_id: -100123, label: '客戶群' }], advice_enabled: true });
+      assert.equal(fx.calls.filter(call => call.path === '/settings/api/config').length, 0, 'no save and apply');
+      await page.waitForFunction(() => !settingsDirty());
+
+      await fx.context.route('**/settings/api/setup/inbox', route => route.fulfill({ status: 500, contentType: 'application/json', body: '{"ok":false,"error":"資料庫忙碌"}' }));
+      await toggle.uncheck();
+      await page.locator('#inbox-advice-error').waitFor({ state: 'visible' });
+      assert.match(await page.locator('#inbox-advice-error').textContent(), /沒有儲存：資料庫忙碌/);
+      assert.equal(await toggle.isChecked(), true, 'the refused change is undone');
+      await fx.context.close();
+    });
     // spectra-scenario: inbox-capture / Invalid chat id
     await check('inbox chat id form refuses what is not an integer, zero and a chat that is already watched', async () => {
       const fx = await openInboxWatchSearch(foundNothing);
@@ -1261,7 +1313,7 @@ async function check(name, body) {
       }
       await page.waitForTimeout(200);
       assert.equal(fx.saves().length, before, 'nothing is saved');
-      assert.equal(await page.locator('#inbox-watch-count').textContent(), '已勾選 2 個');
+      assert.equal(await page.locator('#inbox-watch-count').textContent(), '已勾選 1 個');
       await page.locator('#inbox-manual-cancel').click();
       assert.equal(await page.locator('#inbox-manual-form').isHidden(), true);
       await fx.context.close();
@@ -1298,8 +1350,11 @@ async function check(name, body) {
       const { context, page } = await fixture(browser, { userClientConnected: false, userClientConfigured: false });
       await page.locator('[data-tool="settings"]').click();
       await page.locator('[data-section="inbox"]').click();
-      await page.locator('#tab-inbox-watch').waitFor();
-      assert.equal(await page.locator('#inbox-watch-offline').isVisible(), true, 'watched chats ask for a connection first');
+      await page.locator('#tab-inbox-dm').waitFor();
+      assert.equal(await page.locator('#inbox-watch-offline').isVisible(), true, 'direct chats ask for a connection first');
+      await page.locator('#tab-inbox-group').click();
+      assert.equal(await page.locator('#inbox-watch-to-account').isVisible(), true, 'groups ask for a connection too');
+      assert.equal(await page.locator('#inbox-watch-groups').isVisible(), false);
       await page.locator('#inbox-watch-to-account').click();
       assert.equal(await page.locator('#user-client-account-value').textContent(), '尚未連接個人帳號');
       assert.equal(await page.locator('#user-client-account-btn').textContent(), '連接帳號');
@@ -1931,9 +1986,9 @@ async function check(name, body) {
       await page.locator('#banner.info').filter({ hasText: '已重新登入' }).waitFor();
       assert.equal(await page.locator('#inbox-disconnected-note').isHidden(), true);
       assert.equal(await page.locator('#user-client-account-value').textContent(), '已連線');
-      await page.locator('#tab-inbox-watch').click();
+      await page.locator('#tab-inbox-dm').click();
       await page.locator('#inbox-watch-dms .inbox-watch-row[data-chat-id="77"]').waitFor();
-      assert.equal(await page.locator('#inbox-watch-count').textContent(), '已勾選 3 個');
+      assert.equal(await page.locator('#inbox-watch-count').textContent(), '已勾選 2 個');
 
       // 更換 API 金鑰 reveals the credential fields and starts them empty
       await page.locator('#tab-inbox-account').click();
@@ -1979,10 +2034,10 @@ async function check(name, body) {
       await page.locator('#banner.info').filter({ hasText: '立即生效' }).waitFor();
       assert.deepEqual(calls.at(-1).body, { dm_whitelist: [{ chat_id: 5, label: '小美' }], group_whitelist: [{ chat_id: -100, label: '家' }], advice_enabled: true });
       assert.equal(await page.evaluate(() => settingsDirty()), false, 'the saved chats are the new baseline');
-      await page.locator('#tab-inbox-watch').click();
+      await page.locator('#tab-inbox-group').click();
       await page.locator('#inbox-watch-groups .inbox-watch-row[data-chat-id="-100"]').waitFor();
       assert.equal(await page.locator('#inbox-watch-groups .inbox-watch-row[data-chat-id="-100"] input').isChecked(), true);
-      assert.equal(await page.locator('#inbox-watch-count').textContent(), '已勾選 2 個');
+      assert.equal(await page.locator('#inbox-watch-count').textContent(), '已勾選 1 個');
       assert.deepEqual(errors, []);
       await context.close();
     });

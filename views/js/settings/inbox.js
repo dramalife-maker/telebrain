@@ -1,9 +1,15 @@
-// 設定的「收件匣」：三個分頁（監聽的對話、摘要與保留、帳號連線）。
+// 設定的「收件匣」：四個分頁（私訊、群組、摘要與保留、帳號連線）。私訊與群組共用同一個面板（工具列、搜尋文字、
+// 用 Chat ID 加入），只顯示目前分頁類型的清單；主動建議在摘要與保留。
 // 監聽的對話與主動建議是就地勾選、立即儲存（PUT /settings/api/setup/inbox）；畫面上的勾選狀態在 inboxWatch.checked，
 // 表單裡的 #dm-whitelist-rows、#group-whitelist-rows 與 f-inbox.advice_enabled 是已儲存值的鏡像，collect 由此組回設定。
 // 連接與重新登入的對話框在 inbox-setup.js。
 
-let currentInboxTab = 'watch';
+let currentInboxTab = 'dm';
+
+// 目前分頁是不是監聽對話的分頁（私訊或群組）。
+function inboxOnWatchTab() {
+  return currentInboxTab === 'dm' || currentInboxTab === 'group';
+}
 
 // accountKnown 為假表示還沒讀到狀態。
 const inboxAccount = { known: false, connected: false, configured: false, credentialsStored: false };
@@ -15,20 +21,29 @@ const inboxWatch = {
   remote: { query: '', status: 'idle', dialogs: [], error: '' }, remoteSeq: 0, remoteTimer: null, manualOpen: false,
 };
 
-function showInboxTab(name) {
-  currentInboxTab = ['watch', 'digest', 'account'].includes(name) ? name : 'watch';
+// byClick 為真表示操作者點了分頁。
+function showInboxTab(name, { byClick = false } = {}) {
+  const fromWatchTab = byClick && inboxOnWatchTab();
+  currentInboxTab = ['dm', 'group', 'digest', 'account'].includes(name) ? name : 'dm';
   for (const tab of document.querySelectorAll('[data-inbox-tab]')) {
     const selected = tab.dataset.inboxTab === currentInboxTab;
     tab.classList.toggle('active', selected);
     tab.setAttribute('aria-selected', selected ? 'true' : 'false');
   }
-  for (const panel of document.querySelectorAll('[data-inbox-tab-panel]')) panel.hidden = panel.dataset.inboxTabPanel !== currentInboxTab;
+  const panelName = inboxOnWatchTab() ? 'watch' : currentInboxTab;
+  for (const panel of document.querySelectorAll('[data-inbox-tab-panel]')) panel.hidden = panel.dataset.inboxTabPanel !== panelName;
+  for (const card of document.querySelectorAll('[data-inbox-kind]')) card.hidden = card.dataset.inboxKind !== currentInboxTab;
+  if (inboxOnWatchTab() && inboxWatch.manualOpen) presetInboxManualKind();
   if (typeof renderSettingsGroups === 'function') renderSettingsGroups();
-  if (currentInboxTab === 'watch') refreshInboxWatch();
+  // 點分頁在私訊與群組間互切只重畫；其他情況重取最近對話
+  if (inboxOnWatchTab()) {
+    if (fromWatchTab) renderInboxWatch();
+    else refreshInboxWatch();
+  }
   if (currentInboxTab === 'account') refreshUserClientStatus();
 }
 
-for (const tab of document.querySelectorAll('[data-inbox-tab]')) tab.addEventListener('click', () => showInboxTab(tab.dataset.inboxTab));
+for (const tab of document.querySelectorAll('[data-inbox-tab]')) tab.addEventListener('click', () => showInboxTab(tab.dataset.inboxTab, { byClick: true }));
 el('inbox-watch-to-account').addEventListener('click', () => showInboxTab('account'));
 
 function whitelistRowsEl(kind) {
@@ -128,11 +143,17 @@ async function refreshUserClientStatus() {
   inboxAccount.configured = !!status.user_client_configured;
   inboxAccount.credentialsStored = status.credentials_stored != null ? !!status.credentials_stored : !!status.user_client_configured;
   renderInboxAccount(status);
-  if (inboxAccount.connected && typeof settingsSection !== 'undefined' && settingsSection === 'inbox' && currentInboxTab === 'watch') refreshInboxWatch();
+  if (inboxAccount.connected && typeof settingsSection !== 'undefined' && settingsSection === 'inbox' && inboxOnWatchTab()) refreshInboxWatch();
 }
 
-function inboxWatchCount() {
-  return inboxWatch.checked.size;
+function inboxWatchCount(kind) {
+  return [...inboxWatch.checked.values()].filter(entry => entry.kind === kind).length;
+}
+
+// 分頁名稱的已勾選數與工具列的「已勾選 N 個」（目前分頁的類型）。
+function renderInboxCounts() {
+  for (const node of document.querySelectorAll('[data-inbox-count]')) node.textContent = String(inboxWatchCount(node.dataset.inboxCount));
+  setText('inbox-watch-count', '已勾選 ' + inboxWatchCount(currentInboxTab === 'group' ? 'group' : 'dm') + ' 個');
 }
 
 const INBOX_SEARCH_DEBOUNCE_MS = 350;
@@ -158,7 +179,7 @@ function inboxWatchMatches(item, query) {
 function renderInboxWatch() {
   const query = inboxWatch.search.trim().toLowerCase();
   const items = inboxWatchItems(query);
-  setText('inbox-watch-count', '已勾選 ' + inboxWatchCount() + ' 個');
+  renderInboxCounts();
   renderInboxSearchState(query, items.some(item => inboxWatchMatches(item, query)));
   for (const [kind, slot] of [['dm', 'inbox-watch-dms'], ['group', 'inbox-watch-groups']]) {
     const rows = items.filter(item => item.kind === kind && inboxWatchMatches(item, query));
@@ -181,7 +202,7 @@ function renderInboxWatch() {
       box.addEventListener('change', () => {
         if (box.checked) inboxWatch.checked.set(item.id, { kind: item.kind, label: item.name === item.id ? '' : item.name });
         else inboxWatch.checked.delete(item.id);
-        setText('inbox-watch-count', '已勾選 ' + inboxWatchCount() + ' 個');
+        renderInboxCounts();
         saveInboxWatch();
       });
       row.append(text, box);
@@ -264,8 +285,14 @@ function showInboxManualError(text) {
   setText('inbox-manual-error', text || '');
 }
 
+// 「用 Chat ID 加入」的類型預設為目前分頁的類型。
+function presetInboxManualKind() {
+  document.querySelector('input[name="inbox-manual-kind"][value="' + (currentInboxTab === 'group' ? 'group' : 'dm') + '"]').checked = true;
+}
+
 function openInboxManual() {
   inboxWatch.manualOpen = true;
+  presetInboxManualKind();
   const query = inboxWatch.search.trim();
   el('inbox-manual-id').value = /^-?\d+$/.test(query) ? query : '';
   showInboxManualError('');
@@ -302,14 +329,19 @@ function addInboxManual() {
   saveInboxWatch();
 }
 
+// 儲存與載入的錯誤同時寫在監聽對話面板與主動建議卡片，兩邊只有一邊看得到。
 function showInboxWatchError(text) {
-  el('inbox-watch-error').hidden = !text;
-  setText('inbox-watch-error', text || '');
+  for (const id of ['inbox-watch-error', 'inbox-advice-error']) {
+    el(id).hidden = !text;
+    setText(id, text || '');
+  }
 }
 
 async function refreshInboxWatch() {
-  if (typeof settingsSection !== 'undefined' && settingsSection !== 'inbox') return;
+  // 任何分頁都可能存 inboxWatch.checked（主動建議），讀完設定就要同步
   if (!inboxWatch.saving) syncInboxCheckedFromForm();
+  renderInboxCounts();
+  if (typeof settingsSection !== 'undefined' && settingsSection !== 'inbox') return;
   renderInboxWatch();
   if (!inboxAccount.connected) return;
   const request = ++inboxWatch.request;

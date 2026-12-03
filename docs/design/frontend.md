@@ -53,7 +53,7 @@ views/
     │   ├── chat.js     # 設定側欄分類切換（showSection）、聊天分類、允許名單收合列與摘要
     │   ├── agents.js   # Agent 搜尋、可收合清單渲染、啟用切換、刪除確認框與「改為停用」、模型選擇連動
     │   ├── models.js   # AI Provider 區的分頁與各 profile 模型型錄：搜尋與顯示全部過濾、模型啟用即時勾選與反饋
-    │   ├── inbox.js    # 收件匣區的三個分頁（監聽的對話／摘要與保留／帳號連線）：監聽的對話就地勾選並立即存（PUT /settings/api/setup/inbox，連續勾選排隊、失敗還原）、帳號狀態與斷線提示（inboxAccount, refreshUserClientStatus）
+    │   ├── inbox.js    # 收件匣區的四個分頁（私訊／群組／摘要與保留／帳號連線）：私訊與群組共用一個面板、分頁名稱帶已勾選數，主動建議在摘要與保留；監聽的對話就地勾選並立即存（PUT /settings/api/setup/inbox，連續勾選排隊、失敗還原）、帳號狀態與斷線提示（inboxAccount, refreshUserClientStatus）
     │   ├── form.js     # 表單資料收集（collect）、填入（fillForm）、欄位驗證錯誤處理（showFieldErrors）
     │   ├── todo-types.js # 待辦類型分組：清單、新增、改名、上下移、刪除確認，立即呼叫 /api/todo-types
     │   ├── todo-sync.js  # 外部同步（顯示在自動化工具的「外部同步」區塊，不在設定頁）：間隔、預設連接器、連接器卡片（上次同步、套用的類型、參數選項、待重試與缺參數待辦），以及置中對話框裡的三步連接器編輯器（連線、對應欄位、試推與儲存；原始範本文字框是欄位對照表的唯一資料來源）

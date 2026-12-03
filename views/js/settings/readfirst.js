@@ -203,7 +203,7 @@ function renderSettingsGroups() {
   }
   setText('settings-detail-title', settingsGroupNames[settingsSection]);
   let effect = settingsEffects[settingsSection] || 'restart';
-  // 收件匣：監聽的對話與帳號連線立即生效，摘要與保留要套用後生效
+  // 收件匣：私訊、群組與帳號連線立即生效，摘要與保留要套用後生效（其中的主動建議卡片自己標示立即生效）
   if (settingsSection === 'inbox') effect = typeof currentInboxTab !== 'undefined' && currentInboxTab === 'digest' ? 'restart' : 'now';
   setText('settings-effect', SETTINGS_EFFECT_TEXT[effect]);
   el('settings-effect').dataset.effect = effect;
