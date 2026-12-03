@@ -718,6 +718,62 @@ async function saveAndApply(page) {
   await confirmSaveAndApply(page);
   await page.waitForFunction(() => document.getElementById('settings-save-bar').hidden);
 }
+// openAgentHomes 開 Agent 區並模擬 agent 的家：清單、記憶檔、skill 與專案。writes 收對家的寫入（方法、路徑、本文）。
+async function openAgentHomes(browser, { agents, brain, listed, write } = {}) {
+  const stored = agents || {
+    'crm-devops': { id: 7, provider_id: 1, model: 'sonnet', effort: 'medium', enabled: true, good_at: 'CRM 部署', home_dir: '', projects: [1] },
+    test: { id: 8, provider_id: 1, model: null, effort: null, enabled: false, good_at: '', home_dir: '', projects: [] },
+  };
+  const info = (id, name, warning) => ({ id, name, home_dir: '', home: `E:\\data\\agents\\${id}`, default_home: `E:\\data\\agents\\${id}`, projects: [], gitignore_warning: warning });
+  const skill = (folder, name, description) => ({ root: 'claude', folder, name, description, path: `E:\\data\\agents\\7\\.claude\\skills\\${folder}\\SKILL.md` });
+  const state = {
+    homes: listed || [info(7, 'crm-devops', true), info(8, 'test', false)],
+    memory: '# 部署\n先在 STG 驗證\n每週三有 #PROD 提醒\n',
+    skills: [skill('crm-update', 'crm-update', '更新 CRM')],
+    body: '# 流程\n1. 讀變更單\n',
+    writes: [],
+    refuse: '',
+  };
+  const fx = await fixture(browser, { config: { ...config, brain: { agent: brain || Object.keys(stored)[0] }, agents: stored }, ...(write ? { write } : {}) });
+  await fx.context.route(/\/settings\/api\/agents(\/.*)?$/, route => {
+    const method = route.request().method();
+    const [, id, kind, , folder] = new URL(route.request().url()).pathname.match(/\/agents(?:\/(\d+)\/(memory|skills)(?:\/(\w+)\/([^/]+))?)?$/);
+    if (!id) return route.fulfill({ json: { ok: true, agents: state.homes } });
+    if (method !== 'GET') {
+      state.writes.push({ method, path: new URL(route.request().url()).pathname, body: route.request().postDataJSON() });
+      if (state.refuse) return route.fulfill({ status: 400, json: { ok: false, errors: [{ field: 'general', message: state.refuse }] } });
+    }
+    if (kind === 'memory') {
+      if (method === 'PUT') state.memory = route.request().postDataJSON().content;
+      return route.fulfill({ json: method === 'PUT' ? { ok: true } : { ok: true, content: state.memory } });
+    }
+    const found = state.skills.find(item => item.folder === folder);
+    if (method === 'DELETE') {
+      state.skills = state.skills.filter(item => item !== found);
+      return route.fulfill({ json: { ok: true } });
+    }
+    if (method === 'POST' || method === 'PUT') {
+      const draft = route.request().postDataJSON();
+      const next = skill(draft.name, draft.name, draft.description);
+      state.skills = [...state.skills.filter(item => item !== found), next];
+      state.body = draft.body;
+      return route.fulfill({ json: { ok: true, skill: next } });
+    }
+    if (folder) return route.fulfill({ json: { ok: true, skill: found, body: state.body } });
+    return route.fulfill({ json: { ok: true, skills: id === '7' ? state.skills : [] } });
+  });
+  await fx.context.route('**/api/projects', route => route.fulfill({
+    json: { ok: true, projects: [{ id: 1, name: 'blog', enabled: true, writable: true }, { id: 2, name: '停用專案', enabled: false, writable: false }, { id: 3, name: 'crm', enabled: true, writable: false }] },
+  }));
+  await fx.page.locator('[data-tool="settings"]').click();
+  await fx.page.locator('[data-section="agents"]').click();
+  const item = name => fx.page.locator('#agent-list .agent-list-item', { has: fx.page.locator('.agent-list-name', { hasText: new RegExp(`^${name}$`) }) });
+  const detail = fx.page.locator('#agent-rows .agent-item-row:not([hidden])');
+  return { ...fx, state, item, detail, drawer: fx.page.locator('#agent-drawer') };
+}
+
+// editAgentField 打開選中 agent 的一個先讀後改欄位。
+const editAgentField = (detail, label) => detail.locator('.agent-field', { has: detail.page().locator(`label:text-is("${label}")`) }).locator('.agent-edit-field').click();
 const lastConfigCall = calls => calls.filter(c => c.path === '/settings/api/config').at(-1);
 async function check(name, body) {
   if (process.env.UI_TEST_FILTER && !name.includes(process.env.UI_TEST_FILTER)) return;
@@ -1564,39 +1620,37 @@ async function check(name, body) {
       // 2. Search by skill
       const search = page.locator('#agent-search');
       await search.fill('review');
-      const rows = page.locator('#agent-rows .item-row');
-      assert.equal(await rows.filter({ hasText: '審查' }).count(), 1);
-      assert(await rows.filter({ hasText: '審查' }).isVisible());
-      assert(!await rows.filter({ hasText: '翻譯' }).isVisible());
+      const items = page.locator('#agent-list .agent-list-item');
+      const shown = page.locator('#agent-rows .agent-item-row:not([hidden])');
+      assert(await items.filter({ hasText: '審查' }).isVisible());
+      assert(!await items.filter({ hasText: '翻譯' }).isVisible());
       await search.fill('');
-      assert(await rows.filter({ hasText: '翻譯' }).isVisible());
+      assert(await items.filter({ hasText: '翻譯' }).isVisible());
 
-      // 3. Expand row
-      const reviewRow = rows.filter({ hasText: '審查' });
-      const reviewBtn = reviewRow.locator('.agent-row-head');
-      assert.equal(await reviewBtn.getAttribute('aria-expanded'), 'false');
-      assert(!await reviewRow.locator('.agent-row-detail').isVisible());
-      await reviewBtn.click();
-      assert.equal(await reviewBtn.getAttribute('aria-expanded'), 'true');
-      assert(await reviewRow.locator('.agent-row-detail').isVisible());
+      // 3. Select an agent
+      assert.equal(await items.filter({ hasText: '審查' }).getAttribute('aria-current'), 'true');
+      await items.filter({ hasText: '翻譯' }).click();
+      assert.equal(await shown.locator('.agent-name').textContent(), '翻譯');
+      await items.filter({ hasText: '審查' }).click();
+      assert.equal(await shown.locator('.agent-name').textContent(), '審查');
 
       // 4. Disable agent
-      const toggleBtn = reviewRow.locator('.agent-toggle-btn');
+      const toggleBtn = shown.locator('.agent-toggle-btn');
+      const dot = items.filter({ hasText: '審查' }).locator('.agent-dot');
       assert.equal(await toggleBtn.textContent(), '停用');
       await toggleBtn.click();
       assert.equal(await toggleBtn.textContent(), '啟用');
-      assert.equal(await reviewRow.locator('.agent-status').textContent(), '停用');
+      assert.equal(await dot.getAttribute('data-enabled'), 'false');
       assert.match(await page.locator('#settings-change-count').textContent(), /^有 1 項變更尚未套用/);
 
       // Re-enable
       await toggleBtn.click();
       assert.equal(await toggleBtn.textContent(), '停用');
-      assert.equal(await reviewRow.locator('.agent-status').textContent(), '啟用');
+      assert.equal(await dot.getAttribute('data-enabled'), 'true');
       assert(await page.locator('#settings-save-bar').isHidden());
-
       // 5. Delete dialog, cancel and alternative
-      const translateRow = rows.filter({ hasText: '翻譯' });
-      await translateRow.locator('.agent-row-head').click();
+      await items.filter({ hasText: '翻譯' }).click();
+      const translateRow = shown;
       const deleteBtn = translateRow.locator('.agent-delete-btn');
       await deleteBtn.click();
 
@@ -1616,12 +1670,13 @@ async function check(name, body) {
       await page.locator('#alternative-settings-apply').click();
       assert(!await overlay.isVisible());
       assert(await translateRow.isVisible());
-      assert.equal(await translateRow.locator('.agent-status').textContent(), '停用');
+      assert.equal(await translateRow.locator('.agent-toggle-btn').textContent(), '啟用');
       assert.match(await page.locator('#settings-change-count').textContent(), /^有 1 項變更尚未套用/);
 
       // 6. Add new agent
       await page.locator('#add-agent').click();
       const firstRow = page.locator('#agent-rows .item-row').first();
+      assert(await firstRow.locator('[data-f="name"]').evaluate(e => e === document.activeElement), 'the new agent takes the focus');
       await firstRow.locator('[data-f="name"]').fill('助手');
       await firstRow.locator('[data-f="good_at"]').fill('整理筆記');
 
@@ -1648,7 +1703,6 @@ async function check(name, body) {
       await page.locator('[data-section="agents"]').click();
 
       const translateRow = page.locator('#agent-rows .item-row', { hasText: '翻譯' });
-      await translateRow.locator('.agent-row-head').click();
       const deleteBtn = translateRow.locator('.agent-delete-btn');
 
       // 1. Esc test: focus returns to deleteBtn
@@ -1683,6 +1737,194 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: agent-home / Open a skill in the drawer
+    // spectra-scenario: agent-home / Edit memory from the console
+    // spectra-scenario: agent-home / Project skill listed
+    // spectra-scenario: agent-home / Git home without ignore
+    await check('agent home: list, five sections, and the drawer for a skill and the memory', async () => {
+      const { context, page, state, item, detail, drawer, errors } = await openAgentHomes(browser);
+      assert.equal(await item('crm-devops').getAttribute('aria-current'), 'true');
+      assert.equal(await item('crm-devops').locator('.agent-badge').innerText(), '助理使用中');
+      assert.equal(await item('test').locator('.agent-badge').isVisible(), false);
+      assert.equal(await item('test').locator('.agent-list-sub').innerText(), '已停用');
+      assert.deepEqual(await detail.locator('.agent-card h4').evaluateAll(nodes => nodes.map(node => node.firstChild.textContent)), ['身分', '模型', '工作環境', '記憶', 'Skill']);
+      await detail.locator('.agent-pick[data-skill="claude/crm-update"]').waitFor();
+      await detail.locator('.agent-memory .agent-pick').waitFor();
+      assert.equal(await detail.locator('.agent-sub').innerText(), 'CRM 部署 · 編號 7');
+      assert.equal(await detail.locator('[data-show="model"]').innerText(), 'sonnet · medium');
+      assert.equal(await detail.locator('[data-show="home_dir"]').innerText(), 'E:\\data\\agents\\7');
+      assert.match(await detail.locator('.agent-gitignore').innerText(), /建議在 \.gitignore 加上 \.brain\//);
+      assert.equal(await detail.locator('.agent-memory .agent-pick span').innerText(), '部署；先在 STG 驗證；每週三有 #PROD 提醒');
+      assert.equal(await drawer.isVisible(), false);
+      assert(await page.locator('#settings-save-bar').isHidden(), 'loading the details changes nothing');
+      await page.screenshot({ path: path.join(output, 'agent-home-1440.png'), fullPage: true });
+
+      await detail.locator('.agent-pick[data-skill="claude/crm-update"]').click();
+      await page.waitForFunction(() => !document.getElementById('agent-drawer-body').disabled);
+      assert.equal(await page.locator('#agent-drawer-title').innerText(), 'crm-update');
+      assert.equal(await page.locator('#agent-drawer-path').innerText(), 'E:\\data\\agents\\7\\.claude\\skills\\crm-update\\SKILL.md');
+      assert.equal(await page.locator('#agent-skill-name').inputValue(), 'crm-update');
+      assert.equal(await page.locator('#agent-skill-description').inputValue(), '更新 CRM');
+      assert.equal(await page.locator('#agent-drawer-body').inputValue(), '# 流程\n1. 讀變更單\n');
+      assert.equal(await page.locator('#agent-drawer-save').isDisabled(), true);
+      assert.equal(await page.locator('#agent-drawer-dirty').isVisible(), false);
+      await page.screenshot({ path: path.join(output, 'agent-drawer-1440.png') });
+      await page.keyboard.press('Escape');
+      assert.equal(await drawer.isVisible(), false);
+      await page.waitForFunction(() => document.activeElement?.dataset.skill === 'claude/crm-update');
+
+      await detail.locator('.agent-memory .agent-pick').click();
+      await page.waitForFunction(() => !document.getElementById('agent-drawer-body').disabled);
+      assert.equal(await page.locator('#agent-drawer-fields').isVisible(), false);
+      assert.equal(await page.locator('#agent-skill-delete').isVisible(), false);
+      assert.equal(await page.locator('#agent-drawer-path').innerText(), 'E:\\data\\agents\\7\\.brain\\MEMORY.md');
+      await page.locator('#agent-drawer-body').fill('喜歡簡短的回覆');
+      assert.equal(await page.locator('#agent-drawer-dirty').isVisible(), true);
+      assert.equal(await page.locator('#agent-drawer-size').innerText(), '21 B');
+      await page.locator('#agent-drawer-save').click();
+      await page.locator('#agent-drawer-status', { hasText: '已儲存' }).waitFor();
+      assert.equal(await page.locator('#agent-drawer-dirty').isVisible(), false);
+      assert.deepEqual(state.writes, [{ method: 'PUT', path: '/settings/api/agents/7/memory', body: { content: '喜歡簡短的回覆' } }]);
+      await page.locator('#agent-drawer-close').click();
+      await detail.locator('.agent-memory .agent-pick span', { hasText: '喜歡簡短的回覆' }).waitFor();
+      assert(await page.locator('#settings-save-bar').isHidden(), 'the memory is not part of the settings');
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'agent page overflows at 390');
+      await page.screenshot({ path: path.join(output, 'agent-home-390.png'), fullPage: true });
+      await page.setViewportSize({ width: 1440, height: 1000 });
+
+      await item('test').click();
+      await detail.locator('.agent-skill-list .agent-empty', { hasText: '家裡沒有 skill' }).waitFor();
+      assert.equal(await detail.locator('.agent-gitignore').isVisible(), false);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: agent-home / Unsaved changes on close
+    await check('agent home: closing the drawer with unsaved changes asks first', async () => {
+      const { context, page, state, detail, drawer } = await openAgentHomes(browser);
+      await detail.locator('.agent-memory .agent-pick').click();
+      await page.waitForFunction(() => !document.getElementById('agent-drawer-body').disabled);
+      const body = page.locator('#agent-drawer-body');
+      await body.fill('改到一半');
+      await page.locator('#agent-drawer-close').click();
+      assert.equal(await page.locator('#settings-apply-title').innerText(), '放棄未儲存的變更？');
+      await page.locator('#cancel-settings-apply').click();
+      assert.equal(await drawer.isVisible(), true);
+      assert.equal(await body.inputValue(), '改到一半');
+      assert.equal(await page.evaluate(() => document.querySelector('.shell').inert), true, 'the page stays blocked behind the drawer');
+      await page.locator('#agent-drawer-revert').click();
+      assert.equal(await body.inputValue(), state.memory);
+      assert.equal(await page.locator('#agent-drawer-dirty').isVisible(), false);
+      await body.fill('又改了');
+      await body.press('Escape');
+      await page.locator('#confirm-settings-apply').click();
+      assert.equal(await drawer.isVisible(), false);
+      assert.equal(await page.evaluate(() => document.querySelector('.shell').inert), false);
+      assert.deepEqual(state.writes, []);
+      await context.close();
+    });
+
+    // spectra-scenario: agent-home / Create a skill
+    // spectra-scenario: agent-home / Delete a skill
+    await check('agent home: add a skill, see why a save is refused, and delete after confirming', async () => {
+      const { context, page, state, detail, drawer } = await openAgentHomes(browser);
+      await detail.locator('.agent-pick[data-skill="claude/crm-update"]').waitFor();
+      await detail.locator('.agent-skill-add').click();
+      assert.equal(await page.locator('#agent-drawer-title').innerText(), '新增 skill');
+      assert.equal(await page.locator('#agent-skill-delete').isVisible(), false);
+      await page.locator('#agent-skill-name').fill('CRM Report');
+      await page.locator('#agent-skill-description').fill('出週報');
+      await page.locator('#agent-drawer-body').fill('# 週報');
+      state.refuse = '名稱只能用小寫字母、數字與連字號';
+      await page.locator('#agent-drawer-save').click();
+      await page.locator('#agent-drawer-error', { hasText: state.refuse }).waitFor();
+      state.refuse = '';
+      await page.locator('#agent-skill-name').fill('crm-report');
+      await page.locator('#agent-drawer-save').click();
+      await page.locator('#agent-drawer-status', { hasText: '已儲存' }).waitFor();
+      assert.deepEqual(state.writes.at(-1), { method: 'POST', path: '/settings/api/agents/7/skills', body: { name: 'crm-report', description: '出週報', body: '# 週報' } });
+      assert.equal(await page.locator('#agent-drawer-title').innerText(), 'crm-report');
+      assert.equal(await page.locator('#agent-drawer-error').isVisible(), false);
+
+      await page.locator('#agent-drawer-body').fill('# 週報 v2');
+      await page.locator('#agent-drawer-save').click();
+      await page.locator('#agent-drawer-status', { hasText: '已儲存' }).waitFor();
+      assert.equal(state.writes.at(-1).path, '/settings/api/agents/7/skills/claude/crm-report');
+      assert.equal(state.writes.at(-1).method, 'PUT');
+
+      await page.locator('#agent-skill-delete').click();
+      assert.equal(await page.locator('#settings-apply-title').innerText(), '刪除 skill「crm-report」？');
+      await page.locator('#cancel-settings-apply').click();
+      assert.equal(state.writes.at(-1).method, 'PUT', 'cancel deletes nothing');
+      await page.locator('#agent-skill-delete').click();
+      await page.locator('#confirm-settings-apply').click();
+      await drawer.waitFor({ state: 'hidden' });
+      assert.deepEqual([state.writes.at(-1).method, state.writes.at(-1).path], ['DELETE', '/settings/api/agents/7/skills/claude/crm-report']);
+      assert.equal(await detail.locator('.agent-pick[data-skill="claude/crm-report"]').count(), 0);
+      assert.equal(await detail.locator('.agent-pick[data-skill="claude/crm-update"]').count(), 1);
+      await context.close();
+    });
+
+    // spectra-scenario: agent-home / Select projects
+    await check('agent home: projects and home are saved with the settings, disabled projects stay', async () => {
+      const agents = { 'crm-devops': { id: 7, provider_id: 1, model: null, effort: null, enabled: true, good_at: '', home_dir: '', projects: [2] } };
+      const { context, page, calls, detail } = await openAgentHomes(browser, { agents });
+      await detail.locator('.agent-chip').first().waitFor();
+      assert.deepEqual(await detail.locator('.agent-chip').evaluateAll(nodes => nodes.map(node => node.textContent)), ['blog可寫', 'crm唯讀'], 'only enabled projects are offered');
+      await detail.locator('.agent-chip input[aria-label="crm"]').check();
+      await detail.locator('.agent-chip input[aria-label="blog"]').check();
+      await editAgentField(detail, '家');
+      assert.equal(await detail.locator('[data-f="home_dir"]').getAttribute('placeholder'), 'E:\\data\\agents\\7');
+      await detail.locator('[data-f="home_dir"]').fill('E:\\workspace\\crm-tools');
+      await saveAndApply(page);
+      const saved = lastConfigCall(calls).body.agents['crm-devops'];
+      assert.deepEqual([saved.id, saved.home_dir, saved.projects], [7, 'E:\\workspace\\crm-tools', [1, 2, 3]]);
+      await context.close();
+    });
+
+    await check('agent home: renaming keeps the id and moves the brain, deleting warns, a new agent adopts its id', async () => {
+      const { context, page, calls, state, item, detail } = await openAgentHomes(browser, { brain: 'test' });
+      await item('test').click();
+      await editAgentField(detail, '名稱');
+      await detail.locator('[data-f="name"]').fill('測試助手');
+      assert.equal(await item('測試助手').locator('.agent-badge').isVisible(), true);
+      await detail.locator('.agent-delete-btn').click();
+      assert.match(await page.locator('#settings-apply-description').textContent(), /同名重建會是新的 agent 與新的家/);
+      await page.locator('#cancel-settings-apply').click();
+
+      await page.locator('#add-agent').click();
+      await detail.locator('[data-f="name"]').fill('助手');
+      await detail.locator('.agent-memory .agent-empty', { hasText: '儲存後' }).waitFor();
+      assert.equal(await detail.locator('.agent-skill-add').isDisabled(), true);
+      state.homes = [state.homes[0], { ...state.homes[1], name: '測試助手' }, { ...state.homes[1], id: 9, name: '助手' }];
+      await saveAndApply(page);
+      const first = lastConfigCall(calls).body;
+      assert.deepEqual([first.agents['測試助手'].id, first.agents['助手'].id, first.brain.agent], [8, 0, '測試助手']);
+      await detail.locator('.agent-memory .agent-pick').waitFor();
+
+      await detail.locator('[data-f="good_at"]').fill('整理筆記');
+      await saveAndApply(page);
+      assert.equal(lastConfigCall(calls).body.agents['助手'].id, 9);
+      await context.close();
+    });
+
+    await check('agent home: a refused home selects the agent and marks the field', async () => {
+      const write = route => route.fulfill({ status: 400, json: { ok: false, errors: [{ field: 'agents.test.home_dir', message: '家必須是已存在資料夾的絕對路徑' }] } });
+      const { context, page, item, detail } = await openAgentHomes(browser, { write });
+      await item('test').click();
+      await editAgentField(detail, '家');
+      await detail.locator('[data-f="home_dir"]').fill('E:\\gone');
+      await item('crm-devops').click();
+      await confirmSaveAndApply(page);
+      await detail.locator('.field-error').waitFor();
+      assert.equal(await item('test').getAttribute('aria-current'), 'true');
+      assert.equal(await detail.locator('[data-f="home_dir"]').isVisible(), true);
+      assert.equal(await detail.locator('[data-f="home_dir"]').getAttribute('aria-invalid'), 'true');
+      assert.equal(await detail.locator('.field-error').textContent(), '家必須是已存在資料夾的絕對路徑');
+      await context.close();
+    });
     await check('agent search filter is retained after discard refills form and when adding new agent', async () => {
       const { context, page } = await fixture(browser, {
         config: {
@@ -1699,14 +1941,14 @@ async function check(name, body) {
       // 1. Search "審查"
       const search = page.locator('#agent-search');
       await search.fill('審查');
-      const rows = page.locator('#agent-rows .item-row');
+      const rows = page.locator('#agent-list .agent-list-item');
       assert(await rows.filter({ hasText: '審查' }).isVisible());
       assert(!await rows.filter({ hasText: '翻譯' }).isVisible());
 
       // 2. Make an edit to trigger dirty state and show save bar
       const reviewRow = rows.filter({ hasText: '審查' });
-      await reviewRow.locator('.agent-row-head').click();
-      await reviewRow.locator('.agent-toggle-btn').click();
+      await reviewRow.click();
+      await page.locator('#agent-rows .agent-item-row:not([hidden]) .agent-toggle-btn').click();
       assert(await page.locator('#settings-save-bar').isVisible());
 
       // 3. Discard: calls fillForm, which refills agents
@@ -2304,7 +2546,7 @@ async function check(name, body) {
       await page.locator('#view-settings [data-section="agents"]').click();
       assert.equal(await page.locator('#agent-created-note').isVisible(), true);
       assert.deepEqual(await page.evaluate(() => { const c = collect(); return [c.brain.agent, c.agents['claude-code-2']]; }),
-        ['codex', { model: null, effort: null, enabled: true, provider_id: 1, good_at: '' }]);
+        ['codex', { model: null, effort: null, enabled: true, provider_id: 1, good_at: '', id: 0 }]);
 
       await page.locator('#view-settings [data-section="models"]').click();
       await page.locator(createAgentButton).click();
@@ -2423,13 +2665,12 @@ async function check(name, body) {
       await page.locator('[data-tool="settings"]').click();
       await page.locator('#view-settings [data-section="agents"]').click();
       const row = page.locator('#agent-rows .agent-item-row').first();
-      await row.locator('.agent-row-head').click();
-      await row.locator('.agent-edit-btn').click();
+      await editAgentField(row, 'AI Provider');
       const select = row.locator('[data-f=provider]');
       assert.deepEqual(await select.locator('option').evaluateAll(nodes => nodes.map(o => [o.value, o.textContent])),
         [['1', 'Claude Code'], ['2', 'Cursor'], ['3', 'Antigravity'], ['5', 'Codex'], ['6', 'Claude Code (2)']]);
       await select.selectOption('6');
-      assert.match(await row.locator('.agent-profile-model').innerText(), /^Claude Code \(2\) · /);
+      assert.equal(await row.locator('[data-show="provider"]').textContent(), 'Claude Code (2)');
       await saveAndApply(page);
       assert.equal(calls.filter(c => c.path === '/settings/api/config').at(-1).body.agents['claude-code'].provider_id, 6);
 
@@ -2438,7 +2679,7 @@ async function check(name, body) {
       assert.deepEqual(await shown.locator('.provider-item-title').allInnerTexts(), ['Claude Code', 'Claude Code (2)']);
       assert.match(await page.locator('#provider-default-note').innerText(), /以「Claude Code」為準/);
       await shown.nth(1).locator('[data-p=create-agent]').click();
-      assert.deepEqual(await page.evaluate(() => collect().agents['claude-code-2']), { model: null, effort: null, enabled: true, provider_id: 6, good_at: '' });
+      assert.deepEqual(await page.evaluate(() => collect().agents['claude-code-2']), { model: null, effort: null, enabled: true, provider_id: 6, good_at: '', id: 0 });
       assert.match(await page.locator('#agent-created-note').innerText(), /使用 Claude Code \(2\) 的 Agent「claude-code-2」/);
       await page.locator('#view-settings [data-section="models"]').click();
       await page.locator('[data-model-profile-tab="agy"]').click();

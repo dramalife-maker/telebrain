@@ -2,6 +2,7 @@
 package routers
 
 import (
+	agenthomectrl "telebrain/controllers/agenthome"
 	brainctrl "telebrain/controllers/brain"
 	calendarctrl "telebrain/controllers/calendar"
 	changelogctrl "telebrain/controllers/changelog"
@@ -65,6 +66,7 @@ type Extras struct {
 	Setup         *setupctrl.Controller
 	Onboarding    *onboardingctrl.Controller
 	HomeTopics    *hometopicsctrl.Controller
+	Agents        *agenthomectrl.Controller
 }
 
 // Console registers the console, settings and MCP routes.
@@ -247,6 +249,14 @@ func (console *Console) Register(app *fiber.App) {
 		settings.Post("/apply", handler.ResponseHandler(console.settings.Apply))
 		settings.Post("/check-port", handler.BodyHandler(console.extras.PortCheck.Check, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 		settings.Get("/chat/home-threads", handler.ResponseHandler(console.extras.HomeTopics.List))
+		settings.Get("/agents", handler.ResponseHandler(console.extras.Agents.List))
+		settings.Get("/agents/:id/memory", handler.ResponseHandler(console.extras.Agents.Memory))
+		settings.Put("/agents/:id/memory", handler.BodyHandler(console.extras.Agents.SaveMemory, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+		settings.Get("/agents/:id/skills", handler.ResponseHandler(console.extras.Agents.Skills))
+		settings.Post("/agents/:id/skills", handler.BodyHandler(console.extras.Agents.CreateSkill, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+		settings.Get("/agents/:id/skills/:root/:folder", handler.ResponseHandler(console.extras.Agents.Skill))
+		settings.Put("/agents/:id/skills/:root/:folder", handler.BodyHandler(console.extras.Agents.SaveSkill, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+		settings.Delete("/agents/:id/skills/:root/:folder", handler.ResponseHandler(console.extras.Agents.DeleteSkill))
 		settings.Get("/setup/agents", handler.ResponseHandler(console.extras.Setup.List))
 		settings.Post("/setup/agents/check", handler.BodyHandler(console.extras.Setup.Check, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 		settings.Post("/setup/start", handler.BodyHandler(console.settings.Start, handler.WithUnmarshalMessage("設定內容無法解析")))

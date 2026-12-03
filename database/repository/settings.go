@@ -5,6 +5,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 
@@ -20,8 +22,8 @@ const (
 	inboxKindGroup = "group"
 )
 
-// SettingsRepository stores the settings in app_settings (one row per key), chat_allowed, inbox_whitelist, providers and
-// agents.
+// SettingsRepository stores the settings in app_settings (one row per key), chat_allowed, inbox_whitelist, providers,
+// agents and agent_projects.
 type SettingsRepository struct {
 	db *gorm.DB
 	// warned holds the keys of unknown rows that were logged, so a row nobody declares is logged once.
@@ -51,7 +53,7 @@ func (repository *SettingsRepository) Providers(ctx context.Context) ([]settings
 	return providers, nil
 }
 
-// Load assembles the stored settings and classifies them as empty, loaded or invalid; the five tables are read in
+// Load assembles the stored settings and classifies them as empty, loaded or invalid; the tables are read in
 // one transaction so a concurrent Save is seen entirely or not at all.
 func (repository *SettingsRepository) Load(ctx context.Context) (settingsdomain.LoadResult, error) {
 	var result settingsdomain.LoadResult
@@ -76,7 +78,7 @@ func (repository *SettingsRepository) loadSettings(session *gorm.DB) (settingsdo
 		return settingsdomain.LoadResult{State: settingsdomain.LoadStateEmpty}, nil
 	}
 
-	// 2. 讀其餘四張表
+	// 2. 讀其餘的表
 	var chats []models.ChatAllowed
 	if err := session.Find(&chats).Error; err != nil {
 		return settingsdomain.LoadResult{}, fmt.Errorf("load chat_allowed: %w", err)
@@ -85,9 +87,9 @@ func (repository *SettingsRepository) loadSettings(session *gorm.DB) (settingsdo
 	if err := session.Order("id").Find(&providers).Error; err != nil {
 		return settingsdomain.LoadResult{}, fmt.Errorf("load providers: %w", err)
 	}
-	var agents []models.Agent
-	if err := session.Find(&agents).Error; err != nil {
-		return settingsdomain.LoadResult{}, fmt.Errorf("load agents: %w", err)
+	agents, err := loadAgents(session)
+	if err != nil {
+		return settingsdomain.LoadResult{}, err
 	}
 	var whitelist []models.InboxWhitelist
 	if err := session.Order("chat_id").Find(&whitelist).Error; err != nil {
@@ -95,7 +97,8 @@ func (repository *SettingsRepository) loadSettings(session *gorm.DB) (settingsdo
 	}
 
 	// 3. 組成 Config：列的值依註冊表讀入；讀不了的值回 Invalid，原因只有 key 名
-	config := assembleConfig(chats, providers, agents, whitelist)
+	config := assembleConfig(chats, providers, whitelist)
+	config.Agents = agents
 	unknown, err := config.ApplyRows(rows)
 	if err != nil {
 		return settingsdomain.LoadResult{State: settingsdomain.LoadStateInvalid, Reason: err.Error()}, nil
@@ -134,16 +137,21 @@ func hasSavedSettings(rows map[string]string) bool {
 	return false
 }
 
-// Save overwrites the five settings tables in one transaction: app_settings gets only the keys whose value changed,
-// never a state flag.
+// Save overwrites the settings tables in one transaction: app_settings gets only the keys whose value changed, never a
+// state flag, and agents are updated in place by id.
 func (repository *SettingsRepository) Save(ctx context.Context, config settingsdomain.Config) error {
-	settingRows, err := config.SettingRows()
-	if err != nil {
-		return fmt.Errorf("encode the settings: %w", err)
-	}
-	chats, providers, agents := buildChatAllowed(config), buildProviders(config), buildAgents(config)
+	chats, providers := buildChatAllowed(config), buildProviders(config)
 
 	return repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		stored, err := loadAgents(tx)
+		if err != nil {
+			return err
+		}
+		config.FollowRenamedBrain(stored)
+		settingRows, err := config.SettingRows()
+		if err != nil {
+			return fmt.Errorf("encode the settings: %w", err)
+		}
 		if err := writeSettingRows(tx, settingRows); err != nil {
 			return err
 		}
@@ -164,17 +172,16 @@ func (repository *SettingsRepository) Save(ctx context.Context, config settingsd
 				return fmt.Errorf("write inbox_whitelist: %w", err)
 			}
 		}
-		return saveProvidersAndAgents(tx, providers, agents)
+		return saveProvidersAndAgents(tx, providers, stored, config.Agents)
 	})
 }
 
 // assembleConfig is the part of the settings that is no key of app_settings; ApplyRows fills in the rest.
-func assembleConfig(chats []models.ChatAllowed, providers []models.Provider, agents []models.Agent, whitelist []models.InboxWhitelist) settingsdomain.Config {
+func assembleConfig(chats []models.ChatAllowed, providers []models.Provider, whitelist []models.InboxWhitelist) settingsdomain.Config {
 	config := settingsdomain.Config{
 		Chat:      settingsdomain.ChatConfig{Platform: "telegram", Allowed: map[int64]settingsdomain.ChatAccess{}},
 		Inbox:     settingsdomain.InboxConfig{DMWhitelist: []settingsdomain.InboxWhitelistEntry{}, GroupWhitelist: []settingsdomain.InboxWhitelistEntry{}},
 		Providers: make([]settingsdomain.ProviderConfig, 0, len(providers)),
-		Agents:    map[string]settingsdomain.AgentConfig{},
 	}
 	for _, provider := range providers {
 		config.Providers = append(config.Providers, assembleProvider(provider))
@@ -190,10 +197,28 @@ func assembleConfig(chats []models.ChatAllowed, providers []models.Provider, age
 			config.Inbox.DMWhitelist = append(config.Inbox.DMWhitelist, converted)
 		}
 	}
-	for _, agent := range agents {
-		config.Agents[agent.Name] = assembleAgent(agent)
-	}
 	return config
+}
+
+// loadAgents is every stored agent by name, with its id, home and accessible projects.
+func loadAgents(session *gorm.DB) (map[string]settingsdomain.AgentConfig, error) {
+	var agents []models.Agent
+	if err := session.Find(&agents).Error; err != nil {
+		return nil, fmt.Errorf("load agents: %w", err)
+	}
+	var accessible []models.AgentProject
+	if err := session.Order("agent_id, project_id").Find(&accessible).Error; err != nil {
+		return nil, fmt.Errorf("load agent_projects: %w", err)
+	}
+	projects := make(map[int64][]int64, len(agents))
+	for _, entry := range accessible {
+		projects[entry.AgentID] = append(projects[entry.AgentID], entry.ProjectID)
+	}
+	loaded := make(map[string]settingsdomain.AgentConfig, len(agents))
+	for _, agent := range agents {
+		loaded[agent.Name] = assembleAgent(agent, append([]int64{}, projects[agent.ID]...))
+	}
+	return loaded, nil
 }
 
 func assembleChatAccess(chat models.ChatAllowed) settingsdomain.ChatAccess {
@@ -224,8 +249,11 @@ func assembleProvider(provider models.Provider) settingsdomain.ProviderConfig {
 	}
 }
 
-func assembleAgent(agent models.Agent) settingsdomain.AgentConfig {
+func assembleAgent(agent models.Agent, projects []int64) settingsdomain.AgentConfig {
 	return settingsdomain.AgentConfig{
+		ID:         &agent.ID,
+		HomeDir:    &agent.HomeDir,
+		Projects:   &projects,
 		ProviderID: agent.ProviderID,
 		Model:      agent.Model,
 		Effort:     agent.Effort,
@@ -281,21 +309,6 @@ func buildProviders(config settingsdomain.Config) []models.Provider {
 	return providers
 }
 
-func buildAgents(config settingsdomain.Config) []models.Agent {
-	agents := make([]models.Agent, 0, len(config.Agents))
-	for name, agent := range config.Agents {
-		agents = append(agents, models.Agent{
-			Name:       name,
-			ProviderID: agent.ProviderID,
-			Model:      agent.Model,
-			Effort:     agent.Effort,
-			GoodAt:     agent.GoodAt,
-			Enabled:    agent.Enabled,
-		})
-	}
-	return agents
-}
-
 // trimToNil trims the value and maps a blank value to nil.
 func trimToNil(value *string) *string {
 	if value == nil {
@@ -308,16 +321,13 @@ func trimToNil(value *string) *string {
 	return &trimmed
 }
 
-// saveProvidersAndAgents upserts the providers by id and the agents by name and deletes the stored rows that are not
-// among them, so a row present before and after a save is kept, with the sessions that reference an agent. The order
-// keeps the foreign keys true at every step: agents that go, providers, agents that stay, providers that go.
-func saveProvidersAndAgents(tx *gorm.DB, providers []models.Provider, agents []models.Agent) error {
-	names := make([]string, 0, len(agents))
-	for _, agent := range agents {
-		names = append(names, agent.Name)
-	}
-	if err := deleteOthers(tx, &models.Agent{}, "name", names); err != nil {
-		return fmt.Errorf("remove agents: %w", err)
+// saveProvidersAndAgents upserts the providers by id, updates the agents in place by id and deletes the stored rows that
+// are not among them, so a row present before and after a save is kept, with what references it. The order keeps the
+// foreign keys true at every step: agents that go, providers, agents that stay, providers that go.
+func saveProvidersAndAgents(tx *gorm.DB, providers []models.Provider, stored, agents map[string]settingsdomain.AgentConfig) error {
+	matched := settingsdomain.MatchAgents(stored, agents)
+	if err := deleteRemovedAgents(tx, stored, matched); err != nil {
+		return err
 	}
 	ids := make([]int64, 0, len(providers))
 	for _, provider := range providers {
@@ -331,13 +341,113 @@ func saveProvidersAndAgents(tx *gorm.DB, providers []models.Provider, agents []m
 			return fmt.Errorf("write providers: %w", err)
 		}
 	}
-	if len(agents) > 0 {
-		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "name"}}, UpdateAll: true}).Create(&agents).Error; err != nil {
-			return fmt.Errorf("write agents: %w", err)
-		}
+	if err := writeAgents(tx, stored, matched, agents); err != nil {
+		return err
 	}
 	if err := deleteOthers(tx, &models.Provider{}, "id", ids); err != nil {
 		return fmt.Errorf("remove providers: %w", err)
+	}
+	return nil
+}
+
+// deleteRemovedAgents deletes the stored agents that no saved agent is.
+func deleteRemovedAgents(tx *gorm.DB, stored map[string]settingsdomain.AgentConfig, matched map[string]string) error {
+	kept := make([]int64, 0, len(matched))
+	for _, storedName := range matched {
+		kept = append(kept, *stored[storedName].ID)
+	}
+	if err := deleteOthers(tx, &models.Agent{}, "id", kept); err != nil {
+		return fmt.Errorf("remove agents: %w", err)
+	}
+	return nil
+}
+
+// writeAgents renames, updates and inserts the saved agents, in name order, and writes the projects they carry.
+func writeAgents(tx *gorm.DB, stored map[string]settingsdomain.AgentConfig, matched map[string]string, agents map[string]settingsdomain.AgentConfig) error {
+	if err := renameAgents(tx, stored, matched); err != nil {
+		return err
+	}
+	for _, name := range slices.Sorted(maps.Keys(agents)) {
+		agent := agents[name]
+		var home *string
+		if agent.HomeDir != nil {
+			trimmed := strings.TrimSpace(*agent.HomeDir)
+			home = &trimmed
+		}
+		var id int64
+		if storedName, isStored := matched[name]; isStored {
+			id = *stored[storedName].ID
+			columns := map[string]any{"provider_id": agent.ProviderID, "model": agent.Model, "effort": agent.Effort, "good_at": agent.GoodAt, "enabled": agent.Enabled}
+			if home != nil {
+				columns["home_dir"] = *home
+			}
+			if err := tx.Model(&models.Agent{}).Where("id = ?", id).Updates(columns).Error; err != nil {
+				return fmt.Errorf("update agent %q: %w", name, err)
+			}
+		} else {
+			row := models.Agent{Name: name, ProviderID: agent.ProviderID, Model: agent.Model, Effort: agent.Effort, GoodAt: agent.GoodAt, Enabled: agent.Enabled}
+			if home != nil {
+				row.HomeDir = *home
+			}
+			if err := tx.Create(&row).Error; err != nil {
+				return fmt.Errorf("add agent %q: %w", name, err)
+			}
+			id = row.ID
+		}
+		if err := writeAgentProjects(tx, id, agent.Projects); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// agentNameColumns are the text references to an agent name without a foreign key; sessions.agent follows agents.name.
+var agentNameColumns = [][2]string{{"agents", "name"}, {"schedules", "agent_type"}, {"followups", "agent_type"}, {"inbox_advice_sessions", "agent"}}
+
+// renameAgents moves every renamed agent and its references to the new name through a placeholder, so names can be
+// exchanged between agents.
+func renameAgents(tx *gorm.DB, stored map[string]settingsdomain.AgentConfig, matched map[string]string) error {
+	type rename struct{ former, placeholder, next string }
+	var renames []rename
+	for name, storedName := range matched {
+		if name != storedName {
+			renames = append(renames, rename{former: storedName, placeholder: fmt.Sprintf("~renaming~%d", *stored[storedName].ID), next: name})
+		}
+	}
+	move := func(from, to string) error {
+		for _, column := range agentNameColumns {
+			if err := tx.Table(column[0]).Where(column[1]+" = ?", from).UpdateColumn(column[1], to).Error; err != nil {
+				return fmt.Errorf("rename agent in %s: %w", column[0], err)
+			}
+		}
+		return nil
+	}
+	for _, entry := range renames {
+		if err := move(entry.former, entry.placeholder); err != nil {
+			return err
+		}
+	}
+	for _, entry := range renames {
+		if err := move(entry.placeholder, entry.next); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// writeAgentProjects replaces the accessible projects of the agent; nil keeps them. An id of no project is left out.
+func writeAgentProjects(tx *gorm.DB, agentID int64, projects *[]int64) error {
+	if projects == nil {
+		return nil
+	}
+	if err := tx.Where("agent_id = ?", agentID).Delete(&models.AgentProject{}).Error; err != nil {
+		return fmt.Errorf("clear agent_projects: %w", err)
+	}
+	if len(*projects) == 0 {
+		return nil
+	}
+	if err := tx.Exec("INSERT INTO agent_projects (agent_id, project_id) SELECT ?, id FROM projects WHERE id IN ?", agentID, *projects).Error; err != nil {
+		return fmt.Errorf("write agent_projects: %w", err)
 	}
 	return nil
 }

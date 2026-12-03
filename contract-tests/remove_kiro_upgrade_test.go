@@ -39,7 +39,7 @@ DELETE FROM schema_migrations WHERE id = 1796173624;`
 // Feature: 移除 Kiro 的升級
 //
 //	Scenario: 舊資料庫的大腦指向 Kiro agent，啟動後改指 claude-code（settings-sqlite-store: Migration removes Kiro data and repoints its references）
-//	  Given 跑過的實例停下後改回舊狀態：app_settings 是寬表、providers 允許 kiro、有 Kiro Provider 與 agent、brain_agent 與一筆排程指向它、沒有移除 Kiro 與 key-value 的遷移紀錄
+//	  Given 跑過的實例停下後改回舊狀態：app_settings 是寬表、providers 允許 kiro、有 Kiro Provider 與 agent、brain_agent 與一筆排程指向它、沒有 agent_projects、沒有移除 Kiro、key-value 與 agent 家的遷移紀錄
 //	  When 重新啟動
 //	  Then 執行中；大腦與排程指向 claude-code 且沒有舊的 model；設定裡沒有 Kiro 的 Provider 與 agent；日誌有改指與刪除筆數；對話照常回覆
 //
@@ -60,7 +60,8 @@ INSERT INTO agents (name, provider_id, model) VALUES ('kiro', 4, 'kiro-model');
 UPDATE app_settings SET brain_agent = 'kiro', brain_model = 'kiro-brain-model';
 INSERT INTO schedules (id, title, kind, prompt, cron, is_recurring, status, chat_id, sphere, agent_type, agent_model)
 	VALUES (1, 't', 'agent', 'p', '0 0 9 * * *', 1, 'done', `+strconv.FormatInt(inst.ChatID, 10)+`, 'work', 'kiro', 'kiro-model');
-DELETE FROM schema_migrations WHERE id = 1796129152;`)
+DROP TABLE agent_projects;
+DELETE FROM schema_migrations WHERE id IN (1796129152, 1796306460);`)
 
 	inst.Restart(ctx, t)
 

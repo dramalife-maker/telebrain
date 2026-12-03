@@ -84,6 +84,7 @@ func (command *SaveConfig) prepare(ctx context.Context, input dto.SaveConfigInpu
 			config.Brain.DisplayName = original.Brain.DisplayName
 		}
 		config.MCP.Token = original.MCP.Token
+		config.FollowRenamedBrain(original.Agents)
 	} else {
 		if config.Chat.Token == settingsdomain.SecretMask {
 			return pendingSave{}, &dto.ValidationError{Fields: []settingsdomain.FieldError{{
@@ -110,9 +111,11 @@ func (command *SaveConfig) prepare(ctx context.Context, input dto.SaveConfigInpu
 	}
 
 	// 3. 驗證
+	config.NormalizeAgentHomes()
 	if fieldErrors := config.ValidateForSave(settingsdomain.SaveOptions{
 		IsPortAvailable: command.runtime.IsPortAvailable,
 		BoundPort:       command.runtime.BoundPort(),
+		StoredAgents:    stored.Config.Agents,
 	}); len(fieldErrors) > 0 {
 		return pendingSave{}, &dto.ValidationError{Fields: fieldErrors}
 	}

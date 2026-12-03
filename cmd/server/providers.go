@@ -6,6 +6,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	agenthomectrl "telebrain/controllers/agenthome"
+	agenthomedomain "telebrain/domain/agenthome"
 	"time"
 
 	auditcommand "telebrain/application/audit/command"
@@ -180,8 +182,8 @@ func provideChangelogController() *changelogctrl.Controller {
 }
 
 // provideConsoleExtras gathers the controllers of the console routes that stand alone.
-func provideConsoleExtras(followups *followupctrl.Controller, calendar *calendarctrl.Controller, changelog *changelogctrl.Controller, models *modelsctrl.Controller, brain *brainctrl.Controller, ports *portcheckctrl.Controller, draft *scheduledraftctrl.Controller, setup *setupctrl.Controller, onboarding *onboardingctrl.Controller, feature todosyncdomain.FeatureSwitch, topics *hometopicsctrl.Controller) routers.Extras {
-	return routers.Extras{Followups: followups, Calendar: calendar, Changelog: changelog, Models: models, Brain: brain, PortCheck: ports, ScheduleDraft: draft, Setup: setup, Onboarding: onboarding, SyncSwitch: feature, HomeTopics: topics}
+func provideConsoleExtras(followups *followupctrl.Controller, calendar *calendarctrl.Controller, changelog *changelogctrl.Controller, models *modelsctrl.Controller, brain *brainctrl.Controller, ports *portcheckctrl.Controller, draft *scheduledraftctrl.Controller, setup *setupctrl.Controller, onboarding *onboardingctrl.Controller, feature todosyncdomain.FeatureSwitch, topics *hometopicsctrl.Controller, agents *agenthomectrl.Controller) routers.Extras {
+	return routers.Extras{Followups: followups, Calendar: calendar, Changelog: changelog, Models: models, Brain: brain, PortCheck: ports, ScheduleDraft: draft, Setup: setup, Onboarding: onboarding, SyncSwitch: feature, HomeTopics: topics, Agents: agents}
 }
 
 // provideChatDetector detects the chats of a bot token for the first-run setup.
@@ -359,6 +361,15 @@ func provideEventWatcher(hub *events.Hub, status runtimedomain.StatusProvider, b
 // provideEventsController creates the event stream controller with its default heartbeat.
 func provideEventsController(hub *events.Hub) *eventsctrl.Controller {
 	return eventsctrl.NewController(hub)
+}
+
+// provideAgentHomes resolves the default homes of the agents beside the database.
+func provideAgentHomes(options environment.Options) (agenthomedomain.Homes, error) {
+	database, err := filepath.Abs(options.DBPath)
+	if err != nil {
+		return agenthomedomain.Homes{}, fmt.Errorf("resolve %s: %w", options.DBPath, err)
+	}
+	return agenthomedomain.Homes{DatabasePath: database}, nil
 }
 
 const brainWorkdirName = ".brain"

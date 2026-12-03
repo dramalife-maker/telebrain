@@ -94,8 +94,14 @@ const sessionSnapshot = `SELECT id || '|' || chat_id || '|' || ifnull(thread_id,
 // assertFinalShape checks the columns, indexes and foreign keys every migrated database ends with.
 func assertFinalShape(ctx context.Context, t *testing.T, db *gorm.DB) {
 	t.Helper()
+	assertShape(ctx, t, db, "id", "name", "provider_id", "model", "effort", "good_at", "enabled", "home_dir")
+}
+
+// assertShape is assertFinalShape for a database whose agents table has the columns.
+func assertShape(ctx context.Context, t *testing.T, db *gorm.DB, want ...string) {
+	t.Helper()
 	columns := readText(ctx, t, db, `SELECT name FROM pragma_table_info('agents') ORDER BY cid`)
-	if want := []string{"name", "provider_id", "model", "effort", "good_at", "enabled"}; !reflect.DeepEqual(columns, want) {
+	if !reflect.DeepEqual(columns, want) {
 		t.Fatalf("agents columns = %v", columns)
 	}
 	agentKeys := readText(ctx, t, db, `SELECT "from" || ' -> ' || "table" || '(' || "to" || ') ' || on_delete FROM pragma_foreign_key_list('agents')`)

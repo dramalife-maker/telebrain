@@ -53,7 +53,9 @@ views/
     ├── settings/       # 設定工具
     │   ├── state.js    # 設定工具狀態（dirty 檢查、快照比較、表單變更監聽與未儲存提示）
     │   ├── chat.js     # 設定側欄分類切換（showSection）、聊天分類、允許名單收合列與摘要
-    │   ├── agents.js   # Agent 搜尋、可收合清單渲染、啟用切換、刪除確認框與「改為停用」、模型選擇連動
+    │   ├── agent-home.js # Agent 詳情裡來自家的部分：解析路徑與 gitignore 提醒、可存取專案、記憶列與 skill 列（/settings/api/agents…）、儲存後取得新 agent 編號（adoptSavedAgents）、agentRequest
+    │   ├── agent-drawer.js # 記憶檔與 skill 的右側編輯抽屜（#agent-drawer-overlay，在 .shell 外）：讀寫、新增與刪除 skill、未儲存確認；直接寫入家裡的檔案，不經設定存檔
+    │   ├── agents.js   # Agent 左欄清單與右欄詳情（身分、模型、工作環境、記憶、Skill）：搜尋、先讀後改欄位、啟用切換、刪除確認框與「改為停用」、模型選擇連動、collectAgents
     │   ├── models.js   # AI Provider 區的分頁與各 profile 模型型錄：搜尋與顯示全部過濾、模型啟用即時勾選與反饋
     │   ├── inbox.js    # 收件匣區的四個分頁（私訊／群組／摘要與保留／帳號連線）：私訊與群組共用一個面板、分頁名稱帶已勾選數，主動建議在摘要與保留；監聽的對話就地勾選並立即存（PUT /settings/api/setup/inbox，連續勾選排隊、失敗還原）、帳號狀態與斷線提示（inboxAccount, refreshUserClientStatus）
     │   ├── home-topics.js # 聊天區「主場話題 ID」的單選對話框（GET /settings/api/chat/home-threads，開著每 2 秒重抓；「使用」只填欄位）

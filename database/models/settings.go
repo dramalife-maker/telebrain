@@ -47,9 +47,11 @@ type Provider struct {
 // TableName returns the table name.
 func (Provider) TableName() string { return "providers" }
 
-// Agent is one configured agent.
+// Agent is one configured agent. Sessions, schedules, followups, advice records and brain.agent refer to it by Name.
 type Agent struct {
-	Name       string `gorm:"primaryKey"`
+	ID         int64  `gorm:"primaryKey"` // 建立後不變、刪除後不重用
+	Name       string // 唯一
+	HomeDir    string // 自訂的家（絕對路徑）；空白是資料庫旁的 agents\<id>
 	ProviderID int64
 	Model      *string // 模型
 	Effort     *string // effort 檔位
@@ -59,3 +61,12 @@ type Agent struct {
 
 // TableName returns the table name.
 func (Agent) TableName() string { return "agents" }
+
+// AgentProject is one project an agent may access.
+type AgentProject struct {
+	AgentID   int64 `gorm:"primaryKey"`
+	ProjectID int64 `gorm:"primaryKey"`
+}
+
+// TableName returns the table name.
+func (AgentProject) TableName() string { return "agent_projects" }

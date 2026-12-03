@@ -107,7 +107,7 @@ func Test_Config_UnmarshalJSON_RejectsTheOldAgentFields(t *testing.T) {
 
 			err := json.Unmarshal([]byte(buildConfigJSON(t, map[string]any{"agents": map[string]any{"a": map[string]any{"provider_id": 1, key: "x"}}})), &config)
 
-			want := "unknown field `" + key + "`, expected one of `provider_id`, `model`, `effort`, `good_at`, `enabled`"
+			want := "unknown field `" + key + "`, expected one of `provider_id`, `model`, `effort`, `good_at`, `enabled`, `id`, `home_dir`, `projects`"
 			if err == nil || err.Error() != want {
 				t.Fatalf("error = %v", err)
 			}

@@ -31,6 +31,8 @@ func seedSessions(t *testing.T, repository *SettingsRepository) {
 //	  Given 已儲存 claude-code 與 codex，兩個 session 各參照一個並有摘要
 //	  When 以同樣的 agents 再儲存一次
 //	  Then 每個 session 仍參照原 agent，摘要都在
+//
+// spectra-scenario: go-session-storage / Saving the same agents keeps every session agent
 func Test_SettingsRepository_Save_SameAgents_KeepsSessionAgents(t *testing.T) {
 	ctx, repository := newTemporaryRepository(t)
 	config := buildStoredConfig()
@@ -56,6 +58,8 @@ func Test_SettingsRepository_Save_SameAgents_KeepsSessionAgents(t *testing.T) {
 //	  Given 已儲存 claude-code 與 codex，兩個 session 各參照一個並有摘要
 //	  When 儲存不含 codex 的設定
 //	  Then codex 的資料列消失，參照它的 session 仍在、摘要仍在、agent 為 NULL，另一個 session 不變
+//
+// spectra-scenario: go-session-storage / Removing an agent from the settings
 func Test_SettingsRepository_Save_RemovedAgent_ClearsSessionAgent(t *testing.T) {
 	ctx, repository := newTemporaryRepository(t)
 	config := buildStoredConfig()
@@ -89,6 +93,8 @@ func Test_SettingsRepository_Save_RemovedAgent_ClearsSessionAgent(t *testing.T) 
 //	  Given 已儲存 claude-code（沒有 model）且有一個 session 參照它
 //	  When 儲存把 claude-code 的 model 改成 sonnet
 //	  Then agent 的 model 是 sonnet，session 仍參照 claude-code
+//
+// spectra-scenario: go-session-storage / Editing an agent keeps its sessions
 func Test_SettingsRepository_Save_EditedAgent_KeepsSessionAgent(t *testing.T) {
 	ctx, repository := newTemporaryRepository(t)
 	config := buildStoredConfig()

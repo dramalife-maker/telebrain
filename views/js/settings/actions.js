@@ -77,6 +77,7 @@ async function persistSettings() {
   }
   if (typeof updateSecretHintsAfterSave === 'function') updateSecretHintsAfterSave(changes);
   markProvidersSaved(submitted);
+  await adoptSavedAgents(submitted);
   savedConfig = submitted;
   savedBaseline = configSnapshot(submitted);
   applyTodoSyncFeature(!!submitted.features?.todo_sync);

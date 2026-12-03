@@ -13,6 +13,9 @@ import (
 	"gorm.io/gorm"
 )
 
+// shapeAfterKiro are the agents columns right after the removal of Kiro.
+var shapeAfterKiro = []string{"name", "provider_id", "model", "effort", "good_at", "enabled"}
+
 // removeKiroVersion is the migration that removes Kiro.
 const removeKiroVersion = 1796129152
 
@@ -134,7 +137,7 @@ func Test_Migrate_RemovesKiro_RepointsEveryReference(t *testing.T) {
 		t.Fatalf("sequence before = %v", sequenceBefore)
 	}
 	assertRows(ctx, t, db, `SELECT seq FROM sqlite_sequence WHERE name = 'providers'`, "12")
-	assertFinalShape(ctx, t, db)
+	assertShape(ctx, t, db, shapeAfterKiro...)
 	assertKiroRefused(ctx, t, db)
 	lines := strings.Split(strings.TrimSpace(logged), "\n")
 	if len(lines) != 1 || !strings.Contains(lines[0], `msg="移除 Kiro：改指 3 筆、刪除 Provider 2 筆"`) {
@@ -166,7 +169,7 @@ func Test_Migrate_RemovesKiro_CreatesAReplacement(t *testing.T) {
 
 	assertRows(ctx, t, db, brainRow, "claude-code-2|NULL|NULL")
 	assertRows(ctx, t, db, agentRows, "claude-code|Claude Code|haiku|NULL|0", "claude-code-2|Claude Code|NULL|NULL|1")
-	assertFinalShape(ctx, t, db)
+	assertShape(ctx, t, db, shapeAfterKiro...)
 }
 
 // Feature: 移除 Kiro 的資料
@@ -227,7 +230,7 @@ func Test_Migrate_RemovesKiro_ChoosesTheReplacement(t *testing.T) {
 			} else {
 				assertRows(ctx, t, db, `SELECT a.name || '|' || p.name FROM agents a JOIN providers p ON p.id = a.provider_id WHERE p.kind = 'claude-code' AND a.enabled = 1`, test.wantAgent)
 			}
-			assertFinalShape(ctx, t, db)
+			assertShape(ctx, t, db, shapeAfterKiro...)
 		})
 	}
 }
@@ -269,7 +272,7 @@ func Test_Migrate_RemovesKiro_ChangesNothingElse(t *testing.T) {
 			assertRows(ctx, t, db, scheduleRows, "3|cursor|old-model")
 			assertRows(ctx, t, db, followupRows, "5|cursor|old-model")
 			assertRows(ctx, t, db, auditRows)
-			assertFinalShape(ctx, t, db)
+			assertShape(ctx, t, db, shapeAfterKiro...)
 			assertKiroRefused(ctx, t, db)
 			if !strings.Contains(logged, "改指 0 筆") {
 				t.Fatalf("log = %q", logged)

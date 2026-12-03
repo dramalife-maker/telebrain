@@ -90,7 +90,7 @@ func Test_SettingsRepository_Load_ReturnsEmpty_NoRow(t *testing.T) {
 //	Scenario: 儲存後載入得到相同設定
 //	  Given 含多聊天、多 agent、白名單與心跳的設定
 //	  When 儲存再載入
-//	  Then 載入的設定與儲存的相同（空白 briefing 去空白、digest 時間正規化；已設定旗標不由存檔寫入，讀回 false）
+//	  Then 載入的設定與儲存的相同（空白 briefing 去空白、digest 時間正規化；已設定旗標不由存檔寫入，讀回 false；agent 依名稱順序取得編號，家空白、沒有可存取專案）
 func Test_SettingsRepository_SaveThenLoad_RoundtripsConfig(t *testing.T) {
 	ctx, repository := newTemporaryRepository(t)
 	want := buildStoredConfig()
@@ -106,6 +106,11 @@ func Test_SettingsRepository_SaveThenLoad_RoundtripsConfig(t *testing.T) {
 	trimmed := "custom briefing"
 	want.Brain.Briefing = &trimmed
 	want.Inbox.UserClientConfigured = false // a settings save never writes the state flag
+	for id, name := range []string{"claude-code", "codex"} {
+		agent := want.Agents[name]
+		agent.ID, agent.HomeDir, agent.Projects = int64Pointer(int64(id+1)), textPointer(""), &[]int64{}
+		want.Agents[name] = agent
+	}
 	if !reflect.DeepEqual(result.Config, want) {
 		t.Fatalf("roundtrip differs\n got: %+v\nwant: %+v", result.Config, want)
 	}

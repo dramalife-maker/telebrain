@@ -13,6 +13,7 @@ require (
 	github.com/yuin/goldmark v1.8.5
 	golang.org/x/sys v0.49.0
 	gorm.io/gorm v1.30.0
+	gopkg.in/yaml.v2 v2.4.0
 )
 
 require (
@@ -70,6 +71,5 @@ require (
 	golang.org/x/text v0.43.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 	golang.org/x/tools v0.51.0 // indirect
-	gopkg.in/yaml.v2 v2.4.0 // indirect
 	rsc.io/qr v0.2.0 // indirect
 )

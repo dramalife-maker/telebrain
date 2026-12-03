@@ -99,13 +99,14 @@ function fillForm(config) {
   setVal('f-brain.briefing', config.brain && config.brain.briefing);
 
   // agent 列的 Provider 選項來自啟動設定，必須先畫
-  el('agent-rows').innerHTML = '';
+  resetAgentRows();
   renderProviderLaunch(config.providers || []);
   const agents = config.agents || {};
   Object.keys(agents).forEach(name => addAgentRow(name, agents[name]));
   setBrainAgent(brainAgentName);
   if (typeof showAgentCreatedNote === 'function') showAgentCreatedNote('');
   if (typeof filterAgentRows === 'function') filterAgentRows();
+  restoreAgentSelection();
 
   setVal('f-mcp.host', config.mcp && config.mcp.host);
   setVal('f-mcp.port', config.mcp && config.mcp.port);
@@ -150,6 +151,7 @@ function sectionFor(field) {
 
 function markFieldError(input, errorId, message) {
   if (typeof openSettingsRow === 'function') openSettingsRow(input);
+  if (typeof revealAgentField === 'function') revealAgentField(input);
   input.classList.add('invalid');
   const div = document.createElement('div');
   div.className = 'field-error validation-error';

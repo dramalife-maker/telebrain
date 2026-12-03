@@ -22,6 +22,8 @@ type SaveOptions struct {
 	IsPortAvailable func(port uint16) bool
 	// BoundPort is the port this process already listens on; saving the same port is allowed.
 	BoundPort *uint16
+	// StoredAgents are the agents before the save; a home that stays as stored is not checked again.
+	StoredAgents map[string]AgentConfig
 }
 
 // ReservedTokenPrefix starts the run tokens of the short-lived agents; the MCP token of the settings must not.
@@ -58,6 +60,7 @@ func (config Config) ValidateForSave(options SaveOptions) []FieldError {
 	}
 	errors = append(errors, config.checkProviders()...)
 	errors = append(errors, config.checkModelValues()...)
+	errors = append(errors, config.checkAgentHomes(options.StoredAgents)...)
 
 	isExempt := options.BoundPort != nil && *options.BoundPort == config.MCP.Port
 	if !isExempt && config.MCP.Port != 0 && options.IsPortAvailable != nil && !options.IsPortAvailable(config.MCP.Port) {

@@ -154,6 +154,12 @@ type AgentConfig struct {
 	Effort     *string `json:"effort"`
 	GoodAt     string  `json:"good_at"`
 	Enabled    bool    `json:"enabled"`
+	// ID is the stored id. nil: not carried, the agent is matched by name; 0: a new agent.
+	ID *int64 `json:"id,omitempty"`
+	// HomeDir is the configured home folder, blank for the default one; nil keeps the stored value.
+	HomeDir *string `json:"home_dir,omitempty"`
+	// Projects are the ids of the accessible projects; nil keeps the stored ones.
+	Projects *[]int64 `json:"projects,omitempty"`
 }
 
 var defaultDigestTimes = []string{"12:30", "20:00"}

@@ -560,13 +560,16 @@
         </section>
         <section data-section-panel="agents" data-advanced hidden>
           <p id="agent-created-note" class="setup-note" role="status" hidden></p>
-          <div class="agent-container">
-            <div class="agent-search-bar">
-              <label for="agent-search" class="visually-hidden">搜尋 agent</label>
-              <input id="agent-search" type="search" placeholder="搜尋名稱或擅長項目">
-              <button type="button" id="add-agent" class="secondary icon-add" aria-label="新增 agent" title="新增 agent"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 3v10M3 8h10"/></svg></button>
+          <div class="agent-layout">
+            <div class="agent-side">
+              <div class="agent-search-bar">
+                <label for="agent-search" class="visually-hidden">搜尋 agent</label>
+                <input id="agent-search" type="search" placeholder="搜尋名稱或擅長項目">
+                <button type="button" id="add-agent" class="secondary icon-add" aria-label="新增 agent" title="新增 agent"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 3v10M3 8h10"/></svg></button>
+              </div>
+            <div id="agent-list" class="agent-list"></div>
             </div>
-            <div id="agent-rows" class="agent-list-frame"></div>
+            <div id="agent-rows" class="agent-details"></div>
           </div>
         </section>
         <section data-section-panel="models" data-advanced hidden>
@@ -943,6 +946,25 @@
       </div>
     </div>
   </div>
+  <div id="agent-drawer-overlay" hidden>
+    <div id="agent-drawer-shade"></div>
+    <aside id="agent-drawer" role="dialog" aria-modal="true" aria-labelledby="agent-drawer-title">
+      <div class="agent-drawer-head">
+        <div><span id="agent-drawer-kind"></span><h2 id="agent-drawer-title"></h2><p id="agent-drawer-path"></p></div>
+        <button type="button" id="agent-drawer-close" class="dialog-close-icon" aria-label="關閉"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button>
+      </div>
+      <div id="agent-drawer-fields">
+        <label>名稱<input id="agent-skill-name" type="text" autocomplete="off" spellcheck="false" placeholder="小寫字母、數字與連字號"></label>
+        <label>說明（agent 依這句決定何時使用）<input id="agent-skill-description" type="text" autocomplete="off"></label>
+      </div>
+      <textarea id="agent-drawer-body" aria-label="內容" spellcheck="false"></textarea>
+      <p id="agent-drawer-error" class="field-error" role="alert" hidden></p>
+      <div class="agent-drawer-foot">
+        <span class="agent-drawer-state"><span id="agent-drawer-dirty" hidden>未儲存</span><span id="agent-drawer-size"></span><span id="agent-drawer-status" role="status"></span></span>
+        <span class="agent-drawer-actions"><button type="button" id="agent-skill-delete" class="secondary danger">刪除 skill</button><button type="button" id="agent-drawer-revert" class="secondary">還原</button><button type="button" id="agent-drawer-save">儲存</button></span>
+      </div>
+    </aside>
+  </div>
   <div id="settings-apply-overlay" hidden>
     <div id="settings-apply-dialog" role="alertdialog" aria-modal="true" aria-labelledby="settings-apply-title" aria-describedby="settings-apply-description" tabindex="-1">
       <h2 id="settings-apply-title">套用並重啟 bot？</h2>
@@ -1104,7 +1126,9 @@
 <script src="/static/js/settings/state.js"></script>
 <script src="/static/js/settings/chat.js"></script>
 <script src="/static/js/settings/home-topics.js"></script>
-<script src="/static/js/settings/agents.js"></script>
+<script src="/static/js/settings/agent-home.js"></script>
+  <script src="/static/js/settings/agent-drawer.js"></script>
+  <script src="/static/js/settings/agents.js"></script>
 <script src="/static/js/settings/models.js"></script>
 <script src="/static/js/settings/inbox.js"></script>
 <script src="/static/js/settings/todo-types.js"></script>

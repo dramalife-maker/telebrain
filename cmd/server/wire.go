@@ -6,6 +6,11 @@ package servercmd
 
 import (
 	"context"
+	agenthomecommand "telebrain/application/agenthome/command"
+	agenthomequery "telebrain/application/agenthome/query"
+	agenthomectrl "telebrain/controllers/agenthome"
+	agenthomedomain "telebrain/domain/agenthome"
+	agenthomeservice "telebrain/services/agenthome"
 
 	attachmentcommand "telebrain/application/attachment/command"
 	attachmentquery "telebrain/application/attachment/query"
@@ -296,6 +301,13 @@ var (
 		provideTopicRecord,
 		query.NewListHomeTopics,
 		hometopicsctrl.NewController,
+		provideAgentHomes,
+		wire.Struct(new(agenthomeservice.Files)),
+		wire.Bind(new(agenthomedomain.Files), new(agenthomeservice.Files)),
+		agenthomequery.NewAgents,
+		agenthomecommand.NewSaveMemory,
+		agenthomecommand.NewManageSkills,
+		agenthomectrl.NewController,
 		provideConversation,
 		heartbeat.NewHandle,
 		provideHeartbeatSetup,
