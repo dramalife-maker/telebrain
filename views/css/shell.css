@@ -54,7 +54,7 @@
   }
   #changelog-overlay[hidden] { display: none; }
   #changelog-dialog {
-    box-sizing: border-box; width: 100%; max-width: 520px;
+    box-sizing: border-box; width: 100%; max-width: 720px;
     max-height: calc(100vh - 32px); overflow: auto;
     border-radius: var(--radius-dialog); padding: 18px 20px 20px;
     display: flex; flex-direction: column; gap: 12px;
@@ -69,16 +69,21 @@
   }
   .dialog-close-icon:hover { background: var(--selected); color: var(--primary); }
   .dialog-close-icon svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; pointer-events: none; }
-  #changelog-body { display: flex; flex-direction: column; gap: 8px; font-size: var(--font-secondary); }
-  .changelog-release { border: 1px solid var(--border); border-radius: var(--radius-panel); padding: 0 12px 10px; }
+  #changelog-body { display: flex; flex-direction: column; gap: 10px; font-size: var(--font-body); line-height: 1.65; }
+  .changelog-release { border: 1px solid var(--border); border-radius: var(--radius-panel); padding: 0 16px 14px; }
   .changelog-release > summary {
-    cursor: pointer; list-style: none; padding: 10px 0; font-weight: 600;
+    cursor: pointer; list-style: none; padding: 12px 0; font-weight: 600;
   }
   .changelog-release > summary::-webkit-details-marker { display: none; }
-  .changelog-section { margin: 0 0 8px; }
-  .changelog-section h3 { margin: 0 0 4px; font-size: var(--font-secondary); color: var(--muted); font-weight: 600; }
-  .changelog-section ul { margin: 0; padding-left: 1.2em; }
-  .changelog-section li { margin: 0 0 4px; overflow-wrap: anywhere; }
+  .changelog-section { margin: 4px 0 14px; }
+  .changelog-section:last-child { margin-bottom: 0; }
+  .changelog-section h3 {
+    display: inline-block; margin: 0 0 8px; padding: 1px 8px; border-radius: 999px;
+    font-size: var(--font-secondary); font-weight: 600; color: var(--accent); background: var(--selected);
+  }
+  .changelog-section ul { margin: 0; padding-left: 1.3em; }
+  .changelog-section li { margin: 0 0 10px; overflow-wrap: anywhere; }
+  .changelog-section li:last-child { margin-bottom: 0; }
   .changelog-section code {
     font-family: var(--font-mono); font-size: 0.92em;
     padding: 0 4px; border-radius: 4px; background: var(--selected);

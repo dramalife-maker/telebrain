@@ -9,6 +9,7 @@
 - Do not commit `.cursor/hooks/state/` (continual-learning and similar local hook state); that path is gitignored.
 - Prefer reusing Claude Code user-scope MCP credentials over duplicating the same secrets in project `config.yaml` when telebrain can resolve them.
 - For Cursor ACP support: enable Cursor as a worker first; keep brain on Claude Code until auth and session MCP injection are proven.
+- `CHANGELOG.md` entries are read by the owner in the console's 更新紀錄 dialog: one short sentence per entry in 繁體中文, saying what the user can now do or what changed for them (e.g. 「外部同步改為實驗功能，預設關閉，可在設定 → 實驗功能打開」). No API paths, field names, function names, test names or implementation details; those belong in the commit message. Existing entries are not rewritten.
 
 ## Learned Workspace Facts
 
