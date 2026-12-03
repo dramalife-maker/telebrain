@@ -72,7 +72,7 @@ func (repository *ProjectRepository) Create(ctx context.Context, draft project.D
 func (repository *ProjectRepository) Update(ctx context.Context, id int64, draft project.Draft) error {
 	row := toRow(draft)
 	result := repository.db.WithContext(ctx).Model(&models.Project{}).Where("id = ?", id).Select(
-		"Name", "Path", "Aliases", "Writable", "Description", "Enabled", "SystemPrompt",
+		"Name", "Path", "Aliases", "Writable", "Description", "Enabled",
 	).Updates(&row)
 	if result.Error != nil {
 		return translateProjectWriteError(result.Error, draft.Name)
@@ -107,19 +107,6 @@ func (repository *ProjectRepository) SetWritable(ctx context.Context, name strin
 	return nil
 }
 
-// SetSystemPrompt implements project.Repository.
-func (repository *ProjectRepository) SetSystemPrompt(ctx context.Context, name string, prompt *string) error {
-	result := repository.db.WithContext(ctx).Model(&models.Project{}).Where("lower(name) = lower(?)", name).
-		Update("system_prompt", prompt)
-	if result.Error != nil {
-		return fmt.Errorf("set project system prompt: %w", result.Error)
-	}
-	if result.RowsAffected == 0 {
-		return project.NotFoundName(name)
-	}
-	return nil
-}
-
 func translateProjectWriteError(err error, name string) error {
 	if strings.Contains(err.Error(), uniqueViolationText) {
 		return project.DuplicateName(name)
@@ -134,7 +121,7 @@ func toProject(row models.Project) project.Project {
 	}
 	return project.Project{
 		ID: row.ID, Name: row.Name, Path: row.Path, Aliases: aliases, Writable: row.Writable, Enabled: row.Enabled,
-		Description: row.Description, SystemPrompt: row.SystemPrompt,
+		Description: row.Description,
 	}
 }
 
@@ -145,6 +132,6 @@ func toRow(draft project.Draft) models.Project {
 	}
 	return models.Project{
 		Name: draft.Name, Path: draft.Path, Aliases: string(encoded), Writable: draft.Writable, Enabled: draft.Enabled,
-		Description: draft.Description, SystemPrompt: draft.SystemPrompt,
+		Description: draft.Description,
 	}
 }

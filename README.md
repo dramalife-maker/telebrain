@@ -2,8 +2,8 @@
 
 用聊天軟體當前端的個人 agent gateway。
 
-在 Telegram 上跟它說話，它幫你記待辦、排時間，需要動到程式碼時用 `/task` 開
-topic 交給 agent CLI。每個 `(chat, topic)` 各有一條 session；回覆靠 agent 呼叫
+在 Telegram 上跟它說話，它幫你記待辦、排時間，需要動到程式碼時直接請它在可存取的
+專案裡做。每個 `(chat, topic)` 各有一條 session；回覆靠 agent 呼叫
 `send_message`（可指定 plain/richMessage/html；markdown 為 richMessage 別名）。時間到了它也會自己動。
 
 一個人用的東西，不是多租戶服務。用 Go 寫，編出一支單一執行檔，丟到機器上
@@ -17,7 +17,7 @@ topic 交給 agent CLI。每個 `(chat, topic)` 各有一條 session；回覆靠
   (per chat/  └──────────┘          │   todo / schedule / project / send_message
    thread)                          │
                               ┌─────▼─────┐
-   /task 開 topic ───────────►   Brain    │  ← slash 或排程觸發
+   訊息與指令 ─────────────►   Brain    │  ← slash 或排程觸發
                               └─────┬─────┘
                                     │
                               ┌─────▼─────┐
@@ -142,9 +142,9 @@ node scripts/test-views.cjs
 **2. 開一個群組並啟用 Topics，或啟用私聊 topics mode**
 
 - **Forum 群**：建立群組 → 升級成 supergroup → 群組設定裡把 **Topics** 打開。
-- **私聊當家並要用 `/task`**：在 BotFather Mini App 為 bot 開啟 private forum topic mode（`getMe.has_topics_enabled` 為 true）。可用 `scripts/spike_private_chat_topics.ps1` 驗證 createForumTopic／送訊。
+- **私聊當家並要用話題**：在 BotFather Mini App 為 bot 開啟 private forum topic mode（`getMe.has_topics_enabled` 為 true）。可用 `scripts/spike_private_chat_topics.ps1` 驗證 createForumTopic／送訊。
 
-若私聊未開 topics mode，開機仍可過（warn），但 `/task` 開 topic 會失敗。
+若私聊未開 topics mode，開機仍可過（warn），只是私聊裡沒有話題。
 
 **3. 把 bot 加進去，給它管理員權限**（forum `group_id` 時）
 
@@ -221,7 +221,7 @@ agents:                  # Agent：名稱加上它用哪個 Provider
 可選項（`thread_ids`、`home_thread_id` 等）都在設定頁上。
 `home_thread_id` 僅在 `group_id` 那個 chat 沒有可用的 None／General 主場時才需要設；
 改設定不會遷移舊的 `(group_id, None)` session 列。
-私聊 `/task` 需 BotFather 開啟 private forum topic mode；人工驗證見 `scripts/spike_private_chat_topics.ps1`。啟動時會對 `group_id` 預檢：forum 群組必須讓 bot 是管理員並有「管理話題」權限（否則啟動中止），非 forum 群組或沒開 topics mode 的私聊只記錄警告、照常啟動。
+私聊的話題需 BotFather 開啟 private forum topic mode；人工驗證見 `scripts/spike_private_chat_topics.ps1`。啟動時會對 `group_id` 預檢：forum 群組必須讓 bot 是管理員並有「管理話題」權限（否則啟動中止），非 forum 群組或沒開 topics mode 的私聊只記錄警告、照常啟動。
 
 `mcp.token` 隨便產一組隨機字串即可，例如：
 
@@ -286,17 +286,16 @@ Claude Code。
 /project list
 /project add <名稱> <路徑> [--writable]
 /project writable <名稱> on|off
-/project system <名稱> <文字>
 /project remove <名稱>
-/project switch <名稱>|none
 ```
 
 `/` 開頭的訊息由 telebrain 自己解析，**不會進大腦**。你在 Telegram 打指令跟在終端機
 打指令是同一個信任層級——模型偽造不出一則來自你的訊息，所以 `writable` 開放在這裡設定
 不會多出任何攻擊面。
 
-`/task` 只在**下指令當下所在的群組**開新 topic（不能指定其他 chat），並為該 topic
-登記一條 session。後續在那個 topic 裡說話即可。
+每個 agent 有自己的**家資料夾**（設定 → Agent），主對話、話題與建議討論都在它的家裡開
+session。專案是 agent 的**可存取清單**：開新 session 時會告訴它可以用哪些專案、哪些可寫，
+以及它的記憶檔 `<家>\.brain\MEMORY.md`。
 
 `/close` 結束**目前所在的 topic**並刪除對應的 `sessions` 列與記憶體 slot。之後同一 topic
 再有活動會開全新 session。必須在 topic 內下、無參數；General／home（`home_thread_id`）不可用。
@@ -320,7 +319,7 @@ Bot API 不支援對私聊 `closeForumTopic`）。
 改完 `/project writable` 之後權限本身已即時生效；若當下 chat/thread 的對話還記著舊的
 唯讀／拒絕脈絡，打 `/reset` 強制重載**目前 chat/thread 對應的 session**（含新
 briefing），不必重啟程序。成功的 `/agent` 會先向舊 session 要延續摘要再重建（主對話與
-topic 皆然）；摘要失敗仍切換。`/project switch`、以及 topic 的 TTL／`/reset` 不會走這套摘要。
+topic 皆然）；摘要失敗仍切換。topic 的 TTL／`/reset` 不會走這套摘要。
 
 ### 或者叫大腦提議
 
@@ -399,12 +398,12 @@ BotFather → `/mybots` → 選 bot → Bot Settings → Group Privacy → **Tur
 在群組主對話裡直接說話就好：
 
 - 「明天早上提醒我交報告」→ 建一個 `kind=static` 的 once 排程
-- 「幫我看一下 web 專案的 login 為什麼會 500」→ 用 `/task` 開 topic 去查
+- 「幫我看一下 web 專案的 login 為什麼會 500」→ 助理在它可存取的專案裡查
 - 「每天早上九點跑一次 web 的測試」→ 建一個 `kind=agent` 的 cron 排程
 - 「現在立刻跑一次那個排程」→ 大腦呼叫 `schedule_execute`（多跑一次，**不**改
   `next_run`／status）
 
-新任務用 `/task` 在群組裡開 topic；agent 透過 `send_message` 送出回覆（可選
+要分開進行的事情，在群組裡開一個 topic 就好；agent 透過 `send_message` 送出回覆（可選
 plain/richMessage/html；markdown 為 richMessage 別名）。同一 topic 裡繼續說話會重用該 topic 的 session。
 
 `send_message` 未指定 `format` 時，會依 Markdown 結構自動選擇：粗斜體、標題、連結、

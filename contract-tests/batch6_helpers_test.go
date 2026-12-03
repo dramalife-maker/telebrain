@@ -16,29 +16,22 @@ const (
 	mcpAllowTitle   = "send_message"
 )
 
-// bindProject switches the main chat to project and waits until a prompted session uses that cwd.
-func bindProject(t *testing.T, inst *harness.Instance, name string) {
+// askPathPermission sets a script that asks for permission on the file path (also the title) then replies, sends prompt,
+// and waits for the decision.
+func askPathPermission(t *testing.T, inst *harness.Instance, prompt, kind, path string) harness.PermissionResult {
 	t.Helper()
-	reply := commandReply(t, inst, 0, "/project switch "+name)
-	if !containsAny([]string{reply}, projectSwitched) && !containsAny([]string{reply}, name) {
-		t.Fatalf("switch reply = %q", reply)
-	}
-	harness.Eventually(t, eventTimeout, "cwd bound to "+name, func() bool {
-		for _, session := range inst.Agent.ListPromptedSessions() {
-			if samePath(session.Cwd, projectPath(inst, name)) {
-				return true
-			}
-		}
-		return false
-	})
+	return askPermission(t, inst, prompt, harness.PermissionAskPathRule(prompt, kind, path, "ack"))
 }
 
-// askPermissionOnPrompt sets a script that asks for permission then replies, sends text, and waits for the decision.
+// askPermissionOnPrompt is askPathPermission for a request that names no file.
 func askPermissionOnPrompt(t *testing.T, inst *harness.Instance, prompt, kind, title string) harness.PermissionResult {
 	t.Helper()
-	inst.Agent.SetScript(t, harness.Script{Rules: []harness.Rule{
-		harness.PermissionAskRule(prompt, kind, title, "ack"),
-	}})
+	return askPermission(t, inst, prompt, harness.PermissionAskRule(prompt, kind, title, "ack"))
+}
+
+func askPermission(t *testing.T, inst *harness.Instance, prompt string, rule harness.Rule) harness.PermissionResult {
+	t.Helper()
+	inst.Agent.SetScript(t, harness.Script{Rules: []harness.Rule{rule}})
 	before := len(inst.Agent.ListPermissions())
 	say(inst, inst.UserID, 0, prompt)
 	harness.Eventually(t, eventTimeout, "permission logged", func() bool {

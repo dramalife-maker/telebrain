@@ -11,7 +11,7 @@ import (
 //	Scenario: 從 locations 與 rawInput 取出路徑與指令，格式不對或 glob 能跳出路徑時標為不安全（go-inbox-advice-thread: Advice discussion parity）
 //	  Given 各種 tool call 的 locations 與 rawInput
 //	  When 讀取存取範圍
-//	  Then 路徑為 locations 與 file_path／path／Path 的聯集且不重複；其他欄位（含巢狀）的值像路徑（含分隔符、~、..、磁碟代號）就不安全，不像路徑的欄位不影響；指令取 command 或 CommandLine；非字串路徑、非陣列的 locations、含 .. 大括號 絕對路徑 磁碟代號的 glob 或檔名樣式不安全；Grep 有 output_mode 時 pattern 是 regex 不檢查
+//	  Then 路徑為 locations 與 file_path／path／Path／notebook_path 的聯集且不重複；其他欄位（含巢狀）的值像路徑（含分隔符、~、..、磁碟代號）就不安全，不像路徑的欄位不影響；指令取 command 或 CommandLine；notebook_path 也是路徑；locations、rawInput 或路徑欄位讀不了時標為目標壞掉，其他不安全原因不算；非字串路徑、非陣列的 locations、含 .. 大括號 絕對路徑 磁碟代號的 glob 或檔名樣式不安全；Grep 有 output_mode 時 pattern 是 regex 不檢查
 func Test_AccessOf(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -21,15 +21,19 @@ func Test_AccessOf(t *testing.T) {
 		unsafe    bool
 		command   string
 		glob      string
+		malformed bool
 	}{
 		{name: "read", locations: `[{"path":"/p/a.ts","line":3}]`, rawInput: `{"file_path":"/p/a.ts"}`, paths: []string{"/p/a.ts"}},
 		{name: "union", locations: `[{"path":"/p/a.ts"}]`, rawInput: `{"path":"/p/b","Path":"/p/c"}`, paths: []string{"/p/a.ts", "/p/b", "/p/c"}},
 		{name: "none"},
 		{name: "shell", rawInput: `{"command":"ls -la"}`, command: "ls -la"},
 		{name: "agy command", rawInput: `{"CommandLine":"dir"}`, command: "dir"},
-		{name: "path is not text", rawInput: `{"file_path":7}`, unsafe: true},
-		{name: "locations is not a list", locations: `{"path":"/p"}`, unsafe: true},
-		{name: "location without path", locations: `[{"line":3}]`, unsafe: true},
+		{name: "path is not text", rawInput: `{"file_path":7}`, unsafe: true, malformed: true},
+		{name: "raw input is not an object", rawInput: `[1]`, unsafe: true, malformed: true},
+		{name: "notebook", rawInput: `{"notebook_path":"/p/a.ipynb"}`, paths: []string{"/p/a.ipynb"}},
+		{name: "content that looks like a path", rawInput: `{"file_path":"/p/a.go","content":"see ../x"}`, paths: []string{"/p/a.go"}, unsafe: true},
+		{name: "locations is not a list", locations: `{"path":"/p"}`, unsafe: true, malformed: true},
+		{name: "location without path", locations: `[{"line":3}]`, unsafe: true, malformed: true},
 		{name: "glob climbs", rawInput: `{"path":"/p","glob":"../x/*"}`, paths: []string{"/p"}, unsafe: true, glob: "../x/*"},
 		{name: "pattern is a root", rawInput: `{"path":"/p","pattern":"/etc/*"}`, paths: []string{"/p"}, unsafe: true},
 		{name: "pattern with braces", rawInput: `{"path":"/p","pattern":"*.{ts,go}"}`, paths: []string{"/p"}, unsafe: true},
@@ -48,7 +52,7 @@ func Test_AccessOf(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			access := accessOf(json.RawMessage(testCase.locations), json.RawMessage(testCase.rawInput))
 
-			if !reflect.DeepEqual(access.paths, testCase.paths) || access.unsafe != testCase.unsafe || access.command != testCase.command || access.glob != testCase.glob {
+			if !reflect.DeepEqual(access.paths, testCase.paths) || access.unsafe != testCase.unsafe || access.command != testCase.command || access.glob != testCase.glob || access.malformed != testCase.malformed {
 				t.Fatalf("access = %+v", access)
 			}
 		})

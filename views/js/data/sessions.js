@@ -1,9 +1,7 @@
-const sessionColumns = ['Chat', 'Thread', 'Agent', '專案', '摘要', '更新時間'];
+const sessionColumns = ['Chat', 'Thread', 'Agent', '摘要', '更新時間'];
 
 function contextSessions(key) {
   if (key === 'sessions') return contextStore.sessions;
-  const project = contextProject(key);
-  if (project) return contextStore.sessions.filter(row => row.project_name === project.name);
   return contextStore.sessions.filter(row => String(row.chat_id) === key.slice(5));
 }
 
@@ -24,7 +22,6 @@ function buildSessionRow(row) {
     [contextChatName(row.chat_id), 'ctx-cell-chat'],
     [row.thread_id || '—', 'ctx-mono'],
     [row.agent || '—', ''],
-    [row.project_name || '—', 'ctx-mono'],
     [row.summary || '', 'ctx-cell-summary'],
     [formatSessionTime(row.updated_at), 'ctx-cell-time'],
   ];

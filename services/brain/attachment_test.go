@@ -11,9 +11,10 @@ import (
 
 	"telebrain/application/attachment/command"
 	"telebrain/application/attachment/unit_test/fake"
+	"telebrain/domain/agenthome"
 	"telebrain/domain/attachment"
 	"telebrain/domain/chat"
-	"telebrain/domain/session"
+	settingsdomain "telebrain/domain/settings"
 	"telebrain/services/brain"
 )
 
@@ -53,7 +54,7 @@ func Test_Brain_Handle_Document_PutsNoticeBeforeText(t *testing.T) {
 	workdir := t.TempDir()
 	fixture := newFixture(t, func(options *brain.Options) {
 		options.Attachments = receiver
-		options.Workdir = workdir
+		options.Home = fixedHome(workdir)
 	})
 	fixture.queueReply("看過了", "plain")
 
@@ -91,24 +92,29 @@ func Test_Brain_Handle_Document_FailureNotice(t *testing.T) {
 
 // Feature: 文件附件通知
 //
-//	Scenario: 綁定專案的對話把檔案存到專案路徑，沒有附件處理時不影響一般訊息（go-attachments: Document attachment parity）
-//	  Given 綁定專案 alpha 的主聊天；另一個大腦沒有設定附件處理
+//	Scenario: 附件存進這個 agent 家裡的 .brain\temp；沒有附件處理時不影響一般訊息（agent-session-home: Conversation sessions run in the agent home）
+//	  Given 家在自訂資料夾的 agent，接實際的附件接收（假的下載）；另一個大腦沒有設定附件處理
 //	  When 使用者傳文件；另一個大腦收到一則帶文件的訊息
-//	  Then 附件處理收到的工作目錄是 alpha 的路徑；沒有附件處理的大腦照常送出使用者文字而沒有通知
-func Test_Brain_Handle_Document_UsesProjectPath(t *testing.T) {
-	receiver := &recordingReceiver{notice: attachment.Notice(`C:\work\.brain\temp\5_report.pdf`)}
-	bound := newProjectFixture(t, func(options *brain.Options) { options.Attachments = receiver })
-	_ = bound.sessions.Upsert(t.Context(), session.Record{ChatID: "1001", Agent: text("fake"), ProjectID: &bound.alpha.ID}, time.Now())
+//	  Then 檔案在 <家>\.brain\temp；沒有附件處理的大腦照常送出使用者文字而沒有通知
+func Test_Brain_Handle_Document_LandsInTheAgentHome(t *testing.T) {
+	home := t.TempDir()
+	agents := map[string]settingsdomain.AgentConfig{"fake": homeAgent(7, home)}
+	receive := command.NewReceiveDocument(fake.NewFetcher(map[string]string{"F1": "pdf"}), fake.NewDownloads(), time.Now)
+	rooted := newFixture(t, func(options *brain.Options) {
+		options.Attachments, options.Agents = receive, agents
+		options.Home = brain.AgentHomes(agenthome.Homes{DatabasePath: filepath.Join(t.TempDir(), "telebrain.db")}, agents)
+	})
 	plain := newFixture(t, nil)
 
-	boundErr := bound.brain.Handle(t.Context(), documentMessage("幫我看"))
+	rootedErr := rooted.brain.Handle(t.Context(), documentMessage("幫我看"))
 	plainErr := plain.brain.Handle(t.Context(), documentMessage("幫我看"))
 
+	_, statErr := os.Stat(filepath.Join(home, ".brain", "temp", message("").MessageID+"_report.pdf"))
 	plainPrompts := plain.backend.snapshotPrompts()
-	if boundErr != nil || plainErr != nil || len(receiver.cwds) != 1 || receiver.cwds[0] != bound.alpha.Path {
-		t.Fatalf("errors %v %v, working directories %q, want %q", boundErr, plainErr, receiver.cwds, bound.alpha.Path)
+	if rootedErr != nil || plainErr != nil || statErr != nil {
+		t.Fatalf("errors %v %v, stored file %v", rootedErr, plainErr, statErr)
 	}
-	if len(plainPrompts) != 2 || plainPrompts[1] != "[chat_id=1001 thread=]\n幫我看" || strings.Contains(plainPrompts[1], "上傳") {
+	if len(plainPrompts) != 2 || plainPrompts[1] != "[chat_id=1001 thread=]\n幫我看" {
 		t.Fatalf("plain prompts %q", plainPrompts)
 	}
 }
@@ -185,7 +191,7 @@ func Test_Brain_Handle_AttachmentNotice_IsTheAbsolutePath(t *testing.T) {
 	receive := command.NewReceiveDocument(fake.NewFetcher(map[string]string{"P1": "jpeg", "F1": "pdf"}), fake.NewDownloads(), time.Now)
 	fixture := newFixture(t, func(options *brain.Options) {
 		options.Attachments = receive
-		options.Workdir = workdir
+		options.Home = fixedHome(workdir)
 	})
 	fixture.queueReply("好", "plain")
 	photo := message("")

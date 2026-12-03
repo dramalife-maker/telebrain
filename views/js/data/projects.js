@@ -1,10 +1,9 @@
 const PROJECT_UNAVAILABLE = '服務未就緒，無法管理專案';
 const projectFields = [
-  { key: 'name', label: '名稱', control: 'input', empty: '（未設定）', note: '改名後，先前的對話紀錄仍記在舊名稱下' },
+  { key: 'name', label: '名稱', control: 'input', empty: '（未設定）' },
   { key: 'path', label: '路徑', control: 'input', mono: true, empty: '（未設定）' },
   { key: 'description', label: '說明', control: 'textarea', rows: 2, empty: '（未設定）' },
   { key: 'aliases', label: '別名', control: 'input', empty: '（無）', placeholder: '用逗號分隔' },
-  { key: 'system_prompt', label: 'System prompt', control: 'textarea', rows: 5, mono: true, empty: '（未設定）' },
 ];
 
 function parseAliasList(text) {
@@ -47,11 +46,10 @@ async function putProject(project, patch) {
     enabled: fresh.enabled !== false,
     description: fresh.description || '',
     aliases: fresh.aliases || [],
-    system_prompt: fresh.system_prompt || '',
     ...patch,
   };
   await ctxSend('/api/projects/' + project.id, 'PUT', payload, '儲存失敗');
-  Object.assign(project, payload, { system_prompt: payload.system_prompt.trim() ? payload.system_prompt : null });
+  Object.assign(project, payload);
 }
 
 async function handleProjectConflict() {
@@ -99,7 +97,6 @@ function buildProjectRow(project, field) {
   input.setAttribute('data-ctx-input', '');
   input.setAttribute('aria-label', field.label);
   editor.appendChild(input);
-  if (field.note) editor.appendChild(ctxEl('p', 'ctx-note', field.note));
   const actions = ctxEl('div', 'ctx-editor-actions');
   const cancel = ctxButton('取消', 'secondary ctx-cancel');
   const save = ctxButton('儲存', 'ctx-save');
@@ -320,7 +317,6 @@ function resetNewProjectForm() {
   el('project-new-path').value = '';
   el('project-new-description').value = '';
   el('project-new-aliases').value = '';
-  el('project-new-system').value = '';
   el('project-new-writable').checked = false;
   el('project-new-enabled').checked = true;
 }
@@ -354,7 +350,6 @@ function addProject() {
     path: el('project-new-path').value.trim(),
     description: el('project-new-description').value,
     aliases: parseAliasList(el('project-new-aliases').value),
-    system_prompt: el('project-new-system').value,
     writable: el('project-new-writable').checked,
     enabled: el('project-new-enabled').checked,
   };

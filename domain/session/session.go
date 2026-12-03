@@ -13,12 +13,11 @@ type Record struct {
 	ThreadID       *string
 	AgentSessionID string
 	Agent          *string
-	ProjectID      *int64
 	SystemPrompt   *string
 	Summary        *string
 }
 
-// Listing is a session row with the name of its project, as the console shows it; UpdatedAt is the stored text.
+// Listing is a session row as the console shows it; ProjectName is always nil, no session is bound to a project.
 type Listing struct {
 	ChatID         string
 	ThreadID       *string
@@ -33,7 +32,7 @@ type Listing struct {
 type Repository interface {
 	// Get returns the record, or nil when the conversation has none.
 	Get(ctx context.Context, chatID string, threadID *string) (*Record, error)
-	// Upsert writes the session id, agent, project and system prompt of a conversation, keeping its summary; at is the update time.
+	// Upsert writes the session id, agent and system prompt of a conversation, keeping its summary; at is the update time.
 	Upsert(ctx context.Context, record Record, at time.Time) error
 	// SetSummary stores the continuation summary of a conversation; an empty text clears it.
 	SetSummary(ctx context.Context, chatID string, threadID *string, summary string, at time.Time) error

@@ -1,63 +1,43 @@
 package contracttests
 
 import (
-	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"telebrain/contract-tests/harness"
 )
 
-// Feature: resume 重新推導專案 cwd
+// Feature: 對話 session 在 agent 的家
 //
-//	Scenario: 重啟後跟進訊息以 project path 為 cwd；專案刪除後退回 brain workdir
-func Test_Resume_RederivesProjectCwd(t *testing.T) {
-	verifies(t, "task-project-routing", "Resuming a project-scoped thread session re-derives cwd from the persisted project_id")
-	ctx, inst := startWith(t, harness.Options{
-		Projects: []harness.ProjectSpec{{Name: projectAlpha}},
-	})
+//	Scenario: 新 session 開在 agent 的家並收到可存取專案與記憶檔；重啟後在同一個家接續，不再送
+//
+//	對應 openspec agent-session-home: Conversation sessions run in the agent home；
+//	New sessions are told their projects and memory file
+func Test_Session_RunsInTheAgentHome(t *testing.T) {
+	verifies(t, "agent-session-home", "Conversation sessions run in the agent home")
+	verifies(t, "agent-session-home", "New sessions are told their projects and memory file")
+	ctx, inst := startWith(t, harness.Options{Projects: []harness.ProjectSpec{{Name: projectAlpha}}})
 	inst.Agent.SetScript(t, harness.Script{Rules: []harness.Rule{pingRule()}})
+
 	converse(t, inst, firstTopic, "ping")
-	commandReply(t, inst, firstTopic, "/project switch "+projectAlpha)
-	saved := savedSession(ctx, t, inst, firstTopic)
-	if saved.ProjectName == nil || *saved.ProjectName != projectAlpha {
-		t.Fatalf("project = %v", saved.ProjectName)
+
+	sessions := inst.Agent.ListPromptedSessions()
+	if len(sessions) != 1 || !samePath(sessions[0].Cwd, agentHome(inst, 1)) {
+		t.Fatalf("sessions %+v, want the home %s", sessions, agentHome(inst, 1))
+	}
+	note := sessions[0].Prompts[0]
+	if len(withoutAccessNote(t, sessions[0].Prompts)) != 1 || !strings.Contains(note, "沒有可存取的專案") ||
+		!strings.Contains(note, filepath.Join(agentHome(inst, 1), ".brain", "MEMORY.md")) {
+		t.Fatalf("prompts %q", sessions[0].Prompts)
 	}
 
 	inst.Agent.ClearLog(t)
 	inst.Restart(ctx, t)
 	inst.Agent.SetScript(t, harness.Script{Rules: []harness.Rule{pingRule()}})
 	converse(t, inst, firstTopic, "ping after restart")
-	resumes := inst.Agent.ListResumes()
-	if len(resumes) == 0 {
-		t.Fatal("expected session/resume after restart")
-	}
-	var found bool
-	for _, session := range inst.Agent.ListPromptedSessions() {
-		if samePath(session.Cwd, projectPath(inst, projectAlpha)) && containsAny(session.Prompts, "ping after restart") {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("resume cwd missing alpha: sessions=%+v resumes=%v", inst.Agent.ListPromptedSessions(), resumes)
-	}
-
-	project := inst.FindProject(ctx, t, projectAlpha)
-	inst.DeleteProjectAPI(ctx, t, project.ID, http.StatusOK)
-	inst.Agent.ClearLog(t)
-	inst.Restart(ctx, t)
-	inst.Agent.SetScript(t, harness.Script{Rules: []harness.Rule{pingRule()}})
-	converse(t, inst, firstTopic, "ping after project removed")
-	found = false
-	for _, session := range inst.Agent.ListPromptedSessions() {
-		if samePath(session.Cwd, brainWorkdir(inst)) && containsAny(session.Prompts, "ping after project removed") {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("expected brain workdir after project removed: %+v", inst.Agent.ListPromptedSessions())
+	if len(inst.Agent.ListResumes()) == 0 || containsAny(inst.Agent.ListPrompts(), accessNoteMarker) {
+		t.Fatalf("resumes %v, prompts %q", inst.Agent.ListResumes(), inst.Agent.ListPrompts())
 	}
 }
 

@@ -546,8 +546,8 @@ async function openSetup(browser, extra = {}) {
 function contextData() {
   return {
     projects: [
-      { id: 1, name: 'blog', path: 'D:\\workspace\\blog', aliases: ['部落格', 'site'], writable: false, enabled: true, description: '個人部落格', system_prompt: '先跑測試再回報' },
-      { id: 2, name: '工作系統', path: 'D:\\work\\system', aliases: [], writable: true, enabled: false, description: '', system_prompt: null },
+      { id: 1, name: 'blog', path: 'D:\\workspace\\blog', aliases: ['部落格', 'site'], writable: false, enabled: true, description: '個人部落格' },
+      { id: 2, name: '工作系統', path: 'D:\\work\\system', aliases: [], writable: true, enabled: false, description: '' },
     ],
     memories: [
       { id: 11, content: '稱呼我 Power', chat_id: null, message_thread_id: null, is_global: true, chat_label: null },
@@ -592,11 +592,11 @@ function contextServer(extra = {}) {
       return reply();
     }
     if (url.pathname === '/api/projects' && method === 'POST') {
-      data.projects.push({ id: ++state.nextId, ...body, system_prompt: body.system_prompt || null });
+      data.projects.push({ id: ++state.nextId, ...body });
       return reply({ id: state.nextId });
     }
     if (url.pathname.startsWith('/api/projects/') && method === 'PUT') {
-      Object.assign(data.projects.find(p => p.id === id), body, { system_prompt: body.system_prompt || null });
+      Object.assign(data.projects.find(p => p.id === id), body);
       return reply();
     }
     if (url.pathname.startsWith('/api/projects/') && method === 'DELETE') {
@@ -6060,7 +6060,8 @@ async function check(name, body) {
       await row('description').locator('.ctx-status').filter({ hasText: '已生效' }).waitFor();
       const put = calls.filter(c => c.method === 'PUT' && c.path === '/api/projects/1');
       assert.equal(put.length, 1);
-      assert.deepEqual(put[0].body, { name: 'blog', path: 'D:\\workspace\\blog', writable: false, enabled: true, description: '技術筆記與隨筆', aliases: ['部落格', 'site'], system_prompt: '先跑測試再回報' });
+      assert.deepEqual(put[0].body, { name: 'blog', path: 'D:\\workspace\\blog', writable: false, enabled: true, description: '技術筆記與隨筆', aliases: ['部落格', 'site'] });
+      assert.equal(await page.locator('#context-project [data-field="system_prompt"]').count(), 0, 'a project has no system prompt');
       assert.equal(await row('description').locator('.ctx-value').innerText(), '技術筆記與隨筆');
       assert.equal(await row('description').locator('.ctx-editor').isVisible(), false);
 
@@ -6069,13 +6070,6 @@ async function check(name, body) {
       await row('aliases').locator('.ctx-save').click();
       await row('aliases').locator('.ctx-status').filter({ hasText: '已生效' }).waitFor();
       assert.deepEqual(calls.filter(c => c.path === '/api/projects/1').at(-1).body.aliases, ['a', 'b', 'c']);
-
-      await row('system_prompt').locator('.ctx-edit').click();
-      await row('system_prompt').locator('[data-ctx-input]').fill('');
-      await row('system_prompt').locator('.ctx-save').click();
-      await row('system_prompt').locator('.ctx-status').filter({ hasText: '已生效' }).waitFor();
-      assert.equal(calls.filter(c => c.path === '/api/projects/1').at(-1).body.system_prompt, '');
-      assert.equal(await row('system_prompt').locator('.ctx-value').innerText(), '（未設定）');
 
       server.state.failNext = { status: 400, error: '路徑不存在' };
       const before = calls.length;
@@ -6153,7 +6147,7 @@ async function check(name, body) {
       await page.locator('#confirm-settings-apply').click();
       await page.waitForFunction(() => /^project-\d+$/.test(document.querySelector('#context-nav [aria-current="true"]')?.dataset.context || '') && document.getElementById('context-title')?.textContent === 'docs');
       const post = calls.filter(c => c.method === 'POST' && c.path === '/api/projects').at(-1);
-      assert.deepEqual(post.body, { name: 'docs', path: 'D:\\workspace\\docs', description: '', aliases: ['文件', 'wiki'], system_prompt: '', writable: true, enabled: true });
+      assert.deepEqual(post.body, { name: 'docs', path: 'D:\\workspace\\docs', description: '', aliases: ['文件', 'wiki'], writable: true, enabled: true });
       assert.deepEqual(await page.locator('#context-nav [aria-current="true"] .context-badge').allInnerTexts(), ['可寫']);
       assert.equal(await page.locator('#context-new-project').isVisible(), false);
       assert.equal(await page.locator('#project-new-name').inputValue(), '', 'form is cleared after creating');
@@ -6395,32 +6389,30 @@ async function check(name, body) {
       await context.close();
     });
     await check('sessions filter by context and show local time', async () => {
-      const header = ['Chat', 'Thread', 'Agent', '專案', '摘要', '更新時間'];
+      const header = ['Chat', 'Thread', 'Agent', '摘要', '更新時間'];
       const rowsOf = page => page.locator('#context-sessions tbody tr').evaluateAll(nodes => nodes.map(n => [...n.children].map(td => td.textContent)));
-      const taipei = await openContext(browser, 'project-1', { options: { timezoneId: 'Asia/Taipei' } });
+      const taipei = await openContext(browser, 'chat--456', { options: { timezoneId: 'Asia/Taipei' } });
       assert(await contextReady(taipei.page), 'context page renders');
       assert.deepEqual(await taipei.page.locator('#context-sessions thead th').allInnerTexts(), header);
-      assert.deepEqual(await rowsOf(taipei.page), [['Home', '12', 'claude-code', 'blog', '整理部落格草稿', '2026-11-07 10:30']]);
-      await gotoContext(taipei.page, 'chat--456');
       assert.deepEqual(await rowsOf(taipei.page), [
-        ['Home', '12', 'claude-code', 'blog', '整理部落格草稿', '2026-11-07 10:30'],
-        ['Home', '—', 'cursor', '—', '討論週末行程', '2026-11-06 20:00'],
+        ['Home', '12', 'claude-code', '整理部落格草稿', '2026-11-07 10:30'],
+        ['Home', '—', 'cursor', '討論週末行程', '2026-11-06 20:00'],
       ]);
       assert.equal(await taipei.page.locator('#context-sessions').count(), 1);
       await gotoContext(taipei.page, 'sessions');
       assert.equal(await taipei.page.locator('#context-title').innerText(), '所有對話紀錄');
       assert.equal(await taipei.page.locator('#context-sessions tbody tr').count(), 3);
       assert.equal(await taipei.page.locator('#context-memories').count(), 0);
-      assert.deepEqual((await rowsOf(taipei.page))[2], ['工作通知', '—', 'claude-code', '工作系統', '健康檢查正常', '2026-11-05 08:05']);
+      assert.deepEqual((await rowsOf(taipei.page))[2], ['工作通知', '—', 'claude-code', '健康檢查正常', '2026-11-05 08:05']);
       await gotoContext(taipei.page, 'global');
       assert.equal(await taipei.page.locator('#context-sessions').count(), 0);
       await gotoContext(taipei.page, 'project-2');
-      assert.deepEqual((await rowsOf(taipei.page)).map(r => r[4]), ['健康檢查正常']);
+      assert.equal(await taipei.page.locator('#context-sessions').count(), 0, 'a project page has no sessions');
       await taipei.context.close();
 
-      const la = await openContext(browser, 'project-1', { options: { timezoneId: 'America/Los_Angeles' } });
+      const la = await openContext(browser, 'chat--456', { options: { timezoneId: 'America/Los_Angeles' } });
       assert(await contextReady(la.page), 'context page renders');
-      assert.deepEqual((await rowsOf(la.page)).map(r => r[5]), ['2026-11-06 18:30']);
+      assert.deepEqual((await rowsOf(la.page)).map(r => r[4]), ['2026-11-06 18:30', '2026-11-06 04:00']);
       await la.context.close();
 
       const empty = await openContext(browser, 'sessions', { data: { sessions: [], memories: [], projects: [] } });
@@ -6433,7 +6425,6 @@ async function check(name, body) {
       const longName = 'monorepo-with-a-very-long-name-that-should-not-push-the-layout-sideways';
       const data = contextData();
       data.projects[0].path = 'D:\\workspace\\github\\very-long-organization-name\\monorepo-with-a-long-name\\packages\\' + longName;
-      data.projects[0].system_prompt = '這是 Rust 專案。改完程式後執行 cargo test。\n'.repeat(8);
       data.memories[0].content = longName + longName;
       const { context, page, errors } = await openContext(browser, 'memories', { data });
       assert(await contextReady(page), 'context page renders');

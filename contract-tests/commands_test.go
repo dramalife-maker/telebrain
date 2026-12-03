@@ -121,7 +121,7 @@ func Test_Reset_ReloadsSession_WithFreshBriefing(t *testing.T) {
 	if len(sessions) != 2 {
 		t.Fatalf("agent sessions = %d, want 2: %+v", len(sessions), sessions)
 	}
-	second := waitSessionPrompts(t, inst, 1, 2)
+	second := withoutAccessNote(t, waitSessionPrompts(t, inst, 1, 3))
 	if !strings.Contains(second[0], briefingMarker) || !strings.HasSuffix(second[len(second)-1], "ping again") {
 		t.Fatalf("new session prompts = %q", second)
 	}

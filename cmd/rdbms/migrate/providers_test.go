@@ -79,6 +79,7 @@ var seededProviderRows = []string{
 
 const sessionForeignKeys = `SELECT "from" || ' -> ' || "table" || '(' || "to" || ') ' || on_update || ' / ' || on_delete FROM pragma_foreign_key_list('sessions') ORDER BY "from"`
 
+// wantSessionForeignKeys are the keys of sessions while they are bound to a project.
 var wantSessionForeignKeys = []string{"agent -> agents(name) CASCADE / SET NULL", "project_id -> projects(id) NO ACTION / SET NULL"}
 
 // tableShapes describes the columns and foreign keys of the tables the providers migration creates or rebuilds.
@@ -94,11 +95,17 @@ const sessionSnapshot = `SELECT id || '|' || chat_id || '|' || ifnull(thread_id,
 // assertFinalShape checks the columns, indexes and foreign keys every migrated database ends with.
 func assertFinalShape(ctx context.Context, t *testing.T, db *gorm.DB) {
 	t.Helper()
-	assertShape(ctx, t, db, "id", "name", "provider_id", "model", "effort", "good_at", "enabled", "home_dir")
+	assertTables(ctx, t, db, []string{"agent -> agents(name) CASCADE / SET NULL"}, "id", "name", "provider_id", "model", "effort", "good_at", "enabled", "home_dir")
 }
 
-// assertShape is assertFinalShape for a database whose agents table has the columns.
+// assertShape is assertFinalShape for a database of a former version, whose agents table has the columns and whose
+// sessions are bound to a project.
 func assertShape(ctx context.Context, t *testing.T, db *gorm.DB, want ...string) {
+	t.Helper()
+	assertTables(ctx, t, db, wantSessionForeignKeys, want...)
+}
+
+func assertTables(ctx context.Context, t *testing.T, db *gorm.DB, sessionKeys []string, want ...string) {
 	t.Helper()
 	columns := readText(ctx, t, db, `SELECT name FROM pragma_table_info('agents') ORDER BY cid`)
 	if !reflect.DeepEqual(columns, want) {
@@ -108,7 +115,7 @@ func assertShape(ctx context.Context, t *testing.T, db *gorm.DB, want ...string)
 	if want := []string{"provider_id -> providers(id) RESTRICT"}; !reflect.DeepEqual(agentKeys, want) {
 		t.Fatalf("agents foreign keys = %v", agentKeys)
 	}
-	if got := readText(ctx, t, db, sessionForeignKeys); !reflect.DeepEqual(got, wantSessionForeignKeys) {
+	if got := readText(ctx, t, db, sessionForeignKeys); !reflect.DeepEqual(got, sessionKeys) {
 		t.Fatalf("sessions foreign keys = %v", got)
 	}
 	indexes := readText(ctx, t, db, `SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('idx_agents_provider_id', 'idx_sessions_conversation') ORDER BY name`)
@@ -214,8 +221,7 @@ func Test_Migrate_GroupsAgentsIntoProviders_KeepsEveryCommandLine(t *testing.T) 
 		`INSERT INTO app_settings (id, chat_token, chat_group_id, chat_admin_id, mcp_token, brain_agent) VALUES (1, 'token', 1, 1, 'mcp', 'expanded')`,
 		`INSERT INTO chat_allowed (chat_id, user_ids_json) VALUES (1, '[1]')`)
 	wantSessions = append(wantSessions, "shared-first", "-")
-	sessionsBefore := readText(ctx, t, db, sessionSnapshot)
-	keysBefore := readText(ctx, t, db, sessionForeignKeys)
+	sessionsBefore := readText(ctx, t, db, unboundSessions)
 
 	for range 2 {
 		if err := Run(ctx, db, io.Discard); err != nil {
@@ -242,11 +248,8 @@ func Test_Migrate_GroupsAgentsIntoProviders_KeepsEveryCommandLine(t *testing.T) 
 	if sessions := readText(ctx, t, db, `SELECT ifnull(agent, '-') FROM sessions ORDER BY chat_id`); !reflect.DeepEqual(sessions, wantSessions) {
 		t.Fatalf("session agents = %v, want %v", sessions, wantSessions)
 	}
-	if after := readText(ctx, t, db, sessionSnapshot); len(after) != len(legacyAgents)+2 || !reflect.DeepEqual(after, sessionsBefore) {
+	if after := readText(ctx, t, db, unboundSessions); len(after) != len(legacyAgents)+2 || !reflect.DeepEqual(after, sessionsBefore) {
 		t.Fatalf("sessions changed:\n%s\nbefore\n%s", strings.Join(after, "\n"), strings.Join(sessionsBefore, "\n"))
-	}
-	if after := readText(ctx, t, db, sessionForeignKeys); !reflect.DeepEqual(after, keysBefore) {
-		t.Fatalf("session foreign keys %v, before %v", after, keysBefore)
 	}
 	settings := repository.NewSettingsRepository(db)
 	loaded, err := settings.Load(ctx)

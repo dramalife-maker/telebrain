@@ -36,10 +36,9 @@ func newProjectFixture(t *testing.T) (context.Context, *ProjectRepository) {
 //	  Then 列表依名稱排序且欄位完整；名稱查找不分大小寫；更新換掉全部欄位；刪除後只剩 alpha；缺少的 id 回找不到
 func Test_ProjectRepository_RoundTripUpdateDelete(t *testing.T) {
 	ctx, repository := newProjectFixture(t)
-	prompt := "先讀 README"
 	betaID, betaErr := repository.Create(ctx, project.Draft{Name: "beta", Path: "/b", Enabled: true}, time.Now())
 	alphaID, alphaErr := repository.Create(ctx, project.Draft{
-		Name: "alpha", Path: "/a", Aliases: []string{"a1", "第一"}, Writable: true, Description: "說明", SystemPrompt: &prompt,
+		Name: "alpha", Path: "/a", Aliases: []string{"a1", "第一"}, Writable: true, Description: "說明",
 	}, time.Now())
 	if betaErr != nil || alphaErr != nil {
 		t.Fatalf("create: %v %v", betaErr, alphaErr)
@@ -53,11 +52,11 @@ func Test_ProjectRepository_RoundTripUpdateDelete(t *testing.T) {
 	if listErr != nil || len(listed) != 2 || listed[0].Name != "alpha" || listed[1].Name != "beta" {
 		t.Fatalf("listed = %+v, err = %v", listed, listErr)
 	}
-	want := project.Project{ID: alphaID, Name: "alpha", Path: "/a", Aliases: []string{"a1", "第一"}, Writable: true, Description: "說明", SystemPrompt: &prompt}
+	want := project.Project{ID: alphaID, Name: "alpha", Path: "/a", Aliases: []string{"a1", "第一"}, Writable: true, Description: "說明"}
 	if getErr != nil || findErr != nil || byID == nil || byName == nil || !equal(*byID, want) || !equal(*byName, want) {
 		t.Fatalf("alpha: %+v %+v %v %v", byID, byName, getErr, findErr)
 	}
-	if missingErr != nil || missing != nil || !listed[1].Enabled || listed[0].Enabled || listed[1].SystemPrompt != nil || len(listed[1].Aliases) != 0 {
+	if missingErr != nil || missing != nil || !listed[1].Enabled || listed[0].Enabled || len(listed[1].Aliases) != 0 {
 		t.Fatalf("beta/missing: %+v %v %v", listed[1], missing, missingErr)
 	}
 
@@ -68,7 +67,7 @@ func Test_ProjectRepository_RoundTripUpdateDelete(t *testing.T) {
 	notFoundDelete := repository.Delete(ctx, betaID)
 	left, _ := repository.List(ctx)
 
-	if updateErr != nil || updated.Name != "alpha2" || updated.Path != "/a2" || updated.Writable || !updated.Enabled || updated.SystemPrompt != nil || len(updated.Aliases) != 0 {
+	if updateErr != nil || updated.Name != "alpha2" || updated.Path != "/a2" || updated.Writable || !updated.Enabled || len(updated.Aliases) != 0 {
 		t.Fatalf("updated = %+v, err = %v", updated, updateErr)
 	}
 	if !project.IsNotFound(notFoundUpdate) || !project.IsNotFound(notFoundDelete) || deleteErr != nil || len(left) != 1 {
@@ -97,31 +96,6 @@ func Test_ProjectRepository_DuplicateName(t *testing.T) {
 	}
 }
 
-// Feature: 專案預設提示詞儲存
-//
-//	Scenario: 依名稱（不分大小寫）設定與清除，找不到名稱回找不到（go-project-system-prompt: Project switch and system prompts）
-//	  Given 專案 alpha
-//	  When 以 ALPHA 設定提示詞、再設為 nil、對 ghost 設定
-//	  Then 提示詞先存入再清為 nil；ghost 回找不到
-func Test_ProjectRepository_SetSystemPrompt(t *testing.T) {
-	ctx, repository := newProjectFixture(t)
-	_, _ = repository.Create(ctx, project.Draft{Name: "alpha", Path: "/a"}, time.Now())
-	prompt := "先讀 README"
-
-	setErr := repository.SetSystemPrompt(ctx, "ALPHA", &prompt)
-	stored, _ := repository.Find(ctx, "alpha")
-	clearErr := repository.SetSystemPrompt(ctx, "alpha", nil)
-	cleared, _ := repository.Find(ctx, "alpha")
-	missing := repository.SetSystemPrompt(ctx, "ghost", &prompt)
-
-	if setErr != nil || stored.SystemPrompt == nil || *stored.SystemPrompt != prompt {
-		t.Fatalf("set: %v %+v", setErr, stored)
-	}
-	if clearErr != nil || cleared.SystemPrompt != nil || !project.IsNotFound(missing) {
-		t.Fatalf("clear: %v %+v missing %v", clearErr, cleared, missing)
-	}
-}
-
 func equal(left, right project.Project) bool {
 	if left.ID != right.ID || left.Name != right.Name || left.Path != right.Path || left.Writable != right.Writable ||
 		left.Enabled != right.Enabled || left.Description != right.Description || len(left.Aliases) != len(right.Aliases) {
@@ -132,8 +106,5 @@ func equal(left, right project.Project) bool {
 			return false
 		}
 	}
-	if (left.SystemPrompt == nil) != (right.SystemPrompt == nil) {
-		return false
-	}
-	return left.SystemPrompt == nil || *left.SystemPrompt == *right.SystemPrompt
+	return true
 }

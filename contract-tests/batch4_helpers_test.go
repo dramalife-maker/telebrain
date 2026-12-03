@@ -2,8 +2,8 @@ package contracttests
 
 import (
 	"context"
-	"encoding/json"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -19,37 +19,33 @@ const (
 	closeHomeRejected = "不可關閉主場（General／home thread）。"
 	closeUsage        = "用法：/close"
 	closedPrefix      = "已關閉 topic"
-	taskOpenedPrefix  = "已在目前聊天開了新 topic"
-	projectSwitched   = "已切換到專案"
 	systemUpdated     = "system prompt 已更新。"
 	systemCleared     = "system prompt 已清除。"
-	extractMatch      = "從使用者的 /task 說明中抽出"
 )
-
-// extractRule replies to the /task extraction prompt with project and title JSON.
-// An empty projectName writes JSON null for project.
-func extractRule(projectName, title string) harness.Rule {
-	var project any
-	if projectName == "" {
-		project = nil
-	} else {
-		project = projectName
-	}
-	payload, _ := json.Marshal(map[string]any{"project": project, "title": title})
-	return harness.Rule{Match: extractMatch, Actions: []harness.Action{{Reply: string(payload)}}}
-}
-
-// extractFailRule makes the extraction turn fail with a JSON-RPC error.
-func extractFailRule() harness.Rule {
-	return harness.Rule{Match: extractMatch, Actions: []harness.Action{{Fail: "extraction boom"}}}
-}
 
 // projectPath returns the on-disk path Options.Projects creates for name under the instance directory.
 func projectPath(inst *harness.Instance, name string) string {
 	return filepath.Join(inst.Dir, "projects", name)
 }
 
-// brainWorkdir is the fixed brain working directory for this instance.
+// accessNoteMarker is in the silent turn that tells a new session its projects and memory file.
+const accessNoteMarker = "你的記憶檔是 "
+
+// withoutAccessNote requires the first prompt of a new session to be its access note and returns the prompts after it.
+func withoutAccessNote(t *testing.T, prompts []string) []string {
+	t.Helper()
+	if len(prompts) == 0 || !strings.Contains(prompts[0], accessNoteMarker) {
+		t.Fatalf("a new session does not start with the access note: %q", prompts)
+	}
+	return prompts[1:]
+}
+
+// agentHome is the default home of the agent with the id; a single configured agent has id 1.
+func agentHome(inst *harness.Instance, id int64) string {
+	return filepath.Join(inst.Dir, "agents", strconv.FormatInt(id, 10))
+}
+
+// brainWorkdir is telebrain's own folder beside the database; no session runs in it.
 func brainWorkdir(inst *harness.Instance) string {
 	return filepath.Join(inst.Dir, ".brain")
 }
@@ -81,37 +77,4 @@ func savedSession(ctx context.Context, t *testing.T, inst *harness.Instance, thr
 	}
 	t.Fatalf("no saved session for chat %d topic %d: %+v", inst.ChatID, threadID, inst.ListSavedSessions(ctx, t))
 	return harness.SavedSession{}
-}
-
-// waitTopicCreated waits until FakeBot recorded a createForumTopic for the instance chat and returns it.
-func waitTopicCreated(t *testing.T, inst *harness.Instance) harness.BotRequest {
-	t.Helper()
-	return inst.Bot.WaitRequestNamed(t, "createForumTopic", inst.ChatID, eventTimeout)
-}
-
-// parseTopicID reads message_thread_id from a createForumTopic request's recorded response is not
-// available; tests parse the confirmation reply instead.
-func parseTopicIDFromReply(t *testing.T, reply string) int64 {
-	t.Helper()
-	const marker = "thread="
-	index := strings.Index(reply, marker)
-	if index < 0 {
-		t.Fatalf("reply lacks thread id: %q", reply)
-	}
-	rest := reply[index+len(marker):]
-	end := strings.IndexAny(rest, "，）。")
-	if end < 0 {
-		end = len(rest)
-	}
-	var topicID int64
-	for _, character := range rest[:end] {
-		if character < '0' || character > '9' {
-			break
-		}
-		topicID = topicID*10 + int64(character-'0')
-	}
-	if topicID == 0 {
-		t.Fatalf("could not parse thread id from %q", reply)
-	}
-	return topicID
 }

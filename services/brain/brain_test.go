@@ -213,6 +213,11 @@ type fixture struct {
 	now       time.Time
 }
 
+// fixedHome gives every agent the folder home.
+func fixedHome(home string) func(string) (string, error) {
+	return func(string) (string, error) { return home, nil }
+}
+
 func newFixture(t *testing.T, mutate func(*brain.Options)) *fixture {
 	t.Helper()
 	result := &fixture{
@@ -225,7 +230,7 @@ func newFixture(t *testing.T, mutate func(*brain.Options)) *fixture {
 		Replies: result.relay, Memories: memoryquery.NewListVisibleMemories(result.memories), SummaryWriter: summaryWriter{result.sessions},
 		Brain:   settingsdomain.BrainConfig{Agent: "fake", SessionResetAfterHours: 6},
 		Agents:  map[string]settingsdomain.AgentConfig{"fake": {Enabled: true, GoodAt: "測試"}},
-		GroupID: 1001, Workdir: t.TempDir(),
+		GroupID: 1001, Home: fixedHome(t.TempDir()),
 		MCPServers: []agent.MCPServer{{Name: "telebrain", URL: "http://127.0.0.1:1/mcp", Token: "t"}},
 		Gate:       brain.NewToolGate(nil),
 		Now:        func() time.Time { return result.now },

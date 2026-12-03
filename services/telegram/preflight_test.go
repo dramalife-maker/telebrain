@@ -47,7 +47,7 @@ func captureLog(t *testing.T) *bytes.Buffer {
 //	Scenario: 讀群組與 bot 的成員資格後分類，並依結果記錄；forum 缺權限回錯誤，其餘不中止啟動（go-remaining-parity: Group id preflight and browser launch parity）
 //	  Given 假 Bot API 回 forum 或一般群組或私訊，bot 是 creator、可管理話題的管理員、不能管理話題的管理員或一般成員
 //	  When 對 group_id 預檢
-//	  Then forum 的 creator 與可管理話題的管理員通過並記錄 topics can be opened；forum 的其他身分回錯誤；私訊開 topics 通過且不警告 cannot open task topics；私訊沒開 topics 與非 forum 群組通過並警告 cannot open task topics
+//	  Then forum 的 creator 與可管理話題的管理員通過並記錄 topics can be managed；forum 的其他身分回錯誤；私訊開 topics 通過且不警告 has no manageable topics；私訊沒開 topics 與非 forum 群組通過並警告 has no manageable topics
 func Test_Client_Preflight_Table(t *testing.T) {
 	forum := `{"ok":true,"result":{"id":-1001,"type":"supergroup","is_forum":true}}`
 	group := `{"ok":true,"result":{"id":-100,"type":"supergroup"}}`
@@ -67,13 +67,13 @@ func Test_Client_Preflight_Table(t *testing.T) {
 		wantLog    string
 		wantNoWarn bool
 	}{
-		{name: "forum creator", getChat: forum, member: creator, chatID: -1001, want: chat.TopicsReady, wantLog: "topics can be opened"},
-		{name: "forum manager", getChat: forum, member: manager, chatID: -1001, want: chat.TopicsReady, wantLog: "topics can be opened"},
+		{name: "forum creator", getChat: forum, member: creator, chatID: -1001, want: chat.TopicsReady, wantLog: "topics can be managed"},
+		{name: "forum manager", getChat: forum, member: manager, chatID: -1001, want: chat.TopicsReady, wantLog: "topics can be managed"},
 		{name: "forum administrator without manage topics", getChat: forum, member: limited, chatID: -1001, wantErr: true},
 		{name: "forum member", getChat: forum, member: member, chatID: -1001, wantErr: true},
-		{name: "non-forum group", getChat: group, member: creator, topics: true, chatID: -100, want: chat.TopicsUnavailable, wantLog: "cannot open task topics"},
+		{name: "non-forum group", getChat: group, member: creator, topics: true, chatID: -100, want: chat.TopicsUnavailable, wantLog: "has no manageable topics"},
 		{name: "private chat with topics", getChat: private, member: member, topics: true, chatID: 555, want: chat.PrivateTopicsReady, wantLog: "topics mode is on", wantNoWarn: true},
-		{name: "private chat without topics", getChat: private, member: member, chatID: 555, want: chat.TopicsUnavailable, wantLog: "cannot open task topics"},
+		{name: "private chat without topics", getChat: private, member: member, chatID: 555, want: chat.TopicsUnavailable, wantLog: "has no manageable topics"},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -90,7 +90,7 @@ func Test_Client_Preflight_Table(t *testing.T) {
 			if testCase.wantLog != "" && !strings.Contains(text, testCase.wantLog) {
 				t.Fatalf("log lacks %q:\n%s", testCase.wantLog, text)
 			}
-			if testCase.wantNoWarn && strings.Contains(text, "cannot open task topics") {
+			if testCase.wantNoWarn && strings.Contains(text, "has no manageable topics") {
 				t.Fatalf("log warns about topics:\n%s", text)
 			}
 		})

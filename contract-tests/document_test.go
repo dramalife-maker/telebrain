@@ -73,7 +73,7 @@ func Test_Document_UploadStoresAndNotifies(t *testing.T) {
 	photoID := inst.Bot.SendPhoto(inst.ChatID, inst.UserID, picture, "", "")
 	photoName := strconv.FormatInt(photoID, 10) + "_photo.jpg"
 	_ = waitAgentPromptContaining(t, inst, photoNoticePrefix+storedAttachment(inst, photoName)+photoNoticeSuffix)
-	if content, err := os.ReadFile(filepath.Join(brainWorkdir(inst), ".brain", "temp", photoName)); err != nil || string(content) != "jpeg contract" {
+	if content, err := os.ReadFile(filepath.Join(agentHome(inst, 1), ".brain", "temp", photoName)); err != nil || string(content) != "jpeg contract" {
 		t.Fatalf("stored photo %s = %q, %v", photoName, content, err)
 	}
 	harness.Eventually(t, eventTimeout, "doc_downloads row of the photo", func() bool {
@@ -113,7 +113,7 @@ func Test_Document_UploadStoresAndNotifies(t *testing.T) {
 	_ = waitAgentPromptContaining(t, inst, nameless.FileUniqueID)
 	wantNameless := strconv.FormatInt(msgID, 10) + "_" + nameless.FileUniqueID
 	harness.Eventually(t, eventTimeout, "nameless stored", func() bool {
-		_, err := os.Stat(filepath.Join(brainWorkdir(inst), ".brain", "temp", wantNameless))
+		_, err := os.Stat(filepath.Join(agentHome(inst, 1), ".brain", "temp", wantNameless))
 		return err == nil
 	})
 

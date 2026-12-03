@@ -14,6 +14,7 @@ import (
 	"telebrain/application/session/query"
 	sessionfake "telebrain/application/session/unit_test/fake"
 	todofake "telebrain/application/todo/unit_test/fake"
+	"telebrain/domain/agenthome"
 	"telebrain/domain/relay"
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/services/telegram"
@@ -72,7 +73,7 @@ func Test_Service_RoutesButtonPresses(t *testing.T) {
 	build := func(buttons ButtonHandler) *Service {
 		repository := sessionfake.NewSessions()
 		return NewService(nil, query.NewGetSession(repository), command.NewUpsertSession(repository, &todofake.Publisher{}, time.Now),
-			relay.New(), nil, nil, MemoryCommands{}, ProjectCommands{}, nil, nil, nil, Downloads{}, NewMemoryNotifier(), Workdir(t.TempDir()), buttons, nil, HeartbeatSetup{}, FollowupSetup{})
+			relay.New(), nil, nil, MemoryCommands{}, ProjectCommands{}, nil, nil, nil, Downloads{}, NewMemoryNotifier(), Workdir(t.TempDir()), buttons, nil, HeartbeatSetup{}, FollowupSetup{}, agenthome.Homes{})
 	}
 	handler := &buttonsFake{received: make(chan struct{}, 2)}
 

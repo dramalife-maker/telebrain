@@ -15,11 +15,11 @@ import (
 	projectcommand "telebrain/application/project/command"
 	projectquery "telebrain/application/project/query"
 	domain "telebrain/domain/agent"
+	"telebrain/domain/agenthome"
 	"telebrain/domain/attachment"
 	"telebrain/domain/chat"
 	"telebrain/domain/command"
 	onboardingdomain "telebrain/domain/onboarding"
-	"telebrain/domain/project"
 	"telebrain/domain/relay"
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/services/brain"
@@ -62,6 +62,8 @@ type Service struct {
 	discussion     *Discussion
 	heartbeat      HeartbeatSetup
 	followups      FollowupSetup
+	// homes are where the sessions of every agent run.
+	homes agenthome.Homes
 	// turns, when set, is told how the brain turns end.
 	turns onboardingdomain.TurnRecorder
 	// topics, when set, is told the topics seen in the home group.
@@ -90,11 +92,8 @@ type MemoryCommands struct {
 
 // ProjectCommands are the project use cases the brain and the /project command run.
 type ProjectCommands struct {
-	List      *projectquery.ListProjects
-	Find      *projectquery.FindProject
-	Get       *projectquery.GetProject
-	SetPrompt *projectcommand.SetProjectSystemPrompt
-	Create    *projectcommand.CreateProject
+	List   *projectquery.ListProjects
+	Create *projectcommand.CreateProject
 	// SetWritable and Remove serve /project writable and /project remove.
 	SetWritable *projectcommand.SetProjectWritable
 	Remove      *projectcommand.RemoveProject
@@ -152,10 +151,11 @@ func NewService(
 	discussion *Discussion,
 	heartbeat HeartbeatSetup,
 	followups FollowupSetup,
+	homes agenthome.Homes,
 ) *Service {
 	return &Service{
 		resolver: resolver, sessionReader: sessionReader, sessionWriter: sessionWriter, replies: replies,
-		memories: memories, summaryWriter: summaryWriter, memoryCommands: memoryCommands, projects: projects, sessionDeleter: sessionDeleter, audit: audit, scheduler: scheduler, downloads: downloads, notifier: notifier, workdir: workdir, buttons: buttons, discussion: discussion, heartbeat: heartbeat, followups: followups,
+		memories: memories, summaryWriter: summaryWriter, memoryCommands: memoryCommands, projects: projects, sessionDeleter: sessionDeleter, audit: audit, scheduler: scheduler, downloads: downloads, notifier: notifier, workdir: workdir, buttons: buttons, discussion: discussion, heartbeat: heartbeat, followups: followups, homes: homes,
 	}
 }
 
@@ -167,28 +167,28 @@ func (service *Service) adviceDiscussion() brain.AdviceDiscussion {
 	return service.discussion.Advice
 }
 
-// projectReader is the project reader of the brain, or nil when the service has no project use cases.
-func (service *Service) projectReader() brain.ProjectReader {
-	if service.projects.Get == nil {
-		return nil
+// homeGate is the gate of a session in the home of an agent: its accessible projects count when the service has the
+// project use cases.
+func (service *Service) homeGate(agents map[string]settingsdomain.AgentConfig) func(string, string) domain.PermissionGate {
+	var lister brain.ProjectLister
+	if service.projects.List != nil {
+		lister = service.projects.List
 	}
-	return service.projects.Get
+	return func(agentName, home string) domain.PermissionGate {
+		var accessible []int64
+		if ids := agents[agentName].Projects; ids != nil {
+			accessible = *ids
+		}
+		return brain.NewHomeGate(home, accessible, lister, service.audit)
+	}
 }
 
-// projectFinder is the project finder of the brain, or nil when the service has no project use cases.
-func (service *Service) projectFinder() brain.ProjectFinder {
-	if service.projects.Find == nil {
-		return nil
-	}
-	return service.projects.Find
-}
-
-// projectLister is the project lister of the brain, or nil when the service has no project use cases.
-func (service *Service) projectLister() brain.ProjectLister {
+// accessNote tells new sessions what their agent may use, or is nil when the service has no project use cases.
+func (service *Service) accessNote(agents map[string]settingsdomain.AgentConfig) func(context.Context, string, string) string {
 	if service.projects.List == nil {
 		return nil
 	}
-	return service.projects.List
+	return brain.AccessNote(service.projects.List, agents)
 }
 
 // attachmentReceiver downloads the documents of messages through client, or is nil when the service keeps no
@@ -217,18 +217,15 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 		Messenger: messenger, Resolver: service.resolver,
 		SessionReader: service.sessionReader, SessionWriter: service.sessionWriter, Replies: service.replies,
 		Memories: service.memories, SummaryWriter: service.summaryWriter,
-		Projects: service.projectReader(), ProjectFinder: service.projectFinder(), ProjectLister: service.projectLister(),
-		Topics: messenger, Files: messenger, SessionDeleter: service.sessionDeleter, Attachments: service.attachmentReceiver(client),
+		AccessNote: service.accessNote(config.Agents),
+		Topics:     messenger, Files: messenger, SessionDeleter: service.sessionDeleter, Attachments: service.attachmentReceiver(client),
 		Brain: config.Brain, Agents: config.Agents, GroupID: config.Chat.GroupID, HomeThreadID: config.Chat.HomeThreadID,
-		Workdir: string(service.workdir), Turns: service.turns,
+		Home: brain.AgentHomes(service.homes, config.Agents), Turns: service.turns,
 		MCPServers: []domain.MCPServer{{
 			Name: mcp.ServerName, URL: fmt.Sprintf("http://%s:%d/mcp", mcpHost, config.MCP.Port), Token: config.MCP.Token,
 		}},
 		Advice: service.adviceDiscussion(), Followups: service.followups.Notices,
-		Gate: brain.NewToolGate(tools).WithAudit(service.audit),
-		ProjectGate: func(target project.Project) domain.PermissionGate {
-			return brain.NewProjectGate(target, tools, service.audit)
-		},
+		Gate: brain.NewToolGate(tools).WithAudit(service.audit), HomeGate: service.homeGate(config.Agents),
 	})
 
 	stopScheduler := func() {}
@@ -302,7 +299,6 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 		drained := make(chan struct{})
 		go func() {
 			turns.Wait()
-			conversationBrain.Wait()
 			close(drained)
 		}()
 		select {

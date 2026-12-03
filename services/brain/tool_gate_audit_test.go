@@ -1,15 +1,38 @@
 package brain_test
 
 import (
+	"context"
+	"sync"
 	"testing"
 
 	"telebrain/domain/agent"
 	"telebrain/services/brain"
 )
 
+const sendMessageTitle = "mcp__telebrain__send_message"
+
+// recordingAudit is the audit log writer of the gates.
+type recordingAudit struct {
+	mutex sync.Mutex
+	lines []string
+}
+
+func (audit *recordingAudit) Handle(_ context.Context, content string) error {
+	audit.mutex.Lock()
+	defer audit.mutex.Unlock()
+	audit.lines = append(audit.lines, content)
+	return nil
+}
+
+func (audit *recordingAudit) snapshot() []string {
+	audit.mutex.Lock()
+	defer audit.mutex.Unlock()
+	return append([]string(nil), audit.lines...)
+}
+
 // Feature: 大腦工具閘門稽核
 //
-//	Scenario: 未綁專案的閘門拒絕越權的 MCP 工具時寫入 audit log，放行的請求不寫（go-gate-parity-fixes: Denied tool requests are audited）
+//	Scenario: 大腦閘門拒絕越權的 MCP 工具時寫入 audit log，放行的請求不寫（go-gate-parity-fixes: Denied tool requests are audited）
 //	  Given 白名單含 mcp__telebrain__send_message、接了稽核寫入器的閘門
 //	  When 請求白名單內的工具、非 MCP 種類的 execute、白名單外的 MCP 工具（kind other）
 //	  Then 前兩個放行且不寫稽核；第三個被拒並寫一筆「[大腦越權被拒] other mcp__other__tool」

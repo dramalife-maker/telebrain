@@ -26,9 +26,7 @@ const (
 	ProjectAddUsage      = "用法：/project add <名稱> <路徑> [--writable]"
 	ProjectWritableUsage = "用法：/project writable <名稱> on|off"
 	ProjectRemoveUsage   = "用法：/project remove <名稱>"
-	// ProjectSystemUsage answers /project system without a name and a text.
-	ProjectSystemUsage = "用法：/project system <名稱> <文字>"
-	RememberUsage      = "用法：/remember add [--global] <文字> | list | update <id> <文字> | remove <id>"
+	RememberUsage        = "用法：/remember add [--global] <文字> | list | update <id> <文字> | remove <id>"
 	// BadQuoteReply answers a command whose quotes are not closed.
 	BadQuoteReply = "指令解析失敗（引號沒對齊？）：引號沒有正確收尾"
 )
@@ -42,29 +40,6 @@ func AgentUsage(names []string) string {
 		available = strings.Join(sorted, ", ")
 	}
 	return "用法：/agent <名稱>\n可用 agent：" + available
-}
-
-// TaskUsage answers /task with an unknown, disabled or missing agent name: the usage and the enabled agents, sorted.
-func TaskUsage(names []string) string {
-	sorted := append([]string(nil), names...)
-	slices.Sort(sorted)
-	available := "（沒有）"
-	if len(sorted) > 0 {
-		available = strings.Join(sorted, ", ")
-	}
-	return "用法：/task [--agent <名稱>] [說明]（開在目前這個聊天）\n可用 agent：" + available
-}
-
-// ProjectSwitchUsage answers /project switch with a missing, extra or unknown name: the usage and the enabled
-// projects, sorted.
-func ProjectSwitchUsage(names []string) string {
-	sorted := append([]string(nil), names...)
-	slices.Sort(sorted)
-	available := "（沒有）"
-	if len(sorted) > 0 {
-		available = strings.Join(sorted, ", ")
-	}
-	return "用法：/project switch <名稱>|none\n可用專案：" + available
 }
 
 // UnknownReply answers a verb nobody knows with the help text.
@@ -81,16 +56,10 @@ const (
 	KindRemember
 	// KindAgent is /agent.
 	KindAgent
-	// KindProjectSwitch is /project switch.
-	KindProjectSwitch
-	// KindProjectSystem is /project system.
-	KindProjectSystem
 	// KindSystem is /system.
 	KindSystem
 	// KindClose is /close.
 	KindClose
-	// KindTask is /task.
-	KindTask
 	// KindProjectList is /project list.
 	KindProjectList
 	// KindProjectAdd is /project add.
@@ -131,7 +100,7 @@ type Command struct {
 	Kind     Kind
 	Verb     string
 	Remember Remember
-	// Agent is the name /agent and /task --agent were given.
+	// Agent is the name /agent was given.
 	Agent string
 	// Project is the name the /project actions were given.
 	Project string
@@ -139,7 +108,7 @@ type Command struct {
 	Path string
 	// Writable is the --writable flag of /project add, or on of /project writable.
 	Writable bool
-	// Text is the system prompt /system and /project system were given (empty clears it), or the description /task was given.
+	// Text is the system prompt /system was given (empty clears it), or the action of an unknown /project.
 	Text    string
 	IsUsage bool
 }
@@ -174,8 +143,6 @@ func Parse(text string) Command {
 		return Command{Kind: KindAgent, Agent: arguments[0]}
 	case "close":
 		return Command{Kind: KindClose, IsUsage: len(arguments) > 0}
-	case "task":
-		return parseTask(arguments)
 	case "system":
 		return Command{Kind: KindSystem, Text: strings.TrimSpace(strings.Join(arguments, " "))}
 	case "project":
@@ -183,35 +150,6 @@ func Parse(text string) Command {
 	default:
 		return Command{Kind: KindUnknown, Verb: verb}
 	}
-}
-
-// parseTask reads /task [--agent <name>] [description]; --agent must follow /task directly, anywhere else it is
-// description text. Whether the agent exists is for the caller to check.
-func parseTask(arguments []string) Command {
-	task := Command{Kind: KindTask}
-	if len(arguments) > 0 && isAgentFlag(arguments[0]) {
-		if len(arguments) < 2 {
-			return Command{Kind: KindTask, IsUsage: true}
-		}
-		task.Agent = arguments[1]
-		arguments = arguments[2:]
-	}
-	task.Text = strings.TrimSpace(strings.Join(arguments, " "))
-	return task
-}
-
-// isAgentFlag accepts --agent and -agent, also when a phone keyboard turned the dashes into an em dash, an en dash
-// or a minus sign.
-func isAgentFlag(token string) bool {
-	normalized := strings.Map(func(character rune) rune {
-		switch character {
-		case '\u2014', '\u2013', '\u2212':
-			return '-'
-		default:
-			return character
-		}
-	}, token)
-	return normalized == "--agent" || normalized == "-agent"
 }
 
 // parseProject reads the /project actions; a bare /project is the help.
@@ -235,16 +173,7 @@ func parseProject(arguments []string) Command {
 			return Command{Kind: KindProjectRemove, IsUsage: true}
 		}
 		return Command{Kind: KindProjectRemove, Project: rest[0]}
-	case "switch":
-		if len(rest) != 1 {
-			return Command{Kind: KindProjectSwitch, IsUsage: true}
-		}
-		return Command{Kind: KindProjectSwitch, Project: rest[0]}
-	case "system":
-		if len(rest) < 2 {
-			return Command{Kind: KindProjectSystem, IsUsage: true}
-		}
-		return Command{Kind: KindProjectSystem, Project: rest[0], Text: strings.Join(rest[1:], " ")}
+
 	default:
 		return Command{Kind: KindProjectUnknown, Text: action}
 	}

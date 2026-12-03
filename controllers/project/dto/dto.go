@@ -5,14 +5,13 @@ import "telebrain/domain/project"
 
 // Project is a project as the console lists it.
 type Project struct {
-	ID           int64    `json:"id"`
-	Name         string   `json:"name"`
-	Path         string   `json:"path"`
-	Aliases      []string `json:"aliases"`
-	Writable     bool     `json:"writable"`
-	Enabled      bool     `json:"enabled"`
-	Description  string   `json:"description"`
-	SystemPrompt *string  `json:"system_prompt"`
+	ID          int64    `json:"id"`
+	Name        string   `json:"name"`
+	Path        string   `json:"path"`
+	Aliases     []string `json:"aliases"`
+	Writable    bool     `json:"writable"`
+	Enabled     bool     `json:"enabled"`
+	Description string   `json:"description"`
 }
 
 // ListResponse is the body of GET /api/projects.
@@ -31,7 +30,7 @@ func NewListResponse(projects []project.Project) ListResponse {
 		}
 		result = append(result, Project{
 			ID: stored.ID, Name: stored.Name, Path: stored.Path, Aliases: aliases, Writable: stored.Writable,
-			Enabled: stored.Enabled, Description: stored.Description, SystemPrompt: stored.SystemPrompt,
+			Enabled: stored.Enabled, Description: stored.Description,
 		})
 	}
 	return ListResponse{OK: true, Projects: result}
@@ -40,13 +39,12 @@ func NewListResponse(projects []project.Project) ListResponse {
 // WriteRequest is the body of POST /api/projects and PUT /api/projects/{id}; an omitted writable is false and an
 // omitted enabled is true.
 type WriteRequest struct {
-	Name         string   `json:"name"`
-	Path         string   `json:"path"`
-	Writable     *bool    `json:"writable"`
-	Enabled      *bool    `json:"enabled"`
-	Description  string   `json:"description"`
-	Aliases      []string `json:"aliases"`
-	SystemPrompt *string  `json:"system_prompt"`
+	Name        string   `json:"name"`
+	Path        string   `json:"path"`
+	Writable    *bool    `json:"writable"`
+	Enabled     *bool    `json:"enabled"`
+	Description string   `json:"description"`
+	Aliases     []string `json:"aliases"`
 }
 
 // Draft converts the request to what is stored.
@@ -54,7 +52,6 @@ func (request WriteRequest) Draft() project.Draft {
 	return project.Draft{
 		Name: request.Name, Path: request.Path, Aliases: request.Aliases, Description: request.Description,
 		Writable: request.Writable != nil && *request.Writable, Enabled: request.Enabled == nil || *request.Enabled,
-		SystemPrompt: request.SystemPrompt,
 	}
 }
 

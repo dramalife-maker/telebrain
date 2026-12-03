@@ -109,25 +109,16 @@ func runTodoSync(ctx context.Context, t *testing.T, inst *harness.Instance) {
 	})
 }
 
-// waitStoredDocument waits until the session workdir has a .brain/temp file prefixed with messageID.
+// waitStoredDocument waits until the agent home has a .brain/temp file prefixed with messageID.
 func waitStoredDocument(t *testing.T, inst *harness.Instance, messageID int64, fileName string) string {
 	t.Helper()
 	wantName := strconv.FormatInt(messageID, 10) + "_" + fileName
 	var found string
 	harness.Eventually(t, eventTimeout, "stored document "+wantName, func() bool {
-		path := filepath.Join(brainWorkdir(inst), ".brain", "temp", wantName)
+		path := filepath.Join(agentHome(inst, 1), ".brain", "temp", wantName)
 		if _, err := os.Stat(path); err == nil {
 			found = path
 			return true
-		}
-		// Project-bound sessions store under project/.brain/temp.
-		entries, _ := os.ReadDir(filepath.Join(inst.Dir, "projects"))
-		for _, entry := range entries {
-			path = filepath.Join(inst.Dir, "projects", entry.Name(), ".brain", "temp", wantName)
-			if _, err := os.Stat(path); err == nil {
-				found = path
-				return true
-			}
 		}
 		return false
 	})
@@ -176,5 +167,5 @@ func encodedBodyHas(body []byte, needle string) bool {
 
 // storedAttachment is the absolute path a notice names for the stored file of that name.
 func storedAttachment(inst *harness.Instance, name string) string {
-	return filepath.Join(brainWorkdir(inst), ".brain", "temp", name)
+	return filepath.Join(agentHome(inst, 1), ".brain", "temp", name)
 }

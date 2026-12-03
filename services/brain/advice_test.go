@@ -3,12 +3,14 @@ package brain_test
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"telebrain/domain/agent"
+	"telebrain/domain/agenthome"
 	"telebrain/domain/chat"
 	"telebrain/domain/inbox"
 	"telebrain/domain/memory"
@@ -122,6 +124,33 @@ func (fixture *fixture) adviceReplies() {
 			}
 		}
 		return nil
+	}
+}
+
+// Feature: 建議討論的工作目錄
+//
+//	Scenario: 建議討論 session 開在大腦 agent 的家（advice-discussion-session: Advice sessions start without home context）
+//	  Given 大腦 agent test 編號 7、沒有自訂家
+//	  When 建議 7 的第一個回合開 session
+//	  Then 工作目錄是 <資料庫資料夾>\agents\7
+//
+// spectra-scenario: advice-discussion-session / Advice session works in the agent home
+// spectra-scenario: agent-session-home / Default home
+func Test_Brain_Discussion_RunsInTheAgentHome(t *testing.T) {
+	data := t.TempDir()
+	agents := map[string]settingsdomain.AgentConfig{"test": homeAgent(7, "")}
+	fixture := newFixture(t, func(options *brain.Options) {
+		options.Advice, options.Brain.Agent, options.Agents = discussed(), "test", agents
+		options.Home = brain.AgentHomes(agenthome.Homes{DatabasePath: filepath.Join(data, "telebrain.db")}, agents)
+	})
+	fixture.adviceReplies()
+
+	if err := fixture.brain.Handle(t.Context(), replyMessage("怎麼回")); err != nil {
+		t.Fatal(err)
+	}
+
+	if cwd, want := fixture.cwdOf(0), filepath.Join(data, "agents", "7"); cwd != want {
+		t.Fatalf("cwd %q, want %q", cwd, want)
 	}
 }
 

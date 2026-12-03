@@ -142,26 +142,9 @@ func (repository *Projects) SetWritable(_ context.Context, name string, writable
 	return project.NotFoundName(name)
 }
 
-// SetSystemPrompt implements project.Repository.
-func (repository *Projects) SetSystemPrompt(_ context.Context, name string, prompt *string) error {
-	if repository.FailWith != nil {
-		return repository.FailWith
-	}
-	repository.mutex.Lock()
-	defer repository.mutex.Unlock()
-	for id, row := range repository.rows {
-		if strings.EqualFold(row.Name, name) {
-			row.SystemPrompt = prompt
-			repository.rows[id] = row
-			return nil
-		}
-	}
-	return project.NotFoundName(name)
-}
-
 func fromDraft(id int64, draft project.Draft) project.Project {
 	return project.Project{
 		ID: id, Name: draft.Name, Path: draft.Path, Aliases: draft.Aliases, Writable: draft.Writable,
-		Enabled: draft.Enabled, Description: draft.Description, SystemPrompt: draft.SystemPrompt,
+		Enabled: draft.Enabled, Description: draft.Description,
 	}
 }

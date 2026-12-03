@@ -4,13 +4,15 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"path/filepath"
+	"slices"
+	"strings"
 
 	domain "telebrain/domain/agent"
-	"telebrain/domain/permission"
 	"telebrain/domain/project"
 )
 
-// ToolGate lets the brain call the listed MCP tools and run any tool that is not an MCP tool; every other
+// ToolGate is the gate of a session whose agent cannot be told to ask before every tool: it lets the brain call the listed MCP tools and run any tool that is not an MCP tool; every other
 // MCP-kind request is refused.
 type ToolGate struct {
 	allowedTitles map[string]struct{}
@@ -67,37 +69,88 @@ type AuditWriter interface {
 	Handle(ctx context.Context, content string) error
 }
 
-// ProjectGate decides the permission requests of a session bound to a project by the project's writable flag: the
-// listed MCP tools are always allowed; of the others a write is refused on a read-only project, with a line in the
-// audit log, and reads and commands are allowed.
-type ProjectGate struct {
-	target        project.Project
-	allowedTitles map[string]struct{}
-	audit         AuditWriter
+// HomeGate decides the permission requests of a conversation session whose agent asks before every tool. A file edit
+// is allowed only when every file it names is inside the home of the agent or inside an accessible, enabled, writable
+// project, links followed; a refused one is recorded in the audit log. Every other request is allowed. A shell command
+// names no file, so a read-only project does not hold it back.
+type HomeGate struct {
+	home       string
+	accessible []int64
+	projects   ProjectLister
+	audit      AuditWriter
 }
 
-var _ domain.PermissionGate = (*ProjectGate)(nil)
+var _ domain.PermissionGate = (*HomeGate)(nil)
 
-// NewProjectGate creates the gate of target; audit may be nil.
-func NewProjectGate(target project.Project, allowed []string, audit AuditWriter) *ProjectGate {
-	titles := make(map[string]struct{}, len(allowed))
-	for _, title := range allowed {
-		titles[title] = struct{}{}
-	}
-	return &ProjectGate{target: target, allowedTitles: titles, audit: audit}
+// NewHomeGate creates the gate of a session in home whose agent may access the projects with the ids; projects and
+// audit may be nil.
+func NewHomeGate(home string, accessible []int64, projects ProjectLister, audit AuditWriter) *HomeGate {
+	return &HomeGate{home: home, accessible: accessible, projects: projects, audit: audit}
 }
+
+// notebookTool is the title claude-agent-acp gives its notebook editor, whose kind is "other".
+const notebookTool = "NotebookEdit"
 
 // Allow implements domain.PermissionGate.
-func (gate *ProjectGate) Allow(ctx context.Context, ask domain.PermissionAsk) bool {
-	if _, isAllowed := gate.allowedTitles[ask.Title]; isAllowed {
-		slog.InfoContext(ctx, "brain calls a tool", "title", ask.Title)
+func (gate *HomeGate) Allow(ctx context.Context, ask domain.PermissionAsk) bool {
+	isEdit := ask.Kind == "edit" || ask.Kind == otherKind && ask.Title == notebookTool
+	isRemoval := ask.Kind == "delete" || ask.Kind == "move"
+	if !isEdit && !isRemoval {
 		return true
 	}
-	if permission.Allows(permission.ActionOf(ask.Kind), gate.target.Writable) {
-		slog.InfoContext(ctx, "brain runs a tool in a project", "project", gate.target.Name, "kind", ask.Kind, "title", ask.Title)
+	// the content of an edit may look like a path; a removal or a move must have no field that could name another file
+	if len(ask.Paths) > 0 && !ask.TargetsMalformed && (isEdit || !ask.PathsUnsafe) && gate.holds(ctx, ask.Paths) {
 		return true
 	}
-	slog.WarnContext(ctx, "brain refused beyond the project permission", "project", gate.target.Name, "kind", ask.Kind, "title", ask.Title)
+	slog.WarnContext(ctx, "refused a file edit outside the home and the writable projects", "kind", ask.Kind, "title", ask.Title)
 	recordRefusal(ctx, gate.audit, ask)
 	return false
+}
+
+// holds reports whether every path is inside a folder the session may write. A relative path starts at the home.
+func (gate *HomeGate) holds(ctx context.Context, paths []string) bool {
+	roots := gate.writableRoots(ctx)
+	for _, path := range paths {
+		if strings.HasPrefix(path, "~") {
+			return false
+		}
+		if !filepath.IsAbs(path) {
+			path = gate.home + string(filepath.Separator) + path
+		}
+		target, ok := project.RealPath(path)
+		if !ok || !slices.ContainsFunc(roots, func(root string) bool { return isInside(root, target) }) {
+			return false
+		}
+	}
+	return true
+}
+
+// writableRoots are the real paths of the home and of the writable projects, read at every ask so that a change of a
+// project counts at once. A list that cannot be read leaves the home.
+func (gate *HomeGate) writableRoots(ctx context.Context) []string {
+	folders := []string{gate.home}
+	if gate.projects != nil {
+		listed, err := gate.projects.Handle(ctx)
+		if err != nil {
+			slog.WarnContext(ctx, "could not list the projects for a permission request", "error", err)
+		}
+		for _, candidate := range listed {
+			if candidate.Enabled && candidate.Writable && slices.Contains(gate.accessible, candidate.ID) {
+				folders = append(folders, candidate.Path)
+			}
+		}
+	}
+	roots := make([]string, 0, len(folders))
+	for _, folder := range folders {
+		if root, ok := project.RealPath(folder); ok && root != "" {
+			roots = append(roots, root)
+		}
+	}
+	return roots
+}
+
+// isInside tells whether path is root or below it.
+func isInside(root, path string) bool {
+	relative, err := filepath.Rel(root, path)
+	return err == nil && filepath.IsLocal(relative)
 }

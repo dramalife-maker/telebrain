@@ -56,19 +56,12 @@ func Test_Parse_Table(t *testing.T) {
 		{name: "remember without action", text: "/remember", want: command.Command{Kind: command.KindRemember, IsUsage: true}},
 		{name: "remember unknown action", text: "/remember nonsense", want: command.Command{Kind: command.KindRemember, IsUsage: true}},
 		{name: "remember action in capitals", text: "/remember LIST", want: command.Command{Kind: command.KindRemember, Remember: command.Remember{Action: command.ActionList}}},
-		{name: "project switch", text: "/project switch alpha", want: command.Command{Kind: command.KindProjectSwitch, Project: "alpha"}},
-		{name: "project switch in capitals with bot name", text: "/Project@my_bot SWITCH Alpha", want: command.Command{Kind: command.KindProjectSwitch, Project: "Alpha"}},
-		{name: "project switch none", text: "/project switch none", want: command.Command{Kind: command.KindProjectSwitch, Project: "none"}},
-		{name: "project switch without name", text: "/project switch", want: command.Command{Kind: command.KindProjectSwitch, IsUsage: true}},
-		{name: "project switch with two names", text: "/project switch a b", want: command.Command{Kind: command.KindProjectSwitch, IsUsage: true}},
-		{name: "project system", text: "/project system alpha 先讀 README", want: command.Command{Kind: command.KindProjectSystem, Project: "alpha", Text: "先讀 README"}},
-		{name: "project system quoted text", text: `/project system alpha "a  b"`, want: command.Command{Kind: command.KindProjectSystem, Project: "alpha", Text: "a  b"}},
-		{name: "project system empty text clears", text: `/project system alpha ""`, want: command.Command{Kind: command.KindProjectSystem, Project: "alpha"}},
-		{name: "project system without text", text: "/project system alpha", want: command.Command{Kind: command.KindProjectSystem, IsUsage: true}},
-		{name: "project system without name", text: "/project system", want: command.Command{Kind: command.KindProjectSystem, IsUsage: true}},
 		{name: "system with text", text: "/system 不要動 migration", want: command.Command{Kind: command.KindSystem, Text: "不要動 migration"}},
 		{name: "system without text clears", text: "/system", want: command.Command{Kind: command.KindSystem}},
 		{name: "system with blank quotes clears", text: `/system " "`, want: command.Command{Kind: command.KindSystem}},
+		{name: "removed project switch", text: "/project switch alpha", want: command.Command{Kind: command.KindProjectUnknown, Text: "switch"}},
+		{name: "removed project system", text: "/project system alpha x", want: command.Command{Kind: command.KindProjectUnknown, Text: "system"}},
+		{name: "removed task", text: "/task 做事", want: command.Command{Kind: command.KindUnknown, Verb: "task"}},
 		{name: "unknown verb", text: "/whatever", want: command.Command{Kind: command.KindUnknown, Verb: "whatever"}},
 		{name: "unbalanced quote", text: `/remember add "oops`, want: command.Command{Kind: command.KindBadQuote}},
 	}
@@ -98,23 +91,5 @@ func Test_Texts(t *testing.T) {
 	}
 	if got := command.UnknownReply("whatever"); !strings.HasPrefix(got, "不認得的指令 /whatever。\n\n可用指令：") {
 		t.Fatalf("UnknownReply = %q", got)
-	}
-}
-
-// Feature: /project 用法文字
-//
-//	Scenario: 切換用法列出可用專案並排序，沒有專案時寫（沒有）（go-project-system-prompt: Project switch and system prompt command parity）
-//	  Given 專案名稱 [beta alpha] 與空清單
-//	  When 取得 /project switch 的用法
-//	  Then 「用法：/project switch <名稱>|none」後接「可用專案：alpha, beta」或「可用專案：（沒有）」
-func Test_ProjectSwitchUsage(t *testing.T) {
-	withNames := command.ProjectSwitchUsage([]string{"beta", "alpha"})
-	withoutNames := command.ProjectSwitchUsage(nil)
-
-	if withNames != "用法：/project switch <名稱>|none\n可用專案：alpha, beta" || withoutNames != "用法：/project switch <名稱>|none\n可用專案：（沒有）" {
-		t.Fatalf("usage = %q / %q", withNames, withoutNames)
-	}
-	if command.ProjectSystemUsage != "用法：/project system <名稱> <文字>" {
-		t.Fatalf("system usage = %q", command.ProjectSystemUsage)
 	}
 }

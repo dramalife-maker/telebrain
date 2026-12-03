@@ -23,6 +23,7 @@ import (
 	setupctrl "telebrain/controllers/setup"
 	statusctrl "telebrain/controllers/status"
 	"telebrain/database/repository"
+	"telebrain/domain/agenthome"
 	"telebrain/domain/relay"
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/routers"
@@ -253,7 +254,7 @@ func startSupervisorBuilt(t *testing.T, telegramURL string, stored *settingsdoma
 	)
 	output := &lockedBuffer{}
 	if conversationStarter == nil {
-		conversationStarter = conversation.NewService(nil, nil, nil, relay.New(), nil, nil, conversation.MemoryCommands{}, conversation.ProjectCommands{}, nil, nil, nil, conversation.Downloads{}, conversation.NewMemoryNotifier(), conversation.Workdir(t.TempDir()), nil, nil, conversation.HeartbeatSetup{}, conversation.FollowupSetup{})
+		conversationStarter = conversation.NewService(nil, nil, nil, relay.New(), nil, nil, conversation.MemoryCommands{}, conversation.ProjectCommands{}, nil, nil, nil, conversation.Downloads{}, conversation.NewMemoryNotifier(), conversation.Workdir(t.TempDir()), nil, nil, conversation.HeartbeatSetup{}, conversation.FollowupSetup{}, agenthome.Homes{})
 	}
 	dependencies := supervisor.Dependencies{
 		Repository:      settingsRepository,

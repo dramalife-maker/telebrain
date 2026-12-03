@@ -15,6 +15,12 @@ import (
 //
 //	對應 openspec desktop-project-catalog: Desktop project catalog CRUD；
 //	Project catalog API is loopback REST
+//
+// spectra-scenario: desktop-project-catalog / Add registers a read-only enabled project
+// spectra-scenario: desktop-project-catalog / Add rejects a missing directory
+// spectra-scenario: desktop-project-catalog / Edit changes catalog fields including writable and enabled
+// spectra-scenario: desktop-project-catalog / Delete removes the catalog row
+// spectra-scenario: go-project-system-prompt / Projects are listed
 func Test_ProjectAPI_CRUD(t *testing.T) {
 	verifies(t, "desktop-project-catalog", "Desktop project catalog CRUD")
 	verifies(t, "desktop-project-catalog", "Project catalog API is loopback REST")
@@ -30,6 +36,10 @@ func Test_ProjectAPI_CRUD(t *testing.T) {
 	}
 	if demo.Path == "" || !samePath(demo.Path, demoPath) {
 		t.Fatalf("path = %q want %q", demo.Path, demoPath)
+	}
+
+	if listed := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet, "/api/projects", nil); strings.Contains(string(listed.Body), "system_prompt") {
+		t.Fatalf("the project list still has a system prompt: %s", listed.Body)
 	}
 
 	missing := filepath.Join(inst.Dir, "no-such-dir")

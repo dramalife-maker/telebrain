@@ -93,7 +93,7 @@ func (brain *Brain) discuss(ctx context.Context, message chat.IncomingMessage, a
 // runAdviceTurn opens the session of the advice, runs one turn in it and closes it; the agent session id is stored for
 // the next turn. The agent it ran on is returned.
 func (brain *Brain) runAdviceTurn(ctx context.Context, message chat.IncomingMessage, advice inbox.AdviceBatch) (string, error) {
-	active := &slot{openedAt: brain.options.Now(), cwd: brain.options.Workdir}
+	active := &slot{openedAt: brain.options.Now()}
 	agentName, err := brain.openAdviceSession(ctx, advice.ID, active)
 	if err != nil {
 		brain.options.Advice.RecordReply(ctx, advice.ID, brain.errorText(err), message.ConversationID, message.ThreadID, nil)
@@ -134,17 +134,16 @@ func (brain *Brain) openAdviceSession(ctx context.Context, adviceID int64, activ
 }
 
 // openAdviceAgent opens the session of agentName into active, resuming resumeID unless it is blank. The session is
-// opened as a session of the conversation that is bound to no project: the same working directory, gate and MCP servers.
+// opened as a session of the conversation: the home of the agent as working directory, the same gate and MCP servers.
 func (brain *Brain) openAdviceAgent(ctx context.Context, active *slot, agentName, resumeID string) error {
 	resolved, err := brain.options.Resolver.Resolve(ctx, agentName)
 	if err != nil {
 		return err
 	}
-	openOptions := domain.OpenOptions{
-		Cwd: brain.options.Workdir, Mode: domain.ModeAuto, Gate: brain.options.Gate,
-		Model: resolved.Model, Effort: resolved.Effort, MCPServers: brain.options.MCPServers,
-		OnEvent: func(event domain.Event) { active.onEvent(context.WithoutCancel(ctx), event) },
+	if active.cwd, err = brain.options.Home(agentName); err != nil {
+		return err
 	}
+	openOptions := brain.sessionOptions(ctx, agentName, resolved, active)
 	var opened domain.Session
 	if resumeID != "" {
 		opened, err = resolved.Backend.Resume(ctx, resumeID, openOptions)
@@ -156,6 +155,9 @@ func (brain *Brain) openAdviceAgent(ctx context.Context, active *slot, agentName
 	}
 	active.session = opened
 	active.record = session.Record{Agent: &agentName}
+	if resumeID == "" {
+		brain.tellAccess(ctx, active, agentName)
+	}
 	return nil
 }
 

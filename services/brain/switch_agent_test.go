@@ -134,26 +134,21 @@ func Test_Brain_SwitchAgent_UnknownOrDisabled_ChangesNothing(t *testing.T) {
 
 // Feature: /agent 切換
 //
-//	Scenario: 專案綁定與 system prompt 在切換後保留（go-agent-switch-notify: Agent switch parity）
-//	  Given 紀錄綁定專案 5 並有 system prompt 的主聊天 session
+//	Scenario: system prompt 在切換後保留（go-agent-switch-notify: Agent switch parity）
+//	  Given 紀錄有 system prompt 的主聊天 session
 //	  When 切換到 cursor
-//	  Then 紀錄仍是專案 5 與同一個 system prompt，新 session 先收到 system prompt
-func Test_Brain_SwitchAgent_KeepsProjectBindingAndSystemPrompt(t *testing.T) {
+//	  Then 紀錄仍是同一個 system prompt，新 session 先收到它
+func Test_Brain_SwitchAgent_KeepsSystemPrompt(t *testing.T) {
 	fixture := newFixture(t, withCursor)
-	project, systemPrompt := int64(5), "專案規則"
-	_ = fixture.sessions.Upsert(t.Context(), session.Record{ChatID: "1001", AgentSessionID: "acp-old", Agent: text("fake"), ProjectID: &project, SystemPrompt: &systemPrompt}, time.Now())
+	systemPrompt := "話題規則"
+	_ = fixture.sessions.Upsert(t.Context(), session.Record{ChatID: "1001", AgentSessionID: "acp-old", Agent: text("fake"), SystemPrompt: &systemPrompt}, time.Now())
 	_ = fixture.brain.Handle(t.Context(), message("ping"))
 
 	reply := fixture.brain.SwitchAgent(t.Context(), "1001", nil, "cursor")
 
 	record, _ := fixture.sessions.Get(t.Context(), "1001", nil)
-	var fresh []string
-	for index := range fixture.backend.sessions {
-		if len(promptsOf(fixture, index)) > 0 && promptsOf(fixture, index)[0] == systemPrompt && index > 0 {
-			fresh = promptsOf(fixture, index)
-		}
-	}
-	if reply != switchedReply || record == nil || record.ProjectID == nil || *record.ProjectID != 5 || record.SystemPrompt == nil || *record.SystemPrompt != systemPrompt || len(fresh) == 0 {
+	fresh := promptsOf(fixture, len(fixture.backend.sessions)-1)
+	if reply != switchedReply || record == nil || record.SystemPrompt == nil || *record.SystemPrompt != systemPrompt || len(fresh) == 0 || fresh[0] != systemPrompt {
 		t.Fatalf("reply %q, record %+v, new session prompts %q", reply, record, fresh)
 	}
 }

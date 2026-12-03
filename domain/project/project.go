@@ -14,25 +14,23 @@ import (
 
 // Project is a registered project.
 type Project struct {
-	ID           int64
-	Name         string
-	Path         string
-	Aliases      []string
-	Writable     bool
-	Enabled      bool
-	Description  string
-	SystemPrompt *string
+	ID          int64
+	Name        string
+	Path        string
+	Aliases     []string
+	Writable    bool
+	Enabled     bool
+	Description string
 }
 
 // Draft is what is written when a project is created or replaced.
 type Draft struct {
-	Name         string
-	Path         string
-	Aliases      []string
-	Writable     bool
-	Enabled      bool
-	Description  string
-	SystemPrompt *string
+	Name        string
+	Path        string
+	Aliases     []string
+	Writable    bool
+	Enabled     bool
+	Description string
 }
 
 // Error is a failure whose text is shown to the user as it is.
@@ -86,8 +84,6 @@ type Repository interface {
 	Delete(ctx context.Context, id int64) error
 	// SetWritable switches the writable flag of the project called name regardless of letter case; a missing name is NotFoundName.
 	SetWritable(ctx context.Context, name string, writable bool) error
-	// SetSystemPrompt stores or clears (nil) the default system prompt of the project called name; a missing name is NotFoundName.
-	SetSystemPrompt(ctx context.Context, name string, prompt *string) error
 }
 
 // ResolvePath turns path into an absolute path of an existing directory; a leading ~ is the home directory.

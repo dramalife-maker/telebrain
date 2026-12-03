@@ -12,7 +12,7 @@ web
 
 ## Product Purpose
 
-telebrain 是以聊天軟體（Telegram）為前端的個人 agent gateway：記待辦、排程、透過 `/task` 把工作交給 agent CLI。網頁控制台（`views/`）是坐在電腦前的第二入口（Telegram 是外出時的入口），兩邊都能操作。導覽為：總覽、行事曆、收件匣、排程、情境（記憶／專案／對話紀錄，依情境分類）、設定（聊天、收件匣規則、大腦、Agent、模型、系統、日誌）。
+telebrain 是以聊天軟體（Telegram）為前端的個人 agent gateway：記待辦、排程、把工作交給 agent CLI。網頁控制台（`views/`）是坐在電腦前的第二入口（Telegram 是外出時的入口），兩邊都能操作。導覽為：總覽、行事曆、收件匣、排程、情境（記憶／專案／對話紀錄，依情境分類）、設定（聊天、收件匣規則、大腦、Agent、模型、系統、日誌）。
 
 ## Capabilities and Constraints
 

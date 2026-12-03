@@ -17,10 +17,10 @@ func text(value string) *string { return &value }
 
 // Feature: 建立專案
 //
-//	Scenario: 名稱去空白、路徑解析為絕對目錄、提示詞去空白（go-project-system-prompt: Project API parity）
+//	Scenario: 名稱去空白、路徑解析為絕對目錄（go-project-system-prompt: Project API parity）
 //	  Given 一個存在的目錄
 //	  When 以空白名稱、不存在的路徑、有效資料、重複名稱建立
-//	  Then 空名稱回 ErrEmptyName、壞路徑被拒；有效者存入去空白的名稱與提示詞（空白提示詞為空）並發布 projects；重複名稱被拒且不發布
+//	  Then 空名稱回 ErrEmptyName、壞路徑被拒；有效者存入去空白的名稱並發布 projects；重複名稱被拒且不發布
 func Test_CreateProject_Handle_Table(t *testing.T) {
 	directory := t.TempDir()
 	repository, publisher := fake.NewProjects(), &todofake.Publisher{}
@@ -29,17 +29,16 @@ func Test_CreateProject_Handle_Table(t *testing.T) {
 	_, emptyErr := create.Handle(context.Background(), project.Draft{Name: "  ", Path: directory})
 	_, pathErr := create.Handle(context.Background(), project.Draft{Name: "a", Path: directory + "/nope"})
 	topicsAfterFailures := len(publisher.Topics())
-	id, err := create.Handle(context.Background(), project.Draft{Name: " alpha ", Path: directory, Enabled: true, SystemPrompt: text("  先讀 README  ")})
-	blank, blankErr := create.Handle(context.Background(), project.Draft{Name: "beta", Path: directory, SystemPrompt: text("   ")})
+	id, err := create.Handle(context.Background(), project.Draft{Name: " alpha ", Path: directory, Enabled: true})
+	_, blankErr := create.Handle(context.Background(), project.Draft{Name: "beta", Path: directory})
 	_, duplicateErr := create.Handle(context.Background(), project.Draft{Name: "ALPHA", Path: directory})
 
 	stored, _ := repository.Get(context.Background(), id)
-	storedBlank, _ := repository.Get(context.Background(), blank)
 	if !errors.Is(emptyErr, project.ErrEmptyName) || pathErr == nil || topicsAfterFailures != 0 {
 		t.Fatalf("failures: %v %v topics %d", emptyErr, pathErr, topicsAfterFailures)
 	}
-	if err != nil || blankErr != nil || stored.Name != "alpha" || stored.SystemPrompt == nil || *stored.SystemPrompt != "先讀 README" || storedBlank.SystemPrompt != nil {
-		t.Fatalf("stored: %+v %+v %v %v", stored, storedBlank, err, blankErr)
+	if err != nil || blankErr != nil || stored.Name != "alpha" {
+		t.Fatalf("stored: %+v %v %v", stored, err, blankErr)
 	}
 	if duplicateErr == nil || duplicateErr.Error() != `已經有一個專案叫 "ALPHA" 了。` {
 		t.Fatalf("duplicate: %v", duplicateErr)
@@ -78,33 +77,5 @@ func Test_UpdateAndDeleteProject_Handle(t *testing.T) {
 	}
 	if deleteErr != nil || len(left) != 0 || len(publisher.Topics()) != afterUpdate+1 {
 		t.Fatalf("delete: %v left %d", deleteErr, len(left))
-	}
-}
-
-// Feature: 專案預設提示詞
-//
-//	Scenario: 設定、清除與找不到專案，文字照原樣儲存不去空白（go-project-system-prompt: Project switch and system prompts）
-//	  Given 一個專案 alpha
-//	  When 設定「  先讀 README  」、設定空字串、設定不存在的專案
-//	  Then 先照原樣存「  先讀 README  」、空字串清除（nil），不存在的專案回找不到；成功時發布 projects
-func Test_SetProjectSystemPrompt_Handle(t *testing.T) {
-	repository, publisher := fake.NewProjects(), &todofake.Publisher{}
-	_, _ = repository.Create(context.Background(), project.Draft{Name: "alpha", Path: "p"}, time.Now())
-	set := command.NewSetProjectSystemPrompt(repository, publisher)
-
-	setErr := set.Handle(context.Background(), "ALPHA", "  先讀 README  ")
-	withText, _ := repository.Find(context.Background(), "alpha")
-	clearErr := set.Handle(context.Background(), "alpha", "")
-	cleared, _ := repository.Find(context.Background(), "alpha")
-	missing := set.Handle(context.Background(), "ghost", "x")
-
-	if setErr != nil || withText.SystemPrompt == nil || *withText.SystemPrompt != "  先讀 README  " {
-		t.Fatalf("set: %v %+v", setErr, withText)
-	}
-	if clearErr != nil || cleared.SystemPrompt != nil || !project.IsNotFound(missing) {
-		t.Fatalf("clear: %v %+v missing %v", clearErr, cleared, missing)
-	}
-	if len(publisher.Topics()) != 2 {
-		t.Fatalf("topics = %v", publisher.Topics())
 	}
 }

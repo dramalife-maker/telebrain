@@ -56,7 +56,7 @@ func jsonString(value string) string { return `"` + strings.ReplaceAll(value, `\
 //	Scenario: 新增、列出、更新、刪除，JSON 欄位與 Rust 版一致（go-project-system-prompt: Project API parity）
 //	  Given 空的專案庫與一個存在的目錄
 //	  When 新增（未給 writable/enabled）、列出、以全部欄位更新、再列出、刪除、再列出
-//	  Then 新增回 {ok,id}；預設唯讀且啟用、aliases 為 []、system_prompt 為 null；更新後欄位改變、提示詞去空白；刪除後列表為空；每次寫入發布 projects
+//	  Then 新增回 {ok,id}；預設唯讀且啟用、aliases 為 []、沒有 system_prompt 欄位（送了也不收）；更新後欄位改變；刪除後列表為空；每次寫入發布 projects
 func Test_Controller_ProjectLifecycle(t *testing.T) {
 	app, publisher, _ := newApp()
 	directory := t.TempDir()
@@ -75,14 +75,14 @@ func Test_Controller_ProjectLifecycle(t *testing.T) {
 	}
 	if !strings.Contains(firstList, `"name":"alpha"`) || !strings.Contains(firstList, `"aliases":[]`) ||
 		!strings.Contains(firstList, `"writable":false`) || !strings.Contains(firstList, `"enabled":true`) ||
-		!strings.Contains(firstList, `"system_prompt":null`) || !strings.HasPrefix(firstList, `{"ok":true,"projects":[{"id":1,`) {
+		strings.Contains(firstList, `system_prompt`) || !strings.HasPrefix(firstList, `{"ok":true,"projects":[{"id":1,`) {
 		t.Fatalf("first list = %s", firstList)
 	}
 	if updateStatus != http.StatusOK || updateBody != `{"ok":true}` {
 		t.Fatalf("update: %d %s", updateStatus, updateBody)
 	}
 	if !strings.Contains(secondList, `"name":"alpha2"`) || !strings.Contains(secondList, `"aliases":["a"]`) || !strings.Contains(secondList, `"writable":true`) ||
-		!strings.Contains(secondList, `"enabled":false`) || !strings.Contains(secondList, `"description":"說明"`) || !strings.Contains(secondList, `"system_prompt":"先讀 README"`) {
+		!strings.Contains(secondList, `"enabled":false`) || !strings.Contains(secondList, `"description":"說明"`) || strings.Contains(secondList, `system_prompt`) {
 		t.Fatalf("second list = %s", secondList)
 	}
 	if deleteStatus != http.StatusOK || deleteBody != `{"ok":true}` || lastList != `{"ok":true,"projects":[]}` || len(publisher.Topics()) != 3 {

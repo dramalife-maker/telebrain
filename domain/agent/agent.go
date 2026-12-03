@@ -50,7 +50,9 @@ type PermissionAsk struct {
 	// glob or file name pattern can leave its path. Command is the command a tool runs.
 	Paths       []string
 	PathsUnsafe bool
-	Command     string
+	// TargetsMalformed is true when a field that names a file the tool works on could not be read.
+	TargetsMalformed bool
+	Command          string
 	// Glob is the file name filter of a search; blank when the request names none.
 	Glob string
 }

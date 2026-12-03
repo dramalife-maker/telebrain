@@ -161,7 +161,6 @@ var (
 		projectcommand.NewCreateProject,
 		projectcommand.NewUpdateProject,
 		projectcommand.NewDeleteProject,
-		projectcommand.NewSetProjectSystemPrompt,
 		projectcommand.NewSetProjectWritable,
 		projectcommand.NewRemoveProject,
 		projectquery.NewListProjects,

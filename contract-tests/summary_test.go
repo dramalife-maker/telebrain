@@ -57,14 +57,14 @@ func Test_Reset_SummarizesMainChat_AndInjectsIntoNewSession(t *testing.T) {
 	if len(sessions) != 2 {
 		t.Fatalf("agent sessions = %d, want 2", len(sessions))
 	}
-	old := sessions[0].Prompts
+	old := withoutAccessNote(t, sessions[0].Prompts)
 	if len(old) != 4 || !strings.HasPrefix(old[len(old)-1], summaryMarker) {
 		t.Fatalf("old session prompts = %q, want the summary request last", old)
 	}
 	if summary, ok := savedSummary(ctx, t, inst, 0); !ok || summary != "上次在談報價" {
 		t.Fatalf("saved summary = %q (%v)", summary, ok)
 	}
-	fresh := waitSessionPrompts(t, inst, 1, 4)
+	fresh := withoutAccessNote(t, waitSessionPrompts(t, inst, 1, 5))
 	if len(fresh) != 4 || !strings.Contains(fresh[0], briefingMarker) || !strings.HasPrefix(fresh[1], memoryInjectPrefix) ||
 		fresh[2] != summaryInjectPrefix+"上次在談報價" || !strings.HasSuffix(fresh[3], "ping again") {
 		t.Fatalf("new session prompts = %q", fresh)
@@ -115,7 +115,7 @@ func Test_Reset_SummaryFailure_KeepsPreviousSummary_Table(t *testing.T) {
 			if summary, ok := savedSummary(ctx, t, inst, 0); !ok || summary != "舊摘要" {
 				t.Fatalf("saved summary = %q (%v), want it kept", summary, ok)
 			}
-			third := waitSessionPrompts(t, inst, 2, 2)
+			third := withoutAccessNote(t, waitSessionPrompts(t, inst, 2, 3))
 			if !strings.Contains(third[0], briefingMarker) || !containsAny(third, summaryInjectPrefix+"舊摘要") {
 				t.Fatalf("third session prompts = %q", third)
 			}

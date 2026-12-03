@@ -29,7 +29,6 @@ type sessionRow struct {
 	ThreadID       *int64
 	AgentSessionID string
 	Agent          *string
-	ProjectID      *int64
 	SystemPrompt   *string
 	Summary        *string
 }
@@ -71,7 +70,7 @@ func (repository *SessionRepository) Get(ctx context.Context, chatID string, thr
 	}
 	var rows []sessionRow
 	err = repository.db.WithContext(ctx).Raw(
-		"SELECT chat_id, thread_id, agent_session_id, agent, project_id, system_prompt, summary "+
+		"SELECT chat_id, thread_id, agent_session_id, agent, system_prompt, summary "+
 			"FROM sessions WHERE chat_id = ? AND thread_id IS ?", chat, thread,
 	).Scan(&rows).Error
 	if err != nil {
@@ -83,7 +82,7 @@ func (repository *SessionRepository) Get(ctx context.Context, chatID string, thr
 	row := rows[0]
 	return &session.Record{
 		ChatID: strconv.FormatInt(row.ChatID, 10), ThreadID: formatThreadID(row.ThreadID), AgentSessionID: row.AgentSessionID, Agent: row.Agent,
-		ProjectID: row.ProjectID, SystemPrompt: row.SystemPrompt, Summary: row.Summary,
+		SystemPrompt: row.SystemPrompt, Summary: row.Summary,
 	}, nil
 }
 
@@ -108,9 +107,9 @@ func (repository *SessionRepository) Upsert(ctx context.Context, record session.
 	stamp := models.Time{Time: at}
 	err = repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		update := tx.Exec(
-			"UPDATE sessions SET agent_session_id = ?, agent = ?, project_id = ?, system_prompt = ?, updated_at = ? "+
+			"UPDATE sessions SET agent_session_id = ?, agent = ?, system_prompt = ?, updated_at = ? "+
 				"WHERE chat_id = ? AND thread_id IS ?",
-			record.AgentSessionID, record.Agent, record.ProjectID, record.SystemPrompt, stamp, chat, thread,
+			record.AgentSessionID, record.Agent, record.SystemPrompt, stamp, chat, thread,
 		)
 		if update.Error != nil {
 			return update.Error
@@ -119,8 +118,8 @@ func (repository *SessionRepository) Upsert(ctx context.Context, record session.
 			return nil
 		}
 		return tx.Exec(
-			"INSERT INTO sessions (chat_id, thread_id, agent_session_id, agent, project_id, system_prompt, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-			chat, thread, record.AgentSessionID, record.Agent, record.ProjectID, record.SystemPrompt, stamp,
+			"INSERT INTO sessions (chat_id, thread_id, agent_session_id, agent, system_prompt, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+			chat, thread, record.AgentSessionID, record.Agent, record.SystemPrompt, stamp,
 		).Error
 	})
 	if err != nil {
@@ -174,8 +173,7 @@ type sessionListingRow struct {
 func (repository *SessionRepository) List(ctx context.Context) ([]session.Listing, error) {
 	var rows []sessionListingRow
 	err := repository.db.WithContext(ctx).Raw(
-		"SELECT s.chat_id, s.thread_id, s.agent_session_id, s.agent, p.name AS project_name, s.summary, s.updated_at " +
-			"FROM sessions s LEFT JOIN projects p ON p.id = s.project_id ORDER BY s.updated_at DESC",
+		"SELECT chat_id, thread_id, agent_session_id, agent, summary, updated_at FROM sessions ORDER BY updated_at DESC",
 	).Scan(&rows).Error
 	if err != nil {
 		return nil, fmt.Errorf("list sessions: %w", err)

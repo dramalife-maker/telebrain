@@ -2670,9 +2670,8 @@
   .ctx-value { flex: 1 1 200px; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; }
   .ctx-value-empty { color: var(--subtle); }
   .ctx-editor { display: flex; flex-direction: column; gap: 8px; margin: 10px 0 0 126px; }
-  .ctx-input, .ctx-memory-input, #project-new-system { width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--text); border-radius: var(--radius-button); background: var(--input); color: var(--text); font: inherit; font-size: var(--font-secondary); line-height: 1.7; resize: vertical; }
+  .ctx-input, .ctx-memory-input { width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--text); border-radius: var(--radius-button); background: var(--input); color: var(--text); font: inherit; font-size: var(--font-secondary); line-height: 1.7; resize: vertical; }
   .ctx-input.ctx-mono { font-family: var(--font-mono); }
-  .ctx-note { margin: 0; font-size: var(--font-small); color: var(--muted); }
   .ctx-editor-actions { display: flex; flex-wrap: wrap; gap: 8px; }
   .ctx-error { margin: 0; padding: 8px 12px; border-radius: var(--radius-input); background: var(--danger-bg); color: var(--danger-text); font-size: var(--font-secondary); overflow-wrap: anywhere; }
   .ctx-notice, .ctx-empty { margin: 0; padding: 16px; border: 1px dashed var(--input-border); border-radius: var(--radius-panel); color: var(--muted); line-height: 1.7; }

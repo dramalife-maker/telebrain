@@ -33,18 +33,14 @@ type Switcher interface {
 	SwitchAgent(ctx context.Context, chatID string, threadID *string, name string) string
 }
 
-// ProjectSession switches the project of a conversation and sets its system prompt; each answers with the text
-// to reply.
-type ProjectSession interface {
-	SwitchProject(ctx context.Context, chatID string, threadID *string, name string) string
+// PromptSession sets the system prompt of a conversation and answers with the text to reply.
+type PromptSession interface {
 	SetSystemPrompt(ctx context.Context, chatID string, threadID *string, prompt string) string
 }
 
-// TopicSession closes the topic of a conversation and opens a topic for a task; each answers with the text to
-// reply.
+// TopicSession closes the topic of a conversation and answers with the text to reply.
 type TopicSession interface {
 	CloseTopic(ctx context.Context, chatID string, threadID *string) string
-	OpenTask(ctx context.Context, chatID, description string, agent *string) string
 }
 
 // MemoryChanges is told about the memories the /remember command adds and updates.
@@ -57,7 +53,7 @@ type MemoryChanges interface {
 type Commands struct {
 	reloader     Reloader
 	switcher     Switcher
-	projectChat  ProjectSession
+	promptChat   PromptSession
 	topicChat    TopicSession
 	agentNames   []string
 	changes      MemoryChanges
@@ -74,7 +70,7 @@ type Commands struct {
 func NewCommands(
 	reloader Reloader,
 	switcher Switcher,
-	projectChat ProjectSession,
+	promptChat PromptSession,
 	topicChat TopicSession,
 	agentNames []string,
 	changes MemoryChanges,
@@ -85,7 +81,7 @@ func NewCommands(
 	projects ProjectCommands,
 ) *Commands {
 	return &Commands{
-		reloader: reloader, switcher: switcher, projectChat: projectChat, topicChat: topicChat, agentNames: agentNames, changes: changes,
+		reloader: reloader, switcher: switcher, promptChat: promptChat, topicChat: topicChat, agentNames: agentNames, changes: changes,
 		addMemory: addMemory, updateMemory: updateMemory, removeMemory: removeMemory, listVisible: listVisible, projects: projects,
 	}
 }
@@ -127,14 +123,8 @@ func (commands *Commands) Run(ctx context.Context, message chat.IncomingMessage)
 			return command.CloseUsage
 		}
 		return commands.topicChat.CloseTopic(ctx, message.ConversationID, message.ThreadID)
-	case command.KindTask:
-		return commands.runTask(ctx, message, parsed)
-	case command.KindProjectSwitch:
-		return commands.runProjectSwitch(ctx, message, parsed)
-	case command.KindProjectSystem:
-		return commands.runProjectSystem(ctx, parsed)
 	case command.KindSystem:
-		return commands.projectChat.SetSystemPrompt(ctx, message.ConversationID, message.ThreadID, parsed.Text)
+		return commands.promptChat.SetSystemPrompt(ctx, message.ConversationID, message.ThreadID, parsed.Text)
 	case command.KindProjectList, command.KindProjectAdd, command.KindProjectWritable, command.KindProjectRemove, command.KindProjectUnknown:
 		return commands.runProjectManagement(ctx, parsed)
 	case command.KindBadQuote:
@@ -142,45 +132,6 @@ func (commands *Commands) Run(ctx context.Context, message chat.IncomingMessage)
 	default:
 		return command.UnknownReply(parsed.Verb)
 	}
-}
-
-// runTask opens a task topic; an agent that is not enabled, or a --agent without a name, answers the usage.
-func (commands *Commands) runTask(ctx context.Context, message chat.IncomingMessage, parsed command.Command) string {
-	if parsed.IsUsage || (parsed.Agent != "" && !slices.Contains(commands.agentNames, parsed.Agent)) {
-		return command.TaskUsage(commands.agentNames)
-	}
-	var agent *string
-	if parsed.Agent != "" {
-		agent = &parsed.Agent
-	}
-	return commands.topicChat.OpenTask(ctx, message.ConversationID, parsed.Text, agent)
-}
-
-// runProjectSwitch switches to an enabled project by its stored name, or clears the binding with "none"; any other
-// name answers the usage with the enabled projects.
-func (commands *Commands) runProjectSwitch(ctx context.Context, message chat.IncomingMessage, parsed command.Command) string {
-	projects, err := commands.projects.List.Handle(ctx)
-	if err != nil {
-		return "錯誤：" + err.Error()
-	}
-	var names []string
-	for _, enabled := range projects {
-		if enabled.Enabled {
-			names = append(names, enabled.Name)
-		}
-	}
-	if parsed.IsUsage {
-		return command.ProjectSwitchUsage(names)
-	}
-	if strings.EqualFold(parsed.Project, "none") {
-		return commands.projectChat.SwitchProject(ctx, message.ConversationID, message.ThreadID, "none")
-	}
-	for _, name := range names {
-		if strings.EqualFold(name, parsed.Project) {
-			return commands.projectChat.SwitchProject(ctx, message.ConversationID, message.ThreadID, name)
-		}
-	}
-	return command.ProjectSwitchUsage(names)
 }
 
 // runProjectManagement runs /project list, add, writable and remove; a failed write answers 「錯誤：…」.
@@ -243,20 +194,6 @@ func (commands *Commands) addProject(ctx context.Context, parsed command.Command
 		mode = "  可寫：agent 可以改檔也可以跑任意指令。"
 	}
 	return fmt.Sprintf("已註冊 %s → %s\n%s", strings.TrimSpace(parsed.Project), path, mode)
-}
-
-// runProjectSystem sets or clears the default system prompt of a project; the name is echoed as typed.
-func (commands *Commands) runProjectSystem(ctx context.Context, parsed command.Command) string {
-	if parsed.IsUsage {
-		return command.ProjectSystemUsage
-	}
-	if err := commands.projects.SetPrompt.Handle(ctx, parsed.Project, parsed.Text); err != nil {
-		return "錯誤：" + err.Error()
-	}
-	if parsed.Text == "" {
-		return parsed.Project + " 的 project system prompt 已清除。"
-	}
-	return parsed.Project + " 的 project system prompt 已設定。"
 }
 
 func (commands *Commands) runRemember(ctx context.Context, message chat.IncomingMessage, remember command.Remember) string {

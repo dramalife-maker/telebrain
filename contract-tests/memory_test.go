@@ -355,7 +355,7 @@ func Test_NewMainChatSession_ReceivesVisibleMemoriesAfterBriefing(t *testing.T) 
 
 	converse(t, inst, 0, "ping")
 
-	prompts := waitSessionPrompts(t, inst, 0, 3)
+	prompts := withoutAccessNote(t, waitSessionPrompts(t, inst, 0, 4))
 	if len(prompts) != 3 || !strings.Contains(prompts[0], briefingMarker) || !strings.HasPrefix(prompts[1], memoryInjectPrefix) ||
 		!strings.HasSuffix(prompts[2], "ping") {
 		t.Fatalf("new session prompts = %q", prompts)
@@ -391,8 +391,8 @@ func Test_NewSession_SkipsMemoryList_WhenNoneVisibleOrNotMainChat(t *testing.T) 
 	converse(t, inst, 0, "ping")
 	converse(t, inst, firstTopic, "ping")
 
-	mainPrompts := waitSessionPrompts(t, inst, 0, 2)
-	topicPrompts := waitSessionPrompts(t, inst, 1, 1)
+	mainPrompts := withoutAccessNote(t, waitSessionPrompts(t, inst, 0, 3))
+	topicPrompts := withoutAccessNote(t, waitSessionPrompts(t, inst, 1, 2))
 	if len(mainPrompts) != 2 || !strings.Contains(mainPrompts[0], briefingMarker) || !strings.HasSuffix(mainPrompts[1], "ping") {
 		t.Fatalf("main chat prompts = %q", mainPrompts)
 	}
@@ -419,8 +419,8 @@ func Test_NewSession_MemoryList_GoesToConfiguredHomeOnly(t *testing.T) {
 	converse(t, inst, homeTopic, "ping")
 	converse(t, inst, 0, "ping")
 
-	homePrompts := waitSessionPrompts(t, inst, 0, 3)
-	generalPrompts := waitSessionPrompts(t, inst, 1, 1)
+	homePrompts := withoutAccessNote(t, waitSessionPrompts(t, inst, 0, 4))
+	generalPrompts := withoutAccessNote(t, waitSessionPrompts(t, inst, 1, 2))
 	if len(homePrompts) != 3 || !strings.Contains(homePrompts[0], briefingMarker) || !strings.HasPrefix(homePrompts[1], memoryInjectPrefix) ||
 		!strings.Contains(homePrompts[1], "home 專屬的事") {
 		t.Fatalf("home prompts = %q", homePrompts)

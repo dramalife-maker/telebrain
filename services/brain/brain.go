@@ -37,7 +37,6 @@ const (
 	reloadedSuffix      = " session 已重載。"
 	reloadFailedSuffix  = "重載失敗："
 
-	noProjectLabel           = "none（已清除專案綁定）"
 	systemPromptUpdatedReply = "system prompt 已更新。"
 	systemPromptClearedReply = "system prompt 已清除。"
 	systemPromptFailedPrefix = "設定 system prompt 失敗："
@@ -67,14 +66,9 @@ type SummaryWriter interface {
 	Handle(ctx context.Context, chatID string, threadID *string, summary string) error
 }
 
-// ProjectReader reads a project by id, enabled or not; a missing project is project.NotFoundID.
-type ProjectReader interface {
-	Handle(ctx context.Context, id int64) (project.Project, error)
-}
-
-// ProjectFinder finds an enabled project by name; a missing or disabled project is project.NotFoundName.
-type ProjectFinder interface {
-	Handle(ctx context.Context, name string) (project.Project, error)
+// ProjectLister lists every project, in name order.
+type ProjectLister interface {
+	Handle(ctx context.Context) ([]project.Project, error)
 }
 
 // ReplySource hands out the reply the agent queued for a conversation.
@@ -97,17 +91,13 @@ type Options struct {
 	Replies       ReplySource
 	Memories      MemoryReader
 	SummaryWriter SummaryWriter
-	// Projects reads the project a session record is bound to; without it every session runs in Workdir.
-	Projects ProjectReader
-	// ProjectFinder finds the project /project switch names and the /task extraction answers with.
-	ProjectFinder ProjectFinder
-	// ProjectLister lists the projects the /task extraction chooses from.
-	ProjectLister ProjectLister
+	// AccessNote is the silent turn that tells a new session what its agent may use in home; nil sends none.
+	AccessNote func(ctx context.Context, agentName, home string) string
 	// Files sends the files an agent reply carries; without it every such file is reported as not sent.
 	Files chat.FileSender
 	// Attachments downloads the documents and photos users upload; without it one is handled as its caption alone.
 	Attachments AttachmentReceiver
-	// Topics opens and ends the topics /task and /close work on.
+	// Topics ends the topics /close works on.
 	Topics chat.TopicManager
 	// SessionDeleter removes the session record of a closed topic.
 	SessionDeleter SessionDeleter
@@ -116,12 +106,13 @@ type Options struct {
 	Agents       map[string]settingsdomain.AgentConfig
 	GroupID      int64
 	HomeThreadID *int64
-	// Workdir is the working directory of the sessions: an empty directory that is not a repository.
-	Workdir    string
+	// Home is the working directory of the sessions of an agent.
+	Home       func(agentName string) (string, error)
 	MCPServers []domain.MCPServer
-	Gate       domain.PermissionGate
-	// ProjectGate makes the gate of a session bound to a project; without it every session uses Gate.
-	ProjectGate func(project.Project) domain.PermissionGate
+	// Gate is the gate of a session whose agent cannot be told to ask before every tool.
+	Gate domain.PermissionGate
+	// HomeGate makes the gate of a session in the home of an agent that can; nil leaves every session with Gate.
+	HomeGate func(agentName, home string) domain.PermissionGate
 	// Advice connects the brain to the discussion of inbox advice; without it a reply to an advice is an ordinary message.
 	Advice AdviceDiscussion
 	// Followups gives the sessions the results of finished followups.
@@ -136,8 +127,6 @@ type Options struct {
 type Brain struct {
 	options Options
 
-	// background counts the turns OpenTask runs after it has answered.
-	background  sync.WaitGroup
 	ensureMutex sync.Mutex
 	slotsMutex  sync.Mutex
 	slots       map[slotKey]*slot
@@ -163,7 +152,7 @@ func newSlotKey(chatID string, threadID *string) slotKey {
 type slot struct {
 	session  domain.Session
 	openedAt time.Time
-	// cwd is the working directory of the session: the bound project or the brain workdir.
+	// cwd is the working directory of the session: the home of its agent.
 	cwd string
 	// record is the session record last written for this conversation.
 	record session.Record
@@ -282,9 +271,6 @@ type openRequest struct {
 	agent *string
 	// summaryEverywhere gives topic sessions the stored summary too, as the session of an agent switch gets it.
 	summaryEverywhere bool
-	// setProject binds the session to project (nil clears the binding) instead of the recorded binding.
-	setProject bool
-	project    *project.Project
 }
 
 // ensureSlot returns the live session of the conversation: the one in memory while it is young, else one
@@ -328,20 +314,12 @@ func (brain *Brain) openSlot(ctx context.Context, chatID string, threadID *strin
 	if err != nil {
 		return nil, err
 	}
-	bound, err := brain.boundProject(ctx, recorded, request)
+	cwd, err := brain.options.Home(agentName)
 	if err != nil {
 		return nil, err
 	}
-	cwd := brain.options.Workdir
-	if bound != nil {
-		cwd = bound.Path
-	}
 	active := &slot{openedAt: brain.options.Now(), cwd: cwd}
-	openOptions := domain.OpenOptions{
-		Cwd: cwd, Mode: domain.ModeAuto, Gate: brain.gateFor(bound),
-		Model: resolved.Model, Effort: resolved.Effort, MCPServers: brain.options.MCPServers,
-		OnEvent: func(event domain.Event) { active.onEvent(context.WithoutCancel(ctx), event) },
-	}
+	openOptions := brain.sessionOptions(ctx, agentName, resolved, active)
 	isNew := true
 	if canResume && !forceNew {
 		resumed, resumeErr := resolved.Backend.Resume(ctx, recorded.AgentSessionID, openOptions)
@@ -362,13 +340,7 @@ func (brain *Brain) openSlot(ctx context.Context, chatID string, threadID *strin
 	// 3. 記錄 session 並登記
 	record := session.Record{ChatID: chatID, ThreadID: threadID, AgentSessionID: active.session.ID(), Agent: &agentName}
 	if recorded != nil {
-		record.ProjectID, record.SystemPrompt = recorded.ProjectID, recorded.SystemPrompt
-	}
-	if request.setProject {
-		record.ProjectID = nil
-		if request.project != nil {
-			record.ProjectID = &request.project.ID
-		}
+		record.SystemPrompt = recorded.SystemPrompt
 	}
 	if err := brain.options.SessionWriter.Handle(ctx, record); err != nil {
 		_ = active.session.Close(ctx)
@@ -381,38 +353,26 @@ func (brain *Brain) openSlot(ctx context.Context, chatID string, threadID *strin
 
 	// 4. 新建的底層 session 先送 system prompt 與開場說明
 	if isNew {
-		brain.introduce(ctx, active, chatID, threadID, recorded, bound, request.summaryEverywhere)
+		brain.tellAccess(ctx, active, agentName)
+		brain.introduce(ctx, active, chatID, threadID, recorded, request.summaryEverywhere)
 		brain.syncRecord(ctx, active)
 	}
 	return active, nil
 }
 
-// boundProject is the project the session is opened for: the one the request names, else the one the record is
-// bound to. A bound project that no longer exists, or a brain without project access, gives none.
-func (brain *Brain) boundProject(ctx context.Context, recorded *session.Record, request openRequest) (*project.Project, error) {
-	if request.setProject {
-		return request.project, nil
+// sessionOptions are how a session of the conversation or of an advice discussion is opened or resumed: in the home of
+// the agent, held in active. An agent that can be told to ask before every tool is told to and gets the gate of its
+// home; any other keeps Gate.
+func (brain *Brain) sessionOptions(ctx context.Context, agentName string, resolved domain.Resolved, active *slot) domain.OpenOptions {
+	options := domain.OpenOptions{
+		Cwd: active.cwd, Mode: domain.ModeAuto, Gate: brain.options.Gate,
+		Model: resolved.Model, Effort: resolved.Effort, MCPServers: brain.options.MCPServers,
+		OnEvent: func(event domain.Event) { active.onEvent(context.WithoutCancel(ctx), event) },
 	}
-	if recorded == nil || recorded.ProjectID == nil || brain.options.Projects == nil {
-		return nil, nil
+	if brain.options.HomeGate != nil && domain.AsksBeforeEveryTool(resolved) {
+		options.AskBeforeEveryTool, options.Gate = true, brain.options.HomeGate(agentName, active.cwd)
 	}
-	found, err := brain.options.Projects.Handle(ctx, *recorded.ProjectID)
-	if project.IsNotFound(err) {
-		slog.WarnContext(ctx, "the bound project no longer exists", "project_id", *recorded.ProjectID)
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("read project: %w", err)
-	}
-	return &found, nil
-}
-
-// gateFor is the permission gate of a session bound to the project, or the brain's gate when it has none.
-func (brain *Brain) gateFor(bound *project.Project) domain.PermissionGate {
-	if bound != nil && brain.options.ProjectGate != nil {
-		return brain.options.ProjectGate(*bound)
-	}
-	return brain.options.Gate
+	return options
 }
 
 // syncRecord writes the session record again when the session id changed since it was written, as happens
@@ -431,13 +391,17 @@ func (brain *Brain) syncRecord(ctx context.Context, active *slot) {
 	active.record = record
 }
 
-// introduce sends the silent turns a new session starts with: the system prompt of the bound project, then the
-// recorded thread system prompt, then in the main chat the briefing and the visible memories, then the stored
-// summary in the main chat or, with summaryEverywhere, in any conversation.
-func (brain *Brain) introduce(ctx context.Context, active *slot, chatID string, threadID *string, recorded *session.Record, bound *project.Project, summaryEverywhere bool) {
-	if bound != nil && bound.SystemPrompt != nil && *bound.SystemPrompt != "" {
-		_, _ = active.session.Prompt(ctx, *bound.SystemPrompt)
+// tellAccess sends a new session what its agent may use.
+func (brain *Brain) tellAccess(ctx context.Context, active *slot, agentName string) {
+	if brain.options.AccessNote != nil {
+		_, _ = active.session.Prompt(ctx, brain.options.AccessNote(ctx, agentName, active.cwd))
 	}
+}
+
+// introduce sends the other silent turns a new session starts with: the recorded thread system prompt, then in the main chat
+// the briefing and the visible memories, then the stored summary in the main chat or, with summaryEverywhere, in any
+// conversation.
+func (brain *Brain) introduce(ctx context.Context, active *slot, chatID string, threadID *string, recorded *session.Record, summaryEverywhere bool) {
 	if recorded != nil && recorded.SystemPrompt != nil && *recorded.SystemPrompt != "" {
 		_, _ = active.session.Prompt(ctx, *recorded.SystemPrompt)
 	}
@@ -514,7 +478,7 @@ func (brain *Brain) closeSlot(ctx context.Context, active *slot, chatID string, 
 }
 
 // SwitchAgent replaces the session of a conversation with a new one of the named enabled agent, keeping the
-// project binding and system prompt of the record. Any live session, in the main chat or a topic, is asked for
+// system prompt of the record. Any live session, in the main chat or a topic, is asked for
 // a summary first, and the new session receives it. An unknown or disabled name changes nothing.
 func (brain *Brain) SwitchAgent(ctx context.Context, chatID string, threadID *string, name string) string {
 	if agent, isConfigured := brain.options.Agents[name]; !isConfigured || !agent.Enabled {
@@ -526,31 +490,6 @@ func (brain *Brain) SwitchAgent(ctx context.Context, chatID string, threadID *st
 		return "切換 agent 失敗：" + err.Error()
 	}
 	return fmt.Sprintf("已切換到 agent %s 並重建 session。", name)
-}
-
-// SwitchProject replaces the session of a conversation with a new one bound to the named enabled project and
-// opened in its directory; "none" in any letter case clears the binding. The agent and the thread system prompt
-// are kept, and no summary is taken. An unknown or disabled name changes nothing.
-func (brain *Brain) SwitchProject(ctx context.Context, chatID string, threadID *string, name string) string {
-	var target *project.Project
-	label := noProjectLabel
-	if !strings.EqualFold(name, "none") {
-		found, err := brain.options.ProjectFinder.Handle(ctx, name)
-		if project.IsNotFound(err) {
-			return fmt.Sprintf("找不到專案 %q。", name)
-		}
-		if err != nil {
-			slog.ErrorContext(ctx, "could not look up the project", "project", name, "error", err)
-			return "切換專案失敗：" + err.Error()
-		}
-		target, label = &found, found.Name
-	}
-	brain.closeLive(ctx, chatID, threadID, false)
-	if _, err := brain.openSlot(ctx, chatID, threadID, openRequest{forceNew: true, setProject: true, project: target}); err != nil {
-		slog.ErrorContext(ctx, "could not switch the project", "chat_id", chatID, "project", name, "error", err)
-		return "切換專案失敗：" + err.Error()
-	}
-	return fmt.Sprintf("已切換到專案 %s 並重建 session。", label)
 }
 
 // SetSystemPrompt stores the thread system prompt of a conversation, opening its session when none is live, and

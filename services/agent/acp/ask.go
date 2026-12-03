@@ -7,11 +7,13 @@ import (
 
 // toolAccess is what a permission request says about the files and the command of the tool.
 type toolAccess struct {
-	// paths are the file paths of the locations and of the file_path, path and Path inputs, without repeats.
+	// paths are the file paths of the locations and of the file_path, path, Path and notebook_path inputs, without repeats.
 	paths []string
 	// unsafe is true when a path field is malformed or a glob or file name pattern can leave the path it is given.
-	unsafe  bool
-	command string
+	unsafe bool
+	// malformed is true when the locations, the raw input or a path field could not be read.
+	malformed bool
+	command   string
 	// glob is the file name filter of a search.
 	glob string
 }
@@ -30,12 +32,12 @@ func accessOf(locations, rawInput json.RawMessage) toolAccess {
 	if present(locations) {
 		var entries []map[string]json.RawMessage
 		if err := json.Unmarshal(locations, &entries); err != nil {
-			access.unsafe = true
+			access.unsafe, access.malformed = true, true
 		}
 		for _, entry := range entries {
 			path, isText := text(entry["path"])
 			if !isText {
-				access.unsafe = true
+				access.unsafe, access.malformed = true, true
 				continue
 			}
 			add(path)
@@ -46,14 +48,14 @@ func accessOf(locations, rawInput json.RawMessage) toolAccess {
 	}
 	var input map[string]json.RawMessage
 	if err := json.Unmarshal(rawInput, &input); err != nil {
-		access.unsafe = true
+		access.unsafe, access.malformed = true, true
 		return access
 	}
-	for _, key := range []string{"file_path", "path", "Path"} {
+	for _, key := range []string{"file_path", "path", "Path", "notebook_path"} {
 		if value, found := input[key]; found && present(value) {
 			path, isText := text(value)
 			if !isText {
-				access.unsafe = true
+				access.unsafe, access.malformed = true, true
 				continue
 			}
 			add(path)
@@ -92,7 +94,7 @@ func accessOf(locations, rawInput json.RawMessage) toolAccess {
 // command.
 func knownField(key string) bool {
 	switch key {
-	case "file_path", "path", "Path", "glob", "pattern", "output_mode", "command", "CommandLine":
+	case "file_path", "path", "Path", "notebook_path", "glob", "pattern", "output_mode", "command", "CommandLine":
 		return true
 	}
 	return false

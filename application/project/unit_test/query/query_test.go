@@ -16,6 +16,8 @@ import (
 //	  Given 專案 beta（停用）與 alpha
 //	  When 列出，並以 ALPHA、ghost 與 beta 尋找
 //	  Then 依序 alpha、beta；ALPHA 找到 alpha；ghost 與停用的 beta 回找不到
+//
+// spectra-scenario: desktop-project-catalog / List shows enabled and disabled rows
 func Test_ListAndFindProject(t *testing.T) {
 	repository := fake.NewProjects()
 	_, _ = repository.Create(context.Background(), project.Draft{Name: "beta", Path: "b"}, time.Now())

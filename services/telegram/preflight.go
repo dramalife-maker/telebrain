@@ -36,11 +36,11 @@ func (client *Client) Preflight(ctx context.Context, chatID int64, me User) (cha
 	}
 	switch status {
 	case chat.TopicsReady:
-		slog.InfoContext(ctx, "group check passed: topics can be opened", "chat_id", chatID)
+		slog.InfoContext(ctx, "group check passed: topics can be managed", "chat_id", chatID)
 	case chat.PrivateTopicsReady:
-		slog.InfoContext(ctx, "private chat topics mode is on: /task can open topics here", "chat_id", chatID)
+		slog.InfoContext(ctx, "private chat topics mode is on", "chat_id", chatID)
 	default:
-		slog.WarnContext(ctx, "group_id cannot open task topics: not a forum, or a private chat without BotFather topics mode; startup continues", "chat_id", chatID)
+		slog.WarnContext(ctx, "group_id has no manageable topics: not a forum, or a private chat without BotFather topics mode; startup continues", "chat_id", chatID)
 	}
 	return status, nil
 }

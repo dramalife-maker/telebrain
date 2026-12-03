@@ -2,7 +2,6 @@ package telegram_test
 
 import (
 	"context"
-	"strings"
 	"testing"
 
 	"telebrain/domain/chat"
@@ -10,28 +9,6 @@ import (
 )
 
 var _ chat.TopicManager = (*telegram.Messenger)(nil)
-
-// Feature: Telegram forum topic 建立
-//
-//	Scenario: 以 createForumTopic 開 topic，名稱最多 128 個字，回傳 message_thread_id（go-task-close-topics: Task command parity）
-//	  Given Bot API 對 createForumTopic 回 message_thread_id 7
-//	  When 以聊天 -100 與 130 個字的標題開 topic
-//	  Then 只呼叫 createForumTopic，帶 chat_id 與截成 128 個字的 name；回傳「7」
-func Test_Messenger_OpenThread(t *testing.T) {
-	api := newRawAPI(t, map[string]string{"createForumTopic": `{"ok":true,"result":{"message_thread_id":7,"name":"x","icon_color":7322096}}`})
-	messenger := telegram.NewMessenger(telegram.NewClient(api.server.URL, "123:token"))
-
-	id, err := messenger.OpenThread(context.Background(), "-100", strings.Repeat("字", 130))
-
-	call := api.lastCall(t)
-	body := decodeBody(t, call.body)
-	if err != nil || id != "7" || call.method != "createForumTopic" || len(api.calls) != 1 {
-		t.Fatalf("id=%q err=%v calls=%+v", id, err, api.calls)
-	}
-	if string(body["chat_id"]) != "-100" || string(body["name"]) != `"`+strings.Repeat("字", 128)+`"` {
-		t.Fatalf("body = %s", call.body)
-	}
-}
 
 // Feature: Telegram forum topic 結束
 //

@@ -24,19 +24,7 @@ func prepare(draft project.Draft) (project.Draft, error) {
 		return project.Draft{}, err
 	}
 	draft.Path = resolved
-	draft.SystemPrompt = cleanPrompt(draft.SystemPrompt)
 	return draft, nil
-}
-
-func cleanPrompt(prompt *string) *string {
-	if prompt == nil {
-		return nil
-	}
-	trimmed := strings.TrimSpace(*prompt)
-	if trimmed == "" {
-		return nil
-	}
-	return &trimmed
 }
 
 // CreateProject registers a project.
@@ -105,31 +93,6 @@ func NewDeleteProject(repository project.Repository, publisher event.Publisher) 
 func (command *DeleteProject) Handle(ctx context.Context, id int64) error {
 	if err := command.repository.Delete(ctx, id); err != nil {
 		return wrap(err, "delete project")
-	}
-	command.publisher.Publish(event.TopicProjects)
-	return nil
-}
-
-// SetProjectSystemPrompt sets or clears the default system prompt of a project.
-type SetProjectSystemPrompt struct {
-	repository project.Repository
-	publisher  event.Publisher
-}
-
-// NewSetProjectSystemPrompt creates the command.
-func NewSetProjectSystemPrompt(repository project.Repository, publisher event.Publisher) *SetProjectSystemPrompt {
-	return &SetProjectSystemPrompt{repository: repository, publisher: publisher}
-}
-
-// Handle stores the prompt of the project called name as it is; an empty prompt clears it and an unknown name is
-// project.NotFoundName.
-func (command *SetProjectSystemPrompt) Handle(ctx context.Context, name string, prompt string) error {
-	var value *string
-	if prompt != "" {
-		value = &prompt
-	}
-	if err := command.repository.SetSystemPrompt(ctx, name, value); err != nil {
-		return wrap(err, "set project system prompt")
 	}
 	command.publisher.Publish(event.TopicProjects)
 	return nil

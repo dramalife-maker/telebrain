@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	sessionfake "telebrain/application/session/unit_test/fake"
 	todofake "telebrain/application/todo/unit_test/fake"
 	"telebrain/domain/agent"
+	"telebrain/domain/agenthome"
 	"telebrain/domain/relay"
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/services/telegram"
@@ -109,11 +111,13 @@ func Test_Service_Stop_WhileATurnIsRunning_ClosesSessionsPromptly(t *testing.T) 
 	repository := sessionfake.NewSessions()
 	service := NewService(stuckResolver{&stuckBackend{session}},
 		query.NewGetSession(repository), command.NewUpsertSession(repository, &todofake.Publisher{}, time.Now),
-		relay.New(), nil, nil, MemoryCommands{}, ProjectCommands{}, nil, nil, nil, Downloads{}, NewMemoryNotifier(), Workdir(t.TempDir()), nil, nil, HeartbeatSetup{}, FollowupSetup{})
+		relay.New(), nil, nil, MemoryCommands{}, ProjectCommands{}, nil, nil, nil, Downloads{}, NewMemoryNotifier(), Workdir(t.TempDir()), nil, nil, HeartbeatSetup{}, FollowupSetup{}, agenthome.Homes{DatabasePath: filepath.Join(t.TempDir(), "telebrain.db")})
 	config := settingsdomain.NewFirstRunConfig()
 	config.Chat.AdminID = 7
 	config.Chat.Allowed = map[int64]settingsdomain.ChatAccess{7: {UserIDs: []int64{7}}}
 	config.Brain.Agent = "stuck"
+	stuckID := int64(1)
+	config.Agents = map[string]settingsdomain.AgentConfig{"stuck": {ID: &stuckID, ProviderID: 1, Enabled: true}}
 	server := fakeBotAPI(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

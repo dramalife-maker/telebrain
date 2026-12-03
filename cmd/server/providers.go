@@ -445,14 +445,11 @@ func provideDownloads(records attachmentdomain.Repository, sweep conversation.Sw
 // provideProjectCommands gathers the project use cases the brain and the project command run.
 func provideProjectCommands(
 	list *projectquery.ListProjects,
-	find *projectquery.FindProject,
-	get *projectquery.GetProject,
-	setPrompt *projectcommand.SetProjectSystemPrompt,
 	create *projectcommand.CreateProject,
 	setWritable *projectcommand.SetProjectWritable,
 	remove *projectcommand.RemoveProject,
 ) conversation.ProjectCommands {
-	return conversation.ProjectCommands{List: list, Find: find, Get: get, SetPrompt: setPrompt, Create: create, SetWritable: setWritable, Remove: remove}
+	return conversation.ProjectCommands{List: list, Create: create, SetWritable: setWritable, Remove: remove}
 }
 
 // provideMemoryCommands gathers the memory use cases the remember command runs.

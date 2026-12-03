@@ -104,6 +104,8 @@ func Test_Console_Logs_Route(t *testing.T) {
 //	  Given 執行狀態不是 running 的控制台
 //	  When 以 loopback Host 請求 GET /api/projects
 //	  Then 狀態碼 503，內文 error 為「服務未就緒，無法管理專案」
+//
+// spectra-scenario: desktop-project-catalog / Unavailable without store
 func Test_Console_Projects_Unavailable_WhenNotRunning(t *testing.T) {
 	request := httptest.NewRequest(http.MethodGet, "/api/projects", nil)
 	request.Host = "127.0.0.1:8765"
