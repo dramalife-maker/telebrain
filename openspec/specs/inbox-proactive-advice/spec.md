@@ -264,7 +264,7 @@ code:
 ---
 ### Requirement: Bounded retries and expiry
 
-Analysis and delivery SHALL each have at most three attempts per batch, with ten minutes before a retry. Busy main sessions SHALL defer delivery without consuming an attempt. Successful analysis SHALL persist its output and ready state atomically. Exhausted retries SHALL mark the batch failed and record the error in logs or audit without sending an additional error notification. Unsent batches older than twenty-four hours SHALL expire. A changed home destination or a source chat removed from its whitelist SHALL expire undelivered batches rather than reroute or deliver them. Terminal batches and source ownership SHALL be retained for thirty days and then pruned together. Advice SHALL NOT guarantee exactly-once platform delivery across a crash between sending and recording its result.
+Analysis and delivery SHALL each have at most three attempts per batch, with ten minutes before a retry. Busy main sessions SHALL defer delivery without consuming an attempt. Successful analysis SHALL persist its output and ready state atomically. Exhausted retries SHALL mark the batch failed and record the error in logs or audit without sending an additional error notification. Unsent batches older than twenty-four hours SHALL expire. A changed home destination or a source chat removed from its whitelist SHALL expire undelivered batches rather than reroute or deliver them. Terminal batches and source ownership SHALL be retained until thirty days after the last update of the batch (`updated_at`) and then pruned together. Recording a new discussion message of a batch SHALL set its `updated_at` to the time of that message in the same transaction; a duplicate message that records nothing SHALL NOT change it. Advice SHALL NOT guarantee exactly-once platform delivery across a crash between sending and recording its result.
 
 #### Scenario: Busy session does not consume retries
 
@@ -298,31 +298,76 @@ Analysis and delivery SHALL each have at most three attempts per batch, with ten
 
 #### Scenario: Terminal retention prevents old replay
 
-- **WHEN** terminal batches older than thirty days are pruned
+- **WHEN** terminal batches last updated more than thirty days ago are pruned
 - **THEN** their source ownership is pruned in the same operation
 - **AND** those source messages remain ineligible because they exceed the twenty-four-hour selection window
 
+#### Scenario: Recent discussion keeps an old advice
+
+- **GIVEN** a sent advice created forty days ago whose newest discussion message was recorded three days ago
+- **WHEN** the pruning runs
+- **THEN** the advice, its source ownership and its discussion are kept
+
+#### Scenario: Idle advice is pruned by last update
+
+- **GIVEN** a sent advice created forty days ago whose last update, including discussion messages, was thirty-one days ago
+- **WHEN** the pruning runs
+- **THEN** the advice is pruned together with its source ownership and discussion
+
+#### Scenario: Duplicate message does not refresh
+
+- **GIVEN** a discussion message already recorded for an advice
+- **WHEN** the same message is recorded again and nothing is added
+- **THEN** the `updated_at` of the advice is unchanged
+
 
 <!-- @trace
-source: inbox-proactive-advice
-updated: 2026-11-06
+source: advice-prune-by-activity
+updated: 2026-12-03
 code:
-  - README.md
-  - src/db/schema.sql
-  - src/brain.rs
-  - src/db/settings.rs
-  - src/settings/handlers.rs
-  - src/config.rs
-  - src/inbox/advice.rs
-  - src/settings/tests.rs
-  - backups/telebrain-before-schedule-repair-20261103-210141.sqlite3
-  - src/db/store.rs
-  - src/inbox/advice_agent.rs
-  - src/inbox/mod.rs
-  - src/main.rs
-  - src/settings/page.html
-  - src/inbox/runtime.rs
-  - src/inbox/advice_store.rs
+  - AGENTS.md
+  - CHANGELOG.md
+  - application/inbox/command/advice_thread.go
+  - cmd/rdbms/migrate/files/1796259000_create_inbox_advice_sessions.go
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/providers.go
+  - cmd/server/wire_gen.go
+  - database/repository/inbox_advice.go
+  - database/repository/inbox_advice_session.go
+  - domain/agent/gate.go
+  - domain/inbox/advice_discussion.go
+  - domain/inbox/advice_discussion_errors.go
+  - domain/inbox/advice_repository.go
+  - domain/inbox/advice_session.go
+  - domain/permission/secret.go
+  - domain/relay/relay.go
+  - scripts/test-views.cjs
+  - services/brain/advice.go
+  - services/brain/brain.go
+  - services/brain/secret.go
+  - services/conversation/discussion.go
+  - services/conversation/service.go
+  - services/inbox/discussion.go
+tests:
+  - cmd/rdbms/migrate/advice_sessions_test.go
+  - contract-tests/inbox_advice_codex_test.go
+  - contract-tests/inbox_advice_thread_test.go
+  - controllers/inbox/controller_test.go
+  - database/repository/inbox_advice_prune_test.go
+  - database/repository/inbox_advice_session_test.go
+  - database/repository/inbox_advice_thread_command_test.go
+  - domain/inbox/advice_discussion_test.go
+  - domain/permission/secret_test.go
+  - domain/relay/relay_test.go
+  - services/brain/advice_concurrency_test.go
+  - services/brain/advice_secret_test.go
+  - services/brain/advice_session_test.go
+  - services/brain/advice_test.go
+  - services/brain/secret_internal_test.go
+  - services/conversation/route_test.go
+  - services/events/publish_test.go
+  - services/events/tables_test.go
+  - services/inbox/advice_await_test.go
 -->
 
 ---
