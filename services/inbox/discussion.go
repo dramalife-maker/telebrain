@@ -19,6 +19,8 @@ type Discussion struct {
 	Sessions domain.AdviceSessionStore
 	// Delivery lets a reply wait for the notice it replies to to be recorded as delivered; nil waits for nothing.
 	Delivery interface{ AwaitDelivery() }
+	// Photos are the photos of the advice; nil gives a discussion none.
+	Photos domain.PhotoReader
 	// Now is the clock; time.Now in production.
 	Now func() time.Time
 }
@@ -60,7 +62,20 @@ func (discussion *Discussion) Resolve(ctx context.Context, message chat.Incoming
 		AdviceID: id, Role: "user", Text: message.Text, Via: "telegram", ChatID: chatID, ThreadID: threadNumber(message.ThreadID), TelegramMessageID: messageID,
 	}, discussion.Now())
 	logFailure(ctx, "could not record the discussion message of the user", err)
-	return batch, true
+	return discussion.withPhotos(ctx, batch), true
+}
+
+// withPhotos gives the advice the files of its photos.
+func (discussion *Discussion) withPhotos(ctx context.Context, batch domain.AdviceBatch) domain.AdviceBatch {
+	if discussion.Photos == nil {
+		return batch
+	}
+	photos, err := discussion.Photos.List(batch.ID)
+	logFailure(ctx, "could not list the photos of the advice", err)
+	for _, photo := range photos {
+		batch.PhotoPaths = append(batch.PhotoPaths, photo.Path)
+	}
+	return batch
 }
 
 // RecordReply implements brain.AdviceDiscussion.

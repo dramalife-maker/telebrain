@@ -229,7 +229,9 @@ func (runner *AdviceRunner) runGroup(ctx context.Context, members []domain.Advic
 	input := domain.BuildGroupReevalInput(members, triggerRefs)
 	allowResolved := slices.ContainsFunc(triggers, func(record domain.Record) bool { return record.Direction == domain.Out })
 	inboundIDs := inboundIDsOf(triggers)
-	raw, err := runner.Analyzer.ReevaluateGroup(ctx, input, allowResolved)
+	photos, keepPhotos, dropStaged := runner.groupPhotos(ctx, members, triggers, now)
+	defer dropStaged()
+	raw, err := runner.Analyzer.ReevaluateGroup(ctx, input, allowResolved, photos)
 	var parsed domain.GroupReevalOutcome
 	if err == nil {
 		parsed, err = domain.ParseGroupReevalOutput(raw, ids, inboundIDs, allowResolved)
@@ -266,6 +268,7 @@ func (runner *AdviceRunner) runGroup(ctx context.Context, members []domain.Advic
 	if err != nil || !committed {
 		return err
 	}
+	keepPhotos(parsed.Assignments)
 	for _, member := range members {
 		if result, isChanged := changed[member.ID]; isChanged {
 			text := domain.FormatInboxAdviceNotification(member, result, noticeLimit)
@@ -334,7 +337,7 @@ func (runner *AdviceRunner) runSingle(ctx context.Context, batch domain.AdviceBa
 		slog.ErrorContext(ctx, "inbox advice re-evaluation failed", "batch", batch.ID, "error", cause)
 		return err
 	}
-	raw, err := runner.Analyzer.Reevaluate(ctx, input, true)
+	raw, err := runner.Analyzer.Reevaluate(ctx, input, true, runner.storedPhotos(ctx, batch, records))
 	var outcome domain.ReevalOutcome
 	if err == nil {
 		outcome, err = domain.ParseReevalOutput(raw, true)

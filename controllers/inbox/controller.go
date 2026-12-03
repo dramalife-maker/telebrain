@@ -31,6 +31,8 @@ const (
 	textAdviceState      = "狀態不符"
 	textNoSource         = "沒有可加入的來源訊息"
 	textSourceMissing    = "找不到來源訊息"
+	textImageNotFound    = "找不到圖片"
+	textImageUnreadable  = "無法讀取圖片"
 )
 
 // DefaultAcceptTimeout is how long an accept waits for the todo destination.
@@ -52,6 +54,7 @@ type Controller struct {
 	send          *command.SendAdviceMessage
 	adopt         *command.AdoptAdviceDraft
 	discard       *command.DiscardAdviceProposal
+	photos        *query.AdvicePhotos
 	runtime       runtimedomain.StatusProvider
 	// AcceptTimeout bounds an accept; zero is DefaultAcceptTimeout.
 	AcceptTimeout time.Duration
@@ -63,12 +66,12 @@ func NewController(
 	add *command.AddCandidate, dismiss *command.DismissCandidate, restore *command.RestoreCandidate,
 	acceptAdvice *command.AcceptAdvice, dismissAdvice *command.DismissAdvice, restoreAdvice *command.RestoreAdvice,
 	thread *command.GetAdviceThread, send *command.SendAdviceMessage, adopt *command.AdoptAdviceDraft, discard *command.DiscardAdviceProposal,
-	runtime runtimedomain.StatusProvider,
+	photos *query.AdvicePhotos, runtime runtimedomain.StatusProvider,
 ) *Controller {
 	return &Controller{
 		list: list, add: add, dismiss: dismiss, restore: restore,
 		acceptAdvice: acceptAdvice, dismissAdvice: dismissAdvice, restoreAdvice: restoreAdvice,
-		thread: thread, send: send, adopt: adopt, discard: discard, runtime: runtime,
+		thread: thread, send: send, adopt: adopt, discard: discard, photos: photos, runtime: runtime,
 	}
 }
 
@@ -500,4 +503,54 @@ func (controller *Controller) proposalAction(req *handler.EmptyRequest, act func
 	default:
 		return refuse(ctx, fiber.StatusInternalServerError, err.Error())
 	}
+}
+
+// ImageResponse is one photo of an advice.
+type ImageResponse struct {
+	MessageID int64 `json:"message_id"`
+}
+
+// Advice is GET /api/inbox/advice/{id}: the photos the advice holds.
+func (controller *Controller) Advice(req *handler.EmptyRequest) error {
+	ctx := req.Ctx
+	id, valid := candidateID(ctx)
+	if !valid {
+		return refuse(ctx, fiber.StatusNotFound, textAdviceNotFound)
+	}
+	photos, err := controller.photos.List(ctx.Context(), id)
+	switch {
+	case errors.Is(err, domain.ErrAdviceNotFound):
+		return refuse(ctx, fiber.StatusNotFound, textAdviceNotFound)
+	case err != nil:
+		return refuse(ctx, fiber.StatusInternalServerError, err.Error())
+	}
+	images := make([]ImageResponse, 0, len(photos))
+	for _, photo := range photos {
+		images = append(images, ImageResponse{MessageID: photo.MessageID})
+	}
+	return ctx.JSON(struct {
+		OK     bool            `json:"ok"`
+		ID     int64           `json:"id"`
+		Images []ImageResponse `json:"images"`
+	}{true, id, images})
+}
+
+// Image is GET /api/inbox/advice/{id}/images/{message_id}: the stored JPEG. Both are numbers; anything else is 404.
+func (controller *Controller) Image(req *handler.EmptyRequest) error {
+	ctx := req.Ctx
+	id, valid := candidateID(ctx)
+	messageID, err := strconv.ParseUint(ctx.Params("message_id"), 10, 63)
+	if !valid || err != nil {
+		return refuse(ctx, fiber.StatusNotFound, textImageNotFound)
+	}
+	content, found, err := controller.photos.Read(id, int64(messageID))
+	switch {
+	case err != nil:
+		return refuse(ctx, fiber.StatusInternalServerError, textImageUnreadable)
+	case !found:
+		return refuse(ctx, fiber.StatusNotFound, textImageNotFound)
+	}
+	ctx.Set(fiber.HeaderContentType, "image/jpeg")
+	ctx.Set(fiber.HeaderXContentTypeOptions, "nosniff")
+	return ctx.Send(content)
 }

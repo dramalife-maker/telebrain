@@ -162,6 +162,13 @@ type Live interface {
 	TopicTitle(ctx context.Context, dialogID int64, topicID int) (title string, found bool, err error)
 }
 
+// PhotoLive is a Live connection that can also download the photos of the messages the account has observed.
+type PhotoLive interface {
+	// FetchPhoto writes the photo of message messageID of dialog dialogID to path, creating it. messageID is the id the
+	// account gave the message. A photo over limit bytes is an error and nothing is written.
+	FetchPhoto(ctx context.Context, dialogID, messageID, limit int64, path string) error
+}
+
 // DialogCursor is where the next page of the account's dialogs starts: the position of the last dialog read. OffsetPeerID
 // is a Bot API dialog id.
 type DialogCursor struct {

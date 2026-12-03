@@ -9440,6 +9440,55 @@ async function check(name, body) {
       await context.close();
     });
 
+    await check('inbox advice detail shows its photos as thumbnails that open full size and close with Escape', async () => {
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: true,
+          pending_count: 2,
+          candidates: [],
+          advice: [
+            { id: 20, chat_title: '窗口', summary: '看錯誤畫面', next_step: '步驟', questions: [], reply_draft: '草稿', expired: false },
+            { id: 21, chat_title: '窗口', summary: '沒有圖片', next_step: '步驟', questions: [], reply_draft: '草稿', expired: false }
+          ]
+        }
+      });
+      const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+      await context.route('http://telebrain.test/api/inbox/advice/20', route => route.fulfill({ contentType: 'application/json', body: '{"ok":true,"id":20,"images":[{"message_id":505},{"message_id":507}]}' }));
+      await context.route('http://telebrain.test/api/inbox/advice/20/images/*', route => route.fulfill({ contentType: 'image/png', body: pixel }));
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
+
+      const thumbs = page.locator('#inbox-detail section[aria-label="圖片"] button');
+      await thumbs.nth(1).waitFor();
+      await page.waitForFunction(() => [...document.querySelectorAll('#inbox-detail section[aria-label="圖片"] img')].every(img => img.naturalWidth > 0));
+      assert.deepEqual(await thumbs.locator('img').evaluateAll(images => images.map(img => img.getAttribute('src'))),
+        ['/api/inbox/advice/20/images/505', '/api/inbox/advice/20/images/507']);
+      assert.deepEqual(await thumbs.first().evaluate(button => [button.offsetWidth, button.offsetHeight]), [96, 96]);
+
+      const dialog = page.locator('#inbox-photo-dialog');
+      assert.equal(await dialog.isVisible(), false);
+      await thumbs.first().click();
+      await dialog.waitFor({ state: 'visible' });
+      assert.equal(await dialog.locator('img').getAttribute('src'), '/api/inbox/advice/20/images/505');
+      await page.keyboard.press('Escape');
+      await dialog.waitFor({ state: 'hidden' });
+      assert.equal(await thumbs.first().evaluate(button => button === document.activeElement), true);
+
+      await thumbs.nth(1).click();
+      assert.equal(await dialog.locator('img').getAttribute('src'), '/api/inbox/advice/20/images/507');
+      await dialog.getByRole('button', { name: '關閉' }).click();
+      await dialog.waitFor({ state: 'hidden' });
+      await thumbs.nth(1).click();
+      await page.mouse.click(5, 5);
+      await dialog.waitFor({ state: 'hidden' });
+
+      await page.locator('#inbox-list-items button[data-section="advice-21"]').click();
+      await page.waitForFunction(() => document.querySelector('#inbox-detail .inbox-detail-title')?.textContent === '沒有圖片');
+      await page.waitForTimeout(100);
+      assert.equal(await page.locator('#inbox-detail section[aria-label="圖片"]').isVisible(), false);
+      await context.close();
+    });
+
     await check('inbox discussion panel renders empty state when thread has no messages', async () => {
       const { context, page } = await fixture(browser, {
         inbox: {

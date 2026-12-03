@@ -822,6 +822,7 @@ function renderAdviceDetail(advice, container, tz) {
   sumP.textContent = advice.summary || '';
   summarySec.append(sumH3, sumP);
   mainCol.appendChild(summarySec);
+  mainCol.appendChild(advicePhotoSection(advice.id));
 
   // 3. 事實（有才顯示）
   const hasFacts = advice.facts && (typeof advice.facts === 'string' ? advice.facts.trim() !== '' : advice.facts.length > 0);

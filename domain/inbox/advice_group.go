@@ -172,7 +172,7 @@ func fieldList(value any, key string) (items []any, ok bool) {
 }
 
 // CollectGroupTriggers are the records a group re-evaluation reacts to, for the topic of the first member: first the
-// inbound records with text that no advice owns yet (assignedIDs), oldest first and at most MaxInboundPerBatch, then
+// analyzable inbound records that no advice owns yet (assignedIDs), oldest first and at most MaxInboundPerBatch, then
 // the outbound records above the lowest member watermark, oldest first. They point into records. Members without a
 // watermark count as 0.
 func CollectGroupTriggers(members []AdviceBatch, records []Record, assignedIDs map[int64]struct{}) []*Record {
@@ -199,7 +199,7 @@ func CollectGroupTriggers(members []AdviceBatch, records []Record, assignedIDs m
 		}
 		switch record.Direction {
 		case In:
-			if _, assigned := assignedIDs[record.MessageID]; !assigned && record.HasText() {
+			if _, assigned := assignedIDs[record.MessageID]; !assigned && record.Analyzable() {
 				inbound = append(inbound, record)
 			}
 		case Out:
@@ -288,15 +288,12 @@ func formatGroupTriggerLine(record Record, maxTextLen int) string {
 	if record.Direction == Out {
 		direction = "outbound"
 	}
-	sender, text := "unknown", ""
+	sender := "unknown"
 	if record.From != nil {
 		sender = *record.From
 	}
-	if record.Text != nil {
-		text = *record.Text
-	}
 	sender = takeRunes(sanitizeUntrustedField(sender), senderChars)
-	text = sanitizeUntrustedField(text)
+	text := sanitizeUntrustedField(record.shownText())
 	if runeCount(text) > maxTextLen {
 		text = takeRunes(text, maxTextLen) + " [TRUNCATED]"
 	}

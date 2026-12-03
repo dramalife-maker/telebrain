@@ -228,7 +228,8 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	digest := provideDigest(store, inboxAdviceRepository, root, inboxCandidateRepository, inboxCandidateRepository, inboxCandidateRepository, settingsRepository, agentClassifier, titles, gate, v)
 	summaries := inbox.NewSummaries(root)
 	agentAdviceAnalyzer := provideAdviceAnalyzer(resolver, settingsRepository)
-	adviceRunner := provideAdviceRunner(inboxAdviceRepository, store, agentAdviceAnalyzer, gate, userclientHub, v)
+	photoStore := provideAdvicePhotos(options)
+	adviceRunner := provideAdviceRunner(inboxAdviceRepository, store, agentAdviceAnalyzer, gate, userclientHub, photoStore, v)
 	awaitingAdvice := provideAwaitingAdvice(inboxAdviceRepository, adviceRunner)
 	proposeAdvice := command8.NewProposeAdvice(awaitingAdvice, v)
 	adoptAdviceDraft := command8.NewAdoptAdviceDraft(awaitingAdvice, v)
@@ -266,11 +267,12 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	restoreCandidate := command8.NewRestoreCandidate(inboxCandidateRepository, v)
 	acceptAdvice := command8.NewAcceptAdvice(awaitingAdvice, inboxCandidateRepository, store, addCandidate, v)
 	restoreAdvice := command8.NewRestoreAdvice(awaitingAdvice, v)
-	discussion := provideDiscussion(awaitingAdvice, inboxAdviceRepository, adviceRunner, v)
+	discussion := provideDiscussion(awaitingAdvice, inboxAdviceRepository, adviceRunner, photoStore, v)
 	getAdviceThread := command8.NewGetAdviceThread(awaitingAdvice, discussion)
 	sendAdviceMessage := command8.NewSendAdviceMessage(awaitingAdvice, discussion, v)
 	discardAdviceProposal := command8.NewDiscardAdviceProposal(awaitingAdvice, v)
-	inboxController := inbox2.NewController(listInbox, addCandidate, dismissCandidate, restoreCandidate, acceptAdvice, dismissAdvice, restoreAdvice, getAdviceThread, sendAdviceMessage, adoptAdviceDraft, discardAdviceProposal, state)
+	advicePhotos := query12.NewAdvicePhotos(awaitingAdvice, photoStore)
+	inboxController := inbox2.NewController(listInbox, addCandidate, dismissCandidate, restoreCandidate, acceptAdvice, dismissAdvice, restoreAdvice, getAdviceThread, sendAdviceMessage, adoptAdviceDraft, discardAdviceProposal, advicePhotos, state)
 	handle := heartbeat.NewHandle()
 	testticksController := provideTestTicks(tickTriggers, adviceRunner, handle, settingsRepository, state)
 	followupController := followup.NewController(listFollowups)
@@ -417,10 +419,10 @@ var (
 	// InboxSet provides the inbox: the candidates, the digest and its background task, the todo destination, the console
 	// listing and the confirmation buttons.
 	InboxSet = wire.NewSet(
-		provideInboxRoot, inbox.NewStore, provideInboxCapture, repository.NewInboxCandidateRepository, repository.NewInboxAdviceRepository, provideAwaitingAdvice, wire.Bind(new(inbox3.AdviceRepository), new(*inbox.AwaitingAdvice)), wire.Bind(new(inbox.SurfacedSources), new(*repository.InboxAdviceRepository)), wire.Bind(new(inbox3.CandidateRepository), new(*repository.InboxCandidateRepository)), wire.Bind(new(inbox3.DigestStateRepository), new(*repository.InboxCandidateRepository)), wire.Bind(new(inbox3.ProcessedRepository), new(*repository.InboxCandidateRepository)), wire.Bind(new(inbox3.RecordFinder), new(*inbox.Store)), inbox.NewMytodoSink, wire.Bind(new(inbox3.TodoSink), new(*inbox.MytodoSink)), command8.NewAddCandidate, command8.NewDismissCandidate, command8.NewRestoreCandidate, command8.NewAcceptAdvice, command8.NewDismissAdvice, command8.NewRestoreAdvice, command8.NewProposeAdvice, command8.NewAdoptAdviceDraft, command8.NewDiscardAdviceProposal, command8.NewGetAdviceThread, command8.NewSendAdviceMessage, provideDiscussion, wire.Bind(new(inbox3.DiscussionPort), new(*conversation.Discussion)), query12.NewListInbox, provideInboxGate,
+		provideInboxRoot, inbox.NewStore, provideInboxCapture, repository.NewInboxCandidateRepository, repository.NewInboxAdviceRepository, provideAwaitingAdvice, wire.Bind(new(inbox3.AdviceRepository), new(*inbox.AwaitingAdvice)), wire.Bind(new(inbox.SurfacedSources), new(*repository.InboxAdviceRepository)), wire.Bind(new(inbox3.CandidateRepository), new(*repository.InboxCandidateRepository)), wire.Bind(new(inbox3.DigestStateRepository), new(*repository.InboxCandidateRepository)), wire.Bind(new(inbox3.ProcessedRepository), new(*repository.InboxCandidateRepository)), wire.Bind(new(inbox3.RecordFinder), new(*inbox.Store)), inbox.NewMytodoSink, wire.Bind(new(inbox3.TodoSink), new(*inbox.MytodoSink)), command8.NewAddCandidate, command8.NewDismissCandidate, command8.NewRestoreCandidate, command8.NewAcceptAdvice, command8.NewDismissAdvice, command8.NewRestoreAdvice, command8.NewProposeAdvice, command8.NewAdoptAdviceDraft, command8.NewDiscardAdviceProposal, command8.NewGetAdviceThread, command8.NewSendAdviceMessage, provideDiscussion, wire.Bind(new(inbox3.DiscussionPort), new(*conversation.Discussion)), query12.NewAdvicePhotos, query12.NewListInbox, provideInboxGate,
 		provideInboxClassifier, wire.Bind(new(inbox.Classifier), new(*inbox.AgentClassifier)), provideInboxTitles,
 		provideAdviceAnalyzer, wire.Bind(new(inbox.AdviceAnalyzer), new(*inbox.AgentAdviceAnalyzer)), provideAdviceRunner,
-		provideTestTicks,
+		provideAdvicePhotos, wire.Bind(new(inbox3.PhotoReader), new(*inbox.PhotoStore)), provideTestTicks,
 		provideDigest, wire.Bind(new(mcp.DigestRunner), new(*inbox.Digest)), inbox.NewSummaries, wire.Bind(new(mcp.SummaryReader), new(*inbox.Summaries)), provideInboxTools,
 		provideInboxService, wire.Bind(new(supervisor.InboxStarter), new(*inbox.Service)), provideInboxButtons, wire.Bind(new(conversation.ButtonHandler), new(*inbox.Buttons)), inbox2.NewController,
 	)

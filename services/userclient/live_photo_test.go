@@ -1,0 +1,122 @@
+package userclient
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/gotd/td/tg"
+)
+
+// fakePhotos is the photo part of the messages API: it answers every lookup with response and records the downloads.
+type fakePhotos struct {
+	response  tg.MessagesMessagesClass
+	byChannel int
+	byID      int
+	locations []tg.InputFileLocationClass
+	// downloadErr makes downloadFile write a partial file and fail.
+	downloadErr error
+}
+
+func (api *fakePhotos) channelMessage(context.Context, *tg.InputChannel, int) (tg.MessagesMessagesClass, error) {
+	api.byChannel++
+	return api.response, nil
+}
+
+func (api *fakePhotos) message(context.Context, int) (tg.MessagesMessagesClass, error) {
+	api.byID++
+	return api.response, nil
+}
+
+func (api *fakePhotos) downloadFile(_ context.Context, location tg.InputFileLocationClass, path string) error {
+	api.locations = append(api.locations, location)
+	if err := os.WriteFile(path, []byte("jpeg"), 0o600); err != nil {
+		return err
+	}
+	return api.downloadErr
+}
+
+// photoMessage is message id of peer carrying a photo with the sizes.
+func photoMessage(id int, peer tg.PeerClass, sizes ...tg.PhotoSizeClass) *tg.Message {
+	return &tg.Message{ID: id, PeerID: peer, Media: &tg.MessageMediaPhoto{Photo: &tg.Photo{ID: 5, AccessHash: 6, Sizes: sizes}}}
+}
+
+var threeSizes = []tg.PhotoSizeClass{
+	&tg.PhotoSize{Type: "m", W: 320, H: 240, Size: 1000},
+	&tg.PhotoSizeProgressive{Type: "y", W: 1280, H: 960, Sizes: []int{100, 9000, 5000}},
+	&tg.PhotoSize{Type: "x", W: 800, H: 600, Size: 4000},
+}
+
+const tenMegabytes = int64(10 << 20)
+
+// Feature: 經使用者帳號下載照片
+//
+//	Scenario: 依對話種類用訊息 id 取回訊息，下載最大尺寸（inbox-advice-images: Photos of an advice batch are downloaded within bounds）
+//	  Given 超級群組與私訊各有一則三種尺寸的照片訊息
+//	  When 下載
+//	  Then 超級群組走 channels.getMessages、私訊走 messages.getMessages；下載位置是最大尺寸 y
+func Test_FetchPhoto_LargestSizeByMessageID_Table(t *testing.T) {
+	tests := []struct {
+		name              string
+		dialogID          int64
+		peer              tg.PeerClass
+		byChannel, byBare int
+	}{
+		{name: "supergroup", dialogID: superGroup, peer: &tg.PeerChannel{ChannelID: 5}, byChannel: 1},
+		{name: "private chat", dialogID: botDialog, peer: &tg.PeerUser{UserID: botDialog}, byBare: 1},
+		{name: "basic group", dialogID: basicGroup, peer: &tg.PeerChat{ChatID: 3}, byBare: 1},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			api := &fakePhotos{response: messagesOf(photoMessage(9, testCase.peer, threeSizes...))}
+			path := filepath.Join(t.TempDir(), "9.jpg")
+
+			err := photoFetcher{api: api, peers: &peerBook{}}.fetch(t.Context(), testCase.dialogID, 9, tenMegabytes, path)
+
+			if err != nil || api.byChannel != testCase.byChannel || api.byID != testCase.byBare || len(api.locations) != 1 {
+				t.Fatalf("err %v, channel %d, by id %d, downloads %d", err, api.byChannel, api.byID, len(api.locations))
+			}
+			location, ok := api.locations[0].(*tg.InputPhotoFileLocation)
+			if !ok || location.ID != 5 || location.AccessHash != 6 || location.ThumbSize != "y" {
+				t.Fatalf("location = %+v", api.locations[0])
+			}
+		})
+	}
+}
+
+// Feature: 經使用者帳號下載照片
+//
+//	Scenario: 超過上限、別的對話、沒有照片或下載失敗都不留檔（inbox-advice-images: Photos of an advice batch are downloaded within bounds）
+//	  Given 超過 10 MB 的照片、別的私訊的訊息、沒有照片的訊息、下載到一半失敗
+//	  When 下載
+//	  Then 都回錯誤、沒有檔案；前三者沒有發起下載
+func Test_FetchPhoto_Refusals_Table(t *testing.T) {
+	huge := &tg.PhotoSize{Type: "w", W: 4000, H: 3000, Size: int(tenMegabytes) + 1}
+	own := &tg.PeerUser{UserID: botDialog}
+	tests := []struct {
+		name      string
+		message   *tg.Message
+		failure   error
+		downloads int
+	}{
+		{name: "over the limit", message: photoMessage(9, own, huge)},
+		{name: "another dialog", message: photoMessage(9, &tg.PeerUser{UserID: 7}, threeSizes...)},
+		{name: "no photo", message: &tg.Message{ID: 9, PeerID: own}},
+		{name: "failed download", message: photoMessage(9, own, threeSizes...), failure: errors.New("boom"), downloads: 1},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			api := &fakePhotos{response: messagesOf(testCase.message), downloadErr: testCase.failure}
+			path := filepath.Join(t.TempDir(), "9.jpg")
+
+			err := photoFetcher{api: api, peers: &peerBook{}}.fetch(t.Context(), botDialog, 9, tenMegabytes, path)
+
+			_, statErr := os.Stat(path)
+			if err == nil || !os.IsNotExist(statErr) || len(api.locations) != testCase.downloads {
+				t.Fatalf("err %v, stat %v, downloads %d", err, statErr, len(api.locations))
+			}
+		})
+	}
+}

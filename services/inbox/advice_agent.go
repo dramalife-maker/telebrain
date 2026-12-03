@@ -14,17 +14,18 @@ const DefaultAdviceTimeout = 5 * time.Minute
 
 // AdviceAnalyzer runs the text-only turns of the advice analysis and returns the raw answer of the agent.
 type AdviceAnalyzer interface {
-	// Analyze judges the snapshot of a new batch; open are the unresolved advice a duplicate may refer to.
-	Analyze(ctx context.Context, snapshot string, open []domain.OpenSuggestion) (string, error)
+	// Analyze judges the snapshot of a new batch; open are the unresolved advice a duplicate may refer to. photos are the
+	// photos of the turn, as for the other turns; the turn may read the loaded ones and no other file.
+	Analyze(ctx context.Context, snapshot string, open []domain.OpenSuggestion, photos []domain.PromptPhoto) (string, error)
 	// Reevaluate judges the new messages of a topic against one delivered advice.
-	Reevaluate(ctx context.Context, input string, allowResolved bool) (string, error)
+	Reevaluate(ctx context.Context, input string, allowResolved bool, photos []domain.PromptPhoto) (string, error)
 	// ReevaluateGroup judges the new messages of a topic against its group of delivered advice.
-	ReevaluateGroup(ctx context.Context, input string, allowResolved bool) (string, error)
+	ReevaluateGroup(ctx context.Context, input string, allowResolved bool, photos []domain.PromptPhoto) (string, error)
 }
 
 // AgentAdviceAnalyzer runs every turn as an isolated session of the agent the brain runs on: a new session in a
-// temporary directory, no MCP server and every permission refused. The turns carry untrusted chat text, so the agent
-// must pass domain.RequireAnalysis.
+// temporary directory, no MCP server and every permission refused except reading the photos of the turn. The turns
+// carry untrusted chat text, so the agent must pass domain.RequireAnalysis.
 type AgentAdviceAnalyzer struct {
 	Resolver agent.Resolver
 	// AgentName is the agent that answers; it is read for every turn.
@@ -36,21 +37,21 @@ type AgentAdviceAnalyzer struct {
 var _ AdviceAnalyzer = (*AgentAdviceAnalyzer)(nil)
 
 // Analyze implements AdviceAnalyzer.
-func (analyzer *AgentAdviceAnalyzer) Analyze(ctx context.Context, snapshot string, open []domain.OpenSuggestion) (string, error) {
-	return analyzer.run(ctx, domain.BuildAdvicePrompt(snapshot, open))
+func (analyzer *AgentAdviceAnalyzer) Analyze(ctx context.Context, snapshot string, open []domain.OpenSuggestion, photos []domain.PromptPhoto) (string, error) {
+	return analyzer.run(ctx, domain.BuildAdvicePrompt(snapshot, open), photos)
 }
 
 // Reevaluate implements AdviceAnalyzer.
-func (analyzer *AgentAdviceAnalyzer) Reevaluate(ctx context.Context, input string, allowResolved bool) (string, error) {
-	return analyzer.run(ctx, domain.BuildReevalPrompt(input, allowResolved))
+func (analyzer *AgentAdviceAnalyzer) Reevaluate(ctx context.Context, input string, allowResolved bool, photos []domain.PromptPhoto) (string, error) {
+	return analyzer.run(ctx, domain.BuildReevalPrompt(input, allowResolved), photos)
 }
 
 // ReevaluateGroup implements AdviceAnalyzer.
-func (analyzer *AgentAdviceAnalyzer) ReevaluateGroup(ctx context.Context, input string, allowResolved bool) (string, error) {
-	return analyzer.run(ctx, domain.BuildGroupReevalPrompt(input, allowResolved))
+func (analyzer *AgentAdviceAnalyzer) ReevaluateGroup(ctx context.Context, input string, allowResolved bool, photos []domain.PromptPhoto) (string, error) {
+	return analyzer.run(ctx, domain.BuildGroupReevalPrompt(input, allowResolved), photos)
 }
 
-func (analyzer *AgentAdviceAnalyzer) run(ctx context.Context, prompt string) (string, error) {
+func (analyzer *AgentAdviceAnalyzer) run(ctx context.Context, prompt string, photos []domain.PromptPhoto) (string, error) {
 	name, err := analyzer.AgentName(ctx)
 	if err != nil {
 		return "", err
@@ -68,7 +69,8 @@ func (analyzer *AgentAdviceAnalyzer) run(ctx context.Context, prompt string) (st
 	}
 	return agentservice.IsolatedTurn{
 		Analysis:        true,
+		Images:          domain.PhotoPaths(photos),
 		DirectoryPrefix: "telebrain-advice-", Timeout: timeout,
 		OpenFailed: "開啟 ACP 分析 session 失敗：", PromptFailed: "ACP 分析推論失敗：",
-	}.Run(ctx, resolved, prompt)
+	}.Run(ctx, resolved, prompt+domain.PhotoSection(photos))
 }

@@ -50,6 +50,9 @@ type AdviceBatch struct {
 	TodoRef             *string
 	CreatedAt           time.Time
 	UpdatedAt           time.Time
+	// PhotoPaths are the files of the photos the advice holds. They are no column: only the advice a discussion turn is
+	// given carries them.
+	PhotoPaths []string
 }
 
 // Open reports whether the advice was delivered and is neither dismissed nor resolved.

@@ -183,7 +183,7 @@ func (active *session) Close(context.Context) error { return nil }
 // flag: codex exec takes several values after it and would read the prompt argument as an image.
 func (active *session) commandArgs(images []string) []string {
 	if active.options.IsolatedAnalysis {
-		return active.isolatedCommandArgs()
+		return active.isolatedCommandArgs(images)
 	}
 	args := append([]string(nil), active.backend.args...)
 	threadID := active.ID()
@@ -192,9 +192,7 @@ func (active *session) commandArgs(images []string) []string {
 	} else {
 		args = append(args, "exec", "resume", threadID)
 	}
-	for _, image := range images {
-		args = append(args, "--image", image)
-	}
+	args = append(args, imageArgs(images)...)
 	args = append(args, "--json", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox")
 
 	args = append(args, active.modelArgs()...)
@@ -204,14 +202,25 @@ func (active *session) commandArgs(images []string) []string {
 
 // isolatedCommandArgs is the argument list of an isolated analysis turn. The configured base arguments must not be part
 // of it, because they could undo the isolation; it names no MCP server.
-func (active *session) isolatedCommandArgs() []string {
-	args := append([]string{"exec", "--json", "--skip-git-repo-check"}, isolationArgs...)
+func (active *session) isolatedCommandArgs(images []string) []string {
+	args := append([]string{"exec"}, imageArgs(images)...)
+	args = append(args, "--json", "--skip-git-repo-check")
+	args = append(args, isolationArgs...)
 	for _, feature := range isolationDisabled {
 		args = append(args, "--disable", feature)
 	}
 
 	args = append(args, active.modelArgs()...)
 	return append(args, promptFromStdin)
+}
+
+// imageArgs attaches each image to the turn.
+func imageArgs(images []string) []string {
+	var args []string
+	for _, image := range images {
+		args = append(args, "--image", image)
+	}
+	return args
 }
 
 func (active *session) modelArgs() []string {
@@ -270,7 +279,7 @@ func (active *session) Prompt(ctx context.Context, text string) (domain.Finished
 	return active.PromptWithImages(ctx, text, nil)
 }
 
-// PromptWithImages implements domain.ImageSession; an isolated analysis turn carries no image.
+// PromptWithImages implements domain.ImageSession.
 func (active *session) PromptWithImages(ctx context.Context, text string, images []string) (domain.Finished, error) {
 	active.turnMutex.Lock()
 	defer active.turnMutex.Unlock()

@@ -61,6 +61,10 @@ type AdviceRunner struct {
 	Topics TopicLookup
 	// Chats names the source chat of a batch that has no chat title when it is delivered; nil leaves the label as it is.
 	Chats ChatTitles
+	// Photos keeps the photos of the advice; nil analyzes text only.
+	Photos *PhotoStore
+	// Account downloads those photos; nil downloads none.
+	Account domain.PhotoDownloader
 	// Now is the clock; time.Now in production.
 	Now func() time.Time
 
@@ -143,6 +147,7 @@ func (runner *AdviceRunner) Tick(ctx context.Context, config settingsdomain.Conf
 	if _, err := runner.Repo.Prune(ctx, now.Add(-adviceRetention)); err != nil {
 		return 0, err
 	}
+	runner.prunePhotos(ctx)
 	if err := runner.analyze(ctx, setup, now); err != nil {
 		return 0, err
 	}
@@ -222,7 +227,7 @@ func (runner *AdviceRunner) analyzeBatch(ctx context.Context, batch domain.Advic
 	for _, suggestion := range open {
 		allowed[suggestion.ID] = struct{}{}
 	}
-	raw, err := runner.Analyzer.Analyze(ctx, batch.InputSnapshot, open)
+	raw, err := runner.Analyzer.Analyze(ctx, batch.InputSnapshot, open, runner.batchPhotos(ctx, batch, now))
 	var parsed domain.AdviceAnalysisResult
 	if err == nil {
 		parsed, err = domain.ParseAndValidateAdvice(raw, allowed)
@@ -450,7 +455,7 @@ func (runner *AdviceRunner) unassigned(ctx context.Context, chatID int64, thread
 	}
 	var anchors []domain.Record
 	for _, record := range records {
-		if _, owned := assigned[record.MessageID]; record.Direction == domain.In && !owned && record.HasText() {
+		if _, owned := assigned[record.MessageID]; record.Direction == domain.In && !owned && record.Analyzable() {
 			anchors = append(anchors, record)
 		}
 	}

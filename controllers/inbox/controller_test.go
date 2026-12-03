@@ -25,6 +25,7 @@ import (
 	runtimedomain "telebrain/domain/runtime"
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/entity"
+	services "telebrain/services/inbox"
 
 	"github.com/gofiber/fiber/v3"
 	"pkg/rdbms"
@@ -75,6 +76,8 @@ type fixture struct {
 	port       *portFake
 	controller *controller.Controller
 	now        time.Time
+	// media is the photo folder of the advice.
+	media string
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -99,6 +102,7 @@ func newFixture(t *testing.T) *fixture {
 		sink:       &sinkFake{reference: "12"},
 		port:       &portFake{},
 		now:        time.Date(2026, 11, 22, 14, 20, 0, 0, taipei),
+		media:      filepath.Join(t.TempDir(), "inbox-media"),
 	}
 	clock := func() time.Time { return f.now }
 	add := command.NewAddCandidate(f.repository, recordsFake{}, f.sink, clock)
@@ -114,6 +118,7 @@ func newFixture(t *testing.T) *fixture {
 		command.NewSendAdviceMessage(f.advice, f.port, clock),
 		command.NewAdoptAdviceDraft(f.advice, clock),
 		command.NewDiscardAdviceProposal(f.advice, clock),
+		query.NewAdvicePhotos(f.advice, services.NewPhotoStore(f.media)),
 		f.runtime,
 	)
 	f.app = fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
@@ -125,6 +130,8 @@ func newFixture(t *testing.T) *fixture {
 	f.app.Post("/api/inbox/advice/:id/dismiss", handler.EmptyHandler(f.controller.DismissAdvice))
 	f.app.Post("/api/inbox/advice/:id/restore", handler.EmptyHandler(f.controller.RestoreAdvice))
 	f.app.Get("/api/inbox/advice/:id/thread", handler.EmptyHandler(f.controller.Thread))
+	f.app.Get("/api/inbox/advice/:id", handler.EmptyHandler(f.controller.Advice))
+	f.app.Get("/api/inbox/advice/:id/images/:message_id", handler.EmptyHandler(f.controller.Image))
 	f.app.Post("/api/inbox/advice/:id/messages", handler.EmptyHandler(f.controller.SendMessage))
 	f.app.Post("/api/inbox/advice/:id/proposal/adopt", handler.EmptyHandler(f.controller.AdoptProposal))
 	f.app.Post("/api/inbox/advice/:id/proposal/discard", handler.EmptyHandler(f.controller.DiscardProposal))

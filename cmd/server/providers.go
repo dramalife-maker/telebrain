@@ -215,9 +215,17 @@ func provideAwaitingAdvice(advice *repository.InboxAdviceRepository, runner *inb
 	return &inboxservice.AwaitingAdvice{AdviceRepository: advice, Delivery: runner}
 }
 
+// provideAdvicePhotos keeps the photos of the advice in inbox-media beside the database.
+func provideAdvicePhotos(options environment.Options) *inboxservice.PhotoStore {
+	return inboxservice.NewPhotoStore(filepath.Join(filepath.Dir(options.DBPath), "inbox-media"))
+}
+
 // provideAdviceRunner assembles the proactive advice; the bot it delivers through is attached when the bot is connected.
-func provideAdviceRunner(advice *repository.InboxAdviceRepository, store *inboxservice.Store, analyzer inboxservice.AdviceAnalyzer, gate inboxservice.Gate, hub *userclientdomain.Hub, now func() time.Time) *inboxservice.AdviceRunner {
-	return &inboxservice.AdviceRunner{Repo: advice, Store: store, Analyzer: analyzer, Gate: gate, Topics: userclientservice.TopicTitles{Hub: hub}, Chats: inboxservice.HubTitles{Hub: hub}, Now: now}
+func provideAdviceRunner(advice *repository.InboxAdviceRepository, store *inboxservice.Store, analyzer inboxservice.AdviceAnalyzer, gate inboxservice.Gate, hub *userclientdomain.Hub, photos *inboxservice.PhotoStore, now func() time.Time) *inboxservice.AdviceRunner {
+	return &inboxservice.AdviceRunner{
+		Repo: advice, Store: store, Analyzer: analyzer, Gate: gate, Topics: userclientservice.TopicTitles{Hub: hub}, Chats: inboxservice.HubTitles{Hub: hub},
+		Photos: photos, Account: userclientservice.PhotoDownloads{Hub: hub}, Now: now,
+	}
 }
 
 // provideTestTicks serves the routes that run one advice tick on demand when they are enabled.
@@ -246,8 +254,8 @@ func provideInboxTools(
 
 // provideDiscussion is the running brain as the advice discussion sees it; the brain finds the advice a reply belongs
 // to through the repository.
-func provideDiscussion(advice inboxdomain.AdviceRepository, sessions *repository.InboxAdviceRepository, runner *inboxservice.AdviceRunner, now func() time.Time) *conversation.Discussion {
-	return &conversation.Discussion{Advice: &inboxservice.Discussion{Repo: advice, Sessions: sessions, Delivery: runner, Now: now}}
+func provideDiscussion(advice inboxdomain.AdviceRepository, sessions *repository.InboxAdviceRepository, runner *inboxservice.AdviceRunner, photos *inboxservice.PhotoStore, now func() time.Time) *conversation.Discussion {
+	return &conversation.Discussion{Advice: &inboxservice.Discussion{Repo: advice, Sessions: sessions, Delivery: runner, Photos: photos, Now: now}}
 }
 
 // provideInboxTitles resolves chat titles from the dialogs of the user client.

@@ -545,7 +545,20 @@
     flex-direction: column;
     gap: 6px;
   }
-  .inbox-section-title {
+  .inbox-photo-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.inbox-detail button.inbox-photo-thumb {
+  width: 96px; height: 96px; min-height: 0; padding: 0; overflow: hidden; cursor: zoom-in;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-button);
+}
+.inbox-photo-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.inbox-photo-dialog {
+  padding: 12px; border: 0; border-radius: var(--radius-dialog); background: var(--surface); color: var(--text);
+  max-width: min(92vw, 1100px); max-height: 92vh;
+}
+.inbox-photo-dialog[open] { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+.inbox-photo-dialog::backdrop { background: var(--dialog-backdrop); }
+.inbox-photo-dialog img { max-width: 100%; max-height: calc(92vh - 80px); object-fit: contain; min-height: 0; }
+.inbox-section-title {
     margin: 0;
     font-size: 12px;
     font-weight: 600;

@@ -96,18 +96,24 @@ func Test_Backend_BatchCommand_ImageInAnUnsafeDirectory(t *testing.T) {
 
 // Feature: codex 帶圖片的回合
 //
-//	Scenario: 隔離分析回合不帶圖片（go-agent-backends: 隔離分析回合的參數固定）
+//	Scenario: 隔離分析回合也以 --image 帶圖，隔離旗標不變（inbox-advice-images: Analysis turns may read only the photos of their advice）
 //	  Given 隔離分析的 session
-//	  When 帶圖片送出
-//	  Then 參數沒有 --image
-func Test_Backend_PromptWithImages_IsolatedAnalysisCarriesNone(t *testing.T) {
+//	  When 帶一張圖送出
+//	  Then exec 之後是 --image 與絕對路徑，接著 --json；唯讀 sandbox 與停用 shell_tool 照舊；最後一個參數是 -
+func Test_Backend_PromptWithImages_IsolatedAnalysisCarriesThem(t *testing.T) {
 	h := newHarness(t, nil)
 	workDir := t.TempDir()
+	image := filepath.Join(workDir, "0_505.jpg")
 
-	err := promptWithImages(t, h.backend, isolatedOptions(workDir), "", []string{filepath.Join(workDir, "a.jpg")})
+	err := promptWithImages(t, h.backend, isolatedOptions(workDir), "", []string{image})
 
 	calls := h.calls()
-	if err != nil || len(calls) != 1 || slices.Contains(calls[0].Args, "--image") {
+	if err != nil || len(calls) != 1 {
 		t.Fatalf("err = %v calls = %+v", err, calls)
+	}
+	args := calls[0].Args
+	if !slices.Equal(args[:4], []string{"exec", "--image", image, "--json"}) || args[len(args)-1] != "-" ||
+		!slices.Contains(args, "read-only") || !slices.Contains(args, "shell_tool") || slices.Contains(args, "--dangerously-bypass-approvals-and-sandbox") {
+		t.Fatalf("args = %q", args)
 	}
 }

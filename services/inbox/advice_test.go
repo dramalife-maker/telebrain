@@ -43,28 +43,33 @@ type adviceScript struct {
 	grouped   int
 	singled   int
 	prompts   []string
+	// photos are the photos of every turn, in order.
+	photos [][]domain.PromptPhoto
 }
 
-func (script *adviceScript) Analyze(ctx context.Context, snapshot string, open []domain.OpenSuggestion) (string, error) {
+func (script *adviceScript) Analyze(ctx context.Context, snapshot string, open []domain.OpenSuggestion, photos []domain.PromptPhoto) (string, error) {
 	script.mutex.Lock()
 	script.analyzed++
+	script.photos = append(script.photos, photos)
 	script.prompts = append(script.prompts, domain.BuildAdvicePrompt(snapshot, open))
 	call := script.analyze
 	script.mutex.Unlock()
 	return call(ctx, snapshot, open)
 }
 
-func (script *adviceScript) Reevaluate(ctx context.Context, input string, allowResolved bool) (string, error) {
+func (script *adviceScript) Reevaluate(ctx context.Context, input string, allowResolved bool, photos []domain.PromptPhoto) (string, error) {
 	script.mutex.Lock()
 	script.singled++
+	script.photos = append(script.photos, photos)
 	call := script.reevaluat
 	script.mutex.Unlock()
 	return call(ctx, input, allowResolved)
 }
 
-func (script *adviceScript) ReevaluateGroup(ctx context.Context, input string, allowResolved bool) (string, error) {
+func (script *adviceScript) ReevaluateGroup(ctx context.Context, input string, allowResolved bool, photos []domain.PromptPhoto) (string, error) {
 	script.mutex.Lock()
 	script.grouped++
+	script.photos = append(script.photos, photos)
 	call := script.group
 	script.mutex.Unlock()
 	return call(ctx, input, allowResolved)
@@ -528,9 +533,9 @@ func Test_AgentAdviceAnalyzer_RefusesAnUngatedAgent(t *testing.T) {
 	backend := &scriptedBackend{answers: []string{suggestJSON}}
 	analyzer := &inbox.AgentAdviceAnalyzer{Resolver: &resolverFake{backend: ungatedAdvice{backend}}, AgentName: func(context.Context) (string, error) { return "codex-main", nil }}
 
-	_, analyzeErr := analyzer.Analyze(t.Context(), "snapshot", nil)
-	_, reevaluateErr := analyzer.Reevaluate(t.Context(), "input", true)
-	_, groupErr := analyzer.ReevaluateGroup(t.Context(), "input", true)
+	_, analyzeErr := analyzer.Analyze(t.Context(), "snapshot", nil, nil)
+	_, reevaluateErr := analyzer.Reevaluate(t.Context(), "input", true, nil)
+	_, groupErr := analyzer.ReevaluateGroup(t.Context(), "input", true, nil)
 
 	for _, err := range []error{analyzeErr, reevaluateErr, groupErr} {
 		if !errors.Is(err, agent.ErrUngatedAgent) || !strings.Contains(err.Error(), `"codex-main"`) {
@@ -552,7 +557,7 @@ func Test_AgentAdviceAnalyzer_RunsAnIsolatedSession(t *testing.T) {
 	backend := &scriptedBackend{answers: []string{suggestJSON}}
 	analyzer := &inbox.AgentAdviceAnalyzer{Resolver: &resolverFake{backend: backend}, AgentName: func(context.Context) (string, error) { return "claude-main", nil }}
 
-	answer, err := analyzer.Analyze(t.Context(), "[2026-11-22T13:30:00+08:00] from alice (ID: 1, inbound): 請處理", nil)
+	answer, err := analyzer.Analyze(t.Context(), "[2026-11-22T13:30:00+08:00] from alice (ID: 1, inbound): 請處理", nil, nil)
 
 	if err != nil || answer != suggestJSON || len(backend.opens) != 1 || len(backend.opens[0].MCPServers) != 0 || !backend.opens[0].AskBeforeEveryTool || len(backend.prompts) != 1 || !strings.Contains(backend.prompts[0], "inbox discussion advisor") {
 		t.Fatalf("answer %q, err %v, opens %d", answer, err, len(backend.opens))
@@ -711,9 +716,9 @@ func Test_UntrustedTurns_RefuseABackendThatDeclaresNothing(t *testing.T) {
 	analyzer := &inbox.AgentAdviceAnalyzer{Resolver: resolver, AgentName: name}
 	classifier := &inbox.AgentClassifier{Resolver: resolver, AgentName: name}
 
-	_, analyzeErr := analyzer.Analyze(t.Context(), "snapshot", nil)
-	_, reevaluateErr := analyzer.Reevaluate(t.Context(), "input", true)
-	_, groupErr := analyzer.ReevaluateGroup(t.Context(), "input", true)
+	_, analyzeErr := analyzer.Analyze(t.Context(), "snapshot", nil, nil)
+	_, reevaluateErr := analyzer.Reevaluate(t.Context(), "input", true, nil)
+	_, groupErr := analyzer.ReevaluateGroup(t.Context(), "input", true, nil)
 	_, classifyErr := classifier.IsRequestOrTask(t.Context(), domain.Record{Text: str("請處理")})
 
 	for _, err := range []error{analyzeErr, reevaluateErr, groupErr, classifyErr} {
@@ -742,9 +747,9 @@ func Test_UntrustedTurns_RefuseCursorAndAgy(t *testing.T) {
 			analyzer := &inbox.AgentAdviceAnalyzer{Resolver: resolver, AgentName: agentName}
 			classifier := &inbox.AgentClassifier{Resolver: resolver, AgentName: agentName}
 
-			_, analyzeErr := analyzer.Analyze(t.Context(), "snapshot", nil)
-			_, reevaluateErr := analyzer.Reevaluate(t.Context(), "input", true)
-			_, groupErr := analyzer.ReevaluateGroup(t.Context(), "input", true)
+			_, analyzeErr := analyzer.Analyze(t.Context(), "snapshot", nil, nil)
+			_, reevaluateErr := analyzer.Reevaluate(t.Context(), "input", true, nil)
+			_, groupErr := analyzer.ReevaluateGroup(t.Context(), "input", true, nil)
 			_, classifyErr := classifier.IsRequestOrTask(t.Context(), domain.Record{Text: str("請處理")})
 
 			for _, err := range []error{analyzeErr, reevaluateErr, groupErr, classifyErr} {
@@ -787,9 +792,9 @@ func Test_AnalysisTurns_AreIsolatedAnalysisTurns(t *testing.T) {
 	classifier := &inbox.AgentClassifier{Resolver: resolver, AgentName: name}
 
 	_, classifyErr := classifier.IsRequestOrTask(t.Context(), domain.Record{Text: str("請處理")})
-	_, analyzeErr := analyzer.Analyze(t.Context(), "snapshot", nil)
-	_, reevaluateErr := analyzer.Reevaluate(t.Context(), "input", true)
-	_, groupErr := analyzer.ReevaluateGroup(t.Context(), "input", true)
+	_, analyzeErr := analyzer.Analyze(t.Context(), "snapshot", nil, nil)
+	_, reevaluateErr := analyzer.Reevaluate(t.Context(), "input", true, nil)
+	_, groupErr := analyzer.ReevaluateGroup(t.Context(), "input", true, nil)
 
 	for _, err := range []error{classifyErr, analyzeErr, reevaluateErr, groupErr} {
 		if err != nil {

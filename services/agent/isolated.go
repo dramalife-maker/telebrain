@@ -12,7 +12,7 @@ import (
 )
 
 // IsolatedTurn is one prompt of an agent in a new session in a temporary directory, with no MCP server and every
-// permission refused; the session is closed again afterwards. Unless OwnPrompt is set the session requires the agent to
+// permission refused except reading Images; the session is closed again afterwards. Unless OwnPrompt is set the session requires the agent to
 // ask before every tool, and a caller must first check domain.RequireGated, or domain.RequireAnalysis when it sets
 // Analysis.
 type IsolatedTurn struct {
@@ -28,6 +28,8 @@ type IsolatedTurn struct {
 	// Analysis opens the session as domain.OpenOptions.IsolatedAnalysis: the turn only analyses untrusted content and
 	// needs no tool.
 	Analysis bool
+	// Images are the absolute paths of the image files the turn may read.
+	Images []string
 }
 
 // refuseAll is the permission gate of an isolated turn.
@@ -46,7 +48,7 @@ func (turn IsolatedTurn) Run(ctx context.Context, resolved domain.Resolved, prom
 	var mutex sync.Mutex
 	var chunks []string
 	session, err := resolved.Backend.Open(ctx, domain.OpenOptions{
-		Cwd: directory, Mode: domain.ModeAuto, Gate: refuseAll{}, Model: resolved.Model, Effort: resolved.Effort,
+		Cwd: directory, Mode: domain.ModeAuto, Gate: turn.gate(), Model: resolved.Model, Effort: resolved.Effort,
 		AskBeforeEveryTool: !turn.OwnPrompt || domain.AsksBeforeEveryTool(resolved),
 		IsolatedAnalysis:   turn.Analysis,
 		OnEvent: func(event domain.Event) {
@@ -61,7 +63,7 @@ func (turn IsolatedTurn) Run(ctx context.Context, resolved domain.Resolved, prom
 		return "", prefixed(turn.OpenFailed, err)
 	}
 	turnCtx, cancel := context.WithTimeout(ctx, turn.Timeout)
-	_, promptErr := session.Prompt(turnCtx, prompt)
+	promptErr := turn.promptTurn(turnCtx, session, directory, prompt)
 	cancel()
 	_ = session.Close(context.WithoutCancel(ctx))
 	if promptErr != nil {

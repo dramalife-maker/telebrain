@@ -52,6 +52,20 @@ func (fallback botFallback) FetchMessage(ctx context.Context, source attachment.
 	}, path)
 }
 
+// PhotoDownloads downloads message photos through the live connection of the user account.
+type PhotoDownloads struct {
+	Hub *userclient.Hub
+}
+
+// DownloadPhoto writes the photo of a message of a chat to path; it fails while the user account is not connected.
+func (downloads PhotoDownloads) DownloadPhoto(ctx context.Context, chatID, messageID, limit int64, path string) error {
+	live, ok := downloads.Hub.Live().(userclient.PhotoLive)
+	if !ok {
+		return errNoLive
+	}
+	return live.FetchPhoto(ctx, chatID, messageID, limit, path)
+}
+
 // TopicTitles looks up forum topic titles through the live connection of the user account and remembers the ones it
 // finds in the hub.
 type TopicTitles struct {

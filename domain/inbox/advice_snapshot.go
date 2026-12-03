@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -32,6 +33,31 @@ func (r Record) HasText() bool {
 	return r.Text != nil && !blank(*r.Text)
 }
 
+// photoMark stands in a snapshot for a photo without text.
+const photoMark = "[圖片]"
+
+// IsPhoto reports whether the record carries a photo.
+func (r Record) IsPhoto() bool {
+	return r.Media != nil && r.Media.Kind == "photo"
+}
+
+// Analyzable reports whether the record gives the advice something to judge: text other than whitespace, or a photo.
+func (r Record) Analyzable() bool {
+	return r.HasText() || r.IsPhoto()
+}
+
+// shownText is the text of the record in the inputs of the advice: its own, or the photo mark.
+func (r Record) shownText() string {
+	switch {
+	case r.IsPhoto() && !r.HasText():
+		return photoMark
+	case r.Text != nil:
+		return *r.Text
+	default:
+		return ""
+	}
+}
+
 // compareRecords orders records by date text, then message id.
 func compareRecords(a, b *Record) int {
 	if byDate := cmp.Compare(a.Date, b.Date); byDate != 0 {
@@ -52,10 +78,7 @@ func (r Record) FormatLine(maxTextLen int) string {
 	if r.From != nil {
 		sender = sanitizeUntrustedField(*r.From)
 	}
-	text := ""
-	if r.Text != nil {
-		text = sanitizeUntrustedField(*r.Text)
-	}
+	text := sanitizeUntrustedField(r.shownText())
 	if runeCount(text) > maxTextLen {
 		text = takeRunes(text, maxTextLen) + " [TRUNCATED]"
 	}
@@ -111,7 +134,7 @@ func (batch AdviceBatch) SameTopic(record Record) bool {
 }
 
 // RecordTriggers reports whether the record triggers a re-evaluation: same topic, message id above the watermark, and
-// either an outbound or, with inboundTriggers, an inbound with text. An advice without watermark has no trigger.
+// either an outbound or, with inboundTriggers, an analyzable inbound. An advice without watermark has no trigger.
 func (batch AdviceBatch) RecordTriggers(record Record, inboundTriggers bool) bool {
 	if batch.ReevalWatermark == nil || !batch.SameTopic(record) || record.MessageID <= *batch.ReevalWatermark {
 		return false
@@ -119,7 +142,7 @@ func (batch AdviceBatch) RecordTriggers(record Record, inboundTriggers bool) boo
 	if record.Direction == Out {
 		return true
 	}
-	return inboundTriggers && record.HasText()
+	return inboundTriggers && record.Analyzable()
 }
 
 // TriggeringRecords are the records that trigger a re-evaluation, in their order; they point into records.
@@ -171,13 +194,19 @@ type snapshotLine struct {
 // SnapshotLineDirection is the direction a snapshot line states structurally. Only the first
 // "(ID: n, inbound|outbound): " within 128 runes after "] from " counts; the sender name and the text are not read.
 func SnapshotLineDirection(line string) (Direction, bool) {
+	_, direction, ok := snapshotLineHead(line)
+	return direction, ok
+}
+
+// snapshotLineHead is the message id and direction SnapshotLineDirection reads.
+func snapshotLineHead(line string) (int64, Direction, bool) {
 	if !strings.HasPrefix(line, "[") {
-		return "", false
+		return 0, "", false
 	}
 	const marker = "] from "
 	start := strings.Index(line, marker)
 	if start < 0 {
-		return "", false
+		return 0, "", false
 	}
 	rest := []rune(line[start+len(marker):])
 	needle := []rune(" (ID: ")
@@ -193,15 +222,19 @@ func SnapshotLineDirection(line string) (Direction, bool) {
 		if cursor == digitsStart {
 			continue
 		}
+		id, err := strconv.ParseInt(string(rest[digitsStart:cursor]), 10, 64)
+		if err != nil {
+			continue
+		}
 		tail := string(rest[cursor:])
 		switch {
 		case strings.HasPrefix(tail, ", inbound): "):
-			return In, true
+			return id, In, true
 		case strings.HasPrefix(tail, ", outbound): "):
-			return Out, true
+			return id, Out, true
 		}
 	}
-	return "", false
+	return 0, "", false
 }
 
 // SnapshotLineIsInboundAnchor reports whether a snapshot line is structurally an inbound line.
