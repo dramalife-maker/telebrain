@@ -2,11 +2,15 @@ package brain_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"telebrain/application/attachment/command"
+	"telebrain/application/attachment/unit_test/fake"
 	"telebrain/domain/attachment"
 	"telebrain/domain/chat"
 	"telebrain/domain/session"
@@ -41,11 +45,11 @@ func documentMessage(text string) chat.IncomingMessage {
 // Feature: 文件附件通知
 //
 //	Scenario: 附件通知接在對話標頭之後、使用者文字之前，下載在 session 的工作目錄進行（go-attachments: Document attachment parity）
-//	  Given 主對話的新 session；附件處理回傳「[使用者上傳了檔案：.brain\temp\5_report.pdf]」
+//	  Given 主對話的新 session；附件處理回傳「[使用者上傳了檔案：C:\work\.brain\temp\5_report.pdf]」
 //	  When 使用者傳 caption「幫我看」的文件，再傳一則純文字
-//	  Then 第一則 prompt 是「[chat_id=1001 thread=]\n[使用者上傳了檔案：.brain\temp\5_report.pdf]\n幫我看」；附件處理收到大腦工作目錄；第二則 prompt 沒有通知
+//	  Then 第一則 prompt 是「[chat_id=1001 thread=]\n[使用者上傳了檔案：C:\work\.brain\temp\5_report.pdf]\n幫我看」；附件處理收到大腦工作目錄；第二則 prompt 沒有通知
 func Test_Brain_Handle_Document_PutsNoticeBeforeText(t *testing.T) {
-	receiver := &recordingReceiver{notice: attachment.Notice("5_report.pdf")}
+	receiver := &recordingReceiver{notice: attachment.Notice(`C:\work\.brain\temp\5_report.pdf`)}
 	workdir := t.TempDir()
 	fixture := newFixture(t, func(options *brain.Options) {
 		options.Attachments = receiver
@@ -57,7 +61,7 @@ func Test_Brain_Handle_Document_PutsNoticeBeforeText(t *testing.T) {
 	second := fixture.brain.Handle(t.Context(), message("謝謝"))
 
 	prompts := fixture.backend.snapshotPrompts()
-	wantFirst := "[chat_id=1001 thread=]\n[使用者上傳了檔案：.brain\\temp\\5_report.pdf]\n幫我看"
+	wantFirst := "[chat_id=1001 thread=]\n[使用者上傳了檔案：C:\\work\\.brain\\temp\\5_report.pdf]\n幫我看"
 	if first != nil || second != nil || len(prompts) != 3 || prompts[1] != wantFirst || prompts[2] != "[chat_id=1001 thread=]\n謝謝" {
 		t.Fatalf("errors %v %v, prompts %q", first, second, prompts)
 	}
@@ -92,7 +96,7 @@ func Test_Brain_Handle_Document_FailureNotice(t *testing.T) {
 //	  When 使用者傳文件；另一個大腦收到一則帶文件的訊息
 //	  Then 附件處理收到的工作目錄是 alpha 的路徑；沒有附件處理的大腦照常送出使用者文字而沒有通知
 func Test_Brain_Handle_Document_UsesProjectPath(t *testing.T) {
-	receiver := &recordingReceiver{notice: attachment.Notice("5_report.pdf")}
+	receiver := &recordingReceiver{notice: attachment.Notice(`C:\work\.brain\temp\5_report.pdf`)}
 	bound := newProjectFixture(t, func(options *brain.Options) { options.Attachments = receiver })
 	_ = bound.sessions.Upsert(t.Context(), session.Record{ChatID: "1001", Agent: text("fake"), ProjectID: &bound.alpha.ID}, time.Now())
 	plain := newFixture(t, nil)
@@ -134,7 +138,7 @@ func Test_Brain_Handle_PhotoWithoutText_FailureStillRunsTurn(t *testing.T) {
 type albumReceiver struct{}
 
 func (albumReceiver) Handle(_ context.Context, _ string, message chat.IncomingMessage) (string, string) {
-	return attachment.PhotoNotice(message.MessageID + "_photo.jpg"), message.MessageID + "_photo.jpg"
+	return attachment.PhotoNotice(`C:\work\.brain\temp\` + message.MessageID + "_photo.jpg"), message.MessageID + "_photo.jpg"
 }
 
 // Feature: 照片附件通知
@@ -161,8 +165,47 @@ func Test_Brain_Handle_Album_OneTurnWithEveryNotice(t *testing.T) {
 	err := fixture.brain.Handle(t.Context(), incoming)
 
 	prompts := fixture.backend.snapshotPrompts()
-	want := "[chat_id=1001 thread=]\n[使用者上傳了圖片：.brain\\temp\\1_photo.jpg（可以直接讀取這個檔案查看圖片）]\n[使用者上傳了圖片：.brain\\temp\\2_photo.jpg（可以直接讀取這個檔案查看圖片）]\n[使用者上傳了圖片：.brain\\temp\\3_photo.jpg（可以直接讀取這個檔案查看圖片）]\n看這三張"
+	want := "[chat_id=1001 thread=]\n[使用者上傳了圖片：C:\\work\\.brain\\temp\\1_photo.jpg（可以直接讀取這個檔案查看圖片）]\n[使用者上傳了圖片：C:\\work\\.brain\\temp\\2_photo.jpg（可以直接讀取這個檔案查看圖片）]\n[使用者上傳了圖片：C:\\work\\.brain\\temp\\3_photo.jpg（可以直接讀取這個檔案查看圖片）]\n看這三張"
 	if err != nil || len(prompts) != 2 || prompts[1] != want {
 		t.Fatalf("err %v, prompts %q", err, prompts)
+	}
+}
+
+// Feature: 附件提示行的路徑
+//
+//	Scenario: 提示行帶工作目錄的絕對路徑，agent 不必猜相對路徑的基準（telegram-document-upload: Attachment Notice in Agent Prompt）
+//	  Given 以實際的附件接收（假的下載）接上大腦
+//	  When 使用者傳一張照片與一份文件
+//	  Then 兩個 prompt 的提示行都是大腦工作目錄下該檔的絕對路徑，該檔存在
+//
+// spectra-scenario: telegram-document-upload / Successful download notice
+// spectra-scenario: telegram-document-upload / Photo notice
+func Test_Brain_Handle_AttachmentNotice_IsTheAbsolutePath(t *testing.T) {
+	workdir := t.TempDir()
+	receive := command.NewReceiveDocument(fake.NewFetcher(map[string]string{"P1": "jpeg", "F1": "pdf"}), fake.NewDownloads(), time.Now)
+	fixture := newFixture(t, func(options *brain.Options) {
+		options.Attachments = receive
+		options.Workdir = workdir
+	})
+	fixture.queueReply("好", "plain")
+	photo := message("")
+	photo.Attachment = &chat.Attachment{FileName: "photo.jpg", FileID: "P1", IsPhoto: true}
+
+	photoErr := fixture.brain.Handle(t.Context(), photo)
+	documentErr := fixture.brain.Handle(t.Context(), documentMessage(""))
+
+	prompts := fixture.backend.snapshotPrompts()
+	stored := filepath.Join(workdir, ".brain", "temp")
+	wantPhoto := filepath.Join(stored, photo.MessageID+"_photo.jpg")
+	wantDocument := filepath.Join(stored, photo.MessageID+"_report.pdf")
+	if photoErr != nil || documentErr != nil || len(prompts) != 3 || !filepath.IsAbs(wantPhoto) ||
+		!strings.Contains(prompts[1], "[使用者上傳了圖片："+wantPhoto+"（可以直接讀取這個檔案查看圖片）]") ||
+		!strings.Contains(prompts[2], "[使用者上傳了檔案："+wantDocument+"]") {
+		t.Fatalf("errors %v %v, prompts %q", photoErr, documentErr, prompts)
+	}
+	for _, path := range []string{wantPhoto, wantDocument} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

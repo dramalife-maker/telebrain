@@ -38,9 +38,9 @@ func Test_Document_UploadStoresAndNotifies(t *testing.T) {
 	file := inst.Bot.RegisterFile(t, "report.pdf", []byte("%PDF-1 contract"))
 	messageID := inst.Bot.SendDocument(inst.ChatID, inst.UserID, 0, file, "幫我看")
 	prompt := waitAgentPromptContaining(t, inst, docNoticePrefix)
-	wantRel := ".brain\\temp\\" + strconv.FormatInt(messageID, 10) + "_report.pdf"
-	if !strings.Contains(prompt, docNoticePrefix+strconv.FormatInt(messageID, 10)+"_report.pdf") {
-		t.Fatalf("prompt missing notice for %s: %q", wantRel, prompt)
+	wantPath := storedAttachment(inst, strconv.FormatInt(messageID, 10)+"_report.pdf")
+	if !strings.Contains(prompt, docNoticePrefix+wantPath+"]") {
+		t.Fatalf("prompt missing notice for %s: %q", wantPath, prompt)
 	}
 	if !strings.Contains(prompt, "幫我看") {
 		t.Fatalf("prompt missing caption: %q", prompt)
@@ -72,7 +72,7 @@ func Test_Document_UploadStoresAndNotifies(t *testing.T) {
 	picture := inst.Bot.RegisterFile(t, "", []byte("jpeg contract"))
 	photoID := inst.Bot.SendPhoto(inst.ChatID, inst.UserID, picture, "", "")
 	photoName := strconv.FormatInt(photoID, 10) + "_photo.jpg"
-	_ = waitAgentPromptContaining(t, inst, photoNoticePrefix+photoName+photoNoticeSuffix)
+	_ = waitAgentPromptContaining(t, inst, photoNoticePrefix+storedAttachment(inst, photoName)+photoNoticeSuffix)
 	if content, err := os.ReadFile(filepath.Join(brainWorkdir(inst), ".brain", "temp", photoName)); err != nil || string(content) != "jpeg contract" {
 		t.Fatalf("stored photo %s = %q, %v", photoName, content, err)
 	}
@@ -89,7 +89,7 @@ func Test_Document_UploadStoresAndNotifies(t *testing.T) {
 	}
 	want := ""
 	for _, id := range albumIDs {
-		want += photoNoticePrefix + strconv.FormatInt(id, 10) + "_photo.jpg" + photoNoticeSuffix + "\n"
+		want += photoNoticePrefix + storedAttachment(inst, strconv.FormatInt(id, 10)+"_photo.jpg") + photoNoticeSuffix + "\n"
 	}
 	_ = waitAgentPromptContaining(t, inst, want+"看這三張")
 	sleepBrief()

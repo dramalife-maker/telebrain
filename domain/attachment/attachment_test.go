@@ -127,12 +127,12 @@ func Test_NewTarget_RejectsNonNumericMessageID_Table(t *testing.T) {
 //	Scenario: 通知文字與 Rust 版逐字一致（go-attachments: Document attachment parity）
 //	  Given 存檔名 12345_report.pdf
 //	  When 組成成功與失敗通知
-//	  Then 成功是「[使用者上傳了檔案：.brain\temp\12345_report.pdf]」加換行；失敗是「[附件下載失敗，agent 看不到這份檔案]」加換行
+//	  Then 成功是「[使用者上傳了檔案：C:\work\.brain\temp\12345_report.pdf]」加換行（絕對路徑原樣）；失敗是「[附件下載失敗，agent 看不到這份檔案]」加換行
 func Test_Notice_Text(t *testing.T) {
-	success := attachment.Notice("12345_report.pdf")
+	success := attachment.Notice(`C:\work\.brain\temp\12345_report.pdf`)
 	failure := attachment.FailureNotice
 
-	if success != "[使用者上傳了檔案：.brain\\temp\\12345_report.pdf]\n" {
+	if success != "[使用者上傳了檔案：C:\\work\\.brain\\temp\\12345_report.pdf]\n" {
 		t.Fatalf("success notice %q", success)
 	}
 	if failure != "[附件下載失敗，agent 看不到這份檔案]\n" {

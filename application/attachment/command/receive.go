@@ -60,9 +60,9 @@ func (command *ReceiveDocument) Handle(ctx context.Context, cwd string, message 
 	}
 	command.record(ctx, target, message)
 	if message.Attachment.IsPhoto {
-		return attachment.PhotoNotice(target.Name), target.Path
+		return attachment.PhotoNotice(target.Path), target.Path
 	}
-	return attachment.Notice(target.Name), ""
+	return attachment.Notice(target.Path), ""
 }
 
 // fetch downloads the document to path; one the platform refuses for its size goes through the fallback when there is

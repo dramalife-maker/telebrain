@@ -25,15 +25,15 @@ const (
 	trimmedSuffix         = ". "
 )
 
-// Notice is put before the agent prompt for a document stored as storedName. It names the file relative to the
-// working directory of the session with the backslashes of the Windows host.
-func Notice(storedName string) string {
-	return "[使用者上傳了檔案：.brain\\temp\\" + storedName + "]\n"
+// Notice is put before the agent prompt for a document stored at path, which must be absolute: the agent may take
+// another directory than the working directory of its session as the base of a relative one.
+func Notice(path string) string {
+	return "[使用者上傳了檔案：" + path + "]\n"
 }
 
 // PhotoNotice is Notice for a photo; it also tells the agent that it may read the file to see the picture.
-func PhotoNotice(storedName string) string {
-	return "[使用者上傳了圖片：.brain\\temp\\" + storedName + "（可以直接讀取這個檔案查看圖片）]\n"
+func PhotoNotice(path string) string {
+	return "[使用者上傳了圖片：" + path + "（可以直接讀取這個檔案查看圖片）]\n"
 }
 
 // SafeName is the last path segment of name with every character a file name cannot hold replaced by "_" and no

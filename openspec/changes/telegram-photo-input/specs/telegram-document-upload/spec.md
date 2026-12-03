@@ -25,17 +25,17 @@ The Telegram agent bot SHALL accept messages containing a `document` or a `photo
 
 ### Requirement: Attachment Notice in Agent Prompt
 
-The bot SHALL prepend a one-line notice to the agent prompt text identifying each uploaded file by its path relative to the session working directory when the download succeeds (including a successful user-client fallback after file-too-big), and SHALL prepend a failure notice instead when the download fails, without aborting the prompt turn. A document SHALL use `[使用者上傳了檔案：<path>]` and its failure `[附件下載失敗，agent 看不到這份檔案]`; a photo SHALL use `[使用者上傳了圖片：<path>（可以直接讀取這個檔案查看圖片）]` and its failure `[圖片下載失敗，agent 看不到這張圖]`. When a turn runs on a codex backend, every successfully stored photo of the turn SHALL also be passed to codex with `--image <absolute path>`.
+The bot SHALL prepend a one-line notice to the agent prompt text identifying each uploaded file by its absolute path when the download succeeds (including a successful user-client fallback after file-too-big), and SHALL prepend a failure notice instead when the download fails, without aborting the prompt turn. A document SHALL use `[使用者上傳了檔案：<path>]` and its failure `[附件下載失敗，agent 看不到這份檔案]`; a photo SHALL use `[使用者上傳了圖片：<path>（可以直接讀取這個檔案查看圖片）]` and its failure `[圖片下載失敗，agent 看不到這張圖]`. When a turn runs on a codex backend, every successfully stored photo of the turn SHALL also be passed to codex with `--image <absolute path>`.
 
 #### Scenario: Successful download notice
 
 - **WHEN** a document is successfully downloaded to `.brain\temp\12345_report.pdf` relative to the session working directory
-- **THEN** the agent prompt text SHALL begin with the line `[使用者上傳了檔案：.brain\temp\12345_report.pdf]`, followed by any caption text from the same message
+- **THEN** the agent prompt text SHALL begin with the line `[使用者上傳了檔案：<absolute path of the session working directory>\.brain\temp\12345_report.pdf]`, followed by any caption text from the same message
 
 #### Scenario: Photo notice
 
 - **WHEN** a photo is stored as `.brain\temp\555_photo.jpg`
-- **THEN** the agent prompt text SHALL begin with the line `[使用者上傳了圖片：.brain\temp\555_photo.jpg（可以直接讀取這個檔案查看圖片）]`
+- **THEN** the agent prompt text SHALL begin with the line `[使用者上傳了圖片：<absolute path of the session working directory>\.brain\temp\555_photo.jpg（可以直接讀取這個檔案查看圖片）]`
 
 #### Scenario: Failed download notice
 

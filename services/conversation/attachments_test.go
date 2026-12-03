@@ -52,7 +52,7 @@ func Test_Service_AttachmentReceiver_UsesTheOversizedFallback(t *testing.T) {
 		oversized  OversizedFallback
 		wantNotice string
 	}{
-		{name: "with a fallback", oversized: &oversized{fallback: &fake.Fallback{Content: "BIG"}}, wantNotice: attachment.Notice("5_big.zip")},
+		{name: "with a fallback", oversized: &oversized{fallback: &fake.Fallback{Content: "BIG"}}},
 		{name: "without a fallback", wantNotice: attachment.FailureNotice},
 	}
 	for _, testCase := range tests {
@@ -64,7 +64,11 @@ func Test_Service_AttachmentReceiver_UsesTheOversizedFallback(t *testing.T) {
 
 			_, statErr := os.Stat(filepath.Join(cwd, ".brain", "temp", "5_big.zip"))
 			stored := statErr == nil
-			if notice != testCase.wantNotice || stored != (testCase.oversized != nil) {
+			want := testCase.wantNotice
+			if testCase.oversized != nil {
+				want = attachment.Notice(filepath.Join(cwd, ".brain", "temp", "5_big.zip"))
+			}
+			if notice != want || stored != (testCase.oversized != nil) {
 				t.Fatalf("notice %q, stored %v", notice, stored)
 			}
 			if provided, ok := testCase.oversized.(*oversized); ok && provided.botID != 900001 {

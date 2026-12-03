@@ -20,7 +20,7 @@ func photo(messageID, fileID string) chat.IncomingMessage {
 //	Scenario: 照片以「訊息id_photo.jpg」存進 .brain/temp、寫下載紀錄、回圖片提示行與絕對路徑（telegram-document-upload: Attachment Notice in Agent Prompt）
 //	  Given 工作目錄與訊息 555 的照片（file_id P1）
 //	  When 處理這則訊息
-//	  Then 檔案存成 <cwd>/.brain/temp/555_photo.jpg；doc_downloads 多一筆；通知是「[使用者上傳了圖片：.brain\temp\555_photo.jpg（可以直接讀取這個檔案查看圖片）]」；回傳的圖片路徑是該檔的絕對路徑
+//	  Then 檔案存成 <cwd>/.brain/temp/555_photo.jpg；doc_downloads 多一筆；通知是「[使用者上傳了圖片：<cwd 的絕對路徑>\.brain\temp\555_photo.jpg（可以直接讀取這個檔案查看圖片）]」；回傳的圖片路徑是該檔的絕對路徑
 //
 // spectra-scenario: telegram-document-upload / Photo notice
 func Test_ReceiveDocument_Photo_StoresAndNotifiesAsImage(t *testing.T) {
@@ -31,7 +31,7 @@ func Test_ReceiveDocument_Photo_StoresAndNotifiesAsImage(t *testing.T) {
 
 	wantPath := filepath.Join(cwd, ".brain", "temp", "555_photo.jpg")
 	content, readErr := os.ReadFile(wantPath)
-	if notice != "[使用者上傳了圖片：.brain\\temp\\555_photo.jpg（可以直接讀取這個檔案查看圖片）]\n" || image != wantPath || readErr != nil || string(content) != "jpeg" {
+	if notice != "[使用者上傳了圖片："+wantPath+"（可以直接讀取這個檔案查看圖片）]\n" || image != wantPath || readErr != nil || string(content) != "jpeg" {
 		t.Fatalf("notice %q, image %q, content %q (%v)", notice, image, content, readErr)
 	}
 	rows := downloads.Rows()

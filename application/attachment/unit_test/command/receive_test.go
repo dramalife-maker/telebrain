@@ -33,7 +33,7 @@ func newReceive(content map[string]string) (*command.ReceiveDocument, *fake.Fetc
 //	Scenario: 下載成功時存進 .brain/temp、寫入 doc_downloads 並回傳通知（go-attachments: Document attachment parity）
 //	  Given 工作目錄與 chat 1001 話題 55 的文件 report.pdf（訊息 12345，file_id F1）
 //	  When 處理這則訊息
-//	  Then 檔案存成 <cwd>/.brain/temp/12345_report.pdf 且內容正確；doc_downloads 多一筆（chat 1001、thread 55、message 12345、檔名、絕對路徑、F1、未刪除）；回傳通知「[使用者上傳了檔案：.brain\temp\12345_report.pdf]」
+//	  Then 檔案存成 <cwd>/.brain/temp/12345_report.pdf 且內容正確；doc_downloads 多一筆（chat 1001、thread 55、message 12345、檔名、絕對路徑、F1、未刪除）；回傳通知「[使用者上傳了檔案：<cwd 的絕對路徑>\.brain\temp\12345_report.pdf]」
 //
 // spectra-scenario: telegram-document-upload / Successful download notice
 func Test_ReceiveDocument_StoresRecordsAndNotifies(t *testing.T) {
@@ -46,7 +46,7 @@ func Test_ReceiveDocument_StoresRecordsAndNotifies(t *testing.T) {
 	wantPath := filepath.Join(cwd, ".brain", "temp", "12345_report.pdf")
 	content, readErr := os.ReadFile(wantPath)
 	rows := downloads.Rows()
-	if notice != "[使用者上傳了檔案：.brain\\temp\\12345_report.pdf]\n" || readErr != nil || string(content) != "%PDF-1" {
+	if notice != "[使用者上傳了檔案："+wantPath+"]\n" || readErr != nil || string(content) != "%PDF-1" {
 		t.Fatalf("notice %q, content %q (%v), fetched %v", notice, content, readErr, fetcher.Fetched())
 	}
 	if len(rows) != 1 {
@@ -114,7 +114,7 @@ func Test_ReceiveDocument_RecordFailureAndUnusableDirectory(t *testing.T) {
 	refused, _ := blocked.Handle(t.Context(), notFolder, document("2", "a.txt", "F1", nil))
 
 	_, statErr := os.Stat(filepath.Join(cwd, ".brain", "temp", "1_a.txt"))
-	if stored != attachment.Notice("1_a.txt") || statErr != nil {
+	if stored != attachment.Notice(filepath.Join(cwd, ".brain", "temp", "1_a.txt")) || statErr != nil {
 		t.Fatalf("stored notice %q, stat %v", stored, statErr)
 	}
 	if refused != attachment.FailureNotice || len(blockedFetcher.Fetched()) != 0 {
@@ -182,7 +182,7 @@ func Test_ReceiveDocument_TooBig_FallsBackToTheUserClient(t *testing.T) {
 	wantPath := filepath.Join(cwd, ".brain", "temp", "12345_big.zip")
 	content, readErr := os.ReadFile(wantPath)
 	calls := downloads.Rows()
-	if notice != attachment.Notice("12345_big.zip") || readErr != nil || string(content) != "BIG" || len(calls) != 1 || calls[0].AbsolutePath != wantPath {
+	if notice != attachment.Notice(wantPath) || readErr != nil || string(content) != "BIG" || len(calls) != 1 || calls[0].AbsolutePath != wantPath {
 		t.Fatalf("notice %q, content %q (%v), rows %+v", notice, content, readErr, calls)
 	}
 	want := fake.FallbackCall{Path: wantPath, Source: attachment.Source{
