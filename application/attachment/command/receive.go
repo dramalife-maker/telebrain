@@ -14,7 +14,7 @@ import (
 
 const directoryMode = 0o755
 
-// ReceiveDocument downloads the document of a message into .brain/temp of the working directory of its session.
+// ReceiveDocument downloads the document or photo of a message into .brain/temp of the working directory of its session.
 type ReceiveDocument struct {
 	fetcher    attachment.Fetcher
 	fallback   attachment.Fallback
@@ -33,28 +33,36 @@ func (command *ReceiveDocument) WithFallback(fallback attachment.Fallback) *Rece
 	return command
 }
 
-// Handle downloads the document of message into the temp directory under cwd, records the download and returns the
-// notice that goes before the agent prompt: the stored file for a download, attachment.FailureNotice for a failed
-// one, nothing for a message without a document. A download that could not be recorded still counts.
-func (command *ReceiveDocument) Handle(ctx context.Context, cwd string, message chat.IncomingMessage) string {
+// Handle downloads the attachment of message into the temp directory under cwd, records the download and returns the
+// notice that goes before the agent prompt: the stored file for a download, the failure notice for a failed one,
+// nothing for a message without an attachment. imagePath is the absolute path of a stored photo and blank otherwise.
+// A download that could not be recorded still counts.
+func (command *ReceiveDocument) Handle(ctx context.Context, cwd string, message chat.IncomingMessage) (notice, imagePath string) {
 	if message.Attachment == nil {
-		return ""
+		return "", ""
+	}
+	failure := attachment.FailureNotice
+	if message.Attachment.IsPhoto {
+		failure = attachment.PhotoFailureNotice
 	}
 	target, err := attachment.NewTarget(cwd, message.MessageID, message.Attachment.FileName)
 	if err != nil {
 		slog.WarnContext(ctx, "could not place the attachment", "chat_id", message.ConversationID, "error", err)
-		return attachment.FailureNotice
+		return failure, ""
 	}
 	if err := os.MkdirAll(target.Dir, directoryMode); err != nil {
 		slog.WarnContext(ctx, "could not create the attachment directory", "chat_id", message.ConversationID, "error", err)
-		return attachment.FailureNotice
+		return failure, ""
 	}
 	if err := command.fetch(ctx, message, target.Path); err != nil {
 		slog.WarnContext(ctx, "could not download the attachment", "chat_id", message.ConversationID, "error", err)
-		return attachment.FailureNotice
+		return failure, ""
 	}
 	command.record(ctx, target, message)
-	return attachment.Notice(target.Name)
+	if message.Attachment.IsPhoto {
+		return attachment.PhotoNotice(target.Name), target.Path
+	}
+	return attachment.Notice(target.Name), ""
 }
 
 // fetch downloads the document to path; one the platform refuses for its size goes through the fallback when there is

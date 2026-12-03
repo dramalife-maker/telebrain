@@ -34,12 +34,14 @@ func newReceive(content map[string]string) (*command.ReceiveDocument, *fake.Fetc
 //	  Given 工作目錄與 chat 1001 話題 55 的文件 report.pdf（訊息 12345，file_id F1）
 //	  When 處理這則訊息
 //	  Then 檔案存成 <cwd>/.brain/temp/12345_report.pdf 且內容正確；doc_downloads 多一筆（chat 1001、thread 55、message 12345、檔名、絕對路徑、F1、未刪除）；回傳通知「[使用者上傳了檔案：.brain\temp\12345_report.pdf]」
+//
+// spectra-scenario: telegram-document-upload / Successful download notice
 func Test_ReceiveDocument_StoresRecordsAndNotifies(t *testing.T) {
 	cwd := t.TempDir()
 	receive, fetcher, downloads := newReceive(map[string]string{"F1": "%PDF-1"})
 	thread := "55"
 
-	notice := receive.Handle(t.Context(), cwd, document("12345", "report.pdf", "F1", &thread))
+	notice, _ := receive.Handle(t.Context(), cwd, document("12345", "report.pdf", "F1", &thread))
 
 	wantPath := filepath.Join(cwd, ".brain", "temp", "12345_report.pdf")
 	content, readErr := os.ReadFile(wantPath)
@@ -66,7 +68,7 @@ func Test_ReceiveDocument_StoresRecordsAndNotifies(t *testing.T) {
 func Test_ReceiveDocument_TextMessage_DoesNothing(t *testing.T) {
 	receive, fetcher, downloads := newReceive(nil)
 
-	notice := receive.Handle(t.Context(), t.TempDir(), chat.IncomingMessage{ConversationID: "1001", MessageID: "1", Text: "hi"})
+	notice, _ := receive.Handle(t.Context(), t.TempDir(), chat.IncomingMessage{ConversationID: "1001", MessageID: "1", Text: "hi"})
 
 	if notice != "" || len(fetcher.Fetched()) != 0 || len(downloads.Rows()) != 0 {
 		t.Fatalf("notice %q, fetched %v, rows %v", notice, fetcher.Fetched(), downloads.Rows())
@@ -79,11 +81,13 @@ func Test_ReceiveDocument_TextMessage_DoesNothing(t *testing.T) {
 //	  Given 下載會失敗的 fetcher
 //	  When 處理文件訊息
 //	  Then 通知是「[附件下載失敗，agent 看不到這份檔案]」，doc_downloads 沒有新紀錄
+//
+// spectra-scenario: telegram-document-upload / Failed download notice
 func Test_ReceiveDocument_DownloadFailure_GivesFailureNotice(t *testing.T) {
 	receive, fetcher, downloads := newReceive(nil)
 	fetcher.FailWith = errors.New("file is too big")
 
-	notice := receive.Handle(t.Context(), t.TempDir(), document("7", "big.zip", "F9", nil))
+	notice, _ := receive.Handle(t.Context(), t.TempDir(), document("7", "big.zip", "F9", nil))
 
 	if notice != attachment.FailureNotice || len(downloads.Rows()) != 0 {
 		t.Fatalf("notice %q, rows %v", notice, downloads.Rows())
@@ -106,8 +110,8 @@ func Test_ReceiveDocument_RecordFailureAndUnusableDirectory(t *testing.T) {
 	}
 	blocked, blockedFetcher, _ := newReceive(map[string]string{"F1": "x"})
 
-	stored := receive.Handle(t.Context(), cwd, document("1", "a.txt", "F1", nil))
-	refused := blocked.Handle(t.Context(), notFolder, document("2", "a.txt", "F1", nil))
+	stored, _ := receive.Handle(t.Context(), cwd, document("1", "a.txt", "F1", nil))
+	refused, _ := blocked.Handle(t.Context(), notFolder, document("2", "a.txt", "F1", nil))
 
 	_, statErr := os.Stat(filepath.Join(cwd, ".brain", "temp", "1_a.txt"))
 	if stored != attachment.Notice("1_a.txt") || statErr != nil {
@@ -135,7 +139,7 @@ func Test_ReceiveDocument_MaliciousNames_StayInTempDirectory_Table(t *testing.T)
 			}
 			receive, _, downloads := newReceive(map[string]string{"F1": "payload"})
 
-			notice := receive.Handle(t.Context(), cwd, document("5", name, "F1", nil))
+			notice, _ := receive.Handle(t.Context(), cwd, document("5", name, "F1", nil))
 
 			temp := filepath.Join(cwd, ".brain", "temp")
 			inside, _ := os.ReadDir(temp)
@@ -173,7 +177,7 @@ func Test_ReceiveDocument_TooBig_FallsBackToTheUserClient(t *testing.T) {
 	message.SentAt = time.Date(2026, 11, 24, 2, 0, 0, 0, time.UTC)
 	message.Attachment.OriginalName, message.Attachment.Size = "big.zip", 3_000_000_000
 
-	notice := receive.Handle(t.Context(), cwd, message)
+	notice, _ := receive.Handle(t.Context(), cwd, message)
 
 	wantPath := filepath.Join(cwd, ".brain", "temp", "12345_big.zip")
 	content, readErr := os.ReadFile(wantPath)
@@ -228,7 +232,7 @@ func Test_ReceiveDocument_FallbackNotUsedOrFailed_KeepsTheFailureNotice(t *testi
 		t.Run(testCase.name, func(t *testing.T) {
 			receive, _, downloads := newReceiveWithFallback(testCase.fetchError, testCase.fallback)
 
-			notice := receive.Handle(t.Context(), t.TempDir(), document("7", "a.bin", "F1", nil))
+			notice, _ := receive.Handle(t.Context(), t.TempDir(), document("7", "a.bin", "F1", nil))
 
 			calls := 0
 			if testCase.fallback != nil {

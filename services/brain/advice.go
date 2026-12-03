@@ -101,17 +101,14 @@ func (brain *Brain) runAdviceTurn(ctx context.Context, message chat.IncomingMess
 	}
 	defer func() { _ = active.session.Close(context.WithoutCancel(ctx)) }()
 
-	notice := ""
-	if message.Attachment != nil && brain.options.Attachments != nil {
-		notice = brain.options.Attachments.Handle(ctx, active.cwd, message)
-	}
+	notice, images := brain.receiveAttachments(ctx, active.cwd, message)
 	replyThread := relay.AdviceThread(advice.ID)
 	turn := &adviceTurn{adviceID: advice.ID, replyTo: message.MessageID, replyThread: &replyThread}
 	tagged := message
 	tagged.ThreadID = &replyThread
 	text := Tag(tagged) + notice + inbox.DiscussionNote(advice) + message.Text
 
-	brain.runHeldTurn(ctx, active, message.ConversationID, message.ThreadID, text, turn)
+	brain.runHeldTurn(ctx, active, message.ConversationID, message.ThreadID, text, images, turn)
 	brain.storeAdviceSession(ctx, advice.ID, agentName, active.session.ID())
 	return agentName, nil
 }

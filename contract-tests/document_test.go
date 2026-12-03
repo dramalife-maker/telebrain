@@ -13,8 +13,8 @@ import (
 
 // Feature: Telegram 文件附件
 //
-//	Scenario: 白名單使用者上傳文件 → 下載、命名、寫入 prompt；非白名單／純 photo 丟棄；
-//	下載失敗時 prompt 含失敗提示；成功時記錄 doc_downloads；設定保留時數可讀寫。
+//	Scenario: 白名單使用者上傳文件 → 下載、命名、寫入 prompt；非白名單丟棄；沒有文字的照片與相簿
+//	下載成 <訊息id>_photo.jpg，相簿合成一輪；下載失敗時 prompt 含失敗提示；成功時記錄 doc_downloads；設定保留時數可讀寫。
 //
 //	對應 telegram-document-upload 三條、doc-download-cleanup 的 Download Recording 與
 //	Configurable Retention Period。Retention sweep（poll=1 天、無手動 API）略過，見 README。
@@ -68,12 +68,33 @@ func Test_Document_UploadStoresAndNotifies(t *testing.T) {
 		t.Fatal("non-allowlisted document must not prompt agent")
 	}
 
-	// Photo-only: discarded, no getFile.
-	beforeGets = len(inst.Bot.ListRequestsNamed("getFile"))
-	inst.Bot.SendPhoto(inst.ChatID, inst.UserID)
+	// A photo without text starts a turn and is stored from its largest size.
+	picture := inst.Bot.RegisterFile(t, "", []byte("jpeg contract"))
+	photoID := inst.Bot.SendPhoto(inst.ChatID, inst.UserID, picture, "", "")
+	photoName := strconv.FormatInt(photoID, 10) + "_photo.jpg"
+	_ = waitAgentPromptContaining(t, inst, photoNoticePrefix+photoName+photoNoticeSuffix)
+	if content, err := os.ReadFile(filepath.Join(brainWorkdir(inst), ".brain", "temp", photoName)); err != nil || string(content) != "jpeg contract" {
+		t.Fatalf("stored photo %s = %q, %v", photoName, content, err)
+	}
+	harness.Eventually(t, eventTimeout, "doc_downloads row of the photo", func() bool {
+		return dbContains(inst, photoName) && dbContains(inst, picture.FileID)
+	})
+
+	// An album becomes one turn with every notice and the caption.
+	beforePrompts = len(inst.Agent.ListPrompts())
+	var albumIDs []int64
+	for index, caption := range []string{"看這三張", "", ""} {
+		member := inst.Bot.RegisterFile(t, "", []byte("album "+strconv.Itoa(index)))
+		albumIDs = append(albumIDs, inst.Bot.SendPhoto(inst.ChatID, inst.UserID, member, caption, "album-1"))
+	}
+	want := ""
+	for _, id := range albumIDs {
+		want += photoNoticePrefix + strconv.FormatInt(id, 10) + "_photo.jpg" + photoNoticeSuffix + "\n"
+	}
+	_ = waitAgentPromptContaining(t, inst, want+"看這三張")
 	sleepBrief()
-	if len(inst.Bot.ListRequestsNamed("getFile")) != beforeGets {
-		t.Fatal("photo must not trigger document download")
+	if turns := len(inst.Agent.ListPrompts()) - beforePrompts; turns != 1 {
+		t.Fatalf("the album started %d turns", turns)
 	}
 
 	// Failed download notice.

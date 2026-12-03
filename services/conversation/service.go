@@ -298,6 +298,7 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 		}
 		cancel()
 		<-polling
+		dispatcher.Close()
 		drained := make(chan struct{})
 		go func() {
 			turns.Wait()

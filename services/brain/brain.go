@@ -81,10 +81,10 @@ type ReplySource interface {
 	Pop(chatID string, threadID *string) (relay.Reply, bool)
 }
 
-// AttachmentReceiver downloads the document of a message into the working directory cwd of its session and returns the
-// notice that goes before the agent prompt.
+// AttachmentReceiver downloads the attachment of a message into the working directory cwd of its session and returns the
+// notice that goes before the agent prompt and, for a stored photo, its absolute path.
 type AttachmentReceiver interface {
-	Handle(ctx context.Context, cwd string, message chat.IncomingMessage) string
+	Handle(ctx context.Context, cwd string, message chat.IncomingMessage) (notice, imagePath string)
 }
 
 // Options are the collaborators and settings of a Brain.
@@ -104,7 +104,7 @@ type Options struct {
 	ProjectLister ProjectLister
 	// Files sends the files an agent reply carries; without it every such file is reported as not sent.
 	Files chat.FileSender
-	// Attachments downloads the documents users upload; without it a document is handled as its caption alone.
+	// Attachments downloads the documents and photos users upload; without it one is handled as its caption alone.
 	Attachments AttachmentReceiver
 	// Topics opens and ends the topics /task and /close work on.
 	Topics chat.TopicManager
@@ -207,15 +207,31 @@ func (brain *Brain) Handle(ctx context.Context, message chat.IncomingMessage) er
 		brain.recordFailure(brain.agentOf(ctx, message.ConversationID, message.ThreadID), failureText(err))
 		return err
 	}
-	notice := ""
-	if message.Attachment != nil && brain.options.Attachments != nil {
-		notice = brain.options.Attachments.Handle(ctx, active.cwd, message)
-	}
-	err = brain.runTurn(ctx, active, message.ConversationID, message.ThreadID, Tag(message)+notice+message.Text)
+	notice, images := brain.receiveAttachments(ctx, active.cwd, message)
+	err = brain.runTurn(ctx, active, message.ConversationID, message.ThreadID, Tag(message)+notice+message.Text, images)
 	if err != nil {
 		brain.recordFailure(brain.agentOf(ctx, message.ConversationID, message.ThreadID), failureText(err))
 	}
 	return err
+}
+
+// receiveAttachments downloads the attachments of a message and of the rest of its album into cwd. It returns their
+// notices in order and the absolute paths of the stored photos.
+func (brain *Brain) receiveAttachments(ctx context.Context, cwd string, message chat.IncomingMessage) (notices string, images []string) {
+	if brain.options.Attachments == nil {
+		return "", nil
+	}
+	for _, part := range append([]chat.IncomingMessage{message}, message.Album...) {
+		if part.Attachment == nil {
+			continue
+		}
+		notice, image := brain.options.Attachments.Handle(ctx, cwd, part)
+		notices += notice
+		if image != "" {
+			images = append(images, image)
+		}
+	}
+	return notices, images
 }
 
 // Close ends every live session.
@@ -628,22 +644,23 @@ type resolvedReply struct {
 }
 
 func (brain *Brain) runPrompt(ctx context.Context, active *slot, chatID string, threadID *string, text string) {
-	if err := brain.runTurn(ctx, active, chatID, threadID, text); err != nil {
+	if err := brain.runTurn(ctx, active, chatID, threadID, text, nil); err != nil {
 		slog.ErrorContext(ctx, "could not run the turn", "chat_id", chatID, "error", err)
 	}
 }
 
 // runTurn runs one ordinary turn once the session is free; it fails when no session can take the turn.
-func (brain *Brain) runTurn(ctx context.Context, active *slot, chatID string, threadID *string, text string) error {
+func (brain *Brain) runTurn(ctx context.Context, active *slot, chatID string, threadID *string, text string, images []string) error {
 	active.turn.Lock()
 	defer active.turn.Unlock()
-	brain.runHeldTurn(ctx, active, chatID, threadID, text, nil)
+	brain.runHeldTurn(ctx, active, chatID, threadID, text, images, nil)
 	return nil
 }
 
-// runHeldTurn runs one turn on a session whose turn the caller holds. A turn that discusses an advice replies to the
-// message that started it, takes the reply queued under its own thread id, and leaves its reply in the discussion.
-func (brain *Brain) runHeldTurn(ctx context.Context, active *slot, chatID string, threadID *string, text string, turn *adviceTurn) {
+// runHeldTurn runs one turn on a session whose turn the caller holds; images are the photos of the turn. A turn that
+// discusses an advice replies to the message that started it, takes the reply queued under its own thread id, and leaves
+// its reply in the discussion.
+func (brain *Brain) runHeldTurn(ctx context.Context, active *slot, chatID string, threadID *string, text string, images []string, turn *adviceTurn) {
 	replyThread := threadID
 	if turn != nil {
 		replyThread = turn.replyThread
@@ -670,7 +687,7 @@ func (brain *Brain) runHeldTurn(ctx context.Context, active *slot, chatID string
 	active.mutex.Unlock()
 
 	// 2. 跑一輪並決定回覆
-	_, promptErr := active.session.Prompt(ctx, text)
+	promptErr := promptSession(ctx, active.session, text, images)
 	if turn == nil {
 		brain.syncRecord(ctx, active)
 	}
@@ -705,6 +722,16 @@ func (brain *Brain) runHeldTurn(ctx context.Context, active *slot, chatID string
 			slog.ErrorContext(ctx, "could not reopen the session after a timeout", "chat_id", chatID, "error", err)
 		}
 	}
+}
+
+// promptSession runs the turn of text, with the images attached when the session takes them.
+func promptSession(ctx context.Context, session domain.Session, text string, images []string) error {
+	if attaching, ok := session.(domain.ImageSession); ok && len(images) > 0 {
+		_, err := attaching.PromptWithImages(ctx, text, images)
+		return err
+	}
+	_, err := session.Prompt(ctx, text)
+	return err
 }
 
 func errorReply(err error) resolvedReply {

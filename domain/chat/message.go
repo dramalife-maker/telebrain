@@ -18,11 +18,14 @@ type IncomingMessage struct {
 	IsGroup bool
 	// SentAt is when the platform says the message was sent; zero when it did not say.
 	SentAt time.Time
-	// Attachment is the document the message carries; Text is then its caption.
+	// Attachment is the document or photo the message carries; Text is then its caption.
 	Attachment *Attachment
+	// Album holds the other messages of the same album in arrival order, each with its own MessageID and Attachment;
+	// their texts are already part of Text.
+	Album []IncomingMessage
 }
 
-// Attachment is a document a user uploaded; it is downloaded later with FileID.
+// Attachment is a document or photo a user uploaded; it is downloaded later with FileID.
 type Attachment struct {
 	// FileName is the name the sender's device gave the file, or the platform's unique file id when it gave none.
 	FileName string
@@ -32,4 +35,6 @@ type Attachment struct {
 	OriginalName string
 	// Size is the size of the file in bytes, 0 when the platform did not say.
 	Size int64
+	// IsPhoto is true for a photo; false is a document.
+	IsPhoto bool
 }

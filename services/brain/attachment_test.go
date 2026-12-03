@@ -21,15 +21,15 @@ type recordingReceiver struct {
 	message []chat.IncomingMessage
 }
 
-func (receiver *recordingReceiver) Handle(_ context.Context, cwd string, message chat.IncomingMessage) string {
+func (receiver *recordingReceiver) Handle(_ context.Context, cwd string, message chat.IncomingMessage) (string, string) {
 	receiver.mutex.Lock()
 	defer receiver.mutex.Unlock()
 	receiver.cwds = append(receiver.cwds, cwd)
 	receiver.message = append(receiver.message, message)
 	if message.Attachment == nil {
-		return ""
+		return "", ""
 	}
-	return receiver.notice
+	return receiver.notice, ""
 }
 
 func documentMessage(text string) chat.IncomingMessage {
@@ -106,5 +106,63 @@ func Test_Brain_Handle_Document_UsesProjectPath(t *testing.T) {
 	}
 	if len(plainPrompts) != 2 || plainPrompts[1] != "[chat_id=1001 thread=]\n幫我看" || strings.Contains(plainPrompts[1], "上傳") {
 		t.Fatalf("plain prompts %q", plainPrompts)
+	}
+}
+
+// Feature: 照片附件通知
+//
+//	Scenario: 只有照片、下載失敗也照常開一輪（telegram-document-upload: Attachment Notice in Agent Prompt）
+//	  Given 附件處理回傳圖片失敗通知
+//	  When 使用者傳一張沒有文字的照片
+//	  Then prompt 是「[chat_id=1001 thread=]\n[圖片下載失敗，agent 看不到這張圖]\n」
+func Test_Brain_Handle_PhotoWithoutText_FailureStillRunsTurn(t *testing.T) {
+	receiver := &recordingReceiver{notice: attachment.PhotoFailureNotice}
+	fixture := newFixture(t, func(options *brain.Options) { options.Attachments = receiver })
+	fixture.queueReply("好", "plain")
+	incoming := message("")
+	incoming.Attachment = &chat.Attachment{FileName: "photo.jpg", FileID: "P1", IsPhoto: true}
+
+	err := fixture.brain.Handle(t.Context(), incoming)
+
+	prompts := fixture.backend.snapshotPrompts()
+	if err != nil || len(prompts) != 2 || prompts[1] != "[chat_id=1001 thread=]\n[圖片下載失敗，agent 看不到這張圖]\n" {
+		t.Fatalf("err %v, prompts %q", err, prompts)
+	}
+}
+
+// albumReceiver gives every photo its own notice and image path.
+type albumReceiver struct{}
+
+func (albumReceiver) Handle(_ context.Context, _ string, message chat.IncomingMessage) (string, string) {
+	return attachment.PhotoNotice(message.MessageID + "_photo.jpg"), message.MessageID + "_photo.jpg"
+}
+
+// Feature: 照片附件通知
+//
+//	Scenario: 相簿是一輪、一個回覆，帶每張的提示行與相簿文字（telegram-document-upload: Document Attachment Ingestion）
+//	  Given 帶另外兩則的照片訊息，caption「看這三張」
+//	  When 大腦處理
+//	  Then 只有一個使用者回合：三行圖片提示（依到達順序）接「看這三張」
+//
+// spectra-scenario: telegram-document-upload / Album becomes one turn
+func Test_Brain_Handle_Album_OneTurnWithEveryNotice(t *testing.T) {
+	fixture := newFixture(t, func(options *brain.Options) { options.Attachments = albumReceiver{} })
+	fixture.queueReply("看過了", "plain")
+	photo := func(id string) chat.IncomingMessage {
+		incoming := message("")
+		incoming.MessageID = id
+		incoming.Attachment = &chat.Attachment{FileName: "photo.jpg", FileID: "P" + id, IsPhoto: true}
+		return incoming
+	}
+	incoming := photo("1")
+	incoming.Text = "看這三張"
+	incoming.Album = []chat.IncomingMessage{photo("2"), photo("3")}
+
+	err := fixture.brain.Handle(t.Context(), incoming)
+
+	prompts := fixture.backend.snapshotPrompts()
+	want := "[chat_id=1001 thread=]\n[使用者上傳了圖片：.brain\\temp\\1_photo.jpg（可以直接讀取這個檔案查看圖片）]\n[使用者上傳了圖片：.brain\\temp\\2_photo.jpg（可以直接讀取這個檔案查看圖片）]\n[使用者上傳了圖片：.brain\\temp\\3_photo.jpg（可以直接讀取這個檔案查看圖片）]\n看這三張"
+	if err != nil || len(prompts) != 2 || prompts[1] != want {
+		t.Fatalf("err %v, prompts %q", err, prompts)
 	}
 }

@@ -104,6 +104,14 @@ type Session interface {
 	Close(ctx context.Context) error
 }
 
+// ImageSession is a Session that can attach image files to a turn beside its text. A Session that is not one reads the
+// images only from the paths the text names.
+type ImageSession interface {
+	Session
+	// PromptWithImages is Prompt with the images at the absolute paths attached.
+	PromptWithImages(ctx context.Context, text string, images []string) (Finished, error)
+}
+
 // Backend opens sessions of one configured agent.
 type Backend interface {
 	// Open starts a new session.

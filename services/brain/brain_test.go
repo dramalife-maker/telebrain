@@ -89,6 +89,8 @@ type fakeBackend struct {
 	resumeErr error
 	// openErr makes every Open fail with it.
 	openErr error
+	// images holds the images of every turn that carried some.
+	images [][]string
 }
 
 func (backend *fakeBackend) Open(_ context.Context, options agent.OpenOptions) (agent.Session, error) {

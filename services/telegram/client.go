@@ -72,6 +72,15 @@ type Document struct {
 	FileSize     int64  `json:"file_size"`
 }
 
+// PhotoSize is one of the sizes Telegram offers of a photo.
+type PhotoSize struct {
+	FileID       string `json:"file_id"`
+	FileUniqueID string `json:"file_unique_id"`
+	Width        int    `json:"width"`
+	Height       int    `json:"height"`
+	FileSize     int64  `json:"file_size"`
+}
+
 // ReplyTarget is the message a message replies to.
 type ReplyTarget struct {
 	MessageID int64 `json:"message_id"`
@@ -96,7 +105,10 @@ type Message struct {
 	Caption         string       `json:"caption"`
 	CaptionEntities []Entity     `json:"caption_entities"`
 	Document        *Document    `json:"document"`
+	Photo           []PhotoSize  `json:"photo"`
 	ReplyToMessage  *ReplyTarget `json:"reply_to_message"`
+	// MediaGroupID is shared by the messages of one album.
+	MediaGroupID string `json:"media_group_id"`
 	// ForumTopicCreated is set on the service message that creates a topic.
 	ForumTopicCreated *ForumTopicCreated `json:"forum_topic_created"`
 	ForwardOrigin     *MessageOrigin     `json:"forward_origin"`

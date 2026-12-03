@@ -60,7 +60,7 @@ func Test_Service_AttachmentReceiver_UsesTheOversizedFallback(t *testing.T) {
 			service := &Service{downloads: Downloads{Records: fake.NewDownloads(), Oversized: testCase.oversized}}
 			cwd := t.TempDir()
 
-			notice := service.attachmentReceiver(client).Handle(t.Context(), cwd, message)
+			notice, _ := service.attachmentReceiver(client).Handle(t.Context(), cwd, message)
 
 			_, statErr := os.Stat(filepath.Join(cwd, ".brain", "temp", "5_big.zip"))
 			stored := statErr == nil

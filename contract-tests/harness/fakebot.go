@@ -425,19 +425,27 @@ func (bot *FakeBot) SendDocument(chatID, userID, threadID int64, file *FakeFile,
 	return messageID
 }
 
-// SendPhoto injects a photo-only message (no text) for discard scenarios.
-func (bot *FakeBot) SendPhoto(chatID, userID int64) int64 {
+// SendPhoto injects a photo message whose largest size is file; the smaller size listed first names no file. A blank
+// caption or mediaGroupID is omitted. Returns the message_id.
+func (bot *FakeBot) SendPhoto(chatID, userID int64, file *FakeFile, caption, mediaGroupID string) int64 {
 	messageID := bot.allocateMessageID()
-	bot.enqueueUpdate(map[string]any{"message": map[string]any{
+	message := map[string]any{
 		"message_id": messageID,
 		"date":       time.Now().Unix(),
 		"chat":       buildChat(chatID),
 		"from":       buildUser(userID),
-		"photo": []any{map[string]any{
-			"file_id": "photo-1", "file_unique_id": "photo-u1",
-			"width": 100, "height": 100, "file_size": 10,
-		}},
-	}})
+		"photo": []any{
+			map[string]any{"file_id": "thumb-" + file.FileID, "file_unique_id": "thumb-" + file.FileUniqueID, "width": 90, "height": 90},
+			map[string]any{"file_id": file.FileID, "file_unique_id": file.FileUniqueID, "width": 1280, "height": 960, "file_size": len(file.Content)},
+		},
+	}
+	if caption != "" {
+		message["caption"] = caption
+	}
+	if mediaGroupID != "" {
+		message["media_group_id"] = mediaGroupID
+	}
+	bot.enqueueUpdate(map[string]any{"message": message})
 	return messageID
 }
 

@@ -14,9 +14,11 @@ import (
 )
 
 const (
-	extMCPToken     = "secret-abcd"
-	docNoticePrefix = "[使用者上傳了檔案：.brain\\temp\\"
-	docFailNotice   = "[附件下載失敗，agent 看不到這份檔案]"
+	extMCPToken       = "secret-abcd"
+	docNoticePrefix   = "[使用者上傳了檔案：.brain\\temp\\"
+	photoNoticePrefix = "[使用者上傳了圖片：.brain\\temp\\"
+	photoNoticeSuffix = "（可以直接讀取這個檔案查看圖片）]"
+	docFailNotice     = "[附件下載失敗，agent 看不到這份檔案]"
 )
 
 // connectorStatusMap is the status_map body Rust tests use.

@@ -1,5 +1,5 @@
-// Package attachment holds the documents users upload to the bot: where a download is stored, what the agent is told
-// about it and the record that lets the file be cleaned up later.
+// Package attachment holds the documents and photos users upload to the bot: where a download is stored, what the agent
+// is told about it and the record that lets the file be cleaned up later.
 package attachment
 
 import (
@@ -16,6 +16,8 @@ const (
 	fallbackName = "attachment"
 	// FailureNotice is put before the agent prompt when the download failed.
 	FailureNotice = "[附件下載失敗，agent 看不到這份檔案]\n"
+	// PhotoFailureNotice is FailureNotice for a photo.
+	PhotoFailureNotice = "[圖片下載失敗，agent 看不到這張圖]\n"
 
 	separators = `/\`
 	// invalidNameCharacters cannot appear in a Windows file name; ":" would address an alternate data stream.
@@ -27,6 +29,11 @@ const (
 // working directory of the session with the backslashes of the Windows host.
 func Notice(storedName string) string {
 	return "[使用者上傳了檔案：.brain\\temp\\" + storedName + "]\n"
+}
+
+// PhotoNotice is Notice for a photo; it also tells the agent that it may read the file to see the picture.
+func PhotoNotice(storedName string) string {
+	return "[使用者上傳了圖片：.brain\\temp\\" + storedName + "（可以直接讀取這個檔案查看圖片）]\n"
 }
 
 // SafeName is the last path segment of name with every character a file name cannot hold replaced by "_" and no

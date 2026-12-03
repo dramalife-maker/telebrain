@@ -14,6 +14,8 @@ const documentChat = `"chat":{"id":1001,"type":"private"}`
 //	  Given 只允許 chat 1001 的使用者 7
 //	  When 使用者 7 傳帶 caption 的文件，另一則沒有 file_name 的文件
 //	  Then 兩則都被送出；文字是 caption；附件檔名是 file_name，沒有 file_name 時是 file_unique_id；SourceID 是 file_id
+//
+// spectra-scenario: telegram-document-upload / Allow-listed sender uploads a document
 func Test_Dispatcher_Handle_DeliversDocument(t *testing.T) {
 	var delivered []chat.IncomingMessage
 	dispatcher := newDispatcher(t, func(message chat.IncomingMessage) { delivered = append(delivered, message) })
@@ -35,18 +37,19 @@ func Test_Dispatcher_Handle_DeliversDocument(t *testing.T) {
 
 // Feature: Telegram 文件訊息
 //
-//	Scenario: 名單外的文件與純圖片不送出（go-attachments: Document attachment parity）
+//	Scenario: 名單外的文件不送出（go-attachments: Document attachment parity）
 //	  Given 只允許 chat 1001 的使用者 7，chat -100 只允許話題 42
-//	  When 名單外使用者、名單外 chat、不在允許話題的文件，以及沒有文字與文件的 photo 各來一則
+//	  When 名單外使用者、名單外 chat、不在允許話題的文件各來一則
 //	  Then 都不送出
-func Test_Dispatcher_Handle_DropsDocumentsOutsideAllowlistAndPhotos(t *testing.T) {
+//
+// spectra-scenario: telegram-document-upload / Non-allow-listed sender uploads a document
+func Test_Dispatcher_Handle_DropsDocumentsOutsideAllowlist(t *testing.T) {
 	var delivered []chat.IncomingMessage
 	dispatcher := newDispatcher(t, func(message chat.IncomingMessage) { delivered = append(delivered, message) })
 
 	dispatcher.Handle(decodeUpdate(t, `{"update_id":1,"message":{"message_id":1,`+documentChat+`,"from":{"id":99},"document":{"file_id":"F","file_unique_id":"U","file_name":"a.pdf"}}}`))
 	dispatcher.Handle(decodeUpdate(t, `{"update_id":2,"message":{"message_id":2,"chat":{"id":2002,"type":"private"},"from":{"id":7},"document":{"file_id":"F","file_unique_id":"U","file_name":"a.pdf"}}}`))
 	dispatcher.Handle(decodeUpdate(t, `{"update_id":3,"message":{"message_id":3,"message_thread_id":99,"chat":{"id":-100,"type":"supergroup"},"from":{"id":7},"document":{"file_id":"F","file_unique_id":"U","file_name":"a.pdf"}}}`))
-	dispatcher.Handle(decodeUpdate(t, `{"update_id":4,"message":{"message_id":4,`+documentChat+`,"from":{"id":7},"photo":[{"file_id":"P","file_unique_id":"PU","width":1,"height":1}]}}`))
 
 	if len(delivered) != 0 {
 		t.Fatalf("delivered = %+v", delivered)

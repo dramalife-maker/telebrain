@@ -1,9 +1,12 @@
 package telegram
 
 import (
+	"cmp"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf16"
 
@@ -14,6 +17,8 @@ const (
 	unknownOrigin = "未知來源"
 	privateChat   = "private"
 	mentionEntity = "mention"
+	// photoName is the file name a photo is stored under, after its message id; Telegram photos are JPEG.
+	photoName = "photo.jpg"
 )
 
 // Dispatcher turns updates of allowed senders into chat messages; every other update is dropped.
@@ -25,11 +30,17 @@ type Dispatcher struct {
 	// homeChatID is the chat whose topics recordTopic is told.
 	homeChatID  int64
 	recordTopic func(chatID int64, threadID *string, name string)
+
+	// after times the wait for the rest of an album; albumMutex guards albums and closed.
+	after      func(delay time.Duration, run func()) (stop func())
+	albumMutex sync.Mutex
+	albums     map[albumKey]*album
+	closed     bool
 }
 
 // NewDispatcher creates the dispatcher; botUsername is the bot's username without "@".
 func NewDispatcher(allowlist *Allowlist, botUsername string, deliver func(chat.IncomingMessage)) *Dispatcher {
-	return &Dispatcher{allowlist: allowlist, botUsername: botUsername, deliver: deliver}
+	return &Dispatcher{allowlist: allowlist, botUsername: botUsername, deliver: deliver, after: startTimer, albums: map[albumKey]*album{}}
 }
 
 // OnCallback sets who takes the inline button presses; presses are dropped until it is set.
@@ -41,8 +52,9 @@ func (dispatcher *Dispatcher) RecordTopics(homeChatID int64, record func(chatID 
 	dispatcher.homeChatID, dispatcher.recordTopic = homeChatID, record
 }
 
-// Handle delivers the text or document message of update when its chat, sender and topic are allowed; the caption
-// of a document is its text. A button press goes to the callback handler, which checks who pressed it.
+// Handle delivers the text, document or photo message of update when its chat, sender and topic are allowed; the
+// caption of an attachment is its text. The messages of an album are delivered as one, after the last has arrived. A
+// button press goes to the callback handler, which checks who pressed it.
 func (dispatcher *Dispatcher) Handle(update Update) {
 	if update.CallbackQuery != nil {
 		if dispatcher.callback != nil {
@@ -55,7 +67,7 @@ func (dispatcher *Dispatcher) Handle(update Update) {
 		return
 	}
 	dispatcher.noteTopic(message)
-	if message.Text == "" && message.Document == nil {
+	if message.Text == "" && message.Document == nil && len(message.Photo) == 0 {
 		return
 	}
 	threadID := IncomingThreadID(message.MessageThreadID)
@@ -72,10 +84,10 @@ func (dispatcher *Dispatcher) Handle(update Update) {
 		ConversationID: strconv.FormatInt(message.Chat.ID, 10),
 		MessageID:      strconv.FormatInt(message.MessageID, 10),
 		SenderID:       strconv.FormatInt(message.From.ID, 10),
-		Text:           applyForwardPrefix(stripLeadingMention(text, dispatcher.botUsername), message.ForwardOrigin),
+		Text:           stripLeadingMention(text, dispatcher.botUsername),
 		ThreadID:       threadID,
 		Mentioned:      dispatcher.isMentioned(text, entities),
-		Attachment:     attachmentOf(message.Document),
+		Attachment:     attachmentOf(message),
 		IsGroup:        message.Chat.Type != privateChat,
 	}
 	if message.Date > 0 {
@@ -85,6 +97,11 @@ func (dispatcher *Dispatcher) Handle(update Update) {
 		replyTo := strconv.FormatInt(message.ReplyToMessage.MessageID, 10)
 		incoming.ReplyToMessageID = &replyTo
 	}
+	if message.MediaGroupID != "" {
+		dispatcher.collect(message.MediaGroupID, message.ForwardOrigin, incoming)
+		return
+	}
+	incoming.Text = applyForwardPrefix(incoming.Text, message.ForwardOrigin)
 	dispatcher.deliver(incoming)
 }
 
@@ -105,8 +122,14 @@ func (dispatcher *Dispatcher) noteTopic(message *Message) {
 	dispatcher.recordTopic(message.Chat.ID, IncomingThreadID(message.MessageThreadID), name)
 }
 
-// attachmentOf is the attachment of a document; a document without a file name is named by its unique file id.
-func attachmentOf(document *Document) *chat.Attachment {
+// attachmentOf is the attachment of a photo or document message; a document without a file name is named by its unique
+// file id.
+func attachmentOf(message *Message) *chat.Attachment {
+	if len(message.Photo) > 0 {
+		largest := slices.MaxFunc(message.Photo, func(a, b PhotoSize) int { return cmp.Compare(a.Width*a.Height, b.Width*b.Height) })
+		return &chat.Attachment{FileName: photoName, FileID: largest.FileID, Size: largest.FileSize, IsPhoto: true}
+	}
+	document := message.Document
 	if document == nil {
 		return nil
 	}

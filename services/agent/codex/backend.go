@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -131,7 +132,7 @@ type session struct {
 	cancelled  bool
 }
 
-var _ domain.Session = (*session)(nil)
+var _ domain.ImageSession = (*session)(nil)
 
 // ID implements domain.Session; it is empty until the first turn has reported its thread id.
 func (active *session) ID() string {
@@ -178,8 +179,9 @@ func (active *session) Close(context.Context) error { return nil }
 // commandArgs is the argument list of one turn: a continued session resumes by thread id. The working directory is that
 // of the process, never an argument: a project path may hold characters cmd.exe reads as commands. The prompt must not
 // be an argument either: codex installed as codex.cmd runs through cmd.exe, which executes what an argument
-// says after a quote or an ampersand and ends the command at a line break.
-func (active *session) commandArgs() []string {
+// says after a quote or an ampersand and ends the command at a line break. Every --image must be followed by another
+// flag: codex exec takes several values after it and would read the prompt argument as an image.
+func (active *session) commandArgs(images []string) []string {
 	if active.options.IsolatedAnalysis {
 		return active.isolatedCommandArgs()
 	}
@@ -189,6 +191,9 @@ func (active *session) commandArgs() []string {
 		args = append(args, "exec")
 	} else {
 		args = append(args, "exec", "resume", threadID)
+	}
+	for _, image := range images {
+		args = append(args, "--image", image)
 	}
 	args = append(args, "--json", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox")
 
@@ -232,8 +237,41 @@ func environment(added []string, servers []domain.MCPServer) []string {
 	return append(append(kept, added...), mcpEnvironment(servers)...)
 }
 
+// launch builds the process of one turn. A launcher that runs through cmd.exe refuses an image path with a character
+// such as a space; the images are then named relative to the working directory.
+func (active *session) launch(images []string) (*exec.Cmd, error) {
+	build := func(paths []string) (*exec.Cmd, error) {
+		return proc.Command(active.options.Cwd, active.backend.command, active.commandArgs(paths)...)
+	}
+	command, err := build(images)
+	if len(images) > 0 && errors.Is(err, proc.ErrUnsafeBatchLaunch) {
+		return build(relativePaths(active.options.Cwd, images))
+	}
+	return command, err
+}
+
+// relativePaths names each path relative to directory; a path that cannot be named so stays as it is.
+func relativePaths(directory string, paths []string) []string {
+	named := append([]string(nil), paths...)
+	root, err := filepath.Abs(directory)
+	if err != nil {
+		return named
+	}
+	for index, path := range named {
+		if relative, err := filepath.Rel(root, path); err == nil {
+			named[index] = relative
+		}
+	}
+	return named
+}
+
 // Prompt implements domain.Session: it runs one codex process and reads its JSONL output until it ends.
 func (active *session) Prompt(ctx context.Context, text string) (domain.Finished, error) {
+	return active.PromptWithImages(ctx, text, nil)
+}
+
+// PromptWithImages implements domain.ImageSession; an isolated analysis turn carries no image.
+func (active *session) PromptWithImages(ctx context.Context, text string, images []string) (domain.Finished, error) {
 	active.turnMutex.Lock()
 	defer active.turnMutex.Unlock()
 
@@ -241,7 +279,7 @@ func (active *session) Prompt(ctx context.Context, text string) (domain.Finished
 	if active.options.IsolatedAnalysis {
 		servers, keepThread = nil, func(string) {}
 	}
-	command, err := proc.Command(active.options.Cwd, active.backend.command, active.commandArgs()...)
+	command, err := active.launch(images)
 	if err != nil {
 		return domain.Finished{}, fmt.Errorf("start codex %q: %w", active.backend.command, err)
 	}
