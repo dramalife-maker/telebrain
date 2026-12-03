@@ -24,19 +24,66 @@ A user message SHALL belong to an advice discussion when it replies to the deliv
 ---
 ### Requirement: Send a discussion message from the panel
 
-`POST /api/inbox/advice/{id}/messages` with `text` of 1 to 4000 characters after trimming SHALL make the bot send `（控制台）<text>` in the home topic as a reply to the latest recorded discussion message with a Telegram id, or to the advice message when there is none, record it as a `user` message from `console`, queue the text to the brain like a Telegram message replying to that bot message, and return HTTP 202 with the message id. The queued message SHALL NOT be recorded twice. When the bot send fails the response SHALL be HTTP 502 and nothing SHALL be recorded or queued. An unknown advice SHALL return HTTP 404, an advice that is not `sent` HTTP 400, and an unavailable runtime HTTP 503.
+`POST /api/inbox/advice/{id}/messages` with `text` of 1 to 4000 characters after trimming SHALL make the bot send `（控制台）<text>` in the home topic as a reply to the latest recorded discussion message with a Telegram id, or to the advice message when there is none, record it as a `user` message from `console`, give the text to the session of that advice, and return HTTP 202 with the message id. The message SHALL NOT be recorded twice. When the bot send fails the response SHALL be HTTP 502 and nothing SHALL be recorded or given to the brain. An unknown advice SHALL return HTTP 404, an advice that is not `sent` HTTP 400, and an unavailable runtime HTTP 503.
 
 #### Scenario: Message from the panel
 
 - **GIVEN** advice 20 whose latest discussion message is 520
 - **WHEN** the panel posts `舊版週五可以先給`
 - **THEN** the bot sends `（控制台）舊版週五可以先給` replying to 520
-- **AND** the brain receives the text and its answer replies to the bot message
+- **AND** the session of advice 20 receives the text and its answer replies to the bot message
 
 #### Scenario: Send failure
 
 - **WHEN** the bot send fails
 - **THEN** the response is HTTP 502 and the brain receives nothing
+
+
+<!-- @trace
+source: advice-discussion-own-session
+updated: 2026-12-03
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - application/inbox/command/advice_thread.go
+  - cmd/rdbms/migrate/files/1796259000_create_inbox_advice_sessions.go
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/providers.go
+  - cmd/server/wire_gen.go
+  - database/repository/inbox_advice_session.go
+  - domain/agent/gate.go
+  - domain/inbox/advice_discussion.go
+  - domain/inbox/advice_discussion_errors.go
+  - domain/inbox/advice_session.go
+  - domain/permission/secret.go
+  - domain/relay/relay.go
+  - scripts/test-views.cjs
+  - services/brain/advice.go
+  - services/brain/brain.go
+  - services/brain/secret.go
+  - services/conversation/discussion.go
+  - services/conversation/service.go
+  - services/inbox/discussion.go
+  - telebrain-desktop.zip
+tests:
+  - cmd/rdbms/migrate/advice_sessions_test.go
+  - contract-tests/inbox_advice_codex_test.go
+  - contract-tests/inbox_advice_thread_test.go
+  - controllers/inbox/controller_test.go
+  - database/repository/inbox_advice_session_test.go
+  - database/repository/inbox_advice_thread_command_test.go
+  - domain/inbox/advice_discussion_test.go
+  - domain/permission/secret_test.go
+  - domain/relay/relay_test.go
+  - services/brain/advice_concurrency_test.go
+  - services/brain/advice_secret_test.go
+  - services/brain/advice_session_test.go
+  - services/brain/advice_test.go
+  - services/brain/secret_internal_test.go
+  - services/conversation/route_test.go
+  - services/events/tables_test.go
+  - services/inbox/advice_await_test.go
+-->
 
 ---
 ### Requirement: Brain proposes drafts and answers
@@ -58,7 +105,7 @@ MCP SHALL expose `inbox_advice_propose` with `advice_id`, optional `reply_draft`
 ---
 ### Requirement: Advice thread API
 
-`GET /api/inbox/advice/{id}/thread` SHALL return the discussion messages oldest first with id, role, text, source and time in UTC, the pending proposal or null, the answered questions by index, the current reply draft, and whether the home session is busy. An unknown advice SHALL return HTTP 404.
+`GET /api/inbox/advice/{id}/thread` SHALL return the discussion messages oldest first with id, role, text, source and time in UTC, the pending proposal or null, the answered questions by index, the current reply draft, and `busy`, which SHALL be true only while the session of that advice is answering. A busy home conversation or a busy session of another advice SHALL NOT make it true. An unknown advice SHALL return HTTP 404.
 
 #### Scenario: Thread after a proposal
 
@@ -66,97 +113,57 @@ MCP SHALL expose `inbox_advice_propose` with `advice_id`, optional `reply_draft`
 - **WHEN** the panel requests `GET /api/inbox/advice/20/thread`
 - **THEN** the response lists both messages in order and includes the proposal
 
----
-### Requirement: Read-only project access during advice discussion turns
+#### Scenario: Busy belongs to one advice
 
-While the brain answers a message that belongs to an advice discussion in a session not bound to a project, the prompt of that turn SHALL list the enabled projects with their folders and state that they may be read but not changed, or state that no project can be read when none is enabled, for every brain agent profile. When the brain agent asks permission during that turn, the gate SHALL allow file read, search and listing requests only when every requested path, after normalization, lies inside the folder of an enabled project, and SHALL deny and write an audit entry for requests that write, edit, delete or execute, read outside every enabled project folder, or whose paths cannot be determined. Allowlisted MCP tools SHALL stay allowed. Requests from agents that do not ask permission are not checked by the gate. Outside advice discussion turns the gate and prompt SHALL behave as before.
-
-#### Scenario: Read inside an enabled project
-
-- **GIVEN** enabled project `crm` at `E:\work\crm`
-- **WHEN** during an advice discussion turn the brain asks to read `E:\work\crm\src\rank.ts`
-- **THEN** the request is allowed
-
-#### Scenario: Write is denied
-
-- **WHEN** during an advice discussion turn the brain asks to edit `E:\work\crm\src\rank.ts`
-- **THEN** the request is denied and an audit entry is written
-
-#### Scenario: Similar path prefix is outside
-
-- **GIVEN** enabled project `crm` at `E:\work\crm`
-- **WHEN** during an advice discussion turn the brain asks to read `E:\work\crm-old\notes.md`
-- **THEN** the request is denied
-
-#### Scenario: Ordinary turn unchanged
-
-- **WHEN** outside an advice discussion turn the brain sends any permission request
-- **THEN** the gate decides as it did before this change
-
-#### Scenario: Every profile is told
-
-- **GIVEN** the brain agent profile is `cursor`
-- **WHEN** the brain answers an advice discussion message
-- **THEN** the prompt lists the readable enabled projects
+- **GIVEN** the session of advice `#12` is answering
+- **WHEN** the panel requests the threads of `#12` and `#15`
+- **THEN** `#12` reports `busy` true and `#15` reports `busy` false
 
 
 <!-- @trace
-source: remove-kiro
-updated: 2026-12-01
+source: advice-discussion-own-session
+updated: 2026-12-03
 code:
   - AGENTS.md
   - CHANGELOG.md
-  - README.md
-  - cmd/rdbms/migrate/files/1795850875_create_providers_table.go
-  - cmd/rdbms/migrate/files/1796129152_remove_kiro.go
-  - cmd/rdbms/migrate/files/schema.sql
+  - application/inbox/command/advice_thread.go
+  - cmd/rdbms/migrate/files/1796259000_create_inbox_advice_sessions.go
   - cmd/rdbms/migrate/version.go
-  - contract-tests/README.md
-  - contract-tests/harness/batch11.go
-  - database/models/settings.go
-  - docs/design/architecture.md
-  - domain/modelcatalog/modelcatalog.go
-  - domain/settings/brain_probe.go
-  - domain/settings/config.go
-  - domain/settings/providers.go
-  - domain/settings/repository.go
-  - domain/settings/testdata/first_run_config.json
+  - cmd/server/providers.go
+  - cmd/server/wire_gen.go
+  - database/repository/inbox_advice_session.go
+  - domain/agent/gate.go
+  - domain/inbox/advice_discussion.go
+  - domain/inbox/advice_discussion_errors.go
+  - domain/inbox/advice_session.go
+  - domain/permission/secret.go
+  - domain/relay/relay.go
   - scripts/test-views.cjs
-  - services/agent/acp/backend.go
-  - services/agent/acp/kiro.go
-  - services/agent/acp/profile.go
-  - services/agent/registry.go
-  - services/mcp/server.go
-  - views/index.html
-  - views/js/settings/brain-guides.js
-  - views/js/settings/readfirst.js
+  - services/brain/advice.go
+  - services/brain/brain.go
+  - services/brain/secret.go
+  - services/conversation/discussion.go
+  - services/conversation/service.go
+  - services/inbox/discussion.go
+  - telebrain-desktop.zip
 tests:
-  - application/modelcatalog/modelcatalog_test.go
-  - cmd/rdbms/migrate/providers_test.go
-  - cmd/rdbms/migrate/remove_kiro_test.go
-  - cmd/rdbms/migrate/session_schema_test.go
-  - contract-tests/console_api_batch11_test.go
-  - contract-tests/harness/harness_test.go
-  - contract-tests/kiro_brain_test.go
-  - contract-tests/mytodo_prefix_test.go
-  - contract-tests/remove_kiro_upgrade_test.go
-  - contract-tests/setup_brain_test.go
-  - controllers/settings/provider_save_test.go
-  - controllers/setup/controller_test.go
-  - database/repository/model_catalog_test.go
-  - database/repository/settings_providers_test.go
-  - domain/settings/config_test.go
-  - domain/settings/providers_test.go
-  - services/agent/acp/ask_every_tool_test.go
-  - services/agent/acp/backend_test.go
-  - services/agent/acp/batch_windows_test.go
-  - services/agent/acp/kiro_test.go
-  - services/agent/environment_test.go
-  - services/agent/prober_test.go
-  - services/agent/resolver_test.go
+  - cmd/rdbms/migrate/advice_sessions_test.go
+  - contract-tests/inbox_advice_codex_test.go
+  - contract-tests/inbox_advice_thread_test.go
+  - controllers/inbox/controller_test.go
+  - database/repository/inbox_advice_session_test.go
+  - database/repository/inbox_advice_thread_command_test.go
+  - domain/inbox/advice_discussion_test.go
+  - domain/permission/secret_test.go
+  - domain/relay/relay_test.go
+  - services/brain/advice_concurrency_test.go
+  - services/brain/advice_secret_test.go
+  - services/brain/advice_session_test.go
   - services/brain/advice_test.go
-  - services/events/publish_test.go
-  - services/mcp/permission_titles_test.go
+  - services/brain/secret_internal_test.go
+  - services/conversation/route_test.go
+  - services/events/tables_test.go
+  - services/inbox/advice_await_test.go
 -->
 
 ---

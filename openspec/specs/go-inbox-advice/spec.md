@@ -86,103 +86,9 @@ code:
 -->
 
 ---
-### Requirement: Untrusted turns cannot read secret files
-
-During a turn whose prompt contains untrusted inbox content, the permission gate SHALL refuse reads and searches that target database files (`*.db`, `*.db-wal`, `*.db-shm`, `*.db.bak-*`, `*.brain-replied`), session files (`*.session`, `*.session.tmp`, `telegram_user*.session*`), environment files (`.env`, `.env.*`), or any path with a `logs` or `webview` segment, even when the path lies inside a registered project folder. A refused read SHALL be recorded in the audit log. Turns without untrusted content SHALL be unaffected.
-
-#### Scenario: Database inside a registered project
-
-- **GIVEN** the project `telebrain` is registered at a folder that contains `telebrain.db`
-- **WHEN** an advice discussion turn asks to read `telebrain.db`
-- **THEN** the gate refuses the read and the audit log records it
-
-#### Scenario: Ordinary source file still readable
-
-- **WHEN** the same turn asks to read `README.md` in that project
-- **THEN** the gate allows the read
-
-#### Scenario: Normal turn unaffected
-
-- **WHEN** a normal brain turn without untrusted content reads a file in a writable project
-- **THEN** the existing rules apply unchanged
-
-<!-- @trace
-source: untrusted-read-excludes-secrets
-updated: 2026-11-30
-code:
-  - AGENTS.md
-  - CHANGELOG.md
-  - domain/agent/agent.go
-  - domain/permission/secret.go
-  - services/agent/acp/ask.go
-  - services/agent/acp/backend.go
-  - services/brain/advice.go
-  - services/brain/brain.go
-  - services/brain/secret.go
-tests:
-  - domain/permission/secret_test.go
-  - services/agent/acp/ask_internal_test.go
-  - services/agent/acp/backend_test.go
-  - services/agent/acp/fake_agent_test.go
-  - services/brain/advice_secret_test.go
-  - services/brain/secret_internal_test.go
--->
-
----
-### Requirement: Discussion turns use the read-only gate in every session
-
-An advice discussion turn SHALL use the read-only discussion gate whether or not its conversation is bound to a project: only reads, searches and telebrain's own permitted MCP tools SHALL be allowed; execute, fetch, edit, move, delete and every other kind SHALL be refused; and reads SHALL be allowed only inside registered project folders and outside the secret-file patterns. Every operation that can touch files, run commands, reach the network or call an MCP tool during such a turn SHALL pass through this gate; an operation the agent performs without asking SHALL be prevented by how the agent is launched or by the server side.
-
-#### Scenario: Bound session discussion cannot run commands
-
-- **GIVEN** a conversation bound to the writable project `telebrain`
-- **WHEN** an advice discussion turn in it requests an execute operation
-- **THEN** the gate refuses it
-
-#### Scenario: Bound session discussion cannot fetch
-
-- **WHEN** that turn requests a fetch
-- **THEN** the gate refuses it
-
-#### Scenario: Unasked read is not possible
-
-- **WHEN** the agent in that turn tries to read `telebrain.db` in its working directory without asking for permission
-- **THEN** the content does not reach the agent
-
-<!-- @trace
-source: untrusted-turn-gate-hardening
-updated: 2026-11-30
-code:
-  - AGENTS.md
-  - CHANGELOG.md
-  - domain/agent/agent.go
-  - domain/inbox/advice_discussion.go
-  - domain/project/project.go
-  - domain/project/realpath.go
-  - services/agent/acp/backend.go
-  - services/agent/acp/profile.go
-  - services/agent/acp/rpc.go
-  - services/agent/isolated.go
-  - services/brain/advice.go
-  - services/brain/brain.go
-  - services/brain/secret.go
-  - services/mcp/general_tools.go
-tests:
-  - domain/inbox/advice_discussion_test.go
-  - domain/project/realpath_test.go
-  - services/agent/acp/ask_every_tool_test.go
-  - services/brain/advice_secret_test.go
-  - services/brain/advice_session_test.go
-  - services/brain/secret_internal_test.go
-  - services/inbox/advice_test.go
-  - services/inbox/classifier_test.go
-  - services/mcp/general_tools_test.go
--->
-
----
 ### Requirement: Untrusted turns need a backend that asks before every tool
 
-A turn whose prompt contains untrusted inbox content SHALL start only on a backend that both declares permission-gate enforcement and supports asking before every tool. Any other backend SHALL be refused with the gated-agent error before a process starts, and the refusal SHALL be recorded where that operation records its failures. Inbox support reported by the setup agents API SHALL follow the same rule.
+A turn whose prompt contains untrusted inbox content, other than an advice discussion turn, SHALL start only on a backend that both declares permission-gate enforcement and supports asking before every tool. Any other backend SHALL be refused with the gated-agent error before a process starts, and the refusal SHALL be recorded where that operation records its failures. Inbox support reported by the setup agents API SHALL follow the same rule. Advice discussion turns SHALL follow `advice-discussion-session`.
 
 #### Scenario: Cursor brain with advice analysis
 
@@ -192,8 +98,8 @@ A turn whose prompt contains untrusted inbox content SHALL start only on a backe
 
 #### Scenario: Claude Code still allowed
 
-- **GIVEN** the brain agent uses a claude-code provider
-- **WHEN** an advice discussion turn starts
+- **GIVEN** the analysis agent uses a claude-code provider
+- **WHEN** an advice analysis turn starts
 - **THEN** it runs with every tool requiring permission
 
 #### Scenario: Setup reports limited inbox support
@@ -201,43 +107,57 @@ A turn whose prompt contains untrusted inbox content SHALL start only on a backe
 - **WHEN** the console requests `GET /settings/api/setup/agents`
 - **THEN** `cursor` and `agy` report inbox support false
 
+
 <!-- @trace
-source: untrusted-turns-fail-closed
-updated: 2026-12-01
+source: advice-discussion-own-session
+updated: 2026-12-03
 code:
   - AGENTS.md
   - CHANGELOG.md
-  - README.md
-  - domain/agent/agent.go
+  - application/inbox/command/advice_thread.go
+  - cmd/rdbms/migrate/files/1796259000_create_inbox_advice_sessions.go
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/providers.go
+  - cmd/server/wire_gen.go
+  - database/repository/inbox_advice_session.go
   - domain/agent/gate.go
-  - domain/settings/brain_probe.go
+  - domain/inbox/advice_discussion.go
+  - domain/inbox/advice_discussion_errors.go
+  - domain/inbox/advice_session.go
+  - domain/permission/secret.go
+  - domain/relay/relay.go
   - scripts/test-views.cjs
-  - services/agent/acp/backend.go
-  - services/agent/isolated.go
   - services/brain/advice.go
   - services/brain/brain.go
-  - services/inbox/advice_agent.go
-  - services/scheduledraft/drafter.go
-  - services/todosync/suggest.go
+  - services/brain/secret.go
+  - services/conversation/discussion.go
+  - services/conversation/service.go
+  - services/inbox/discussion.go
+  - telebrain-desktop.zip
 tests:
-  - contract-tests/setup_brain_test.go
-  - domain/agent/gate_test.go
-  - services/agent/acp/ask_every_tool_test.go
-  - services/agent/acp/backend_test.go
-  - services/agent/environment_test.go
-  - services/agent/prober_test.go
+  - cmd/rdbms/migrate/advice_sessions_test.go
+  - contract-tests/inbox_advice_codex_test.go
+  - contract-tests/inbox_advice_thread_test.go
+  - controllers/inbox/controller_test.go
+  - database/repository/inbox_advice_session_test.go
+  - database/repository/inbox_advice_thread_command_test.go
+  - domain/inbox/advice_discussion_test.go
+  - domain/permission/secret_test.go
+  - domain/relay/relay_test.go
+  - services/brain/advice_concurrency_test.go
   - services/brain/advice_secret_test.go
+  - services/brain/advice_session_test.go
   - services/brain/advice_test.go
-  - services/inbox/advice_test.go
-  - services/inbox/classifier_test.go
-  - services/scheduledraft/drafter_test.go
-  - services/todosync/suggest_test.go
+  - services/brain/secret_internal_test.go
+  - services/conversation/route_test.go
+  - services/events/tables_test.go
+  - services/inbox/advice_await_test.go
 -->
 
 ---
 ### Requirement: Codex runs isolated inbox analysis turns without shell or write access
 
-A codex turn for the digest classifier, advice analysis, advice re-evaluation or group re-evaluation SHALL start a new thread that is never resumed, SHALL run with codex's read-only sandbox and approvals never requested, SHALL NOT pass the bypass flag, SHALL disable codex's shell and other built-in local tools and web search through codex flags, SHALL NOT load the user's codex configuration file, and SHALL NOT mount the telebrain MCP server. Advice discussion turns on codex SHALL still be refused. Other codex turns SHALL keep their current flags. The codex limitation text SHALL warn the operator to watch for prompt injection in chats.
+A codex turn for the digest classifier, advice analysis, advice re-evaluation or group re-evaluation SHALL start a new thread that is never resumed, SHALL run with codex's read-only sandbox and approvals never requested, SHALL NOT pass the bypass flag, SHALL disable codex's shell and other built-in local tools and web search through codex flags, SHALL NOT load the user's codex configuration file, and SHALL NOT mount the telebrain MCP server. Advice discussion turns on codex SHALL follow `advice-discussion-session`. Other codex turns SHALL keep their current flags. The codex limitation text SHALL warn the operator to watch for prompt injection in chats.
 
 #### Scenario: Advice analysis on codex
 
@@ -250,11 +170,11 @@ A codex turn for the digest classifier, advice analysis, advice re-evaluation or
 - **WHEN** the model in that turn tries to create or modify a file
 - **THEN** no file is created or modified
 
-#### Scenario: Discussion still refused
+#### Scenario: Codex discussion runs like the home session
 
 - **GIVEN** the brain agent uses a codex provider
-- **WHEN** an operator reply to an advice would start a discussion turn
-- **THEN** the turn is refused with the existing gated-agent error
+- **WHEN** an operator reply to an advice starts a discussion turn
+- **THEN** the turn runs in the session of that advice with the flags of a home conversation session
 
 #### Scenario: Ordinary turn unchanged
 
@@ -262,60 +182,47 @@ A codex turn for the digest classifier, advice analysis, advice re-evaluation or
 - **THEN** the process is started with the same flags as before
 
 <!-- @trace
-source: remove-kiro
-updated: 2026-12-01
+source: advice-discussion-own-session
+updated: 2026-12-03
 code:
   - AGENTS.md
   - CHANGELOG.md
-  - README.md
-  - cmd/rdbms/migrate/files/1795850875_create_providers_table.go
-  - cmd/rdbms/migrate/files/1796129152_remove_kiro.go
-  - cmd/rdbms/migrate/files/schema.sql
+  - application/inbox/command/advice_thread.go
+  - cmd/rdbms/migrate/files/1796259000_create_inbox_advice_sessions.go
   - cmd/rdbms/migrate/version.go
-  - contract-tests/README.md
-  - contract-tests/harness/batch11.go
-  - database/models/settings.go
-  - docs/design/architecture.md
-  - domain/modelcatalog/modelcatalog.go
-  - domain/settings/brain_probe.go
-  - domain/settings/config.go
-  - domain/settings/providers.go
-  - domain/settings/repository.go
-  - domain/settings/testdata/first_run_config.json
+  - cmd/server/providers.go
+  - cmd/server/wire_gen.go
+  - database/repository/inbox_advice_session.go
+  - domain/agent/gate.go
+  - domain/inbox/advice_discussion.go
+  - domain/inbox/advice_discussion_errors.go
+  - domain/inbox/advice_session.go
+  - domain/permission/secret.go
+  - domain/relay/relay.go
   - scripts/test-views.cjs
-  - services/agent/acp/backend.go
-  - services/agent/acp/kiro.go
-  - services/agent/acp/profile.go
-  - services/agent/registry.go
-  - services/mcp/server.go
-  - views/index.html
-  - views/js/settings/brain-guides.js
-  - views/js/settings/readfirst.js
+  - services/brain/advice.go
+  - services/brain/brain.go
+  - services/brain/secret.go
+  - services/conversation/discussion.go
+  - services/conversation/service.go
+  - services/inbox/discussion.go
+  - telebrain-desktop.zip
 tests:
-  - application/modelcatalog/modelcatalog_test.go
-  - cmd/rdbms/migrate/providers_test.go
-  - cmd/rdbms/migrate/remove_kiro_test.go
-  - cmd/rdbms/migrate/session_schema_test.go
-  - contract-tests/console_api_batch11_test.go
-  - contract-tests/harness/harness_test.go
-  - contract-tests/kiro_brain_test.go
-  - contract-tests/mytodo_prefix_test.go
-  - contract-tests/remove_kiro_upgrade_test.go
-  - contract-tests/setup_brain_test.go
-  - controllers/settings/provider_save_test.go
-  - controllers/setup/controller_test.go
-  - database/repository/model_catalog_test.go
-  - database/repository/settings_providers_test.go
-  - domain/settings/config_test.go
-  - domain/settings/providers_test.go
-  - services/agent/acp/ask_every_tool_test.go
-  - services/agent/acp/backend_test.go
-  - services/agent/acp/batch_windows_test.go
-  - services/agent/acp/kiro_test.go
-  - services/agent/environment_test.go
-  - services/agent/prober_test.go
-  - services/agent/resolver_test.go
+  - cmd/rdbms/migrate/advice_sessions_test.go
+  - contract-tests/inbox_advice_codex_test.go
+  - contract-tests/inbox_advice_thread_test.go
+  - controllers/inbox/controller_test.go
+  - database/repository/inbox_advice_session_test.go
+  - database/repository/inbox_advice_thread_command_test.go
+  - domain/inbox/advice_discussion_test.go
+  - domain/permission/secret_test.go
+  - domain/relay/relay_test.go
+  - services/brain/advice_concurrency_test.go
+  - services/brain/advice_secret_test.go
+  - services/brain/advice_session_test.go
   - services/brain/advice_test.go
-  - services/events/publish_test.go
-  - services/mcp/permission_titles_test.go
+  - services/brain/secret_internal_test.go
+  - services/conversation/route_test.go
+  - services/events/tables_test.go
+  - services/inbox/advice_await_test.go
 -->

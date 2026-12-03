@@ -14,7 +14,7 @@ process 記憶體，重啟即清空）。
 
 ### Requirement: Each chat/thread maps to exactly one session
 
-The system SHALL maintain a session registry keyed by `(chat_id, thread_id)`, where `thread_id` MAY be `None` to represent a chat's General / non-topic conversation after Telegram normalization. For a given key, the system SHALL reuse the existing session if one is alive, and SHALL open a new session only when none exists for that key. When `chat.home_thread_id` is set, the operator home key for `chat.group_id` SHALL be that non-`None` thread id; that SHALL NOT collapse other threads of the same chat into one session.
+The system SHALL maintain a session registry keyed by `(chat_id, thread_id)`, where `thread_id` MAY be `None` to represent a chat's General / non-topic conversation after Telegram normalization. For a given key, the system SHALL reuse the existing session if one is alive, and SHALL open a new session only when none exists for that key. When `chat.home_thread_id` is set, the operator home key for `chat.group_id` SHALL be that non-`None` thread id; that SHALL NOT collapse other threads of the same chat into one session. A message that discusses a sent advice SHALL NOT use this registry; it SHALL go to the session of that advice.
 
 #### Scenario: Existing session is reused for the same chat and thread
 
@@ -39,16 +39,57 @@ The system SHALL maintain a session registry keyed by `(chat_id, thread_id)`, wh
 - **THEN** the session key is `(G, "42")`
 - **AND** it is distinct from `(G, None)`
 
+#### Scenario: Advice reply bypasses the home session
+
+- **GIVEN** `group_id = G`, `home_thread_id = 42` and advice `#12` sent in topic `42`
+- **WHEN** a message in topic `42` replies to the advice message of `#12`
+- **THEN** the session of `#12` handles it and the session `(G, "42")` receives no turn
+
 
 <!-- @trace
-source: configurable-home-thread
-updated: 2026-08-09
+source: advice-discussion-own-session
+updated: 2026-12-03
 code:
-  - src/brain.rs
-  - src/main.rs
-  - README.md
-  - config.example.yaml
-  - src/config.rs
+  - AGENTS.md
+  - CHANGELOG.md
+  - application/inbox/command/advice_thread.go
+  - cmd/rdbms/migrate/files/1796259000_create_inbox_advice_sessions.go
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/providers.go
+  - cmd/server/wire_gen.go
+  - database/repository/inbox_advice_session.go
+  - domain/agent/gate.go
+  - domain/inbox/advice_discussion.go
+  - domain/inbox/advice_discussion_errors.go
+  - domain/inbox/advice_session.go
+  - domain/permission/secret.go
+  - domain/relay/relay.go
+  - scripts/test-views.cjs
+  - services/brain/advice.go
+  - services/brain/brain.go
+  - services/brain/secret.go
+  - services/conversation/discussion.go
+  - services/conversation/service.go
+  - services/inbox/discussion.go
+  - telebrain-desktop.zip
+tests:
+  - cmd/rdbms/migrate/advice_sessions_test.go
+  - contract-tests/inbox_advice_codex_test.go
+  - contract-tests/inbox_advice_thread_test.go
+  - controllers/inbox/controller_test.go
+  - database/repository/inbox_advice_session_test.go
+  - database/repository/inbox_advice_thread_command_test.go
+  - domain/inbox/advice_discussion_test.go
+  - domain/permission/secret_test.go
+  - domain/relay/relay_test.go
+  - services/brain/advice_concurrency_test.go
+  - services/brain/advice_secret_test.go
+  - services/brain/advice_session_test.go
+  - services/brain/advice_test.go
+  - services/brain/secret_internal_test.go
+  - services/conversation/route_test.go
+  - services/events/tables_test.go
+  - services/inbox/advice_await_test.go
 -->
 
 ---

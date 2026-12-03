@@ -167,7 +167,7 @@ The advice detail SHALL show a discussion panel titled `和大腦討論 #<id>` w
 ---
 ### Requirement: Send a message from the discussion panel
 
-The panel SHALL offer a labelled multi-line input `回覆建議 #<id>` with a `送出` button. Enter without Shift SHALL send and Shift+Enter SHALL insert a line break; Enter SHALL NOT send while an input method is composing, detected by `isComposing` or key code 229. Blank input SHALL NOT be sent. Sending SHALL post `POST /api/inbox/advice/{id}/messages`, clear the input on HTTP 202 and show `大腦思考中，可以先去處理其他項目` until a newer brain message appears or the thread is no longer busy. A failed send SHALL show the error in the panel and keep the input.
+The panel SHALL offer a labelled multi-line input `回覆建議 #<id>` with a `送出` button. Enter without Shift SHALL send and Shift+Enter SHALL insert a line break; Enter SHALL NOT send while an input method is composing, detected by `isComposing` or key code 229. Blank input SHALL NOT be sent. Sending SHALL post `POST /api/inbox/advice/{id}/messages`, clear the input on HTTP 202 and show `大腦思考中，可以先去處理其他項目` in the discussion of that advice until a newer brain message appears or its thread is no longer busy. The note SHALL NOT be shown in the discussion of another advice. A failed send SHALL show the error in the panel and keep the input.
 
 #### Scenario: Enter while composing
 
@@ -180,6 +180,60 @@ The panel SHALL offer a labelled multi-line input `回覆建議 #<id>` with a `�
 - **WHEN** the operator sends `舊版週五可以先給`
 - **THEN** the panel posts it, clears the input and shows the thinking note
 - **AND** the note disappears when the brain answer arrives
+
+#### Scenario: Note stays with its advice
+
+- **GIVEN** the operator sent a message in `#12` and the brain is still answering it
+- **WHEN** the operator opens `#15`
+- **THEN** the discussion of `#15` shows no thinking note
+- **AND** opening `#12` again shows the note
+
+
+<!-- @trace
+source: advice-discussion-own-session
+updated: 2026-12-03
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - application/inbox/command/advice_thread.go
+  - cmd/rdbms/migrate/files/1796259000_create_inbox_advice_sessions.go
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/providers.go
+  - cmd/server/wire_gen.go
+  - database/repository/inbox_advice_session.go
+  - domain/agent/gate.go
+  - domain/inbox/advice_discussion.go
+  - domain/inbox/advice_discussion_errors.go
+  - domain/inbox/advice_session.go
+  - domain/permission/secret.go
+  - domain/relay/relay.go
+  - scripts/test-views.cjs
+  - services/brain/advice.go
+  - services/brain/brain.go
+  - services/brain/secret.go
+  - services/conversation/discussion.go
+  - services/conversation/service.go
+  - services/inbox/discussion.go
+  - telebrain-desktop.zip
+tests:
+  - cmd/rdbms/migrate/advice_sessions_test.go
+  - contract-tests/inbox_advice_codex_test.go
+  - contract-tests/inbox_advice_thread_test.go
+  - controllers/inbox/controller_test.go
+  - database/repository/inbox_advice_session_test.go
+  - database/repository/inbox_advice_thread_command_test.go
+  - domain/inbox/advice_discussion_test.go
+  - domain/permission/secret_test.go
+  - domain/relay/relay_test.go
+  - services/brain/advice_concurrency_test.go
+  - services/brain/advice_secret_test.go
+  - services/brain/advice_session_test.go
+  - services/brain/advice_test.go
+  - services/brain/secret_internal_test.go
+  - services/conversation/route_test.go
+  - services/events/tables_test.go
+  - services/inbox/advice_await_test.go
+-->
 
 ---
 ### Requirement: Adopt a proposed draft
