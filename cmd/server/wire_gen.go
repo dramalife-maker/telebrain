@@ -264,7 +264,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	restoreCandidate := command8.NewRestoreCandidate(inboxCandidateRepository, v)
 	acceptAdvice := command8.NewAcceptAdvice(awaitingAdvice, inboxCandidateRepository, store, addCandidate, v)
 	restoreAdvice := command8.NewRestoreAdvice(awaitingAdvice, v)
-	discussion := provideDiscussion(awaitingAdvice, adviceRunner, v)
+	discussion := provideDiscussion(awaitingAdvice, inboxAdviceRepository, adviceRunner, v)
 	getAdviceThread := command8.NewGetAdviceThread(awaitingAdvice, discussion)
 	sendAdviceMessage := command8.NewSendAdviceMessage(awaitingAdvice, discussion, v)
 	discardAdviceProposal := command8.NewDiscardAdviceProposal(awaitingAdvice, v)

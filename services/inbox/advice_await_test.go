@@ -117,7 +117,7 @@ func (noRecords) Find(int64, *string, int64) (domain.Record, bool, error) {
 
 type idleBrain struct{}
 
-func (idleBrain) Busy(int64, *int64) bool { return false }
+func (idleBrain) Busy(int64) bool { return false }
 
 func (idleBrain) SendReply(context.Context, int64, *int64, int64, string) (int64, error) {
 	return 0, domain.ErrDiscussionUnavailable

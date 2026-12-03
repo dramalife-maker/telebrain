@@ -3,11 +3,9 @@ package conversation
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sync"
 	"testing"
 
-	"telebrain/domain/agent"
 	"telebrain/domain/chat"
 )
 
@@ -111,25 +109,6 @@ func Test_Route_RepliesToCommandInItsTopic(t *testing.T) {
 
 	if len(messenger.requests) != 1 || messenger.requests[0].Text != "指令回覆" || messenger.requests[0].ChatID != "1001" ||
 		messenger.requests[0].ThreadID == nil || *messenger.requests[0].ThreadID != "42" || messenger.requests[0].Format != chat.FormatPlain {
-		t.Fatalf("requests = %+v", messenger.requests)
-	}
-}
-
-// Feature: 對話路由
-//
-//	Scenario: 錯誤帶有給操作者的說明時，回覆就是那段說明（go-inbox-advice: Discussion still refused）
-//	  Given 大腦回「建議討論被拒」的錯誤，Provider 是 Codex
-//	  When 路由該訊息
-//	  Then 送出的文字正是白話說明，沒有「處理這則訊息時出錯」前綴與內部錯誤文字
-func Test_Route_TellsARefusedDiscussionInPlainWords(t *testing.T) {
-	refused := fmt.Errorf("handle: %w", &agent.DiscussionRefusedError{AdviceID: 12, Provider: "Codex"})
-	messenger := &recordingMessenger{}
-
-	route(t.Context(), &recordingHandler{err: refused}, &recordingRunner{}, messenger, testAdminID, false,
-		chat.IncomingMessage{ConversationID: "1001", SenderID: "9", Text: "怎麼回？"})
-
-	want := "目前大腦用的 AI Provider「Codex」不支援建議討論；建議討論目前只支援 Claude Code。"
-	if len(messenger.requests) != 1 || messenger.requests[0].Text != want {
 		t.Fatalf("requests = %+v", messenger.requests)
 	}
 }

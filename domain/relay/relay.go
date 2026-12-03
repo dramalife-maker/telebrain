@@ -2,6 +2,7 @@
 package relay
 
 import (
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -41,6 +42,15 @@ func NormalizeFormat(format string) (string, bool) {
 	default:
 		return "", false
 	}
+}
+
+// adviceThreadPrefix starts the thread id an advice discussion turn replies under; no Telegram topic id has it.
+const adviceThreadPrefix = "advice-"
+
+// AdviceThread is the thread id the reply of the discussion turn of an advice is queued under: send_message writes it,
+// and Pop reads exactly it, never another conversation's reply.
+func AdviceThread(adviceID int64) string {
+	return adviceThreadPrefix + strconv.FormatInt(adviceID, 10)
 }
 
 // NormalizeThreadID turns blank, "none", "null" (any case) and the General topic "1" into nil, the main conversation.
@@ -125,15 +135,16 @@ func (relay *Relay) AppendFile(chatID string, threadID *string, path, caption st
 	relay.push(entry{key: target, reply: Reply{Format: formatPlain, Files: []File{file}}})
 }
 
-// Pop removes and returns the conversation's reply; when it has none, the newest reply of the same chat.
+// Pop removes and returns the conversation's reply; when it has none, the newest reply of the same chat that is not the
+// reply of an advice discussion. The reply of an advice discussion is only ever found under its own thread id.
 func (relay *Relay) Pop(chatID string, threadID *string) (Reply, bool) {
 	target := newKey(chatID, threadID)
 	relay.mutex.Lock()
 	defer relay.mutex.Unlock()
 	position := relay.find(target)
-	if position < 0 {
+	if position < 0 && !isAdviceKey(target) {
 		for index := len(relay.entries) - 1; index >= 0; index-- {
-			if relay.entries[index].key.chatID == chatID {
+			if relay.entries[index].key.chatID == chatID && !isAdviceKey(relay.entries[index].key) {
 				position = index
 				break
 			}
@@ -145,6 +156,10 @@ func (relay *Relay) Pop(chatID string, threadID *string) (Reply, bool) {
 	reply := relay.entries[position].reply
 	relay.entries = append(relay.entries[:position], relay.entries[position+1:]...)
 	return reply, true
+}
+
+func isAdviceKey(stored key) bool {
+	return stored.hasThread && strings.HasPrefix(stored.threadID, adviceThreadPrefix)
 }
 
 func (relay *Relay) find(target key) int {

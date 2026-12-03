@@ -3,16 +3,14 @@ package contracttests
 import (
 	"fmt"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"telebrain/contract-tests/harness"
 )
 
 // Feature: inbox-advice-thread — thread API, propose/adopt, panel message, dismiss
+// spectra-scenario: go-inbox-advice-thread / Discussion contract tests
 func Test_Inbox_Advice_ThreadAndPropose(t *testing.T) {
 	verifies(t, "inbox-advice-thread", "Advice thread API")
 	verifies(t, "inbox-advice-thread", "Brain proposes drafts and answers")
@@ -81,6 +79,7 @@ func Test_Inbox_Advice_ThreadAndPropose(t *testing.T) {
 }
 
 // Feature: inbox-advice-thread — brain dismiss
+// spectra-scenario: go-inbox-advice-thread / Discussion contract tests
 func Test_Inbox_Advice_BrainDismiss(t *testing.T) {
 	verifies(t, "inbox-advice-thread", "Brain dismisses advice on request")
 
@@ -114,54 +113,5 @@ func Test_Inbox_Advice_BrainDismiss(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("restored advice missing: %v", items)
-	}
-}
-
-// Feature: inbox-advice-thread — read-only project access during discussion
-func Test_Inbox_Advice_DiscussionReadGate(t *testing.T) {
-	verifies(t, "inbox-advice-thread", "Read-only project access during advice discussion turns")
-
-	projectDir := t.TempDir()
-	readPath := filepath.Join(projectDir, "src", "rank.ts")
-	if err := os.MkdirAll(filepath.Dir(readPath), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(readPath, []byte("export {}"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	feed := harness.NewFakeInboxFeed(t)
-	ctx := harness.NewContext(t, 3*time.Minute)
-	inst := harness.Start(ctx, t, harness.Options{
-		InboxFeed:    feed,
-		MutateConfig: harness.EnableInboxAdvice(nil, []int64{inboxGroupID}),
-		Projects: []harness.ProjectSpec{{
-			Name: "crm", Path: projectDir, Writable: false,
-		}},
-	})
-	inst.Agent.SetScript(t, harness.Script{Rules: []harness.Rule{
-		harness.AdviceSuggestRule(),
-		harness.ClassifierYesRule(),
-		pingRule(),
-	}})
-	captureThenAdviceTick(ctx, t, inst, feed, inboxGroupID,
-		harness.ObservedText(920, inboxGroupID, true, "@alice 討論專案路徑", true),
-	)
-	notice := waitAdviceNotice(t, inst)
-
-	inst.Agent.SetScript(t, harness.Script{Rules: []harness.Rule{
-		harness.PermissionAskPathRule("補一句", "read", readPath, "讀到了"),
-		harness.PermissionAskPathRule("寫入", "edit", readPath, "不該寫"),
-		pingRule(),
-	}})
-	inst.Bot.SendTextReply(inst.ChatID, inst.UserID, notice.ResultMessageID, "補一句：請讀專案")
-	allowed := inst.Agent.WaitPermission(t, "read", readPath, adviceTimeout)
-	if !allowed.Allowed {
-		t.Fatalf("read inside project denied: %+v", allowed)
-	}
-
-	inst.Bot.SendTextReply(inst.ChatID, inst.UserID, notice.ResultMessageID, "寫入：請改檔")
-	denied := inst.Agent.WaitPermission(t, "edit", readPath, adviceTimeout)
-	if denied.Allowed {
-		t.Fatalf("edit during advice discussion allowed: %+v", denied)
 	}
 }

@@ -49,9 +49,9 @@ func (discussion *Discussion) current() *runningBrain {
 }
 
 // Busy implements inbox.DiscussionPort.
-func (discussion *Discussion) Busy(chatID int64, threadID *int64) bool {
+func (discussion *Discussion) Busy(adviceID int64) bool {
 	running := discussion.current()
-	return running != nil && running.brain.Busy(strconv.FormatInt(chatID, 10), threadOf(threadID))
+	return running != nil && running.brain.AdviceBusy(adviceID)
 }
 
 // SendReply implements inbox.DiscussionPort.

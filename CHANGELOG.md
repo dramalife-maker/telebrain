@@ -5,6 +5,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- 每則建議的討論改用自己的大腦 session（主控台送出或 Telegram 回覆都一樣）：session 編號存在新資料表 `inbox_advice_sessions`，下一則訊息與重啟後都接續同一段討論；不同建議、建議與主對話可以同時回答，同一則建議的訊息依序回答；`GET /api/inbox/advice/{id}/thread` 的 `busy` 只在那則建議自己的 session 回答時為 true。討論的權限改為與未綁專案的主對話相同，不再限制只能讀專案；原本「討論回合唯讀」與「大腦 agent 要能每個工具都徵詢才可討論」的限制一併取消，cursor 等 agent 也能討論。開新的討論 session 不帶主對話的簡報與記憶。
+
 ### Fixed
 
 - 連接器「試推一筆」確認框的參數欄位（下拉與文字框）改用與連接器對話框其他輸入框相同的樣式，不再是瀏覽器原生外觀。

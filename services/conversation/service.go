@@ -3,7 +3,6 @@ package conversation
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -217,7 +216,7 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 		MCPServers: []domain.MCPServer{{
 			Name: mcp.ServerName, URL: fmt.Sprintf("http://%s:%d/mcp", mcpHost, config.MCP.Port), Token: config.MCP.Token,
 		}},
-		Advice: service.adviceDiscussion(), Audit: service.audit, Followups: service.followups.Notices,
+		Advice: service.adviceDiscussion(), Followups: service.followups.Notices,
 		Gate: brain.NewToolGate(tools).WithAudit(service.audit),
 		ProjectGate: func(target project.Project) domain.PermissionGate {
 			return brain.NewProjectGate(target, tools, service.audit)
@@ -363,13 +362,8 @@ func route(
 	}
 }
 
-// failureReply is what the chat is told when its message could not be handled; a refused advice discussion has its own
-// words for the operator.
+// failureReply is what the chat is told when its message could not be handled.
 func failureReply(err error) string {
-	var refused *domain.DiscussionRefusedError
-	if errors.As(err, &refused) {
-		return refused.OperatorNotice()
-	}
 	return handleFailure + err.Error()
 }
 

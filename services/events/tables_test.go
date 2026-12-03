@@ -53,6 +53,7 @@ func Test_TopicsOfTables_MapsEachTable(t *testing.T) {
 		{"agent_models", []string{"agent_models"}, []event.Topic{event.TopicSettings}},
 		{"chat_allowed", []string{"chat_allowed"}, []event.Topic{event.TopicSettings}},
 		{"inbox_whitelist", []string{"inbox_whitelist"}, []event.Topic{event.TopicSettings}},
+		{"advice sessions are silent", []string{"inbox_advice_sessions"}, nil},
 		{"audit log is silent", []string{"audit_log"}, nil},
 		{"unrelated tables are silent", []string{"todos", "sessions"}, nil},
 		{"merged without duplicates", []string{"inbox_advice_batches", "inbox_advice_inputs", "inbox_advice_messages", "app_settings"},

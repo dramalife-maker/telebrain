@@ -2,17 +2,14 @@ package brain
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
-	"os"
-	"path/filepath"
-	"slices"
-	"strings"
+	"sync"
 
 	domain "telebrain/domain/agent"
 	"telebrain/domain/chat"
 	"telebrain/domain/inbox"
-	"telebrain/domain/project"
+	"telebrain/domain/relay"
+	"telebrain/domain/session"
 )
 
 // AdviceDiscussion connects the brain to the discussion of inbox advice.
@@ -23,201 +20,156 @@ type AdviceDiscussion interface {
 	// RecordReply keeps a reply of the brain in the discussion; messageID is nil when the brain knows no Telegram message
 	// of the reply.
 	RecordReply(ctx context.Context, adviceID int64, text, chatID string, threadID *string, messageID *int64)
+	// AdviceSessionStore keeps the agent session each advice resumes.
+	inbox.AdviceSessionStore
 }
 
-// adviceTurn is a turn that discusses an advice: the placeholder replies to the message that started it, the session may
-// only read the project folders in roots, and the reply is recorded in the discussion.
+// adviceTurn is a turn that discusses an advice: the placeholder replies to the message that started it, the reply the
+// agent queues with send_message is found under replyThread, and the reply is recorded in the discussion.
 type adviceTurn struct {
-	adviceID int64
-	replyTo  string
-	// roots are the normalized folders of the enabled projects.
-	roots []string
+	adviceID    int64
+	replyTo     string
+	replyThread *string
 }
 
-// adviceReadGate decides the requests of a session that can discuss an advice. Outside an advice discussion turn it is
-// the base gate. During one, in a session bound to a project or not, only these are allowed: a read or a search whose
-// paths all lie in the project folders of the turn and reach no secret file, and a tool of the brain that the base gate
-// lists. Everything else is refused with a line in the audit log.
-type adviceReadGate struct {
-	base  domain.PermissionGate
-	brain *Brain
-	key   slotKey
-	// projectDir is the folder of the project the session is bound to; blank for a session without one.
-	projectDir string
+// adviceRun is what the brain knows of the messages of one advice that are being answered or wait for it.
+type adviceRun struct {
+	// turn keeps the messages of the advice in order.
+	turn sync.Mutex
+	// pending counts the messages accepted and not answered yet.
+	pending int
 }
 
-var _ domain.PermissionGate = (*adviceReadGate)(nil)
-
-// titleAllower is a gate that knows the tool titles it always allows.
-type titleAllower interface {
-	allowsTitle(title string) bool
-}
-
-func (gate *ToolGate) allowsTitle(title string) bool {
-	_, isAllowed := gate.allowedTitles[title]
-	return isAllowed
-}
-
-func (gate *ProjectGate) allowsTitle(title string) bool {
-	_, isAllowed := gate.allowedTitles[title]
-	return isAllowed
-}
-
-// Allow implements domain.PermissionGate.
-func (gate *adviceReadGate) Allow(ctx context.Context, ask domain.PermissionAsk) bool {
-	turn, active := gate.brain.adviceTurnOf(gate.key)
-	if !active {
-		return gate.base.Allow(ctx, ask)
+// joinAdvice counts a message of the advice as pending until the returned function is called.
+func (brain *Brain) joinAdvice(adviceID int64) (*adviceRun, func()) {
+	brain.advicesMutex.Lock()
+	defer brain.advicesMutex.Unlock()
+	run, known := brain.advices[adviceID]
+	if !known {
+		run = &adviceRun{}
+		brain.advices[adviceID] = run
 	}
-	if allower, isAllower := gate.base.(titleAllower); isAllower && isPlainToolCall(ask) && allower.allowsTitle(ask.Title) {
-		return gate.base.Allow(ctx, ask)
-	}
-	if ask.Kind == "read" || ask.Kind == "search" {
-		// a search that names no path searches the working directory, which is a project folder in a bound session
-		if ask.Kind == "search" && len(ask.Paths) == 0 && gate.projectDir != "" {
-			ask.Paths = []string{gate.projectDir}
-		}
-		if pathsInsideRoots(ask, turn.roots) && !reachesSecret(ask) {
-			slog.InfoContext(ctx, "advice discussion allowed a read", "advice", turn.adviceID, "kind", ask.Kind, "paths", ask.Paths)
-			return true
+	run.pending++
+	return run, func() {
+		brain.advicesMutex.Lock()
+		defer brain.advicesMutex.Unlock()
+		run.pending--
+		if run.pending == 0 {
+			delete(brain.advices, adviceID)
 		}
 	}
-	return gate.refuse(ctx, turn, ask)
 }
 
-// refuse logs the refusal of an ask of the discussion turn, writes it in the audit log and returns false.
-func (gate *adviceReadGate) refuse(ctx context.Context, turn adviceTurn, ask domain.PermissionAsk) bool {
-	detail := askDetail(ask)
-	slog.WarnContext(ctx, "advice discussion refused the brain beyond its read access", "advice", turn.adviceID, "kind", ask.Kind, "title", ask.Title, "detail", detail)
-	if audit := gate.brain.options.Audit; audit != nil {
-		if err := audit.Handle(ctx, fmt.Sprintf("[大腦越權被拒] advice#%d %s %s", turn.adviceID, ask.Kind, detail)); err != nil {
-			slog.WarnContext(ctx, "could not write the audit log", "error", err)
-		}
-	}
-	return false
+// AdviceBusy reports whether the session of the advice is answering a message, or has one waiting.
+func (brain *Brain) AdviceBusy(adviceID int64) bool {
+	brain.advicesMutex.Lock()
+	defer brain.advicesMutex.Unlock()
+	return brain.advices[adviceID] != nil
 }
 
-// isPlainToolCall reports whether the ask is a call of a tool of the other kind that runs no command and names no
-// path; only such an ask is allowed by its title.
-func isPlainToolCall(ask domain.PermissionAsk) bool {
-	return ask.Kind == "other" && ask.Command == "" && len(ask.Paths) == 0 && !ask.PathsUnsafe
-}
-
-// askDetail is what an ask reaches for in an audit line: the command, else the paths, else the title.
-func askDetail(ask domain.PermissionAsk) string {
-	switch {
-	case ask.Command != "":
-		return ask.Command
-	case len(ask.Paths) > 0 && !ask.PathsUnsafe:
-		return strings.Join(ask.Paths, ", ")
-	default:
-		return ask.Title
-	}
-}
-
-// pathsInsideRoots reports whether the ask names paths, all absolute and well formed, that all lie inside one of the roots.
-func pathsInsideRoots(ask domain.PermissionAsk, roots []string) bool {
-	if len(ask.Paths) == 0 || ask.PathsUnsafe {
-		return false
-	}
-	for _, path := range ask.Paths {
-		resolved, ok := project.RealPath(path)
-		if !ok || !slices.ContainsFunc(roots, func(root string) bool { return pathWithin(root, resolved) }) {
-			return false
-		}
-	}
-	return true
-}
-
-// pathWithin reports whether path is root or lies below it, comparing layer by layer; case does not matter on Windows.
-func pathWithin(root, path string) bool {
-	layers := func(text string) []string {
-		parts := strings.FieldsFunc(filepath.ToSlash(text), func(r rune) bool { return r == '/' })
-		if filepath.Separator == '\\' {
-			for index := range parts {
-				parts[index] = strings.ToLower(parts[index])
-			}
-		}
-		return parts
-	}
-	rootLayers, pathLayers := layers(root), layers(path)
-	return len(pathLayers) >= len(rootLayers) && slices.Equal(pathLayers[:len(rootLayers)], rootLayers)
-}
-
-// readableProjects are the enabled projects whose folder exists, with their normalized folders.
-func (brain *Brain) readableProjects(ctx context.Context) []inbox.ReadableProject {
-	if brain.options.ProjectLister == nil {
-		return nil
-	}
-	listed, err := brain.options.ProjectLister.Handle(ctx)
-	if err != nil {
-		slog.WarnContext(ctx, "could not list the projects of an advice discussion", "error", err)
-		return nil
-	}
-	var projects []inbox.ReadableProject
-	for _, candidate := range listed {
-		if !candidate.Enabled {
-			continue
-		}
-		root, ok := project.RealPath(candidate.Path)
-		if !ok {
-			continue
-		}
-		if _, err := os.Stat(root); err == nil {
-			projects = append(projects, inbox.ReadableProject{Name: candidate.Name, Root: root})
-		}
-	}
-	slices.SortFunc(projects, func(left, right inbox.ReadableProject) int { return strings.Compare(left.Name, right.Name) })
-	return projects
-}
-
-func (brain *Brain) adviceTurnOf(key slotKey) (adviceTurn, bool) {
-	brain.turnsMutex.Lock()
-	defer brain.turnsMutex.Unlock()
-	turn, active := brain.turns[key]
-	return turn, active
-}
-
-// beginAdviceTurn registers the turn for the permission gate of the session; the returned function ends it.
-func (brain *Brain) beginAdviceTurn(chatID string, threadID *string, turn adviceTurn) (end func()) {
-	key := newSlotKey(chatID, threadID)
-	brain.turnsMutex.Lock()
-	brain.turns[key] = turn
-	brain.turnsMutex.Unlock()
-	return func() {
-		brain.turnsMutex.Lock()
-		delete(brain.turns, key)
-		brain.turnsMutex.Unlock()
-	}
-}
-
-// refuseDiscussion keeps the refusal of an advice discussion in that discussion, where the console shows it, and
-// returns the error whose notice the chat is told.
-func (brain *Brain) refuseDiscussion(ctx context.Context, adviceID int64, provider, chatID string, threadID *string) error {
-	refused := &domain.DiscussionRefusedError{AdviceID: adviceID, Provider: provider}
-	brain.options.Advice.RecordReply(ctx, adviceID, refused.OperatorNotice(), chatID, threadID, nil)
-	return refused
-}
-
-// adviceTurnFor makes the turn that answers a message replying to an advice, or nil when it replies to none. The
-// session must pass domain.RequireGated, because the prompt carries what other people wrote.
-func (brain *Brain) adviceTurnFor(ctx context.Context, active *slot, message chat.IncomingMessage) (*adviceTurn, string, error) {
+// adviceOf finds the advice a message replies to; found is false for an ordinary message.
+func (brain *Brain) adviceOf(ctx context.Context, message chat.IncomingMessage) (inbox.AdviceBatch, bool) {
 	if brain.options.Advice == nil || message.ReplyToMessageID == nil {
-		return nil, "", nil
+		return inbox.AdviceBatch{}, false
 	}
-	advice, found := brain.options.Advice.Resolve(ctx, message)
-	if !found {
-		return nil, "", nil
+	return brain.options.Advice.Resolve(ctx, message)
+}
+
+// discuss answers a message that discusses an advice in the session of that advice, after the messages of the advice
+// that came before it. It does not touch the session of the conversation.
+func (brain *Brain) discuss(ctx context.Context, message chat.IncomingMessage, advice inbox.AdviceBatch) error {
+	run, leave := brain.joinAdvice(advice.ID)
+	defer leave()
+	run.turn.Lock()
+	defer run.turn.Unlock()
+
+	agentName, err := brain.runAdviceTurn(ctx, message, advice)
+	if err != nil {
+		brain.recordFailure(agentName, failureText(err))
 	}
-	if !active.gated {
-		return nil, "", brain.refuseDiscussion(ctx, advice.ID, active.provider, message.ConversationID, message.ThreadID)
+	return err
+}
+
+// runAdviceTurn opens the session of the advice, runs one turn in it and closes it; the agent session id is stored for
+// the next turn. The agent it ran on is returned.
+func (brain *Brain) runAdviceTurn(ctx context.Context, message chat.IncomingMessage, advice inbox.AdviceBatch) (string, error) {
+	active := &slot{openedAt: brain.options.Now(), cwd: brain.options.Workdir}
+	agentName, err := brain.openAdviceSession(ctx, advice.ID, active)
+	if err != nil {
+		brain.options.Advice.RecordReply(ctx, advice.ID, errorPrefix+failureText(err), message.ConversationID, message.ThreadID, nil)
+		return agentName, err
 	}
-	turn := &adviceTurn{adviceID: advice.ID, replyTo: message.MessageID}
-	projects := brain.readableProjects(ctx)
-	for _, readable := range projects {
-		turn.roots = append(turn.roots, readable.Root)
+	defer func() { _ = active.session.Close(context.WithoutCancel(ctx)) }()
+
+	notice := ""
+	if message.Attachment != nil && brain.options.Attachments != nil {
+		notice = brain.options.Attachments.Handle(ctx, active.cwd, message)
 	}
-	return turn, inbox.DiscussionNote(advice) + inbox.AdviceReadNote(projects), nil
+	replyThread := relay.AdviceThread(advice.ID)
+	turn := &adviceTurn{adviceID: advice.ID, replyTo: message.MessageID, replyThread: &replyThread}
+	tagged := message
+	tagged.ThreadID = &replyThread
+	text := Tag(tagged) + notice + inbox.DiscussionNote(advice) + message.Text
+
+	brain.runHeldTurn(ctx, active, message.ConversationID, message.ThreadID, text, turn)
+	brain.storeAdviceSession(ctx, advice.ID, agentName, active.session.ID())
+	return agentName, nil
+}
+
+// openAdviceSession opens the session of the advice into active: the recorded agent session when the recorded agent is
+// still an enabled agent and resumes, else a new session of the configured brain agent. It returns the agent it opened.
+func (brain *Brain) openAdviceSession(ctx context.Context, adviceID int64, active *slot) (string, error) {
+	recorded, found, err := brain.options.Advice.LoadSession(ctx, adviceID)
+	if err != nil {
+		slog.WarnContext(ctx, "could not read the session record of an advice", "advice", adviceID, "error", err)
+	}
+	if err == nil && found {
+		if agent, isConfigured := brain.options.Agents[recorded.Agent]; isConfigured && agent.Enabled {
+			resumeErr := brain.openAdviceAgent(ctx, active, recorded.Agent, recorded.SessionID)
+			if resumeErr == nil {
+				return recorded.Agent, nil
+			}
+			slog.WarnContext(ctx, "resume failed, opening a new session for the advice", "advice", adviceID, "agent", recorded.Agent, "error", resumeErr)
+		}
+	}
+	name := brain.options.Brain.Agent
+	return name, brain.openAdviceAgent(ctx, active, name, "")
+}
+
+// openAdviceAgent opens the session of agentName into active, resuming resumeID unless it is blank. The session is
+// opened as a session of the conversation that is bound to no project: the same working directory, gate and MCP servers.
+func (brain *Brain) openAdviceAgent(ctx context.Context, active *slot, agentName, resumeID string) error {
+	resolved, err := brain.options.Resolver.Resolve(ctx, agentName)
+	if err != nil {
+		return err
+	}
+	openOptions := domain.OpenOptions{
+		Cwd: brain.options.Workdir, Mode: domain.ModeAuto, Gate: brain.options.Gate,
+		Model: resolved.Model, Effort: resolved.Effort, MCPServers: brain.options.MCPServers,
+		OnEvent: func(event domain.Event) { active.onEvent(context.WithoutCancel(ctx), event) },
+	}
+	var opened domain.Session
+	if resumeID != "" {
+		opened, err = resolved.Backend.Resume(ctx, resumeID, openOptions)
+	} else {
+		opened, err = resolved.Backend.Open(ctx, openOptions)
+	}
+	if err != nil {
+		return err
+	}
+	active.session = opened
+	active.record = session.Record{Agent: &agentName}
+	return nil
+}
+
+// storeAdviceSession records the agent session of the advice; a failure is logged, and the next turn opens a new one.
+func (brain *Brain) storeAdviceSession(ctx context.Context, adviceID int64, agentName, sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	if err := brain.options.Advice.SaveSession(ctx, adviceID, inbox.AdviceSession{Agent: agentName, SessionID: sessionID}); err != nil {
+		slog.WarnContext(ctx, "could not record the session of an advice", "advice", adviceID, "error", err)
+	}
 }
 
 // Busy reports whether the session of the conversation is answering a message now.

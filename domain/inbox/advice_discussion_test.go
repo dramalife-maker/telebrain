@@ -54,18 +54,3 @@ func Test_DiscussionNoteCannotCloseTheUntrustedBlock(t *testing.T) {
 		t.Fatalf("note = %q", note)
 	}
 }
-
-// Feature: 建議討論
-//
-//	Scenario: 唯讀專案附註列出可讀的專案；沒有專案時說明（go-inbox-advice-thread: Advice discussion parity）
-//	  Given 兩個專案、沒有專案
-//	  When 組出附註
-//	  Then 依序為專案列表、「目前沒有可讀取的專案。」
-func Test_AdviceReadNote(t *testing.T) {
-	listed := AdviceReadNote([]ReadableProject{{Name: "alpha", Root: "/work/alpha"}, {Name: "web", Root: "/work/web"}})
-	none := AdviceReadNote(nil)
-
-	if listed != "這一輪你可以讀取以下專案資料夾（只能讀，不能修改、不能執行指令）：\n- alpha：/work/alpha\n- web：/work/web\n\n" || none != "目前沒有可讀取的專案。\n\n" {
-		t.Fatalf("notes %q / %q", listed, none)
-	}
-}

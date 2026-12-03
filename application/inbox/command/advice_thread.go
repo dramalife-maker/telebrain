@@ -214,7 +214,7 @@ type AdviceThread struct {
 	Proposal   json.RawMessage
 	Answers    json.RawMessage
 	ReplyDraft *string
-	// Busy is true while the brain answers in the home conversation of the advice.
+	// Busy is true while the session of this advice is answering.
 	Busy bool
 }
 
@@ -254,7 +254,7 @@ func (query *GetAdviceThread) Handle(ctx context.Context, id int64) (AdviceThrea
 			thread.ReplyDraft = result.ReplyDraft
 		}
 	}
-	thread.Busy = query.port.Busy(batch.HomeChatID, batch.HomeThreadID)
+	thread.Busy = query.port.Busy(batch.ID)
 	return thread, nil
 }
 

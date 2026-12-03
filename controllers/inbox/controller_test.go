@@ -382,7 +382,7 @@ type portFake struct {
 	queued  []string
 }
 
-func (port *portFake) Busy(int64, *int64) bool { return port.busy }
+func (port *portFake) Busy(int64) bool { return port.busy }
 
 func (port *portFake) SendReply(_ context.Context, _ int64, _ *int64, _ int64, text string) (int64, error) {
 	if port.down {
@@ -403,6 +403,8 @@ func (port *portFake) Enqueue(_ int64, _ *int64, _ int64, text string) error {
 //	  Given 一則已送出的建議、一個可運作的大腦
 //	  When 讀討論串、送出訊息（正常、空白、不是 JSON、大腦未執行、不存在的建議）、寫入提議後採用、再採用、捨棄
 //	  Then 討論串一開始 messages 為空、proposal 為 null、answers 為 {}、busy 為 false；送出回 202 與 message_id 7001，之後 messages 有一則 user／console；空白 400「訊息文字須介於 1 到 4000 字元」；壞 JSON 400「無效的請求內容」；大腦未執行 503「建議討論服務未在執行中」；不存在 404「找不到建議」；採用後 reply_draft 為新草稿、proposal 為 null；再採用 400「無待處理的草稿提議」；捨棄沒有提議 400；busy 反映大腦
+//
+// spectra-scenario: inbox-advice-thread / Thread after a proposal
 func Test_AdviceThread_API(t *testing.T) {
 	f := newFixture(t)
 	id := f.sentAdvice(t)

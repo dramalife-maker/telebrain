@@ -17,6 +17,7 @@ func adviceClock() time.Time { return adviceNow }
 // portFake is the running brain: it records what is sent and queued.
 type portFake struct {
 	busy        bool
+	busyAdvice  map[int64]bool
 	sendFailure error
 	replies     []string
 	replyTo     []int64
@@ -24,7 +25,7 @@ type portFake struct {
 	nextID      int64
 }
 
-func (port *portFake) Busy(int64, *int64) bool { return port.busy }
+func (port *portFake) Busy(adviceID int64) bool { return port.busy || port.busyAdvice[adviceID] }
 
 func (port *portFake) SendReply(_ context.Context, _ int64, _ *int64, replyTo int64, text string) (int64, error) {
 	if port.sendFailure != nil {
@@ -86,6 +87,31 @@ func Test_AdviceProposal_ProposeThenAdopt(t *testing.T) {
 	}
 }
 
+// Feature: 建議討論
+//
+//	Scenario: 討論串的 busy 只屬於回答中的那則建議（inbox-advice-thread: Busy belongs to one advice）
+//	  Given 兩則已送出的建議，大腦只在回答第一則
+//	  When 分別讀兩則的討論串
+//	  Then 第一則 busy 為 true、第二則為 false；沒有建議在回答時兩者都為 false
+//
+// spectra-scenario: inbox-advice-thread / Busy belongs to one advice
+func Test_GetAdviceThread_BusyBelongsToOneAdvice(t *testing.T) {
+	ctx, _, advice := adviceDatabase(t)
+	answering := sentBatch(ctx, t, advice, 1, 900)
+	other := sentBatch(ctx, t, advice, 2, 901)
+	port := &portFake{busyAdvice: map[int64]bool{answering: true}}
+	thread := command.NewGetAdviceThread(advice, port)
+
+	first, firstErr := thread.Handle(ctx, answering)
+	second, secondErr := thread.Handle(ctx, other)
+	port.busyAdvice = nil
+	idle, idleErr := thread.Handle(ctx, answering)
+
+	if firstErr != nil || secondErr != nil || idleErr != nil || !first.Busy || second.Busy || idle.Busy {
+		t.Fatalf("busy: answering %v, other %v, idle %v (errors %v %v %v)", first.Busy, second.Busy, idle.Busy, firstErr, secondErr, idleErr)
+	}
+}
+
 // Feature: 建議草稿提議
 //
 //	Scenario: 提議的錯誤：兩者都沒有、問題序號超出、建議不存在、建議還沒送出（go-inbox-advice-thread: Advice discussion parity）
@@ -123,6 +149,9 @@ func Test_AdviceProposal_Errors(t *testing.T) {
 //	  Given 一個已送出的建議（通知 900）
 //	  When 送出「 舊版週五可以先給 」，再送一則；然後 Telegram 送出失敗時送第三則
 //	  Then 第一則回覆通知 900、第二則回覆第一則送出的訊息；文字為「（控制台）舊版週五可以先給」；討論有兩則 user／console 且各帶 Telegram 訊息 id；大腦佇列收到去掉前後空白的原文；失敗的那則回 ErrTelegramSend 且沒有記錄
+//
+// spectra-scenario: inbox-advice-thread / Message from the panel
+// spectra-scenario: inbox-advice-thread / Send failure
 func Test_SendAdviceMessage(t *testing.T) {
 	ctx, _, advice := adviceDatabase(t)
 	id := sentBatch(ctx, t, advice, 1, 900)

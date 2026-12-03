@@ -11,12 +11,6 @@ import (
 // MaxDiscussionChars is the longest discussion message the console sends.
 const MaxDiscussionChars = 4000
 
-// ReadableProject is an enabled project the brain may read during a discussion turn; Root is its normalized folder.
-type ReadableProject struct {
-	Name string
-	Root string
-}
-
 // DiscussionNote is the external reference the brain reads before the user's reply to an advice notice: the advice
 // with its suggestion, the answered questions, the pending draft and the source snapshot. Every field that came from
 // a chat passes through sanitizeUntrustedField; the snapshot keeps its line breaks.
@@ -95,18 +89,6 @@ func proposalInfo(batch AdviceBatch) string {
 		return ""
 	}
 	return "待處理草稿提議：" + sanitizeUntrustedField(*proposal.ReplyDraft) + "\n"
-}
-
-// AdviceReadNote tells the brain which project folders the discussion turn may read.
-func AdviceReadNote(projects []ReadableProject) string {
-	if len(projects) == 0 {
-		return "目前沒有可讀取的專案。\n\n"
-	}
-	lines := make([]string, 0, len(projects))
-	for _, project := range projects {
-		lines = append(lines, "- "+project.Name+"："+project.Root)
-	}
-	return "這一輪你可以讀取以下專案資料夾（只能讀，不能修改、不能執行指令）：\n" + strings.Join(lines, "\n") + "\n\n"
 }
 
 // ThreadKeyNumber is the topic of an advice source as a number; false outside topics.

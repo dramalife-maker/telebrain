@@ -9327,6 +9327,7 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: inbox-console / Enter while composing
     await check('inbox discussion panel ignores Enter while composing with isComposing and keyCode 229', async () => {
       let postCount = 0;
       const { context, page } = await fixture(browser, {
@@ -9450,6 +9451,7 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: inbox-console / Send and wait
     await check('inbox discussion panel sends message, clears input, shows thinking note, and clears note on brain reply', async () => {
       let postedBody = null;
       let threadMessages = [];
@@ -9570,6 +9572,42 @@ async function check(name, body) {
         return !node || node.hidden;
       }, null, { timeout: 3000 });
 
+      await context.close();
+    });
+
+    // spectra-scenario: inbox-console / Note stays with its advice
+    await check('inbox discussion thinking note stays with the advice it was sent from', async () => {
+      const idle = { ok: true, messages: [], proposal: null, answers: {}, reply_draft: '草稿', busy: false };
+      const advice = id => ({ id, chat_title: '窗口' + id, summary: '摘要' + id, next_step: '步驟', questions: [], reply_draft: '草稿', expired: false });
+      const { context, page } = await fixture(browser, {
+        inbox: { ok: true, enabled: true, pending_count: 2, candidates: [], advice: [advice(12), advice(15)] },
+        threads: { '/api/inbox/advice/12/thread': idle, '/api/inbox/advice/15/thread': idle },
+        write: async route => {
+          if (new URL(route.request().url()).pathname === '/api/inbox/advice/12/messages') return route.fulfill({ status: 202, contentType: 'application/json', body: '{"ok":true,"message_id":100}' });
+          return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
+        },
+      });
+      const thinkingVisible = () => page.evaluate(() => {
+        const node = document.getElementById('inbox-thread-thinking');
+        return !!node && !node.hidden;
+      });
+      const openAdvice = async id => {
+        await page.locator(`#inbox-list-items button.inbox-item[data-section="advice-${id}"]`).click();
+        await page.waitForFunction(id => document.querySelector('.inbox-thread-title')?.textContent.startsWith(`和大腦討論 #${id}`) && !isThreadFetching, id);
+      };
+
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-12');
+      await page.waitForSelector('section[aria-label="和大腦討論"]');
+      await page.locator('#inbox-thread-input').fill('先看 12 號');
+      await page.locator('#inbox-thread-send').click();
+      await page.waitForFunction(() => document.getElementById('inbox-thread-input').value === '');
+      assert.equal(await thinkingVisible(), true, '#12 shows the note after sending');
+
+      await openAdvice(15);
+      assert.equal(await thinkingVisible(), false, '#15 does not show the note of #12');
+
+      await openAdvice(12);
+      assert.equal(await thinkingVisible(), true, '#12 shows the note again');
       await context.close();
     });
 

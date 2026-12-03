@@ -15,6 +15,8 @@ import (
 // of its discussion, belongs to that advice.
 type Discussion struct {
 	Repo domain.AdviceRepository
+	// Sessions keeps the brain session of each advice; nil keeps none, so every turn opens a new session.
+	Sessions domain.AdviceSessionStore
 	// Delivery lets a reply wait for the notice it replies to to be recorded as delivered; nil waits for nothing.
 	Delivery interface{ AwaitDelivery() }
 	// Now is the clock; time.Now in production.
@@ -71,6 +73,22 @@ func (discussion *Discussion) RecordReply(ctx context.Context, adviceID int64, t
 		AdviceID: adviceID, Role: "brain", Text: text, Via: "telegram", ChatID: chatNumber, ThreadID: threadNumber(threadID), TelegramMessageID: messageID,
 	}, discussion.Now())
 	logFailure(ctx, "could not record the discussion reply of the brain", err)
+}
+
+// LoadSession implements brain.AdviceDiscussion.
+func (discussion *Discussion) LoadSession(ctx context.Context, adviceID int64) (domain.AdviceSession, bool, error) {
+	if discussion.Sessions == nil {
+		return domain.AdviceSession{}, false, nil
+	}
+	return discussion.Sessions.LoadSession(ctx, adviceID)
+}
+
+// SaveSession implements brain.AdviceDiscussion.
+func (discussion *Discussion) SaveSession(ctx context.Context, adviceID int64, session domain.AdviceSession) error {
+	if discussion.Sessions == nil {
+		return nil
+	}
+	return discussion.Sessions.SaveSession(ctx, adviceID, session)
 }
 
 func threadNumber(thread *string) *int64 {

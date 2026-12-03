@@ -134,3 +134,60 @@ func Test_NormalizeFormat_Table(t *testing.T) {
 		})
 	}
 }
+
+// Feature: 回覆 relay
+//
+//	Scenario: 建議討論的回覆只在自己的鍵下取得，也不被一般對話的退回取走（advice-discussion-session: Advice sessions answer concurrently）
+//	  Given 同一個 chat 裡，先排入主對話話題 42 的回覆、再排入建議 12 的回覆（建議 12 是最新一筆）
+//	  When 建議 15 取回覆、主對話一般對話（無話題）取回覆、建議 12 取回覆、話題 42 取回覆
+//	  Then 建議 15 沒有回覆；一般對話不退回建議 12 的回覆，而是退回話題 42 的；建議 12 與話題 42 各自取得自己的
+//
+// spectra-scenario: advice-discussion-session / Replies do not cross
+func Test_Relay_AdviceRepliesDoNotCross(t *testing.T) {
+	store := relay.New()
+	twelve, fifteen, home := stringPointer(relay.AdviceThread(12)), stringPointer(relay.AdviceThread(15)), stringPointer("42")
+	store.Put("c", home, "主對話", "plain")
+	store.Put("c", twelve, "建議十二", "plain")
+
+	other, otherFound := store.Pop("c", fifteen)
+	fallback, fallbackFound := store.Pop("c", nil)
+	own, ownFound := store.Pop("c", twelve)
+	homeReply, homeFound := store.Pop("c", home)
+
+	if otherFound || other.Text != "" {
+		t.Fatalf("advice 15 took %+v", other)
+	}
+	if !fallbackFound || fallback.Text != "主對話" {
+		t.Fatalf("the general conversation took %+v (found %v)", fallback, fallbackFound)
+	}
+	if !ownFound || own.Text != "建議十二" || homeFound {
+		t.Fatalf("advice 12 got %+v (found %v), topic 42 found again %v (%+v)", own, ownFound, homeFound, homeReply)
+	}
+}
+
+// Feature: 回覆 relay
+//
+//	Scenario: 聊天裡只有建議討論的回覆時，一般對話與其他建議都取不到（advice-discussion-session: Replies do not cross）
+//	  Given 同一個 chat 裡只有建議 12 的回覆
+//	  When 一般對話（無話題）、話題 42、建議 15 取回覆，再由建議 12 取回覆
+//	  Then 前三者都取不到；建議 12 取得自己的回覆，之後 relay 是空的
+//
+// spectra-scenario: advice-discussion-session / Replies do not cross
+func Test_Relay_AdviceOnlyRepliesAreNotTakenByOthers(t *testing.T) {
+	store := relay.New()
+	twelve := stringPointer(relay.AdviceThread(12))
+	store.Put("c", twelve, "建議十二", "plain")
+
+	general, generalFound := store.Pop("c", nil)
+	topic, topicFound := store.Pop("c", stringPointer("42"))
+	another, anotherFound := store.Pop("c", stringPointer(relay.AdviceThread(15)))
+	own, ownFound := store.Pop("c", twelve)
+	_, leftFound := store.Pop("c", twelve)
+
+	if generalFound || topicFound || anotherFound || general.Text != "" || topic.Text != "" || another.Text != "" {
+		t.Fatalf("others took %+v (%v) / %+v (%v) / %+v (%v)", general, generalFound, topic, topicFound, another, anotherFound)
+	}
+	if !ownFound || own.Text != "建議十二" || leftFound {
+		t.Fatalf("advice 12 got %+v (found %v), found again %v", own, ownFound, leftFound)
+	}
+}

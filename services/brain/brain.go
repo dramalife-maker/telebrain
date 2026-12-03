@@ -123,8 +123,6 @@ type Options struct {
 	ProjectGate func(project.Project) domain.PermissionGate
 	// Advice connects the brain to the discussion of inbox advice; without it a reply to an advice is an ordinary message.
 	Advice AdviceDiscussion
-	// Audit records the requests an advice discussion turn refuses.
-	Audit AuditWriter
 	// Followups gives the sessions the results of finished followups.
 	Followups FollowupNotices
 	// Turns is told how the turns that answer users end; nil records nothing.
@@ -142,9 +140,9 @@ type Brain struct {
 	ensureMutex sync.Mutex
 	slotsMutex  sync.Mutex
 	slots       map[slotKey]*slot
-	// turns are the advice discussion turns that are running, by conversation.
-	turnsMutex sync.Mutex
-	turns      map[slotKey]adviceTurn
+	// advices are the advice whose messages are being answered, by advice id.
+	advicesMutex sync.Mutex
+	advices      map[int64]*adviceRun
 }
 
 type slotKey struct {
@@ -164,19 +162,12 @@ func newSlotKey(chatID string, threadID *string) slotKey {
 type slot struct {
 	session  domain.Session
 	openedAt time.Time
-	// provider is the name of the AI Provider the agent of the session runs on.
-	provider string
-	// gated is true when domain.RequireGated passes the agent of the session.
-	gated bool
 	// cwd is the working directory of the session: the bound project or the brain workdir.
 	cwd string
 	// record is the session record last written for this conversation.
 	record session.Record
 
 	turn sync.Mutex
-	// superseded is set, with turn held, when an advice discussion replaced the session: who waited for the turn must
-	// take the session that replaced it.
-	superseded bool
 
 	mutex       sync.Mutex
 	streamed    []string
@@ -202,12 +193,15 @@ func New(options Options) *Brain {
 	if options.Now == nil {
 		options.Now = time.Now
 	}
-	return &Brain{options: options, slots: map[slotKey]*slot{}, turns: map[slotKey]adviceTurn{}}
+	return &Brain{options: options, slots: map[slotKey]*slot{}, advices: map[int64]*adviceRun{}}
 }
 
 // Handle gives the message to the agent session of its conversation and delivers the reply.
 // The reply is edited into a placeholder message sent when the turn starts.
 func (brain *Brain) Handle(ctx context.Context, message chat.IncomingMessage) error {
+	if advice, found := brain.adviceOf(ctx, message); found {
+		return brain.discuss(ctx, message, advice)
+	}
 	active, err := brain.ensureSlot(ctx, message.ConversationID, message.ThreadID, false)
 	if err != nil {
 		brain.recordFailure(brain.agentOf(ctx, message.ConversationID, message.ThreadID), failureText(err))
@@ -217,55 +211,11 @@ func (brain *Brain) Handle(ctx context.Context, message chat.IncomingMessage) er
 	if message.Attachment != nil && brain.options.Attachments != nil {
 		notice = brain.options.Attachments.Handle(ctx, active.cwd, message)
 	}
-	turn, adviceNote, err := brain.adviceTurnFor(ctx, active, message)
-	if err != nil {
-		return err
-	}
-	text := Tag(message) + notice + adviceNote + message.Text
-	if turn != nil {
-		err = brain.runDiscussion(ctx, message.ConversationID, message.ThreadID, text, turn)
-	} else {
-		err = brain.runTurn(ctx, active, message.ConversationID, message.ThreadID, text)
-	}
+	err = brain.runTurn(ctx, active, message.ConversationID, message.ThreadID, Tag(message)+notice+message.Text)
 	if err != nil {
 		brain.recordFailure(brain.agentOf(ctx, message.ConversationID, message.ThreadID), failureText(err))
 	}
 	return err
-}
-
-// runDiscussion runs a turn that discusses an advice, in a session that asks the gate before every tool call. Once
-// the running turn has ended, the live session is closed and resumed that way, and after the turn it is resumed the
-// ordinary way again.
-func (brain *Brain) runDiscussion(ctx context.Context, chatID string, threadID *string, text string, turn *adviceTurn) error {
-	// 1. 等進行中的回合結束，換成每個工具都徵詢的 session
-	ordinary, err := brain.lockSlot(ctx, chatID, threadID)
-	if err != nil {
-		return err
-	}
-	brain.syncRecord(ctx, ordinary)
-	strict, err := brain.openSlot(ctx, chatID, threadID, openRequest{replacing: ordinary, askEveryTool: true})
-	ordinary.superseded = true
-	ordinary.turn.Unlock()
-	if err != nil {
-		return err
-	}
-	// 2. 不論回合結果都換回一般 session；回合逾時已經換過就不動
-	defer func() {
-		if brain.getSlot(chatID, threadID) == strict {
-			if _, restoreErr := brain.openSlot(ctx, chatID, threadID, openRequest{replacing: strict}); restoreErr != nil {
-				slog.WarnContext(ctx, "could not resume the session after an advice discussion", "chat_id", chatID, "error", restoreErr)
-			}
-		}
-		strict.superseded = true
-		strict.turn.Unlock()
-	}()
-
-	// 3. 回合
-	if !strict.gated {
-		return brain.refuseDiscussion(ctx, turn.adviceID, strict.provider, chatID, threadID)
-	}
-	brain.runHeldTurn(ctx, strict, chatID, threadID, text, turn)
-	return nil
 }
 
 // Close ends every live session.
@@ -318,12 +268,6 @@ type openRequest struct {
 	// setProject binds the session to project (nil clears the binding) instead of the recorded binding.
 	setProject bool
 	project    *project.Project
-	// replacing is the live session the new one takes over from, whatever its age: the recorded session is resumed and
-	// the age is kept. The caller must hold its turn.
-	replacing *slot
-	// askEveryTool opens a session that asks the gate before every tool call. It is returned with its turn held, which
-	// the caller must unlock.
-	askEveryTool bool
 }
 
 // ensureSlot returns the live session of the conversation: the one in memory while it is young, else one
@@ -335,7 +279,7 @@ func (brain *Brain) ensureSlot(ctx context.Context, chatID string, threadID *str
 func (brain *Brain) openSlot(ctx context.Context, chatID string, threadID *string, request openRequest) (*slot, error) {
 	forceNew := request.forceNew
 	// 到期的 session 必須在取得 ensureMutex 之前收掉
-	if existing := brain.getSlot(chatID, threadID); existing != nil && !forceNew && request.replacing == nil && brain.isExpired(existing) {
+	if existing := brain.getSlot(chatID, threadID); existing != nil && !forceNew && brain.isExpired(existing) {
 		brain.closeSlot(ctx, existing, chatID, threadID, brain.isMainChat(chatID, threadID))
 	}
 	brain.ensureMutex.Lock()
@@ -343,7 +287,7 @@ func (brain *Brain) openSlot(ctx context.Context, chatID string, threadID *strin
 
 	// 1. 沿用記憶體裡還沒過期的 session
 	if existing := brain.getSlot(chatID, threadID); existing != nil {
-		if !forceNew && request.replacing == nil && !brain.isExpired(existing) {
+		if !forceNew && !brain.isExpired(existing) {
 			return existing, nil
 		}
 		brain.removeSlot(ctx, chatID, threadID)
@@ -375,13 +319,10 @@ func (brain *Brain) openSlot(ctx context.Context, chatID string, threadID *strin
 	if bound != nil {
 		cwd = bound.Path
 	}
-	active := &slot{openedAt: brain.options.Now(), cwd: cwd, provider: resolved.Provider, gated: domain.RequireGated(agentName, resolved) == nil}
-	if request.replacing != nil {
-		active.openedAt = request.replacing.openedAt
-	}
+	active := &slot{openedAt: brain.options.Now(), cwd: cwd}
 	openOptions := domain.OpenOptions{
-		Cwd: cwd, Mode: domain.ModeAuto, Gate: brain.gateFor(bound, newSlotKey(chatID, threadID)),
-		Model: resolved.Model, Effort: resolved.Effort, MCPServers: brain.options.MCPServers, AskBeforeEveryTool: request.askEveryTool,
+		Cwd: cwd, Mode: domain.ModeAuto, Gate: brain.gateFor(bound),
+		Model: resolved.Model, Effort: resolved.Effort, MCPServers: brain.options.MCPServers,
 		OnEvent: func(event domain.Event) { active.onEvent(context.WithoutCancel(ctx), event) },
 	}
 	isNew := true
@@ -417,10 +358,6 @@ func (brain *Brain) openSlot(ctx context.Context, chatID string, threadID *strin
 		return nil, fmt.Errorf("record session: %w", err)
 	}
 	active.record = record
-	if request.askEveryTool {
-		// 登記之前就握住回合鎖，別的訊息才不會先用到這個 session
-		active.turn.Lock()
-	}
 	brain.slotsMutex.Lock()
 	brain.slots[newSlotKey(chatID, threadID)] = active
 	brain.slotsMutex.Unlock()
@@ -453,17 +390,12 @@ func (brain *Brain) boundProject(ctx context.Context, recorded *session.Record, 
 	return &found, nil
 }
 
-// gateFor is the permission gate of a session bound to the project, or the brain's gate when it has none; with the
-// advice discussion either one is wrapped by the gate of the turns that discuss an advice.
-func (brain *Brain) gateFor(bound *project.Project, key slotKey) domain.PermissionGate {
-	base, projectDir := brain.options.Gate, ""
+// gateFor is the permission gate of a session bound to the project, or the brain's gate when it has none.
+func (brain *Brain) gateFor(bound *project.Project) domain.PermissionGate {
 	if bound != nil && brain.options.ProjectGate != nil {
-		base, projectDir = brain.options.ProjectGate(*bound), bound.Path
+		return brain.options.ProjectGate(*bound)
 	}
-	if brain.options.Advice == nil || base == nil {
-		return base
-	}
-	return &adviceReadGate{base: base, brain: brain, key: key, projectDir: projectDir}
+	return brain.options.Gate
 }
 
 // syncRecord writes the session record again when the session id changed since it was written, as happens
@@ -556,9 +488,6 @@ func (brain *Brain) closeSlot(ctx context.Context, active *slot, chatID string, 
 	}
 	defer active.turn.Unlock()
 	if current := brain.getSlot(chatID, threadID); current != active {
-		if active.superseded && current != nil {
-			brain.closeSlot(ctx, current, chatID, threadID, withSummary)
-		}
 		return
 	}
 	if withSummary {
@@ -649,24 +578,10 @@ func (brain *Brain) lockSlot(ctx context.Context, chatID string, threadID *strin
 		if brain.getSlot(chatID, threadID) == active {
 			return active, nil
 		}
-		// 為討論回合換掉的 session 不算失敗
-		if !active.superseded {
-			attempts++
-		}
+		attempts++
 		active.turn.Unlock()
 	}
 	return nil, errors.New("the session kept being replaced")
-}
-
-// holdSlot locks the turn of active and returns it; when an advice discussion replaced the session while this waited,
-// it returns the session that replaced it, with its turn held.
-func (brain *Brain) holdSlot(ctx context.Context, active *slot, chatID string, threadID *string) (*slot, error) {
-	active.turn.Lock()
-	if !active.superseded {
-		return active, nil
-	}
-	active.turn.Unlock()
-	return brain.lockSlot(ctx, chatID, threadID)
 }
 
 // summarize asks the live session for a continuation summary and stores it. A failed, late or blank
@@ -720,19 +635,21 @@ func (brain *Brain) runPrompt(ctx context.Context, active *slot, chatID string, 
 
 // runTurn runs one ordinary turn once the session is free; it fails when no session can take the turn.
 func (brain *Brain) runTurn(ctx context.Context, active *slot, chatID string, threadID *string, text string) error {
-	active, err := brain.holdSlot(ctx, active, chatID, threadID)
-	if err != nil {
-		return err
-	}
+	active.turn.Lock()
 	defer active.turn.Unlock()
 	brain.runHeldTurn(ctx, active, chatID, threadID, text, nil)
 	return nil
 }
 
 // runHeldTurn runs one turn on a session whose turn the caller holds. A turn that discusses an advice replies to the
-// message that started it, may only read the projects, and leaves its reply in the discussion.
+// message that started it, takes the reply queued under its own thread id, and leaves its reply in the discussion.
 func (brain *Brain) runHeldTurn(ctx context.Context, active *slot, chatID string, threadID *string, text string, turn *adviceTurn) {
-	brain.drainFollowups(ctx, active, chatID, threadID)
+	replyThread := threadID
+	if turn != nil {
+		replyThread = turn.replyThread
+	} else {
+		brain.drainFollowups(ctx, active, chatID, threadID)
+	}
 
 	// 1. 佔位訊息
 	request := chat.SendRequest{ChatID: chatID, ThreadID: threadID, Text: labelInitial, Format: chat.FormatPlain}
@@ -753,13 +670,10 @@ func (brain *Brain) runHeldTurn(ctx context.Context, active *slot, chatID string
 	active.mutex.Unlock()
 
 	// 2. 跑一輪並決定回覆
-	endTurn := func() {}
-	if turn != nil {
-		endTurn = brain.beginAdviceTurn(chatID, threadID, *turn)
-	}
 	_, promptErr := active.session.Prompt(ctx, text)
-	endTurn()
-	brain.syncRecord(ctx, active)
+	if turn == nil {
+		brain.syncRecord(ctx, active)
+	}
 	var resolved resolvedReply
 	var timeout *domain.TimeoutError
 	isTimedOut := errors.As(promptErr, &timeout) && timeout.Phase == domain.PhasePrompt
@@ -767,7 +681,7 @@ func (brain *Brain) runHeldTurn(ctx context.Context, active *slot, chatID string
 		slog.ErrorContext(ctx, "agent turn failed", "chat_id", chatID, "error", promptErr)
 		resolved = errorReply(promptErr)
 	} else {
-		resolved = brain.takeReply(chatID, threadID, active)
+		resolved = brain.takeReply(chatID, replyThread, active)
 	}
 	live.close()
 	active.mutex.Lock()
@@ -785,7 +699,7 @@ func (brain *Brain) runHeldTurn(ctx context.Context, active *slot, chatID string
 		brain.options.Advice.RecordReply(ctx, turn.adviceID, resolved.text, chatID, threadID, recorded)
 	}
 	brain.sendFiles(ctx, chatID, threadID, resolved.files)
-	if isTimedOut {
+	if isTimedOut && turn == nil {
 		brain.removeSlot(ctx, chatID, threadID)
 		if _, err := brain.ensureSlot(ctx, chatID, threadID, true); err != nil {
 			slog.ErrorContext(ctx, "could not reopen the session after a timeout", "chat_id", chatID, "error", err)
@@ -799,10 +713,6 @@ func errorReply(err error) resolvedReply {
 
 // failureText is the error of a failed turn, with the login hint before it when the error calls for one.
 func failureText(err error) string {
-	var refused *domain.DiscussionRefusedError
-	if errors.As(err, &refused) {
-		return refused.OperatorNotice()
-	}
 	text := err.Error()
 	if line := domain.LoginHint(text); line != "" {
 		return line + "\n" + text

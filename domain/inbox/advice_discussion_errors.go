@@ -51,8 +51,8 @@ func (err *QuestionIndexError) Error() string {
 
 // DiscussionPort is the running brain as the discussion sees it.
 type DiscussionPort interface {
-	// Busy reports whether the brain is answering in the conversation.
-	Busy(chatID int64, threadID *int64) bool
+	// Busy reports whether the brain is answering a message of the advice, or has one waiting.
+	Busy(adviceID int64) bool
 	// SendReply sends text to the conversation as a reply to a message and returns the id of the new message; it fails with
 	// ErrDiscussionUnavailable while the brain is not running.
 	SendReply(ctx context.Context, chatID int64, threadID *int64, replyTo int64, text string) (int64, error)
