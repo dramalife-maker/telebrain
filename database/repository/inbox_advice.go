@@ -266,7 +266,7 @@ func (repository *InboxAdviceRepository) ExpireStale(ctx context.Context, rule i
 // Prune implements inbox.AdviceRepository.
 func (repository *InboxAdviceRepository) Prune(ctx context.Context, cutoff time.Time) (int64, error) {
 	result := repository.db.WithContext(ctx).Exec(`DELETE FROM inbox_advice_batches
-		WHERE status IN ('ignored', 'sent', 'failed', 'expired') AND created_at <= ?`, stamp(cutoff))
+		WHERE status IN ('ignored', 'sent', 'failed', 'expired') AND updated_at <= ?`, stamp(cutoff))
 	if result.Error != nil {
 		return 0, fmt.Errorf("prune advice batches: %w", result.Error)
 	}
@@ -658,15 +658,27 @@ func (repository *InboxAdviceRepository) actionResult(ctx context.Context, id in
 	return inbox.ErrAdviceInvalidState
 }
 
-// RecordDiscussionMessage implements inbox.AdviceRepository.
+// RecordDiscussionMessage implements inbox.AdviceRepository. A message that is recorded sets updated_at of its advice to
+// the time of the message in the same transaction; a duplicate records nothing and changes nothing.
 func (repository *InboxAdviceRepository) RecordDiscussionMessage(ctx context.Context, message inbox.AdviceDiscussionMessage, now time.Time) (bool, error) {
-	result := repository.db.WithContext(ctx).Exec(`INSERT INTO inbox_advice_messages (advice_id, role, text, via, chat_id, thread_id, telegram_message_id, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`, message.AdviceID, message.Role, message.Text, message.Via, message.ChatID,
-		message.ThreadID, message.TelegramMessageID, stamp(now))
-	if result.Error != nil {
-		return false, fmt.Errorf("record advice message: %w", result.Error)
+	recorded := false
+	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Exec(`INSERT INTO inbox_advice_messages (advice_id, role, text, via, chat_id, thread_id, telegram_message_id, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`, message.AdviceID, message.Role, message.Text, message.Via, message.ChatID,
+			message.ThreadID, message.TelegramMessageID, stamp(now))
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return nil
+		}
+		recorded = true
+		return tx.Exec(`UPDATE inbox_advice_batches SET updated_at = ? WHERE id = ?`, stamp(now), message.AdviceID).Error
+	})
+	if err != nil {
+		return false, fmt.Errorf("record advice message: %w", err)
 	}
-	return result.RowsAffected == 1, nil
+	return recorded, nil
 }
 
 // ListDiscussion implements inbox.AdviceRepository.

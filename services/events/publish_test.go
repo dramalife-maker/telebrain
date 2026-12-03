@@ -59,7 +59,7 @@ func discussionMessage(adviceID int64, role, via string) inbox.AdviceDiscussionM
 //	Scenario: 大腦回覆與控制台送出的討論訊息發 advice-thread（go-live-events-missing-topics: Brain reply in an advice discussion）
 //	  Given 一個已存在的建議批次，事件已清空
 //	  When 記錄一則大腦回覆（telegram）、再記錄一則控制台送出的訊息
-//	  Then 每次只發 advice-thread，不發 inbox
+//	  Then 每次發 advice-thread 與 inbox（記錄訊息時同一交易更新建議的 updated_at，批次表有寫入）
 func Test_Publish_DiscussionMessage_PublishesAdviceThread(t *testing.T) {
 	ctx, db, recorded := publishingDatabase(t)
 	advice := repository.NewInboxAdviceRepository(db)
@@ -77,7 +77,7 @@ func Test_Publish_DiscussionMessage_PublishesAdviceThread(t *testing.T) {
 	if !brainRecorded || brainErr != nil || !consoleRecorded || consoleErr != nil {
 		t.Fatalf("recorded %v %v / %v %v", brainRecorded, brainErr, consoleRecorded, consoleErr)
 	}
-	want := []event.Topic{event.TopicAdviceThread}
+	want := []event.Topic{event.TopicAdviceThread, event.TopicInbox}
 	if !slices.Equal(brainTopics, want) || !slices.Equal(consoleTopics, want) {
 		t.Fatalf("brain reply published %v, console message published %v, want %v", brainTopics, consoleTopics, want)
 	}

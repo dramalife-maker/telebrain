@@ -117,7 +117,7 @@ type AdviceRepository interface {
 	Expire(ctx context.Context, id int64, reason string, now time.Time) (bool, error)
 	// ExpireStale ends every undelivered batch the rule makes obsolete and returns how many.
 	ExpireStale(ctx context.Context, rule AdviceExpiry, now time.Time) (int64, error)
-	// Prune deletes the finished batches created at or before cutoff.
+	// Prune deletes the finished batches last updated at or before cutoff.
 	Prune(ctx context.Context, cutoff time.Time) (int64, error)
 
 	LoadDueAnalysis(ctx context.Context, now time.Time, limit int) ([]AdviceBatch, error)
