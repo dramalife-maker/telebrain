@@ -271,7 +271,7 @@
     flex: 1 1 320px;
     max-width: 400px;
     min-width: 260px;
-    background: #FFFFFF;
+    background: var(--nav);
     border-right: 1px solid #E4E4E7;
     display: flex;
     flex-direction: column;
@@ -306,10 +306,10 @@
   .inbox-list-items {
     flex: 1;
     overflow-y: auto;
-    padding-bottom: 12px;
+    padding: 0 8px 12px;
   }
   .inbox-group-header {
-    padding: 14px 20px 6px;
+    padding: 14px 8px 6px;
     font-size: 12px;
     font-weight: 600;
     color: #52525B;
@@ -321,31 +321,39 @@
   }
   .inbox-group-empty {
     margin: 0;
-    padding: 4px 20px 8px;
+    padding: 4px 8px 8px;
     font-size: 13px;
     color: #52525B;
   }
-  .inbox-item {
+  /* 清單欄項目的樣式與 #context-nav 相同 */
+  #view-inbox .inbox-item {
     width: 100%;
     text-align: left;
-    padding: 10px 20px 10px 17px;
+    padding: 8px 10px;
     border: none;
-    border-left: 3px solid transparent;
+    border-radius: 6px;
     background: transparent;
     display: flex;
     flex-direction: column;
     gap: 3px;
     cursor: pointer;
-    color: #18181B;
+    color: var(--text);
     font: inherit;
     box-sizing: border-box;
   }
-  .inbox-item:hover {
-    background: #F4F4F5;
+  #view-inbox .inbox-item:hover {
+    background: var(--nav-hover);
+    color: var(--text);
   }
-  .inbox-item[aria-current="true"] {
-    border-left-color: #2449D8;
-    background: #EEF2FF;
+  #view-inbox .inbox-item[aria-current="true"] {
+    background: var(--surface);
+    font-weight: 600;
+  }
+  #view-inbox .inbox-item[aria-current="true"] .inbox-item-title {
+    font-weight: 600;
+  }
+  .inbox-item-source {
+    font-weight: 400;
   }
   .inbox-item-title-row {
     display: flex;
@@ -374,7 +382,7 @@
   .inbox-expired-summary {
     display: flex;
     justify-content: space-between;
-    padding: 14px 20px 6px;
+    padding: 14px 8px 6px;
     font-size: 12px;
     font-weight: 600;
     color: #52525B;
@@ -2312,16 +2320,17 @@
       display: none !important;
     }
   }
-  #view-settings nav.side { padding: 0; gap: 0; background: var(--surface); }
+  #view-settings nav.side { padding: 0; gap: 0; background: var(--nav); }
   .settings-list-heading { padding: 18px 20px 12px; border-bottom: 1px solid var(--border); }
   .settings-list-heading h1 { font-size: var(--font-column); margin: 0 0 10px; }
   .settings-list-heading label { display: block; font-size: var(--font-small); color: var(--subtle); margin-bottom: 4px; }
   #settings-search { width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--input-border); border-radius: var(--radius-button); font: inherit; }
-  .settings-group-heading { font-size: var(--font-small); font-weight: 600; color: var(--subtle); letter-spacing: .04em; padding: 14px 20px 4px; }
-  #view-settings nav.side [data-section] { display: flex; flex-direction: column; align-items: stretch; gap: 3px; padding: 11px 20px 11px 17px; border-left: 3px solid transparent; border-radius: 0; background: transparent; color: var(--text); }
-  #view-settings nav.side [data-section].active { border-left-color: var(--accent); background: var(--selected); }
+  .settings-group-heading { font-size: var(--font-small); font-weight: 600; color: var(--subtle); letter-spacing: .04em; padding: 14px 16px 4px; }
+  #view-settings nav.side [data-section] { display: flex; flex-direction: column; align-items: stretch; gap: 3px; margin: 0 8px; padding: 8px 10px; border-left: 0; border-radius: 6px; background: transparent; color: var(--text); }
+  #view-settings nav.side [data-section]:hover { background: var(--nav-hover); color: var(--text); }
+  #view-settings nav.side [data-section].active { background: var(--surface); color: var(--text); font-weight: 600; }
   #view-settings nav.side [data-section][hidden], .settings-group-heading[hidden] { display: none; }
-  .settings-summary { font-size: var(--font-small); color: var(--subtle); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .settings-summary { font-size: var(--font-small); font-weight: 400; color: var(--subtle); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .settings-detail-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 12px; margin-bottom: 16px; }
   .settings-detail-heading h2 { font-size: var(--font-title); margin: 0; }
   .settings-effect { font-size: var(--font-small); font-weight: 400; padding: 2px 8px; border-radius: 999px; background: var(--pending-bg); color: var(--pending-text); }
@@ -3419,12 +3428,12 @@
 
   /* 自動化工具：左側子選單與追蹤事項、外部同步區塊 */
   #view-schedule > [hidden], #view-schedule #schedule-detail[hidden] { display: none; }
-  #view-schedule .automation-side { flex: 0 0 220px; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; padding: 14px 10px; background: var(--bg); border-right: 1px solid var(--border); overflow: auto; }
+  #view-schedule .automation-side { flex: 0 0 220px; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; padding: 14px 8px; background: var(--nav); border-right: 1px solid var(--border); overflow: auto; }
   #view-schedule .automation-side button[hidden] { display: none; }
   .automation-side-title { margin: 4px 8px 12px; font-size: var(--font-column); }
-  #view-schedule .automation-side button { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; width: 100%; box-sizing: border-box; min-height: 40px; padding: 9px 10px; border: 0; border-radius: var(--radius-input); background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-  #view-schedule .automation-side button:hover { background: var(--selected); color: var(--accent); }
-  #view-schedule .automation-side button.active { background: var(--selected); color: var(--accent); font-weight: 600; }
+  #view-schedule .automation-side button { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; width: 100%; box-sizing: border-box; min-height: 40px; padding: 9px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+  #view-schedule .automation-side button:hover { background: var(--nav-hover); color: var(--text); }
+  #view-schedule .automation-side button.active { background: var(--surface); color: var(--text); font-weight: 600; }
   .automation-side small { font-size: var(--font-small); font-weight: 400; color: var(--subtle); white-space: nowrap; }
   .automation-side small.automation-summary-warn { color: var(--danger-text); }
   .automation-hint { margin: 16px 8px 0; font-size: var(--font-small); line-height: 1.6; color: var(--subtle); }

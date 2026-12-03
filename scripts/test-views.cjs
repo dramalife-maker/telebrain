@@ -1397,6 +1397,86 @@ async function check(name, body) {
       assert.deepEqual(errors, []);
       await context.close();
     });
+    await check('inbox, settings and automation side lists use the grey list style of the context tool', async () => {
+      const inbox = { ok: true, enabled: true, pending_count: 3, candidates: [{ id: 42, label: '候選42', expired: false }, { id: 43, label: '候選43', expired: false }], advice: [{ id: 10, summary: '建議10', expired: false }] };
+      const { context, page } = await fixture(browser, { inbox, schedules: true });
+      const nav = 'rgb(239, 239, 236)', hover = 'rgb(233, 233, 229)', surface = 'rgb(255, 255, 255)';
+      const look = selector => page.locator(selector).first().evaluate(node => {
+        const style = getComputedStyle(node), box = node.getBoundingClientRect(), list = node.closest('nav').getBoundingClientRect();
+        return {
+          background: style.backgroundColor, color: style.color, weight: style.fontWeight, radius: style.borderTopLeftRadius,
+          leftLine: style.borderLeftStyle === 'none' ? 0 : parseFloat(style.borderLeftWidth),
+          insetLeft: Math.round(box.left - list.left), insetRight: Math.round(list.right - box.right),
+        };
+      });
+      const backgroundOf = selector => page.locator(selector).evaluate(node => getComputedStyle(node).backgroundColor);
+      // 按鈕背景色有過場，等到位再斷言
+      const becomes = (selector, value, message) => page.waitForFunction(([css, expected]) => getComputedStyle(document.querySelector(css)).backgroundColor === expected, [selector, value], { timeout: 3000 })
+        .catch(async () => assert.equal(await page.locator(selector).first().evaluate(node => getComputedStyle(node).backgroundColor), value, message));
+      const assertList = async (listSelector, selected, other) => {
+        assert.equal(await backgroundOf(listSelector), nav, listSelector + ' background');
+        await page.mouse.move(0, 0);
+        await becomes(selected, surface, selected + ' is white');
+        await becomes(other, 'rgba(0, 0, 0, 0)', other + ' is transparent');
+        const chosen = await look(selected), plain = await look(other);
+        assert.equal(chosen.background, surface, selected + ' is white');
+        assert.equal(chosen.leftLine, 0, selected + ' has no left line');
+        assert.equal(chosen.radius, '6px');
+        assert.equal(chosen.weight, '600');
+        assert.equal(chosen.color, 'rgb(24, 24, 27)');
+        assert.equal(plain.background, 'rgba(0, 0, 0, 0)', other + ' is transparent');
+        assert.equal(plain.leftLine, 0);
+        for (const item of [chosen, plain]) assert.ok(item.insetLeft === 8 && item.insetRight >= 8 && item.insetRight <= 9, `${listSelector} inset ${item.insetLeft}/${item.insetRight}`);
+        await page.locator(other).first().hover();
+        await becomes(other, hover, other + ' hover');
+        await page.locator(selected).first().hover();
+        await page.waitForTimeout(250);
+        assert.equal(await page.locator(selected).first().evaluate(node => getComputedStyle(node).backgroundColor), surface, 'hovering the selected item keeps it white');
+      };
+
+      for (const [width, height] of [[1874, 930], [390, 844]]) {
+        await page.setViewportSize({ width, height });
+        await page.goto('http://telebrain.test/?view=inbox');
+        await page.locator('.inbox-item[aria-current="true"]').waitFor({ state: 'attached' });
+        if (width > 640) {
+          await assertList('#inbox-nav', '.inbox-item[aria-current="true"]', '.inbox-item[aria-current="false"]');
+        } else {
+          assert.equal(await backgroundOf('#inbox-nav'), nav, 'narrow inbox list');
+        }
+        await page.screenshot({ path: path.join(output, `side-list-inbox-${width}.png`) });
+
+        await page.goto('http://telebrain.test/?view=settings&section=chat');
+        await page.locator('#view-settings nav.side [data-section="chat"].active').waitFor({ state: 'attached' });
+        if (width > 640) {
+          await assertList('#view-settings nav.side', '#view-settings nav.side [data-section].active', '#view-settings nav.side [data-section="brain"]');
+        } else {
+          assert.equal(await backgroundOf('#view-settings nav.side'), nav, 'narrow settings list');
+          await page.locator('#view-settings .drill-back').click();
+          await page.locator('#view-settings nav.side').waitFor({ state: 'visible' });
+          await becomes('#view-settings nav.side [data-section="chat"]', surface, 'narrow settings selected item');
+        }
+        await page.screenshot({ path: path.join(output, `side-list-settings-${width}.png`) });
+
+        await page.goto('http://telebrain.test/?view=schedule');
+        await page.locator('.schedule-item-btn[aria-current="true"]').first().waitFor({ state: 'attached' });
+        if (width > 640) {
+          await assertList('#automation-side', '#automation-side [data-automation].active', '#automation-side [data-automation="followups"]');
+          assert.equal(await backgroundOf('#schedule-nav'), surface, 'the schedule list stays white');
+          assert.equal(await backgroundOf('.schedule-item-btn[aria-current="true"]'), 'rgb(238, 242, 255)', 'its selected item keeps its style');
+          assert.equal((await look('.schedule-item-btn[aria-current="true"]')).leftLine, 3);
+        } else {
+          assert.equal(await backgroundOf('#automation-side'), nav, 'narrow automation list');
+        }
+        await page.screenshot({ path: path.join(output, `side-list-automation-${width}.png`) });
+      }
+
+      await page.setViewportSize({ width: 1874, height: 930 });
+      await page.goto('http://telebrain.test/?view=data');
+      await page.locator('#context-nav').waitFor();
+      assert.equal(await backgroundOf('#context-nav'), nav, 'the context list is unchanged');
+      await page.screenshot({ path: path.join(output, 'side-list-context-1874.png') });
+      await context.close();
+    });
     await check('inbox heading shows whether the account is connected, only in the inbox section', async () => {
       const { context, page, errors } = await fixture(browser, { userClientConnected: true });
       const badge = page.locator('#inbox-heading-account');
