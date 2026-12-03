@@ -219,7 +219,7 @@ code:
 ---
 ### Requirement: Media without downloadable understanding stores metadata only
 
-When an eligible message has media and no usable text body beyond an optional caption, the system SHALL still append a JSONL line that records media kind and available metadata such as file name. The system SHALL NOT download media bodies for transcription or vision in this capability.
+When an eligible message has media and no usable text body beyond an optional caption, the system SHALL still append a JSONL line that records media kind and available metadata such as file name. Capture itself SHALL NOT download media bodies; proactive advice MAY download the photos of the records it analyses as defined by `inbox-advice-images`.
 
 #### Scenario: Photo without caption stores metadata
 
@@ -234,38 +234,50 @@ When an eligible message has media and no usable text body beyond an optional ca
 
 
 <!-- @trace
-source: user-client-inbox-secretary
-updated: 2026-09-05
+source: inbox-advice-images
+updated: 2026-12-03
 code:
-  - src/settings/page.html
-  - src/inbox/confirm.rs
-  - src/inbox/digest.rs
-  - src/inbox/record.rs
-  - src/telegram_user/mod.rs
-  - src/db/schema.sql
-  - src/inbox/whitelist.rs
-  - src/inbox/candidates.rs
-  - src/inbox/schedule.rs
-  - src/settings/mod.rs
-  - src/telegram_user/supervision.rs
-  - src/db/store.rs
-  - src/main.rs
-  - src/config.rs
-  - src/inbox/store.rs
-  - src/mcp/tools.rs
-  - src/telegram_user/auth.rs
-  - src/settings/tests.rs
-  - src/inbox/gate.rs
-  - src/settings/handlers.rs
-  - src/inbox/mod.rs
-  - src/db/settings.rs
-  - src/inbox/capture.rs
-  - src/settings/state.rs
-  - src/inbox/runtime.rs
-  - src/inbox/summary.rs
-  - src/inbox/mention.rs
-  - src/inbox/names.rs
-  - src/lib.rs
+  - AGENTS.md
+  - CHANGELOG.md
+  - application/inbox/query/photos.go
+  - cmd/server/providers.go
+  - cmd/server/wire.go
+  - cmd/server/wire_gen.go
+  - controllers/inbox/controller.go
+  - docs/design/frontend.md
+  - domain/inbox/advice.go
+  - domain/inbox/advice_discussion.go
+  - domain/inbox/advice_group.go
+  - domain/inbox/advice_photos.go
+  - domain/inbox/advice_snapshot.go
+  - domain/userclient/userclient.go
+  - routers/console.go
+  - scripts/test-views.cjs
+  - services/agent/codex/backend.go
+  - services/agent/isolated.go
+  - services/agent/isolated_images.go
+  - services/inbox/advice.go
+  - services/inbox/advice_agent.go
+  - services/inbox/advice_media.go
+  - services/inbox/advice_reeval.go
+  - services/inbox/discussion.go
+  - services/inbox/photo_store.go
+  - services/userclient/live.go
+  - services/userclient/live_photo.go
+  - views/css/pages.css
+  - views/index.html
+  - views/js/inbox/detail.js
+  - views/js/inbox/photos.js
+tests:
+  - controllers/inbox/controller_test.go
+  - controllers/inbox/photos_test.go
+  - domain/inbox/advice_discussion_test.go
+  - domain/inbox/advice_photo_test.go
+  - services/agent/codex/image_test.go
+  - services/agent/isolated_images_test.go
+  - services/inbox/advice_photo_test.go
+  - services/inbox/advice_test.go
+  - services/userclient/live_photo_test.go
 -->
 
 ---

@@ -7,7 +7,7 @@ TBD - created by archiving change 'telegram-document-upload'. Update Purpose aft
 ## Requirements
 
 ### Requirement: Document Attachment Ingestion
-The Telegram agent bot SHALL accept messages containing a `document` attachment from senders that pass the existing chat / sender / thread allow-list checks, and SHALL NOT parse the attachment's contents. The bot SHALL continue to discard messages containing other non-text media (photo, sticker, etc.) unchanged.
+The Telegram agent bot SHALL accept messages containing a `document` or a `photo` attachment from senders that pass the existing chat / sender / thread allow-list checks, and SHALL NOT parse the attachment's contents. For a `photo` the bot SHALL download the largest size Telegram offers and store it like a document, named `<message id>_photo.jpg`. A message with a photo and no text SHALL still start a turn. Messages of the same `media_group_id` from the same chat and thread SHALL be collected for about 2 seconds after the last one arrives and SHALL start a single turn carrying every attachment of the group and the text of the group. The bot SHALL continue to discard messages containing other non-text media (sticker, video, etc.) unchanged; an animation that Telegram also delivers as a document SHALL keep being handled as a document.
 
 #### Scenario: Allow-listed sender uploads a document
 - **WHEN** a message with a `document` attachment arrives from a sender that is in the chat's allow list, in an allowed thread
@@ -17,19 +17,119 @@ The Telegram agent bot SHALL accept messages containing a `document` attachment 
 - **WHEN** a message with a `document` attachment arrives from a chat, sender, or thread that fails the existing allow-list checks
 - **THEN** the bot discards the message and does not download the file
 
-#### Scenario: Photo attachment is unaffected
-- **WHEN** a message contains a `photo` attachment and no text
+#### Scenario: Photo without text starts a turn
+- **WHEN** an allow-listed sender sends a `photo` with no caption as message `555`
+- **THEN** the bot stores the largest size as `.brain\temp\555_photo.jpg` and starts a turn
+
+#### Scenario: Album becomes one turn
+- **WHEN** three photos with the same `media_group_id` arrive within one second and the first has the caption `看這三張`
+- **THEN** exactly one turn starts, with three image notice lines followed by `看這三張`
+
+#### Scenario: Sticker is still discarded
+- **WHEN** a message contains only a `sticker`
 - **THEN** the bot discards the message, unchanged from prior behavior
 
 
 <!-- @trace
-source: telegram-document-upload
-updated: 2026-09-11
+source: telegram-photo-input
+updated: 2026-12-03
 code:
-  - src/chat/mod.rs
-  - src/chat/telegram.rs
-  - src/sessions.rs
-  - src/brain.rs
+  - AGENTS.md
+  - CHANGELOG.md
+  - application/attachment/command/receive.go
+  - application/brain/query/hello.go
+  - application/scheduledraft/scheduledraft.go
+  - application/settings/command/save_config.go
+  - application/settings/dto/dto.go
+  - application/settings/query/get_assistant_name.go
+  - cmd/server/wire.go
+  - cmd/server/wire_gen.go
+  - contract-tests/harness/fakebot.go
+  - controllers/scheduledraft/controller.go
+  - controllers/settings/controller.go
+  - controllers/settings/dto/dto.go
+  - controllers/setup/controller.go
+  - controllers/todotype/controller.go
+  - docs/design/frontend.md
+  - domain/agent/agent.go
+  - domain/attachment/attachment.go
+  - domain/chat/message.go
+  - domain/scheduledraft/scheduledraft.go
+  - domain/settings/config.go
+  - domain/settings/registry.go
+  - domain/settings/testdata/first_run_config.json
+  - domain/settings/validate.go
+  - scripts/test-views.cjs
+  - services/agent/codex/backend.go
+  - services/brain/advice.go
+  - services/brain/brain.go
+  - services/conversation/commands.go
+  - services/conversation/service.go
+  - services/telegram/album.go
+  - services/telegram/client.go
+  - services/telegram/dispatcher.go
+  - views/index.html
+  - views/js/core/assistant-name.js
+  - views/js/data/memory.js
+  - views/js/data/nav.js
+  - views/js/inbox/detail.js
+  - views/js/inbox/thread.js
+  - views/js/schedule/automation.js
+  - views/js/schedule/create.js
+  - views/js/settings/actions.js
+  - views/js/settings/brain-setup.js
+  - views/js/settings/form.js
+  - views/js/settings/providers.js
+  - views/js/settings/readfirst.js
+  - views/js/settings/setup.js
+  - views/js/settings/todo-sync.js
+  - views/js/settings/todo-types.js
+  - views/js/shell/checklist.js
+  - views/js/shell/status.js
+tests:
+  - application/attachment/unit_test/command/receive_photo_test.go
+  - application/attachment/unit_test/command/receive_test.go
+  - application/brain/unit_test/query/hello_test.go
+  - application/scheduledraft/unit_test/display_name_test.go
+  - application/scheduledraft/unit_test/draft_test.go
+  - application/settings/unit_test/command/save_config_test.go
+  - contract-tests/batch2_helpers_test.go
+  - contract-tests/batch7_helpers_test.go
+  - contract-tests/command_reply_race_test.go
+  - contract-tests/commands_test.go
+  - contract-tests/document_test.go
+  - contract-tests/summary_test.go
+  - controllers/scheduledraft/controller_test.go
+  - controllers/settings/dto/dto_test.go
+  - controllers/setup/controller_test.go
+  - controllers/setup/detect_test.go
+  - controllers/setup/display_name_test.go
+  - controllers/setup/save_inbox_test.go
+  - controllers/setup/use_free_port_test.go
+  - controllers/todotype/controller_leak_test.go
+  - controllers/todotype/controller_test.go
+  - controllers/todotype/display_name_test.go
+  - domain/attachment/attachment_test.go
+  - domain/scheduledraft/scheduledraft_test.go
+  - domain/settings/display_name_test.go
+  - domain/settings/registry_test.go
+  - services/agent/codex/image_test.go
+  - services/brain/advice_test.go
+  - services/brain/attachment_test.go
+  - services/brain/brain_test.go
+  - services/brain/display_name_test.go
+  - services/brain/image_test.go
+  - services/brain/reload_test.go
+  - services/conversation/album_stop_test.go
+  - services/conversation/attachments_test.go
+  - services/conversation/commands_project_manage_test.go
+  - services/conversation/commands_test.go
+  - services/conversation/display_name_test.go
+  - services/supervisor/hello_test.go
+  - services/supervisor/supervisor_test.go
+  - services/telegram/dispatcher_album_test.go
+  - services/telegram/dispatcher_document_test.go
+  - services/telegram/dispatcher_photo_test.go
 -->
 
 ---
@@ -64,28 +164,130 @@ code:
 ---
 ### Requirement: Attachment Notice in Agent Prompt
 
-The bot SHALL prepend a one-line notice to the agent prompt text identifying the uploaded file by its path relative to the session working directory when the download succeeds (including a successful user-client fallback after file-too-big), and SHALL prepend a failure notice instead when the download fails, without aborting the prompt turn.
+The bot SHALL prepend a one-line notice to the agent prompt text identifying each uploaded file by its absolute path when the download succeeds (including a successful user-client fallback after file-too-big), and SHALL prepend a failure notice instead when the download fails, without aborting the prompt turn. A document SHALL use `[使用者上傳了檔案：<path>]` and its failure `[附件下載失敗，agent 看不到這份檔案]`; a photo SHALL use `[使用者上傳了圖片：<path>（可以直接讀取這個檔案查看圖片）]` and its failure `[圖片下載失敗，agent 看不到這張圖]`. When a turn runs on a codex backend, every successfully stored photo of the turn SHALL also be passed to codex with `--image <absolute path>`.
 
 #### Scenario: Successful download notice
 
 - **WHEN** a document is successfully downloaded to `.brain\temp\12345_report.pdf` relative to the session working directory
-- **THEN** the agent prompt text SHALL begin with the line `[使用者上傳了檔案：.brain\temp\12345_report.pdf]`, followed by any caption text from the same message
+- **THEN** the agent prompt text SHALL begin with the line `[使用者上傳了檔案：<absolute path of the session working directory>\.brain\temp\12345_report.pdf]`, followed by any caption text from the same message
+
+#### Scenario: Photo notice
+
+- **WHEN** a photo is stored as `.brain\temp\555_photo.jpg`
+- **THEN** the agent prompt text SHALL begin with the line `[使用者上傳了圖片：<absolute path of the session working directory>\.brain\temp\555_photo.jpg（可以直接讀取這個檔案查看圖片）]`
 
 #### Scenario: Failed download notice
 
 - **WHEN** the download of an accepted document fails (Bot API failure that is not file-too-big, or file-too-big with fallback unavailable or also failed)
 - **THEN** the agent prompt text SHALL begin with the line `[附件下載失敗，agent 看不到這份檔案]` and the bot SHALL still send the prompt to the agent session for this turn
 
+#### Scenario: Codex receives the image
+
+- **GIVEN** the brain agent runs on codex
+- **WHEN** a turn carries the stored photo `.brain\temp\555_photo.jpg`
+- **THEN** the codex process is started with `--image` and the absolute path of that file
+
 
 <!-- @trace
-source: mtproto-document-fallback
-updated: 2026-09-15
+source: telegram-photo-input
+updated: 2026-12-03
 code:
-  - src/brain.rs
-  - src/main.rs
-  - src/telegram_user/mod.rs
-  - src/chat/telegram.rs
-  - src/telegram_user/receive.rs
+  - AGENTS.md
+  - CHANGELOG.md
+  - application/attachment/command/receive.go
+  - application/brain/query/hello.go
+  - application/scheduledraft/scheduledraft.go
+  - application/settings/command/save_config.go
+  - application/settings/dto/dto.go
+  - application/settings/query/get_assistant_name.go
+  - cmd/server/wire.go
+  - cmd/server/wire_gen.go
+  - contract-tests/harness/fakebot.go
+  - controllers/scheduledraft/controller.go
+  - controllers/settings/controller.go
+  - controllers/settings/dto/dto.go
+  - controllers/setup/controller.go
+  - controllers/todotype/controller.go
+  - docs/design/frontend.md
+  - domain/agent/agent.go
+  - domain/attachment/attachment.go
+  - domain/chat/message.go
+  - domain/scheduledraft/scheduledraft.go
+  - domain/settings/config.go
+  - domain/settings/registry.go
+  - domain/settings/testdata/first_run_config.json
+  - domain/settings/validate.go
+  - scripts/test-views.cjs
+  - services/agent/codex/backend.go
+  - services/brain/advice.go
+  - services/brain/brain.go
+  - services/conversation/commands.go
+  - services/conversation/service.go
+  - services/telegram/album.go
+  - services/telegram/client.go
+  - services/telegram/dispatcher.go
+  - views/index.html
+  - views/js/core/assistant-name.js
+  - views/js/data/memory.js
+  - views/js/data/nav.js
+  - views/js/inbox/detail.js
+  - views/js/inbox/thread.js
+  - views/js/schedule/automation.js
+  - views/js/schedule/create.js
+  - views/js/settings/actions.js
+  - views/js/settings/brain-setup.js
+  - views/js/settings/form.js
+  - views/js/settings/providers.js
+  - views/js/settings/readfirst.js
+  - views/js/settings/setup.js
+  - views/js/settings/todo-sync.js
+  - views/js/settings/todo-types.js
+  - views/js/shell/checklist.js
+  - views/js/shell/status.js
+tests:
+  - application/attachment/unit_test/command/receive_photo_test.go
+  - application/attachment/unit_test/command/receive_test.go
+  - application/brain/unit_test/query/hello_test.go
+  - application/scheduledraft/unit_test/display_name_test.go
+  - application/scheduledraft/unit_test/draft_test.go
+  - application/settings/unit_test/command/save_config_test.go
+  - contract-tests/batch2_helpers_test.go
+  - contract-tests/batch7_helpers_test.go
+  - contract-tests/command_reply_race_test.go
+  - contract-tests/commands_test.go
+  - contract-tests/document_test.go
+  - contract-tests/summary_test.go
+  - controllers/scheduledraft/controller_test.go
+  - controllers/settings/dto/dto_test.go
+  - controllers/setup/controller_test.go
+  - controllers/setup/detect_test.go
+  - controllers/setup/display_name_test.go
+  - controllers/setup/save_inbox_test.go
+  - controllers/setup/use_free_port_test.go
+  - controllers/todotype/controller_leak_test.go
+  - controllers/todotype/controller_test.go
+  - controllers/todotype/display_name_test.go
+  - domain/attachment/attachment_test.go
+  - domain/scheduledraft/scheduledraft_test.go
+  - domain/settings/display_name_test.go
+  - domain/settings/registry_test.go
+  - services/agent/codex/image_test.go
+  - services/brain/advice_test.go
+  - services/brain/attachment_test.go
+  - services/brain/brain_test.go
+  - services/brain/display_name_test.go
+  - services/brain/image_test.go
+  - services/brain/reload_test.go
+  - services/conversation/album_stop_test.go
+  - services/conversation/attachments_test.go
+  - services/conversation/commands_project_manage_test.go
+  - services/conversation/commands_test.go
+  - services/conversation/display_name_test.go
+  - services/supervisor/hello_test.go
+  - services/supervisor/supervisor_test.go
+  - services/telegram/dispatcher_album_test.go
+  - services/telegram/dispatcher_document_test.go
+  - services/telegram/dispatcher_photo_test.go
 -->
 
 ---

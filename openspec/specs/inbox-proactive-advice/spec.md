@@ -79,7 +79,7 @@ tests:
 ---
 ### Requirement: Bounded analysis of captured text
 
-Advice SHALL use the existing captured Inbox records and SHALL NOT expand capture whitelists or group mention eligibility. Every ten minutes, Advice SHALL select at most three chat/topic batches, with at most twenty previously unassigned, non-empty inbound text records from the previous twenty-four hours per batch. It SHALL add at most twenty additional captured context records from the same chat/topic, including outbound records, and cap serialized input at 16000 Unicode characters. It SHALL preserve anchor messages, discard oldest extra context first, and explicitly mark truncated text. A chat no longer in the current whitelist SHALL NOT be analyzed or receive new Advice delivery. With no eligible input, Advice SHALL NOT invoke an analyzer. A later outbound message SHALL NOT alone exclude an inbound from Advice analysis.
+Advice SHALL use the existing captured Inbox records and SHALL NOT expand capture whitelists or group mention eligibility. Every ten minutes, Advice SHALL select at most three chat/topic batches, with at most twenty previously unassigned inbound records from the previous twenty-four hours per batch that have non-empty text or a photo. It SHALL add at most twenty additional captured context records from the same chat/topic, including outbound records, and cap serialized input at 16000 Unicode characters. It SHALL preserve anchor messages, discard oldest extra context first, and explicitly mark truncated text. A chat no longer in the current whitelist SHALL NOT be analyzed or receive new Advice delivery. With no eligible input, Advice SHALL NOT invoke an analyzer. A later outbound message SHALL NOT alone exclude an inbound from Advice analysis.
 
 A chat/topic that has a batch in pending_analysis or ready status SHALL NOT receive a new batch in that tick. The topic group of a chat/topic SHALL be its suggestions with status sent, not dismissed, not resolved, a non-null re-evaluation watermark, and a sent time within the twenty-four hours before the tick, limited to the five with the latest sent time. When a chat/topic has a non-empty topic group, batch selection SHALL NOT create a batch from its unassigned inbound records; those records SHALL be left for topic group re-evaluation. A chat/topic with neither a topic group nor an unsent batch SHALL be selected exactly as before.
 
@@ -91,7 +91,7 @@ A chat/topic that has a batch in pending_analysis or ready status SHALL NOT rece
 
 #### Scenario: Empty and old input is excluded
 
-- **WHEN** a tick sees only attachments without text, whitespace-only text, already assigned records, or records older than twenty-four hours
+- **WHEN** a tick sees only attachments without text other than photos, whitespace-only text, already assigned records, or records older than twenty-four hours
 - **THEN** no analyzer session opens
 
 #### Scenario: First enable does not replay full history
@@ -137,12 +137,58 @@ A chat/topic that has a batch in pending_analysis or ready status SHALL NOT rece
 - **THEN** no new batch is created from message 1275777
 
 
+
+#### Scenario: Photo without text is eligible
+
+- **WHEN** a tick sees an unassigned inbound photo record without text from the previous twenty-four hours
+- **THEN** the record is selected into a batch
+
+
 <!-- @trace
-source: advice-topic-group-reeval
-updated: 2026-11-20
+source: inbox-advice-images
+updated: 2026-12-03
 code:
-  - src/inbox/advice.rs
-  - src/inbox/advice_store.rs
+  - AGENTS.md
+  - CHANGELOG.md
+  - application/inbox/query/photos.go
+  - cmd/server/providers.go
+  - cmd/server/wire.go
+  - cmd/server/wire_gen.go
+  - controllers/inbox/controller.go
+  - docs/design/frontend.md
+  - domain/inbox/advice.go
+  - domain/inbox/advice_discussion.go
+  - domain/inbox/advice_group.go
+  - domain/inbox/advice_photos.go
+  - domain/inbox/advice_snapshot.go
+  - domain/userclient/userclient.go
+  - routers/console.go
+  - scripts/test-views.cjs
+  - services/agent/codex/backend.go
+  - services/agent/isolated.go
+  - services/agent/isolated_images.go
+  - services/inbox/advice.go
+  - services/inbox/advice_agent.go
+  - services/inbox/advice_media.go
+  - services/inbox/advice_reeval.go
+  - services/inbox/discussion.go
+  - services/inbox/photo_store.go
+  - services/userclient/live.go
+  - services/userclient/live_photo.go
+  - views/css/pages.css
+  - views/index.html
+  - views/js/inbox/detail.js
+  - views/js/inbox/photos.js
+tests:
+  - controllers/inbox/controller_test.go
+  - controllers/inbox/photos_test.go
+  - domain/inbox/advice_discussion_test.go
+  - domain/inbox/advice_photo_test.go
+  - services/agent/codex/image_test.go
+  - services/agent/isolated_images_test.go
+  - services/inbox/advice_photo_test.go
+  - services/inbox/advice_test.go
+  - services/userclient/live_photo_test.go
 -->
 
 ---
