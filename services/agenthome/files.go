@@ -28,9 +28,25 @@ type Files struct{}
 
 var _ domain.Files = Files{}
 
+// memoryPaths are the memory folder and file of home; a link that leads either out of home is ErrMemoryOutside.
+func memoryPaths(home string) (folder, path string, err error) {
+	folder = filepath.Join(home, memoryFolder)
+	path = filepath.Join(folder, memoryName)
+	for _, entry := range []string{folder, path} {
+		if _, missing := os.Lstat(entry); missing == nil && !isWithin(home, entry) {
+			return "", "", domain.ErrMemoryOutside
+		}
+	}
+	return folder, path, nil
+}
+
 // ReadMemory implements agenthome.Files.
 func (Files) ReadMemory(home string) (string, error) {
-	content, err := os.ReadFile(filepath.Join(home, memoryFolder, memoryName))
+	_, path, err := memoryPaths(home)
+	if err != nil {
+		return "", err
+	}
+	content, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", nil
 	}
@@ -42,11 +58,14 @@ func (Files) ReadMemory(home string) (string, error) {
 
 // WriteMemory implements agenthome.Files.
 func (Files) WriteMemory(home, content string) error {
-	folder := filepath.Join(home, memoryFolder)
+	folder, path, err := memoryPaths(home)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(folder, 0o750); err != nil {
 		return fmt.Errorf("create the memory folder: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(folder, memoryName), []byte(content), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		return fmt.Errorf("write the memory file: %w", err)
 	}
 	return nil

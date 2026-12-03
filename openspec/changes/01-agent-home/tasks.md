@@ -9,6 +9,8 @@
 
 - [x] 2.3 [after: 2.2] 安全小修（pm2 驗收時安全審查發現）：列 skill 清單時，每個 skill 資料夾與 `SKILL.md` 先經連結解析並確認仍在家的 skills 資料夾內才讀取；在家外（例如 junction 指出去）的項目不讀內容、不列出。驗證：controller 測試建立指到家外的 junction，清單不含它、也不讀到家外檔案內容。
 
+- [x] 2.4 [after: 2.3] 記憶檔 API 比照 skill：`<家>\.brain` 與 `MEMORY.md` 連結解析後必須仍在家裡，否則讀寫都拒絕。驗證：controller 測試以 junction 讓 `.brain` 指到家外，讀與寫都被拒、家外檔案不變。
+
 ## 3. 控制台
 
 - [x] 3.1 [after: 2.2] 落實 Requirement「Agent page layout」與「Agent home skills can be managed」「Agent memory file」的控制台部分，版面依擁有者確認的原型 `dist/proto/agent-e.html`：左清單（啟用燈號、名稱、擅長、助理使用中標記）；詳情分身分／模型／工作環境／記憶／Skill 五段；記憶與 skill 列點擊或新增 skill 時從右側開抽屜（路徑、skill 名稱與說明、內容編輯、大小與未儲存標示、儲存／還原、skill 另有刪除且要確認），未儲存關閉要確認；刪除 agent 的確認說明同名重建是新的 agent 與新的家。後端補 skill 讀取、建立、儲存、刪除 API（名稱 1–64 個小寫字母數字連字號、不可重複、64 KB 上限、codex 放 `.agents\skills` 其他放 `.claude\skills`、路徑不可離開 skills 資料夾）。以工作樹既有的 UI 改動為起點修改。驗證：controller 測試涵蓋「Create a skill」「Invalid name refused」「Delete a skill」與路徑逃逸被拒；`scripts/test-views.cjs` 涵蓋「Open a skill in the drawer」「Unsaved changes on close」「Edit memory from the console」、專案勾選存檔。

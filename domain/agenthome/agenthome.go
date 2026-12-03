@@ -22,6 +22,8 @@ var (
 	ErrHomeMissing = errors.New("the configured home is not a folder")
 	// ErrMemoryTooLarge is memory text over MaxMemoryBytes.
 	ErrMemoryTooLarge = errors.New("the memory text is too large")
+	// ErrMemoryOutside is a .brain or MEMORY.md that a link leads out of the home.
+	ErrMemoryOutside = errors.New("the memory file is outside the home")
 )
 
 // Homes resolves the homes of the agents of one database; DatabasePath must be absolute for absolute default homes.
@@ -43,8 +45,8 @@ func IsFolder(path string) bool {
 	return err == nil && info.IsDir()
 }
 
-// Files is what a home holds: the memory file .brain\MEMORY.md and the skills. Every skill method keeps to the skill
-// folders of home.
+// Files is what a home holds: the memory file .brain\MEMORY.md and the skills. The memory methods keep to home and every
+// skill method to the skill folders of home, links followed.
 type Files interface {
 	// ReadMemory is the content of the memory file, blank when there is none.
 	ReadMemory(home string) (string, error)

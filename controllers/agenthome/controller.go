@@ -173,6 +173,8 @@ func describe(err error, failedMessage string) error {
 		return errorpkg.ErrNotFound.Err().WithMessage("找不到這個 agent")
 	case errors.Is(err, agenthome.ErrMemoryTooLarge):
 		return errorpkg.ErrInvalidParameter.Err().WithMessage("記憶檔超過 64 KB 上限")
+	case errors.Is(err, agenthome.ErrMemoryOutside):
+		return errorpkg.ErrInvalidParameter.Err().WithMessage("記憶檔連到家以外的位置，不能在這裡讀寫")
 	case errors.Is(err, agenthome.ErrHomeMissing):
 		return errorpkg.ErrInvalidParameter.Err().WithMessage("這個 agent 的家不存在，請先到 Agent 頁修正")
 	case errors.Is(err, agenthome.ErrUnknownSkill):

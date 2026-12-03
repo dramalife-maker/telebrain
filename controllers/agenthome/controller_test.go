@@ -187,6 +187,50 @@ func Test_Controller_Memory_UnknownAgentAndMissingHome(t *testing.T) {
 	}
 }
 
+// Feature: agent 記憶檔
+//
+//	Scenario: .brain 連到家外時讀寫都拒絕，家外不變也不新增檔案；連到家裡別處照常（agent-home: Agent memory file）
+//	  Given .brain 是指到家外的 junction（裡面有或沒有 MEMORY.md），與指到家裡資料夾的 junction
+//	  When 讀與寫記憶
+//	  Then 家外的兩種都回 400 且回應沒有家外內容；家裡的讀寫成功
+func Test_Controller_Memory_StaysInsideTheHome(t *testing.T) {
+	for name, test := range map[string]struct {
+		hasFile, isInside bool
+	}{"outside with a memory file": {hasFile: true}, "outside without one": {}, "inside the home": {hasFile: true, isInside: true}} {
+		t.Run(name, func(t *testing.T) {
+			custom := t.TempDir()
+			target := t.TempDir()
+			if test.isInside {
+				target = filepath.Join(custom, "notes")
+				if err := os.MkdirAll(target, 0o750); err != nil {
+					t.Fatal(err)
+				}
+			}
+			file := filepath.Join(target, "MEMORY.md")
+			if test.hasFile {
+				writeFile(t, file, "secret")
+			}
+			link(t, target, filepath.Join(custom, ".brain"))
+			f := newFixture(t, custom)
+
+			read, content := f.call(t, http.MethodGet, "/2/memory", "")
+			written, answer := f.call(t, http.MethodPut, "/2/memory", memoryBody(t, "changed"))
+
+			stored, err := os.ReadFile(file)
+			if test.isInside {
+				if read != http.StatusOK || written != http.StatusOK || string(stored) != "changed" {
+					t.Fatalf("read %d %s, write %d %s, file %q", read, content, written, answer, stored)
+				}
+				return
+			}
+			isUnchanged := (test.hasFile && string(stored) == "secret") || (!test.hasFile && os.IsNotExist(err))
+			if read != http.StatusBadRequest || written != http.StatusBadRequest || strings.Contains(content, "secret") || !isUnchanged {
+				t.Fatalf("read %d %s, write %d %s, file %q %v", read, content, written, answer, stored, err)
+			}
+		})
+	}
+}
+
 // Feature: agent 家裡的 skill
 //
 //	Scenario: 列出家裡兩個位置的 SKILL.md，讀不了 frontmatter 的用資料夾名稱，使用者層級的不列（agent-home: Agent page shows home skills）
