@@ -2326,6 +2326,9 @@
   .settings-detail-heading h2 { font-size: var(--font-title); margin: 0; }
   .settings-effect { font-size: var(--font-small); font-weight: 400; padding: 2px 8px; border-radius: 999px; background: var(--pending-bg); color: var(--pending-text); }
   .settings-effect[data-effect="now"] { background: var(--success-bg); color: var(--success-text); }
+  #inbox-heading-account[data-account="connected"] { background: var(--success-bg); color: var(--success-text); }
+  #inbox-heading-account[data-account="lost"] { background: var(--danger-bg); color: var(--danger-text); }
+  #inbox-heading-account[hidden] { display: none; }
   .settings-effect-note { color: var(--subtle); font-size: var(--font-small); }
   .settings-effect-note[hidden] { display: none; }
   #view-settings .search-match { background: var(--selected); outline: 1px solid var(--accent); }

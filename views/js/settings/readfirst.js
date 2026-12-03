@@ -207,6 +207,7 @@ function renderSettingsGroups() {
   if (settingsSection === 'inbox') effect = typeof currentInboxTab !== 'undefined' && currentInboxTab === 'digest' ? 'restart' : 'now';
   setText('settings-effect', SETTINGS_EFFECT_TEXT[effect]);
   el('settings-effect').dataset.effect = effect;
+  el('inbox-heading-account').hidden = settingsSection !== 'inbox' || !el('inbox-heading-account').textContent;
   if (settingsSection === 'ai-overview' && typeof renderAiOverview === 'function') renderAiOverview();
   const note = settingsEffectNotes[settingsSection] || '';
   setText('settings-effect-note', note);

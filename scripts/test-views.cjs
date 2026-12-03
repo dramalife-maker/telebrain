@@ -1344,6 +1344,32 @@ async function check(name, body) {
       await context.close();
     });
 
+    await check('inbox heading shows whether the account is connected, only in the inbox section', async () => {
+      const { context, page, errors } = await fixture(browser, { userClientConnected: true });
+      const badge = page.locator('#inbox-heading-account');
+      const shown = async () => ({ visible: await badge.isVisible(), text: await badge.textContent(), state: await badge.getAttribute('data-account') });
+      await page.locator('[data-tool="settings"]').click();
+      await page.locator('[data-section="inbox"]').click();
+      await badge.waitFor({ state: 'visible' });
+      assert.deepEqual(await shown(), { visible: true, text: '帳號已連線', state: 'connected' });
+
+      await page.locator('[data-section="brain"]').click();
+      assert.equal(await badge.isVisible(), false, 'another section does not show it');
+      await page.evaluate(() => refreshUserClientStatus());
+      assert.equal(await badge.isVisible(), false, 'a status read keeps it hidden outside the inbox');
+      await page.locator('[data-section="inbox"]').click();
+      await badge.waitFor({ state: 'visible' });
+
+      let status = { ok: true, connected: false, user_client_configured: false, credentials_stored: true };
+      await context.route('**/settings/api/user-client/status', route => route.fulfill({ json: status }));
+      await page.evaluate(() => refreshUserClientStatus());
+      assert.deepEqual(await shown(), { visible: true, text: '帳號已斷線', state: 'lost' });
+      status = { ok: true, connected: false, user_client_configured: false, credentials_stored: false };
+      await page.evaluate(() => refreshUserClientStatus());
+      assert.deepEqual(await shown(), { visible: true, text: '尚未連接帳號', state: 'none' });
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
     // spectra-scenario: settings-web-ui / Re-login after the session expired
     // spectra-scenario: settings-web-ui / Chat picker requires a connected account
     await check('inbox account tab shows connected, disconnected with stored credentials, or not connected', async () => {

@@ -120,6 +120,11 @@ function renderInboxAccount(status) {
     button = '連接帳號';
   }
   setText('user-client-account-value', state);
+  // 收件匣標題旁的帳號狀態：connected／lost／none
+  const heading = el('inbox-heading-account');
+  heading.dataset.account = connected ? 'connected' : lost ? 'lost' : 'none';
+  heading.textContent = connected ? '帳號已連線' : lost ? '帳號已斷線' : '尚未連接帳號';
+  heading.hidden = settingsSection !== 'inbox';
   setText('user-client-status', detail);
   setText('user-client-account-btn', button);
   el('inbox-change-key').hidden = !credentialsStored;
