@@ -2405,7 +2405,8 @@
   .todo-sync-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .todo-sync-field label { font-size: var(--font-secondary); color: var(--muted); }
   .todo-sync-field input[type="text"], .todo-sync-field input[type="url"], .todo-sync-field input[type="password"],
-  .todo-sync-field select, .todo-sync-field textarea, .todo-sync-map select, .todo-sync-map input[type="text"] {
+  .todo-sync-field select, .todo-sync-field textarea, .todo-sync-map select, .todo-sync-map input[type="text"],
+  .todo-sync-push-param-value {
     width: 100%; box-sizing: border-box; font: inherit; font-size: var(--font-body);
     background: var(--input); border: 1px solid var(--input-border); border-radius: var(--radius-input);
     color: var(--text); padding: 8px 10px; min-width: 0;
