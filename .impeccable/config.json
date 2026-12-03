@@ -13,6 +13,15 @@
         ],
         "createdAt": "2026-11-08T01:50:00.000Z",
         "reason": "console design settled in docs/design/console.md (2026-11): neutral off-white background #F7F7F5 from the shared tokens"
+      },
+      {
+        "rule": "border-accent-on-rounded",
+        "value": "*",
+        "files": [
+          "views/css/pages.css"
+        ],
+        "createdAt": "2026-12-03T06:57:00.172Z",
+        "reason": "Agent: false positive, #todo-sync-steps button sets border-radius: 0, the 3px top border is a step indicator on a square edge"
       }
     ]
   }
