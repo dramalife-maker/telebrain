@@ -467,6 +467,33 @@ func Test_Controller_Skill_StaysInsideTheHome(t *testing.T) {
 	}
 }
 
+// Feature: agent 家裡的 skill
+//
+//	Scenario: 清單不讀也不列連到家外的 skill（agent-home: Agent home skills can be managed）
+//	  Given 家裡的 skill、指到家外資料夾的 junction skill，以及整個指到家外的 .agents\skills
+//	  When 取 skill 清單
+//	  Then 只有家裡的那一個，回應沒有家外檔案的任何內容
+func Test_Controller_Skills_LeavesOutLinksOutOfTheHome(t *testing.T) {
+	custom, outside, shared := t.TempDir(), t.TempDir(), t.TempDir()
+	writeFile(t, filepath.Join(custom, ".claude", "skills", "local", "SKILL.md"), "---\nname: local\n---\n")
+	writeFile(t, filepath.Join(outside, "SKILL.md"), "---\nname: secret-name\ndescription: secret-description\n---\n")
+	writeFile(t, filepath.Join(shared, "deep", "SKILL.md"), "---\nname: shared-name\ndescription: shared-description\n---\n")
+	link(t, outside, filepath.Join(custom, ".claude", "skills", "linked"))
+	if err := os.MkdirAll(filepath.Join(custom, ".agents"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	link(t, shared, filepath.Join(custom, ".agents", "skills"))
+	f := newFixture(t, custom)
+
+	status, body := f.call(t, http.MethodGet, "/2/skills", "")
+
+	want := `{"ok":true,"skills":[{"root":"claude","folder":"local","name":"local","description":"","path":` +
+		encode(t, filepath.Join(custom, ".claude", "skills", "local", "SKILL.md")) + `}]}`
+	if status != http.StatusOK || body != want {
+		t.Fatalf("%d %s", status, body)
+	}
+}
+
 // link makes path a junction (a symbolic link elsewhere than Windows) to target.
 func link(t *testing.T, target, path string) {
 	t.Helper()

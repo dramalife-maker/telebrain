@@ -104,11 +104,15 @@ func describeSkill(home string, ref domain.SkillRef, parsed document) domain.Ski
 	}
 }
 
-// Skills implements agenthome.Files: one skill for every folder of a skill folder that has a SKILL.md.
+// Skills implements agenthome.Files: one skill for every folder of a skill folder that has a SKILL.md. A skill folder or
+// SKILL.md that a link leads out of the home is neither read nor listed.
 func (Files) Skills(home string) ([]domain.Skill, error) {
 	skills := []domain.Skill{}
 	for _, root := range skillRoots {
 		parent := skillRootPath(home, root)
+		if !isWithin(home, parent) {
+			continue
+		}
 		entries, err := os.ReadDir(parent)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
@@ -117,7 +121,11 @@ func (Files) Skills(home string) ([]domain.Skill, error) {
 			return nil, fmt.Errorf("list %s: %w", parent, err)
 		}
 		for _, entry := range entries {
-			content, err := os.ReadFile(filepath.Join(parent, entry.Name(), skillFileName))
+			path := filepath.Join(parent, entry.Name(), skillFileName)
+			if !isWithin(parent, path) {
+				continue
+			}
+			content, err := os.ReadFile(path)
 			if err != nil {
 				continue
 			}
