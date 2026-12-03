@@ -661,6 +661,7 @@ func Test_Service_LoopWaitsForTheInitialDelayAndRereadsTheInterval(t *testing.T)
 	f := newFixture()
 	connector := f.addConnector(nil)
 	f.store.settings.IntervalHours = 1
+	f.deps.Switch = newSwitch(true, nil)
 	var rounds int
 	var mutex sync.Mutex
 	f.deps.Publisher = countingPublisher{on: func() { mutex.Lock(); rounds++; mutex.Unlock() }}

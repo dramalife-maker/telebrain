@@ -216,9 +216,9 @@
         <h2 class="automation-side-title">自動化</h2>
         <button type="button" data-automation="schedule" class="active">排程<small id="automation-summary-schedule"></small></button>
         <button type="button" data-automation="followups">追蹤事項<small id="automation-summary-followups"></small></button>
-        <button type="button" data-automation="sync">外部同步<small id="automation-summary-sync"></small></button>
+        <button type="button" data-automation="sync" hidden>外部同步<small id="automation-summary-sync"></small></button>
         <button type="button" data-automation="heartbeat">心跳<small id="automation-summary-heartbeat"></small><span id="automation-badge-heartbeat" class="settings-badge" hidden>未套用</span></button>
-        <p class="automation-hint">排程：定時要大腦做事。<br>追蹤事項：交辦後晚點回來確認。<br>外部同步：把待辦推到其他工具。<br>心跳：定時喚醒大腦看一輪待辦清單。</p>
+        <p class="automation-hint">排程：定時要大腦做事。<br>追蹤事項：交辦後晚點回來確認。<br><span id="automation-hint-sync" hidden>外部同步：把待辦推到其他工具。<br></span>心跳：定時喚醒大腦看一輪待辦清單。</p>
       </nav>
       <nav id="schedule-nav" class="list-detail-list schedule-list-nav" aria-label="排程清單">
         <div class="schedule-list-head">
@@ -299,10 +299,11 @@
     <button type="button" data-section="inbox">收件匣</button>
     <div class="settings-group-heading" data-groups="todo-types">待辦</div>
     <button type="button" data-section="todo-types" data-advanced>待辦類型</button>
-    <div class="settings-group-heading" data-groups="system scheduler logs">系統</div>
+    <div class="settings-group-heading" data-groups="system scheduler logs features">系統</div>
     <button type="button" data-section="system">連線與連接埠</button>
     <button type="button" data-section="scheduler">排程器</button>
     <button type="button" data-section="logs" data-advanced>日誌</button>
+    <button type="button" data-section="features" data-advanced>實驗功能</button>
   </nav>
     <div class="main-body list-detail-body">
       <button type="button" class="drill-back">← 設定</button>
@@ -652,6 +653,13 @@
             <label for="f-scheduler.max_lateness_minutes">最大延遲（分鐘）</label>
             <input id="f-scheduler.max_lateness_minutes" type="number" min="1">
           </div>
+        </section>
+        <section data-section-panel="features" data-advanced hidden>
+          <div class="row">
+            <label for="f-features.todo_sync">外部同步（實驗）</label>
+            <input id="f-features.todo_sync" type="checkbox">
+          </div>
+          <p class="hint">讓待辦同步到外部 MCP 服務。設定流程仍在改進，預設關閉；關閉時保留既有設定</p>
         </section>
         <section data-section-panel="todo-types" data-advanced hidden>
           <p class="page-description">待辦可以歸到這裡的類型。新增、改名、調整順序與刪除都會立即生效，不需要儲存或套用。</p>

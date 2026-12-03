@@ -77,6 +77,9 @@ func (command *SaveConfig) prepare(ctx context.Context, input dto.SaveConfigInpu
 		if !input.HasAdviceEnabled {
 			config.Inbox.AdviceEnabled = original.Inbox.AdviceEnabled
 		}
+		if !input.HasTodoSync {
+			config.Features.TodoSync = original.Features.TodoSync
+		}
 		config.MCP.Token = original.MCP.Token
 	} else {
 		if config.Chat.Token == settingsdomain.SecretMask {

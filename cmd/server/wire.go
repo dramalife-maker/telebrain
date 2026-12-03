@@ -219,6 +219,8 @@ var (
 		todosyncquery.NewTestPush,
 		todosyncquery.NewGetSettings,
 		todosyncquery.NewGetStatus,
+		todosyncquery.NewFeatureSwitch,
+		wire.Bind(new(todosyncdomain.FeatureSwitch), new(*todosyncquery.FeatureSwitch)),
 		todosyncservice.NewRunner,
 		wire.Bind(new(todosyncdomain.Trigger), new(*todosyncservice.Runner)),
 		wire.Bind(new(todosyncquery.RunState), new(*todosyncservice.Runner)),

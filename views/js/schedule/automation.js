@@ -11,6 +11,38 @@ const AUTOMATION_SECTIONS = ['schedule', 'followups', 'sync', 'heartbeat'];
 const FOLLOWUP_FILTERS = [['active', '進行中'], ['done', '已完成'], ['abandoned', '已放棄']];
 const FOLLOWUP_STATUS_TEXT = { active: '進行中', done: '已完成', abandoned: '已放棄' };
 
+// 設定 features.todo_sync；null＝尚未讀到。外部同步的子選單項目與面板、待辦編輯器的連接器參數區只在 true 時顯示。
+let todoSyncFeature = null;
+
+// 套用開關的值；關閉時正停在外部同步面板就改到排程。
+function applyTodoSyncFeature(enabled) {
+  const changed = todoSyncFeature !== enabled;
+  todoSyncFeature = enabled;
+  document.querySelector('#automation-side [data-automation="sync"]').hidden = !enabled;
+  el('automation-hint-sync').hidden = !enabled;
+  if (!changed) return;
+  if (!enabled) {
+    const params = el('todo-editor-params');
+    if (params) {
+      params.hidden = true;
+      params.replaceChildren();
+    }
+  }
+  if (automationSection !== 'sync') return;
+  showAutomationSection('sync');
+  if (!enabled && activeTool === 'schedule') writeView();
+  if (enabled && typeof refreshTodoSync === 'function') refreshTodoSync();
+}
+
+// 重讀開關；讀不到時維持原值。
+async function refreshTodoSyncFeature() {
+  try {
+    const res = await fetch('/settings/api/config');
+    const body = await res.json();
+    if (res.ok && body.ok !== false && body.config) applyTodoSyncFeature(!!body.config.features?.todo_sync);
+  } catch (_) {}
+}
+
 // URL 的 section：followups | sync | 排程編號；其餘都是排程。
 function automationSectionOf(section) {
   return section === 'followups' || section === 'sync' || section === 'heartbeat' ? section : 'schedule';
@@ -18,6 +50,7 @@ function automationSectionOf(section) {
 
 function showAutomationSection(name) {
   automationSection = AUTOMATION_SECTIONS.includes(name) ? name : 'schedule';
+  if (automationSection === 'sync' && todoSyncFeature === false) automationSection = 'schedule';
   for (const button of document.querySelectorAll('#automation-side [data-automation]')) {
     const selected = button.dataset.automation === automationSection;
     button.classList.toggle('active', selected);
@@ -27,7 +60,7 @@ function showAutomationSection(name) {
   el('schedule-nav').hidden = automationSection !== 'schedule';
   el('schedule-detail').hidden = automationSection !== 'schedule';
   el('automation-followups').hidden = automationSection !== 'followups';
-  el('automation-sync').hidden = automationSection !== 'sync';
+  el('automation-sync').hidden = automationSection !== 'sync' || todoSyncFeature !== true;
   el('automation-heartbeat').hidden = automationSection !== 'heartbeat';
   const create = el('schedule-create-container');
   if (create) create.hidden = activeTool !== 'schedule' || automationSection !== 'schedule';

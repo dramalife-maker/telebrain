@@ -44,6 +44,9 @@
     "enabled": false,
     "interval_minutes": 30
   },
+  "features": {
+    "todo_sync": false
+  },
   "providers": [
     { "id": 1, "kind": "claude-code", "name": "Claude Code", "command": "", "args": null, "env": {} },
     { "id": 2, "kind": "cursor", "name": "Cursor", "command": "", "args": null, "env": {} },

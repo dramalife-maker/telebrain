@@ -118,7 +118,7 @@ func Test_ScheduleDraft_ConflictWhileRunning(t *testing.T) {
 func Test_TodoConnector_Suggest(t *testing.T) {
 	verifies(t, "todo-sync-connectors", "AI-suggested connector settings")
 	mcp := harness.NewFakeMCP(t)
-	ctx, inst := startInstance(t)
+	ctx, inst := startSyncInstance(t)
 
 	inst.Agent.SetScript(t, harness.Script{Rules: []harness.Rule{
 		harness.ConnectorSuggestReplyRule(harness.DefaultConnectorSuggestion()),

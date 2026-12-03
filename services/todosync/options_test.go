@@ -446,7 +446,7 @@ func Test_Service_Loop_FetchesTheOptionsEachRound(t *testing.T) {
 	f.remote.script("list_projects", projects(1), nil)
 	refreshed := make(chan struct{}, 8)
 	counting := countingRefresher{inner: f.fetcher, rounds: refreshed}
-	deps := Dependencies{Connectors: f.repository, Settings: f.repository, Types: noTypes{}, Links: f.repository, Remote: f.remote, Publisher: noPublisher{}, Options: counting}
+	deps := Dependencies{Connectors: f.repository, Settings: f.repository, Types: noTypes{}, Links: f.repository, Remote: f.remote, Publisher: noPublisher{}, Options: counting, Switch: alwaysOn{}}
 
 	stop := NewService(deps, NewRunner()).Start(f.ctx, Options{Initial: 10 * time.Millisecond, Hour: 20 * time.Millisecond})
 	defer stop()
@@ -462,6 +462,10 @@ func Test_Service_Loop_FetchesTheOptionsEachRound(t *testing.T) {
 		t.Fatalf("cached %+v", f.cached(t, "param1"))
 	}
 }
+
+type alwaysOn struct{}
+
+func (alwaysOn) Enabled(context.Context) (bool, error) { return true, nil }
 
 type noTypes struct{}
 

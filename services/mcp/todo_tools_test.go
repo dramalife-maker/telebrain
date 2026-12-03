@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -23,7 +24,16 @@ type toolsFixture struct {
 	todos     *fake.Todos
 	types     *fake.TypeStore
 	publisher *fake.Publisher
+	feature   *syncFeature
 }
+
+// syncFeature is the todo sync switch of the tools under test.
+type syncFeature struct {
+	on  bool
+	err error
+}
+
+func (feature *syncFeature) Enabled(context.Context) (bool, error) { return feature.on, feature.err }
 
 // newToolsFixture builds the tools on in-memory fakes; the type "工作" has id 1 and routes to connector 5.
 func whenOf(text string) *todo.When {
@@ -43,6 +53,7 @@ func newToolsFixture(t *testing.T, connectors todo.ConnectorCatalog) toolsFixtur
 	}
 	todos.Types[typeID] = "工作"
 	clock := func() time.Time { return fixedNow }
+	feature := &syncFeature{on: true}
 	tools := NewTodoTools(
 		todocommand.NewCreateTodo(todos, publisher, clock),
 		todocommand.NewUpdateTodo(todos, publisher, clock),
@@ -50,8 +61,9 @@ func newToolsFixture(t *testing.T, connectors todo.ConnectorCatalog) toolsFixtur
 		todoquery.NewGetTodo(todos),
 		todoquery.NewListTodosByStatus(todos),
 		typequery.NewGetTypeCatalog(types, fake.Connectors(connectors)),
+		feature,
 	)
-	return toolsFixture{tools: tools, todos: todos, types: types, publisher: publisher}
+	return toolsFixture{tools: tools, todos: todos, types: types, publisher: publisher, feature: feature}
 }
 
 // Feature: MCP 待辦工具
@@ -295,6 +307,41 @@ func Test_TodoTools_Card_ShowsConnectorParams(t *testing.T) {
 
 	if !strings.Contains(added, "⚠️ 缺少參數：指派人（補上後才會同步）") || !strings.Contains(updated, "參數：指派人 小明") {
 		t.Fatalf("added:\n%s\nupdated:\n%s", added, updated)
+	}
+}
+
+// Feature: 外部同步總開關
+//
+//	Scenario: 開關關著或讀不到時，類型清單與確認卡不帶連接器與參數資訊（todo-sync-feature-toggle: Disabled sync is hidden）
+//	  Given 類型「工作」與沒有類型的待辦都指向有必填參數的連接器
+//	  When 開關關閉、讀取失敗時呼叫 mytodo_type_list 與新增該類型待辦
+//	  Then 每筆類型的 connector 為 null、params 為 []；確認卡沒有缺少參數警告與參數行
+//
+// spectra-scenario: todo-sync-feature-toggle / Brain sees no connector
+func Test_TodoTools_LeaveOutConnectorsWhileSyncIsOff(t *testing.T) {
+	for name, feature := range map[string]syncFeature{"off": {}, "unreadable": {on: true, err: errors.New("database is locked")}} {
+		t.Run(name, func(t *testing.T) {
+			connectorID := int64(5)
+			fixture := newToolsFixture(t, todo.ConnectorCatalog{
+				Connectors:         []todo.Connector{{ID: 5, Name: "TestConn", Params: []todo.ConnectorParam{{Name: "assignee", Label: "指派人", Required: true}}}},
+				DefaultConnectorID: &connectorID,
+			})
+			fixture.types.Connectors[5] = true
+			if err := fixture.types.Update(context.Background(), 1, todo.TypeUpdate{ConnectorID: todo.OptionalInt64{Set: true, Value: &connectorID}}); err != nil {
+				t.Fatal(err)
+			}
+			*fixture.feature = feature
+
+			listed := fixture.tools.TypeList(context.Background())
+			added := fixture.tools.Add(context.Background(), AddArguments{Title: "報價單", Type: pointerTo("工作")})
+
+			if strings.Contains(listed, "TestConn") || strings.Contains(listed, "assignee") || strings.Count(listed, `"connector":null`) != 2 || strings.Count(listed, `"params":[]`) != 2 || !strings.Contains(listed, `"name":"工作"`) {
+				t.Fatalf("type list: %s", listed)
+			}
+			if !strings.Contains(added, "已新增待辦") || strings.Contains(added, "指派人") || strings.Contains(added, "同步") {
+				t.Fatalf("card:\n%s", added)
+			}
+		})
 	}
 }
 

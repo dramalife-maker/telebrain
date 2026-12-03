@@ -26,6 +26,22 @@ func connectorStatusMap() map[string]any {
 	}
 }
 
+// enableTodoSync turns features.todo_sync on through the settings API; the change takes effect without an apply.
+func enableTodoSync(ctx context.Context, t *testing.T, inst *harness.Instance) {
+	t.Helper()
+	config := loadConfigObject(ctx, t, inst)
+	config["features"] = map[string]any{"todo_sync": true}
+	inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPut, "/settings/api/config", config)
+}
+
+// startSyncInstance is startInstance with the external todo sync turned on.
+func startSyncInstance(t *testing.T) (context.Context, *harness.Instance) {
+	t.Helper()
+	ctx, inst := startInstance(t)
+	enableTodoSync(ctx, t, inst)
+	return ctx, inst
+}
+
 // connectorPayload builds a POST /api/todo-connectors body.
 func connectorPayload(name, url, token, createTool string) map[string]any {
 	return map[string]any{

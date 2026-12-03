@@ -49,6 +49,7 @@ type Config struct {
 	Scheduler SchedulerConfig        `json:"scheduler"`
 	Inbox     InboxConfig            `json:"inbox"`
 	Heartbeat HeartbeatConfig        `json:"heartbeat"`
+	Features  FeaturesConfig         `json:"features"`
 	Providers []ProviderConfig       `json:"providers"`
 	Agents    map[string]AgentConfig `json:"agents"`
 }
@@ -121,6 +122,12 @@ type HeartbeatConfig struct {
 	Enabled         bool    `json:"enabled"`
 	IntervalMinutes uint64  `json:"interval_minutes"`
 	ActiveHours     *string `json:"active_hours,omitempty"`
+}
+
+// FeaturesConfig holds the switches of the experimental features; every one is off by default.
+type FeaturesConfig struct {
+	// TodoSync makes the external todo sync available.
+	TodoSync bool `json:"todo_sync"`
 }
 
 // AgentConfig is one agent: a name for work, the provider it runs on and how it uses it.

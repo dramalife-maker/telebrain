@@ -102,6 +102,30 @@ func Test_SaveConfig_Handle_KeepsStoredSecrets_MaskedValues(t *testing.T) {
 
 // Feature: 儲存設定
 //
+//	Scenario: 請求沒帶 features.todo_sync 時保留原值，帶了就用帶的值（todo-sync-feature-toggle: Omitted field keeps the value）
+//	  Given 已儲存的設定開著外部同步
+//	  When 儲存一份沒帶 features.todo_sync 的設定，再儲存一份帶 false 的
+//	  Then 第一次存下的仍是開啟；第二次存下的是關閉
+//
+// spectra-scenario: todo-sync-feature-toggle / Omitted field keeps the value
+func Test_SaveConfig_Handle_KeepsTheTodoSyncSwitch_WhenOmitted(t *testing.T) {
+	stored := buildValidConfig()
+	stored.Features.TodoSync = true
+	repository := &memoryRepository{result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: stored}}
+	handler := command.NewSaveConfig(repository, &fakeRuntime{isPortFree: true})
+
+	omittedErr := handler.Handle(context.Background(), dto.SaveConfigInput{Config: buildValidConfig()})
+	omitted := repository.saved.Features.TodoSync
+	givenErr := handler.Handle(context.Background(), dto.SaveConfigInput{Config: buildValidConfig(), HasTodoSync: true})
+	given := repository.saved.Features.TodoSync
+
+	if omittedErr != nil || givenErr != nil || !omitted || given {
+		t.Fatalf("omitted kept %v, given false saved %v (errors %v %v)", omitted, given, omittedErr, givenErr)
+	}
+}
+
+// Feature: 儲存設定
+//
 //	Scenario: 首次儲存時 mcp.token 為遮罩值就產生新的
 //	  Given 資料庫沒有設定
 //	  When 儲存的 mcp.token 是遮罩值

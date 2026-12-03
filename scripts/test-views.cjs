@@ -318,7 +318,8 @@ async function fixture(browser, options = {}) {
     let body = { ok: true };
     if (url.pathname === '/settings/api/config') {
       const stored = (running ? options.runningConfig : options.storedConfig?.()) || options.config || config;
-      const current = stored.providers ? stored : { ...stored, providers: defaultProviders() };
+      // 外部同步預設開啟；測關閉時在 config 帶 features.todo_sync: false
+      const current = { features: { todo_sync: true }, ...(stored.providers ? stored : { ...stored, providers: defaultProviders() }) };
       const isTemplate = options.firstRun && !running && !options.storedConfig?.();
       body = { config: current, source: isTemplate ? 'template' : 'store', notice: isTemplate ? options.notice : undefined, defaults: { brain_briefing: '預設工作指示' }, secret_hints: { 'chat.token': 'a1B2', 'inbox.user_client_api_hash': 'h1H2' } };
     }
@@ -2546,8 +2547,8 @@ async function check(name, body) {
         }
       });
       assert.deepEqual(await page.locator('.settings-group-heading').allTextContents(), ['AI', 'Telegram', '待辦', '系統']);
-      assert.deepEqual(await page.locator('#view-settings nav.side [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['ai-overview', 'models', 'agents', 'brain', 'chat', 'inbox', 'todo-types', 'system', 'scheduler', 'logs']);
-      assert.deepEqual(await page.locator('#view-settings nav.side [data-section]').allInnerTexts().then(texts => texts.map(text => text.split('\n')[0].replace(/\s*未套用\s*$/, ''))), ['AI 總覽', 'AI Provider', 'Agent', '大腦', '聊天', '收件匣', '待辦類型', '連線與連接埠', '排程器', '日誌']);
+      assert.deepEqual(await page.locator('#view-settings nav.side [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['ai-overview', 'models', 'agents', 'brain', 'chat', 'inbox', 'todo-types', 'system', 'scheduler', 'logs', 'features']);
+      assert.deepEqual(await page.locator('#view-settings nav.side [data-section]').allInnerTexts().then(texts => texts.map(text => text.split('\n')[0].replace(/\s*未套用\s*$/, ''))), ['AI 總覽', 'AI Provider', 'Agent', '大腦', '聊天', '收件匣', '待辦類型', '連線與連接埠', '排程器', '日誌', '實驗功能']);
       assert.match(await page.locator('[data-section="chat"] .settings-summary').textContent(), /主場 -456/);
       assert.match(await page.locator('[data-section="system"] .settings-summary').textContent(), /127\.0\.0\.1:8765/);
       assert.match(await page.locator('[data-section="scheduler"] .settings-summary').textContent(), /秒輪詢 · 台灣時間/);
@@ -2571,7 +2572,7 @@ async function check(name, body) {
       assert.deepEqual(await page.locator('#view-settings nav.side [data-section]:visible').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['agents']);
 
       await page.locator('#settings-search').fill('');
-      assert.equal(await page.locator('#view-settings nav.side [data-section]:visible').count(), 10);
+      assert.equal(await page.locator('#view-settings nav.side [data-section]:visible').count(), 11);
       await page.locator('[data-section="models"]').click();
       assert.equal(await page.locator('#settings-effect').textContent(), '重啟後生效');
       assert.equal(await page.locator('#settings-effect-note').textContent(), '模型勾選即時生效；啟動設定要儲存並套用');
@@ -6190,8 +6191,8 @@ async function check(name, body) {
       }
       await page.setViewportSize({ width: 1280, height: 800 });
       assert.deepEqual(await page.locator('nav.tools [data-tool]').evaluateAll(nodes => nodes.map(e => e.dataset.tool)), ['overview', 'calendar', 'inbox', 'schedule', 'data', 'settings']);
-      assert.deepEqual(await page.locator('#view-settings [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['ai-overview', 'models', 'agents', 'brain', 'chat', 'inbox', 'todo-types', 'system', 'scheduler', 'logs']);
-      for (const section of ['ai-overview', 'models', 'agents', 'brain', 'chat', 'inbox', 'todo-types', 'system', 'scheduler', 'logs']) {
+      assert.deepEqual(await page.locator('#view-settings [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['ai-overview', 'models', 'agents', 'brain', 'chat', 'inbox', 'todo-types', 'system', 'scheduler', 'logs', 'features']);
+      for (const section of ['ai-overview', 'models', 'agents', 'brain', 'chat', 'inbox', 'todo-types', 'system', 'scheduler', 'logs', 'features']) {
         await page.locator(`[data-section="${section}"]`).click();
         await page.waitForTimeout(100);
         const missing = await page.locator('input:visible,textarea:visible,select:visible').evaluateAll(nodes => nodes.filter(e => !e.labels?.length && !e.getAttribute('aria-label') && !e.getAttribute('aria-labelledby')).map(e => e.id));
@@ -8701,6 +8702,67 @@ async function check(name, body) {
       await page.locator('#settings-apply-dialog').waitFor({ state: 'visible' });
       assert.doesNotMatch(await page.locator('#settings-apply-description').innerText(), /會變成無類型/);
       await page.locator('#cancel-settings-apply').click();
+      await context.close();
+    });
+
+    // spectra-scenario: todo-sync-feature-toggle / Hidden while off
+    // spectra-scenario: todo-sync-feature-toggle / Shown after enabling
+    // spectra-scenario: todo-sync-feature-toggle / Toggle saved
+    await check('external sync is hidden until the experimental switch is saved, and hidden again when it is turned off', async () => {
+      let stored = { ...config, features: { todo_sync: false } };
+      const { context, page, calls, reads, errors } = await fixture(browser, {
+        storedConfig: () => stored,
+        write: async route => {
+          if (new URL(route.request().url()).pathname === '/settings/api/config') stored = route.request().postDataJSON();
+          return route.fulfill({ json: { ok: true } });
+        },
+      });
+      const todos = [{ id: 7, title: '報價單', content: '', status: 'open', type: { id: 1, name: '工作' }, due_at: '2026-11-06', due_date: '2026-11-06' }];
+      await context.route('**/api/todos', route => route.fulfill({ json: { ok: true, today: '2026-11-06', timezone: 'Asia/Taipei', todos } }));
+      await context.route('**/api/todos/*', route => fulfillTodoDetail(route, todos));
+      await context.route('**/api/todos/completed**', route => route.fulfill({ json: { ok: true, todos: [] } }));
+      await context.route('**/api/todo-types', route => route.fulfill({ json: { ok: true, types: [{ id: 1, name: '工作', connector_id: 5 }] } }));
+      await context.route('**/api/todo-connectors', route => route.fulfill({ json: { ok: true, connectors: [{ id: 5, name: 'Notion', enabled: true, url: 'http://notion.example/mcp', params: [{ name: 'assignee', label: '指派人', required: true }] }] } }));
+      await context.route('**/api/todo-sync/settings', route => route.fulfill({ json: { ok: true, interval_hours: 3, default_connector_id: null } }));
+      const syncItem = page.locator('#automation-side [data-automation="sync"]');
+      const openEditor = async () => {
+        await page.locator('#overview-day-list .todo-row[data-id="7"] .todo-content').click();
+        await page.locator('#todo-editor-dialog').waitFor({ state: 'visible' });
+        await page.waitForFunction(() => document.querySelector('#todo-editor-type').value === '1');
+      };
+
+      await page.goto('http://telebrain.test/?view=schedule&section=sync');
+      await page.locator('#schedule-nav').waitFor({ state: 'visible' });
+      assert.equal(await syncItem.isVisible(), false, 'no sync item while off');
+      assert.equal(await page.locator('#automation-sync').isVisible(), false, 'no sync panel while off');
+      await page.goto('http://telebrain.test/?view=overview');
+      await openEditor();
+      assert.equal(await page.locator('#todo-editor-params').isVisible(), false, 'no connector parameters while off');
+      assert.equal(reads.some(path => path.startsWith('/api/todo-connectors') || path.startsWith('/api/todo-sync')), false, 'the sync API is not read while off');
+      await page.locator('#todo-editor-cancel').click();
+
+      await page.goto('http://telebrain.test/?view=settings&section=features');
+      const toggle = page.getByLabel('外部同步（實驗）');
+      await toggle.waitFor({ state: 'visible' });
+      assert.equal(await toggle.isChecked(), false);
+      await toggle.check();
+      await page.locator('#save').click();
+      await page.locator('#confirm-settings-apply').click();
+      await page.waitForFunction(() => !document.getElementById('reconnect-notice').hidden);
+      assert.equal(calls.filter(call => call.path === '/settings/api/config').at(-1).body.features.todo_sync, true, 'the save carries the switch');
+
+      await page.locator('button[data-tool="schedule"]').first().click();
+      await syncItem.waitFor({ state: 'visible' });
+      await syncItem.click();
+      await page.locator('#automation-sync').waitFor({ state: 'visible' });
+
+      // 另一個分頁關掉開關：收到 settings 即時事件
+      stored = { ...stored, features: { todo_sync: false } };
+      await page.evaluate(() => runLiveHandlers('settings'));
+      await syncItem.waitFor({ state: 'hidden' });
+      assert.equal(await page.locator('#automation-sync').isVisible(), false, 'the panel closes');
+      assert.equal(await page.locator('#schedule-nav').isVisible(), true, 'back to the first item');
+      assert.deepEqual(errors, []);
       await context.close();
     });
 

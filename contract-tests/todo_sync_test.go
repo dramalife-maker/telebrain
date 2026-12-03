@@ -26,7 +26,7 @@ func Test_TodoSync_RunPushAndHold(t *testing.T) {
 		{Match: "create_task", ResultJSON: map[string]any{"id": "EXT-1"}},
 		{Match: "update_task", ResultJSON: map[string]any{"ok": true}},
 	})
-	ctx, inst := startInstance(t)
+	ctx, inst := startSyncInstance(t)
 
 	body := connectorPayload("Notion", mcp.URL(), extMCPToken, "create_task")
 	body["params"] = []any{map[string]any{
@@ -126,4 +126,29 @@ func Test_TodoSync_RunPushAndHold(t *testing.T) {
 		running, _ := st["running"].(bool)
 		return !running
 	})
+}
+
+// Feature: 外部同步總開關
+//
+//	Scenario: 新安裝預設關閉，外部同步 API 回 409；用設定 API 打開後不必套用就能用（todo-sync-feature-toggle: Disabled sync API is refused）
+//	  Given 沒改過開關的執行中實例
+//	  When 讀設定、列連接器、手動同步，再打開開關後列連接器
+//	  Then features.todo_sync 為 false；兩個請求回 409「外部同步未開啟」；打開後回 200
+//
+// spectra-scenario: todo-sync-feature-toggle / Default is off
+// spectra-scenario: todo-sync-feature-toggle / Manual run refused
+// spectra-scenario: todo-sync-feature-toggle / Enabled API works
+func Test_TodoSync_OffByDefault(t *testing.T) {
+	verifies(t, "todo-sync-feature-toggle", "Disabled sync API is refused")
+	ctx, inst := startInstance(t)
+
+	features := readObject(t, loadConfigObject(ctx, t, inst), "features")
+	listed := inst.Console.Expect(ctx, t, http.StatusConflict, http.MethodGet, "/api/todo-connectors", nil).DecodeObject(t)
+	run := inst.Console.Expect(ctx, t, http.StatusConflict, http.MethodPost, "/api/todo-sync/run", nil).DecodeObject(t)
+	enableTodoSync(ctx, t, inst)
+	connectors := listConnectors(ctx, t, inst)
+
+	if features["todo_sync"] != false || listed["error"] != "外部同步未開啟" || run["error"] != "外部同步未開啟" || len(connectors) != 0 {
+		t.Fatalf("features %v, list %v, run %v, connectors after enabling %v", features, listed, run, connectors)
+	}
 }

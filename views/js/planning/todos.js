@@ -705,14 +705,16 @@ function currentTodoEditorParamValues() {
 
 async function loadTodoEditorCatalog() {
   try {
+    // 外部同步關閉時不讀連接器；開關狀態未知時照讀，409 的回應當作沒有連接器。
+    const syncRead = url => (todoSyncFeature === false ? Promise.resolve(null) : fetch(url));
     const [typesRes, connectorsRes, settingsRes] = await Promise.all([
       fetch('/api/todo-types'),
-      fetch('/api/todo-connectors'),
-      fetch('/api/todo-sync/settings'),
+      syncRead('/api/todo-connectors'),
+      syncRead('/api/todo-sync/settings'),
     ]);
     const typesBody = await typesRes.json().catch(() => ({}));
-    const connectorsBody = await connectorsRes.json().catch(() => ({}));
-    const settingsBody = await settingsRes.json().catch(() => ({}));
+    const connectorsBody = connectorsRes ? await connectorsRes.json().catch(() => ({})) : {};
+    const settingsBody = settingsRes ? await settingsRes.json().catch(() => ({})) : {};
     todoEditorTypes = Array.isArray(typesBody.types) ? typesBody.types : [];
     todoEditorConnectors = Array.isArray(connectorsBody.connectors) ? connectorsBody.connectors : [];
     todoEditorDefaultConnector = settingsBody.default_connector_id == null ? null : settingsBody.default_connector_id;
@@ -733,7 +735,7 @@ function connectorForTodoType(typeId) {
 function renderTodoEditorParams(typeId, values) {
   const box = el('todo-editor-params');
   if (!box) return;
-  const connector = connectorForTodoType(typeId);
+  const connector = todoSyncFeature === false ? null : connectorForTodoType(typeId);
   const defs = connector && Array.isArray(connector.params) ? connector.params : [];
   box.replaceChildren();
   if (!defs.length) {

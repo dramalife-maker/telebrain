@@ -36,6 +36,8 @@ type Dependencies struct {
 	Remote     todosync.Remote
 	Publisher  event.Publisher
 	Options    OptionsRefresher
+	// Switch is the feature switch the sync loop reads before each round; nil reads as turned off.
+	Switch todosync.FeatureSwitch
 }
 
 // Engine pushes local todos to the connectors they route to. A failed call is recorded on the link and does not

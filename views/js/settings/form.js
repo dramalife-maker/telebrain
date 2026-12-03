@@ -65,6 +65,9 @@ function collect() {
       user_client_api_hash: val('f-uc.api_hash').trim(),
       advice_enabled: !!(el('f-inbox.advice_enabled') && el('f-inbox.advice_enabled').checked),
     },
+    features: {
+      todo_sync: el('f-features.todo_sync').checked,
+    },
     providers: collectProviders(),
     agents: collectAgents(),
   };
@@ -110,6 +113,7 @@ function fillForm(config) {
   setVal('f-heartbeat.interval_minutes', heartbeat.interval_minutes);
   setVal('f-heartbeat.active_hours', heartbeat.active_hours || '');
   if (typeof renderHeartbeatSummary === 'function') renderHeartbeatSummary();
+  el('f-features.todo_sync').checked = !!config.features?.todo_sync;
   setVal('f-scheduler.poll_interval_seconds', config.scheduler && config.scheduler.poll_interval_seconds);
   setVal('f-scheduler.max_lateness_minutes', config.scheduler && config.scheduler.max_lateness_minutes);
 
@@ -136,6 +140,7 @@ function sectionFor(field) {
   if (field.startsWith('inbox.') || field.startsWith('user-client')) return 'inbox';
   if (field.startsWith('brain.')) return 'brain';
   if (field.startsWith('heartbeat.')) return 'heartbeat';
+  if (field.startsWith('features.')) return 'features';
   if (field.startsWith('agents')) return 'agents';
   if (field.startsWith('providers')) return 'models';
   return null;

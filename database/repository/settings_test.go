@@ -56,6 +56,7 @@ func buildStoredConfig() settingsdomain.Config {
 	config.Inbox.UserClientAPIID = &apiID
 	config.Inbox.UserClientAPIHash = "hash"
 	config.Inbox.AdviceEnabled = true
+	config.Features.TodoSync = true
 	config.Heartbeat = settingsdomain.HeartbeatConfig{Enabled: true, IntervalMinutes: 15, ActiveHours: &activeHours}
 	config.Providers[0].Args = []string{"--x"}
 	config.Providers[0].Env = settingsdomain.EnvVars{"CLAUDE_CONFIG_DIR": `D:\claude-work`, "EMPTY": ""}

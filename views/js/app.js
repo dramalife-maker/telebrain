@@ -62,6 +62,8 @@ onLiveEvent('todo-sync', () => {
     if (typeof refreshTodoSync === 'function') refreshTodoSync();
   }
 });
+// 首次設定精靈開著時自動化進不去，不讀開關。
+onLiveEvent('settings', () => { if (!simpleMode) refreshTodoSyncFeature(); });
 onLiveEvent('settings', () => {
   // 首次設定畫面、啟動步驟、收件匣步驟與進行中的儲存、套用不重讀設定
   if (activeTool !== 'settings' || simpleMode || settingsBusy || startingStepShown() || inboxSetupShown()) return;

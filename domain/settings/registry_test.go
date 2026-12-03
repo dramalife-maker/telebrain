@@ -15,13 +15,13 @@ var settingKeys = []string{
 	"brain.session_reset_after_hours", "brain.doc_download_retention_hours", "scheduler.poll_interval_seconds",
 	"scheduler.max_lateness_minutes", "inbox.digest_times", "inbox.raw_retention_days", "inbox.summary_retention_days",
 	"inbox.processed_retention_days", "heartbeat.enabled", "heartbeat.interval_minutes", "heartbeat.active_hours",
-	"inbox.user_client_api_id", "inbox.user_client_api_hash", "inbox.advice_enabled",
+	"inbox.user_client_api_id", "inbox.user_client_api_hash", "inbox.advice_enabled", "features.todo_sync",
 	"state.inbox_user_client_configured", "state.onboarding_checklist_dismissed",
 }
 
 // Feature: 設定 key 的註冊表
 //
-//	Scenario: 註冊表恰好是設計對照表的 28 個 key，key 名稱是小寫，只有 state. 開頭的是狀態旗標（settings-sqlite-store: Application settings are stored as key-value rows）
+//	Scenario: 註冊表恰好是設計對照表的 29 個 key，key 名稱是小寫，只有 state. 開頭的是狀態旗標（settings-sqlite-store: Application settings are stored as key-value rows）
 //	  Given 註冊表
 //	  When 列出所有 key
 //	  Then 與對照表的 key 與順序相同；每個 key 是小寫；狀態旗標恰好是兩個 state. key；查不到的 key 不在表內
@@ -51,6 +51,7 @@ func Test_Registry_ListsTheDesignTable(t *testing.T) {
 //	  Then 各分組的值與 NewFirstRunConfig 相同
 //
 // spectra-scenario: settings-sqlite-store / Missing key reads its default
+// spectra-scenario: todo-sync-feature-toggle / Default is off
 func Test_Registry_DefaultsMatchTheFirstRunTemplate(t *testing.T) {
 	var config Config
 
@@ -64,6 +65,7 @@ func Test_Registry_DefaultsMatchTheFirstRunTemplate(t *testing.T) {
 		"chat": {config.Chat.Token + "|" + string(rune(config.Chat.GroupID)), template.Chat.Token + "|" + string(rune(template.Chat.GroupID))},
 		"mcp":  {config.MCP, template.MCP}, "brain": {config.Brain, template.Brain}, "scheduler": {config.Scheduler, template.Scheduler},
 		"inbox": {config.Inbox, template.Inbox}, "heartbeat": {config.Heartbeat, template.Heartbeat},
+		"features": {config.Features, FeaturesConfig{}},
 	} {
 		got, want := pair[0], pair[1]
 		if name == "inbox" {
@@ -98,6 +100,7 @@ func Test_Registry_RowsRoundTripAConfig(t *testing.T) {
 	original.Inbox.DigestTimes, original.Inbox.RawRetentionDays, original.Inbox.SummaryRetentionDays, original.Inbox.ProcessedRetentionDays = []string{"09:00"}, 0, 90, 1
 	original.Inbox.UserClientAPIID, original.Inbox.UserClientAPIHash, original.Inbox.AdviceEnabled = &apiID, "hash", true
 	original.Inbox.UserClientConfigured = true
+	original.Features.TodoSync = true
 	original.Heartbeat.Enabled, original.Heartbeat.IntervalMinutes, original.Heartbeat.ActiveHours = true, 15, &hours
 
 	rows, err := original.SettingRows()
@@ -151,7 +154,7 @@ func Test_Registry_EmptyValuesHaveNoRow(t *testing.T) {
 			t.Errorf("%s = %q, want %q", key, keys[key], want)
 		}
 	}
-	if err != nil || len(rows) != 15 {
+	if err != nil || len(rows) != 16 {
 		t.Fatalf("err %v, %d rows: %v", err, len(rows), keys)
 	}
 }

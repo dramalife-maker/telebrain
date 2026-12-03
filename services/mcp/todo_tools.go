@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	todocommand "telebrain/application/todo/command"
@@ -12,6 +13,7 @@ import (
 	todoquery "telebrain/application/todo/query"
 	typequery "telebrain/application/todotype/query"
 	"telebrain/domain/todo"
+	"telebrain/domain/todosync"
 )
 
 const (
@@ -29,6 +31,8 @@ type TodoTools struct {
 	getTodo     *todoquery.GetTodo
 	listTodos   *todoquery.ListTodosByStatus
 	typeCatalog *typequery.GetTypeCatalog
+	// syncSwitch decides whether the answers carry connector information.
+	syncSwitch todosync.FeatureSwitch
 }
 
 // NewTodoTools creates the tools.
@@ -39,10 +43,12 @@ func NewTodoTools(
 	getTodo *todoquery.GetTodo,
 	listTodos *todoquery.ListTodosByStatus,
 	typeCatalog *typequery.GetTypeCatalog,
+	syncSwitch todosync.FeatureSwitch,
 ) *TodoTools {
 	return &TodoTools{
 		createTodo: createTodo, updateTodo: updateTodo, setStatus: setStatus,
 		getTodo: getTodo, listTodos: listTodos, typeCatalog: typeCatalog,
+		syncSwitch: syncSwitch,
 	}
 }
 
@@ -138,11 +144,15 @@ type typeListEntry struct {
 	Params      []todo.ConnectorParam `json:"params"`
 }
 
-// TypeList answers with the todo types, their instructions and connector parameter definitions as JSON.
+// TypeList answers with the todo types, their instructions and connector parameter definitions as JSON; the
+// connector fields stay empty while the todo sync is off.
 func (tools *TodoTools) TypeList(ctx context.Context) string {
 	catalog, err := tools.typeCatalog.Handle(ctx)
 	if err != nil {
 		return "錯誤：" + err.Error()
+	}
+	if !tools.syncEnabled(ctx) {
+		catalog.Connectors = todo.ConnectorCatalog{}
 	}
 	entries := make([]typeListEntry, 0, len(catalog.Types)+1)
 	for _, stored := range catalog.Types {
@@ -201,10 +211,22 @@ func (tools *TodoTools) card(ctx context.Context, action cardAction, id int64, f
 		return fallback
 	}
 	var connector *todo.Connector
-	if catalog, err := tools.typeCatalog.Handle(ctx); err == nil {
-		connector = connectorOf(catalog, row.TypeID)
+	if tools.syncEnabled(ctx) {
+		if catalog, err := tools.typeCatalog.Handle(ctx); err == nil {
+			connector = connectorOf(catalog, row.TypeID)
+		}
 	}
 	return buildCard(action, row, connector)
+}
+
+// syncEnabled reads the todo sync switch; a switch that cannot be read is off.
+func (tools *TodoTools) syncEnabled(ctx context.Context) bool {
+	enabled, err := tools.syncSwitch.Enabled(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "could not read the todo sync switch", "error", err)
+		return false
+	}
+	return enabled
 }
 
 // connectorOf is the connector a todo of the given type routes to, or nil.

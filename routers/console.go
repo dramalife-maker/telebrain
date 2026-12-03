@@ -30,6 +30,7 @@ import (
 	userclientctrl "telebrain/controllers/userclient"
 	viewsctrl "telebrain/controllers/views"
 	runtimedomain "telebrain/domain/runtime"
+	todosyncdomain "telebrain/domain/todosync"
 
 	"github.com/gofiber/fiber/v3"
 )
@@ -51,6 +52,8 @@ const (
 
 // Extras are the controllers of the console routes that need nothing of the others; a nil one is not served.
 type Extras struct {
+	// SyncSwitch decides whether the todo sync routes are served; nil refuses them.
+	SyncSwitch    todosyncdomain.FeatureSwitch
 	Followups     *followupctrl.Controller
 	Calendar      *calendarctrl.Controller
 	Changelog     *changelogctrl.Controller
@@ -155,7 +158,8 @@ func (console *Console) Register(app *fiber.App) {
 			todoTypes.Delete("/:id", handler.ResponseHandler(console.todoTypes.Delete))
 		}
 
-		connectors := api.Group("/todo-connectors", middleware.RequireRunning(console.runtime, syncUnavailableMessage))
+		syncEnabled := middleware.RequireTodoSync(console.extras.SyncSwitch, syncUnavailableMessage)
+		connectors := api.Group("/todo-connectors", middleware.RequireRunning(console.runtime, syncUnavailableMessage), syncEnabled)
 		{
 			connectors.Get("", handler.EmptyHandler(console.todoSync.List))
 			connectors.Post("", handler.BodyHandler(console.todoSync.Create, handler.WithUnmarshalMessage(requestUnparsableMessage)))
@@ -170,7 +174,7 @@ func (console *Console) Register(app *fiber.App) {
 			connectors.Post("/:id/params/:name/refresh-options", handler.EmptyHandler(console.todoSync.RefreshOptions))
 		}
 
-		todoSync := api.Group("/todo-sync", middleware.RequireRunning(console.runtime, syncUnavailableMessage))
+		todoSync := api.Group("/todo-sync", middleware.RequireRunning(console.runtime, syncUnavailableMessage), syncEnabled)
 		{
 			todoSync.Get("/settings", handler.EmptyHandler(console.todoSync.GetSettings))
 			todoSync.Patch("/settings", handler.BodyHandler(console.todoSync.PatchSettings, handler.WithUnmarshalMessage(requestUnparsableMessage)))

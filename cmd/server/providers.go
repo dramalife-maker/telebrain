@@ -179,8 +179,8 @@ func provideChangelogController() *changelogctrl.Controller {
 }
 
 // provideConsoleExtras gathers the controllers of the console routes that stand alone.
-func provideConsoleExtras(followups *followupctrl.Controller, calendar *calendarctrl.Controller, changelog *changelogctrl.Controller, models *modelsctrl.Controller, brain *brainctrl.Controller, ports *portcheckctrl.Controller, draft *scheduledraftctrl.Controller, setup *setupctrl.Controller, onboarding *onboardingctrl.Controller) routers.Extras {
-	return routers.Extras{Followups: followups, Calendar: calendar, Changelog: changelog, Models: models, Brain: brain, PortCheck: ports, ScheduleDraft: draft, Setup: setup, Onboarding: onboarding}
+func provideConsoleExtras(followups *followupctrl.Controller, calendar *calendarctrl.Controller, changelog *changelogctrl.Controller, models *modelsctrl.Controller, brain *brainctrl.Controller, ports *portcheckctrl.Controller, draft *scheduledraftctrl.Controller, setup *setupctrl.Controller, onboarding *onboardingctrl.Controller, feature todosyncdomain.FeatureSwitch) routers.Extras {
+	return routers.Extras{Followups: followups, Calendar: calendar, Changelog: changelog, Models: models, Brain: brain, PortCheck: ports, ScheduleDraft: draft, Setup: setup, Onboarding: onboarding, SyncSwitch: feature}
 }
 
 // provideChatDetector detects the chats of a bot token for the first-run setup.
@@ -412,8 +412,9 @@ func provideTodoSyncDependencies(
 	remote *todosyncservice.Remote,
 	publisher event.Publisher,
 	options *todosyncservice.OptionsFetcher,
+	feature todosyncdomain.FeatureSwitch,
 ) todosyncservice.Dependencies {
-	return todosyncservice.Dependencies{Connectors: connectors, Settings: settings, Types: types, Links: links, Remote: remote, Publisher: publisher, Options: options}
+	return todosyncservice.Dependencies{Connectors: connectors, Settings: settings, Types: types, Links: links, Remote: remote, Publisher: publisher, Options: options, Switch: feature}
 }
 
 // provideDownloads gathers what the conversation needs to keep and clean the documents users upload.

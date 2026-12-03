@@ -21,6 +21,7 @@ async function load() {
     const completion = new URLSearchParams(location.search);
     settingsSecretHints = res.secret_hints || {};
     fillForm(res.config || {});
+    applyTodoSyncFeature(!!res.config?.features?.todo_sync);
     if (res.source === 'template') {
       setSimpleMode(true);
     } else if (res.source === 'store') {
@@ -77,6 +78,7 @@ async function persistSettings() {
   markProvidersSaved(submitted);
   savedConfig = submitted;
   savedBaseline = configSnapshot(submitted);
+  applyTodoSyncFeature(!!submitted.features?.todo_sync);
   showAgentCreatedNote('');
   pendingApply = true;
   changedGroups.forEach(name => settingsPendingGroups.add(name));

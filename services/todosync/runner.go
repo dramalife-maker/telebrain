@@ -110,8 +110,9 @@ func NewService(deps Dependencies, runner *Runner) *Service {
 }
 
 // Start runs the loop in the background: the first run after Initial, then a run every interval_hours counted from the
-// end of the previous run, the interval read again at each wait. Each round fetches the parameter options first. The returned function stops it and waits for the run
-// in progress; the loop also stops with parent.
+// end of the previous run, the interval read again at each wait. Each round reads the feature switch first and does
+// nothing while it is off or cannot be read; otherwise it fetches the parameter options and then runs. The returned
+// function stops it and waits for the run in progress; the loop also stops with parent.
 func (service *Service) Start(parent context.Context, options Options) (stop func()) {
 	if options.Initial <= 0 {
 		options.Initial = DefaultInitialDelay
@@ -139,14 +140,8 @@ func (service *Service) loop(ctx context.Context, engine *Engine, options Option
 		return
 	}
 	for {
-		if service.deps.Options != nil {
-			service.deps.Options.RefreshAll(ctx)
-		}
-		if service.runner.begin() {
-			if err := engine.RunOnce(ctx); err != nil {
-				slog.ErrorContext(ctx, "todo sync run did not finish", "error", err)
-			}
-			service.runner.end()
+		if service.enabled(ctx) {
+			service.round(ctx, engine)
 		}
 		hours := int64(todosync.DefaultIntervalHours)
 		if settings, err := service.deps.Settings.Settings(ctx); err == nil {
@@ -155,6 +150,32 @@ func (service *Service) loop(ctx context.Context, engine *Engine, options Option
 		if !wait(ctx, time.Duration(hours)*options.Hour) {
 			return
 		}
+	}
+}
+
+// enabled reads the feature switch of a round.
+func (service *Service) enabled(ctx context.Context) bool {
+	if service.deps.Switch == nil {
+		return false
+	}
+	enabled, err := service.deps.Switch.Enabled(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "could not read the todo sync switch, skipping the round", "error", err)
+		return false
+	}
+	return enabled
+}
+
+// round fetches the parameter options and pushes the todos, unless a run started by hand is in progress.
+func (service *Service) round(ctx context.Context, engine *Engine) {
+	if service.deps.Options != nil {
+		service.deps.Options.RefreshAll(ctx)
+	}
+	if service.runner.begin() {
+		if err := engine.RunOnce(ctx); err != nil {
+			slog.ErrorContext(ctx, "todo sync run did not finish", "error", err)
+		}
+		service.runner.end()
 	}
 }
 

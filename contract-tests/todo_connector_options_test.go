@@ -73,7 +73,7 @@ func Test_TodoConnectorParams_OptionsAreFetchedAndCached(t *testing.T) {
 	mcp := harness.NewFakeMCP(t)
 	create := harness.DefaultCreateScript()
 	mcp.SetScripts([]harness.MCPToolScript{{Match: "list_projects", ResultJSON: projectList(3)}, create})
-	ctx, inst := startInstance(t)
+	ctx, inst := startSyncInstance(t)
 
 	body := connectorPayload("Notion", mcp.URL(), extMCPToken, "create_task")
 	body["create_args"] = map[string]any{"name": "{{title}}", "project": "{{param.project}}", "status": "{{status}}"}
@@ -185,7 +185,7 @@ func Test_TodoConnectorParams_SuggestProposesOptionsSourceAndInstruction(t *test
 		{"name": "create_task", "description": "建立工作", "inputSchema": object(map[string]any{"title": map[string]any{"type": "string"}, "due": map[string]any{"type": "string"}, "notes": map[string]any{"type": "string"}, "project": map[string]any{"type": "string"}})},
 		{"name": "list_projects", "description": "列出專案", "inputSchema": object(map[string]any{})},
 	})
-	ctx, inst := startInstance(t)
+	ctx, inst := startSyncInstance(t)
 	suggest := func(reply string, status int) map[string]any {
 		t.Helper()
 		inst.Agent.SetScript(t, harness.Script{Rules: []harness.Rule{harness.ConnectorSuggestReplyRule(reply), pingRule()}})
@@ -252,7 +252,7 @@ func Test_TodoConnectorParams_SuggestSamplesTheOptionsSource(t *testing.T) {
 		{Match: "list_projects", ResultJSON: map[string]any{"result": map[string]any{"items": []any{map[string]any{"key": "MIR", "title": "MIR 專案"}}}}},
 		{Match: "sync_projects", Text: "synced"},
 	})
-	ctx, inst := startInstance(t)
+	ctx, inst := startSyncInstance(t)
 	suggest := func(source string) map[string]any {
 		t.Helper()
 		inst.Agent.SetScript(t, harness.Script{Rules: []harness.Rule{
@@ -315,7 +315,7 @@ func Test_TodoConnectorParams_OptionsCanBeFetchedBeforeSaving(t *testing.T) {
 
 	mcp := harness.NewFakeMCP(t)
 	mcp.SetScripts([]harness.MCPToolScript{{Match: "list_projects", ResultJSON: projectList(3)}, harness.DefaultCreateScript()})
-	ctx, inst := startInstance(t)
+	ctx, inst := startSyncInstance(t)
 	request := map[string]any{"url": mcp.URL(), "token": extMCPToken, "options_source": projectParam("list_projects")["options_source"]}
 
 	preview := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, "/api/todo-connectors/options-preview", request).DecodeObject(t)
@@ -353,7 +353,7 @@ func Test_TodoConnectorParams_TestPushUsesParameterValues(t *testing.T) {
 
 	mcp := harness.NewFakeMCP(t)
 	mcp.SetScripts([]harness.MCPToolScript{harness.DefaultCreateScript()})
-	ctx, inst := startInstance(t)
+	ctx, inst := startSyncInstance(t)
 
 	body := connectorPayload("Notion", mcp.URL(), extMCPToken, "create_task")
 	body["create_args"] = map[string]any{"name": "{{title}}", "project": "{{param.project}}", "status": "{{status}}"}

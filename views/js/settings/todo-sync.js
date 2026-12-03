@@ -26,6 +26,7 @@ async function todoSyncRead(url, options) {
 }
 
 async function refreshTodoSync() {
+  if (todoSyncFeature !== true) return;
   try {
     const [connectors, settings, types, status] = await Promise.all([
       todoSyncRead('/api/todo-connectors'),

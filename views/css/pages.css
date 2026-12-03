@@ -3393,6 +3393,7 @@
   /* 自動化工具：左側子選單與追蹤事項、外部同步區塊 */
   #view-schedule > [hidden], #view-schedule #schedule-detail[hidden] { display: none; }
   #view-schedule .automation-side { flex: 0 0 220px; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; padding: 14px 10px; background: var(--bg); border-right: 1px solid var(--border); overflow: auto; }
+  #view-schedule .automation-side button[hidden] { display: none; }
   .automation-side-title { margin: 4px 8px 12px; font-size: var(--font-column); }
   #view-schedule .automation-side button { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; width: 100%; box-sizing: border-box; min-height: 40px; padding: 9px 10px; border: 0; border-radius: var(--radius-input); background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
   #view-schedule .automation-side button:hover { background: var(--selected); color: var(--accent); }

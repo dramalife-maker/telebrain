@@ -34,7 +34,7 @@ func Test_TodoConnectors_APIAndParams(t *testing.T) {
 
 	mcp := harness.NewFakeMCP(t)
 	mcp.SetScripts([]harness.MCPToolScript{harness.DefaultCreateScript()})
-	ctx, inst := startInstance(t)
+	ctx, inst := startSyncInstance(t)
 
 	body := connectorPayload("Notion 工作", mcp.URL(), extMCPToken, "create_task")
 	body["params"] = []any{map[string]any{
