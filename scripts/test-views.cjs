@@ -1344,6 +1344,59 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: home-thread-picker / Pick a detected topic
+    // spectra-scenario: home-thread-picker / New topic appears while open
+    // spectra-scenario: home-thread-picker / Clear the home topic
+    await check('home topic picker lists detected topics, keeps the choice while it refreshes and only fills the field', async () => {
+      const { context, page, calls, errors } = await fixture(browser, { config: { ...config, chat: { ...config.chat, home_thread_id: 7 } } });
+      let threads = [{ thread_id: 99, name: '報價', last_seen_at: '2026-12-03T09:30:00+08:00' }, { thread_id: null, name: null, last_seen_at: null }, { thread_id: 42, name: null, last_seen_at: null }];
+      let fetched = 0;
+      await context.route('**/settings/api/chat/home-threads', route => { fetched++; return route.fulfill({ json: { ok: true, threads } }); });
+      const dialog = page.getByRole('dialog', { name: '選擇主場話題' });
+      const labels = () => dialog.locator('.home-topic-option').allInnerTexts();
+      const chosen = () => dialog.locator('input[name="home-topic"]:checked').inputValue();
+      const field = page.locator('[id="f-chat.home_thread_id"]');
+      const pick = page.getByRole('button', { name: '選擇', exact: true });
+
+      await page.locator('[data-tool="settings"]').click();
+      await page.locator('[data-section="chat"]').click();
+      await pick.click();
+      await dialog.getByLabel('報價（99）').waitFor();
+      assert.deepEqual(await labels(), ['不使用話題', '報價（99）', '話題 42', '話題 7'], 'the topic of the field is listed even when the API does not return it');
+      assert.equal(await chosen(), '7', 'the topic of the field is selected');
+      assert.match(await dialog.innerText(), /看不到想要的話題？到那個話題傳一則訊息（或 @bot），清單會自動出現。/);
+
+      await dialog.getByLabel('報價（99）').check();
+      threads = [{ thread_id: 120, name: '日報', last_seen_at: '2026-12-03T09:31:00+08:00' }, ...threads];
+      await dialog.getByLabel('日報（120）').waitFor({ timeout: 6000 });
+      assert.equal(await chosen(), '99', 'the refresh keeps the selection');
+      await dialog.getByRole('button', { name: '使用' }).click();
+      await dialog.waitFor({ state: 'hidden' });
+      assert.equal(await field.inputValue(), '99');
+      assert.equal(await page.evaluate(() => settingsChanges().join(',')), 'chat.home_thread_id', 'only the field changes');
+      assert.equal(calls.filter(call => call.path === '/settings/api/config').length, 0, 'nothing is saved yet');
+      const after = fetched;
+      await page.waitForTimeout(2600);
+      assert.equal(fetched, after, 'a closed dialog stops fetching');
+
+      await pick.click();
+      await dialog.getByLabel('不使用話題').check();
+      await dialog.getByRole('button', { name: '取消' }).click();
+      assert.equal(await field.inputValue(), '99', 'cancel changes nothing');
+      await pick.click();
+      await dialog.getByLabel('不使用話題').check();
+      await page.keyboard.press('Escape');
+      await dialog.waitFor({ state: 'hidden' });
+      assert.equal(await field.inputValue(), '99', 'Escape changes nothing');
+      assert.equal(await pick.evaluate(node => node === document.activeElement), true, 'focus returns to the button');
+
+      await pick.click();
+      await dialog.getByLabel('不使用話題').check();
+      await dialog.getByRole('button', { name: '使用' }).click();
+      assert.equal(await field.inputValue(), '');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
     await check('inbox heading shows whether the account is connected, only in the inbox section', async () => {
       const { context, page, errors } = await fixture(browser, { userClientConnected: true });
       const badge = page.locator('#inbox-heading-account');
@@ -3277,6 +3330,20 @@ async function check(name, body) {
       await context.close();
     });
 
+    await check('changelog content can be focused with Tab and scrolled with the keyboard', async () => {
+      const items = Array.from({ length: 40 }, (_, index) => '第 ' + (index + 1) + ' 項更新說明');
+      const { context, page } = await fixture(browser, { changelog: { ok: true, current_version: '1.0.0', releases: [{ version: '1.0.0', date: '2026-12-03', sections: [{ title: 'Changed', items }] }] } });
+      await page.setViewportSize({ width: 1280, height: 600 });
+      await page.waitForSelector('#runtime-info:not([hidden])');
+      await page.locator('#runtime-info').click();
+      await page.locator('.changelog-release').waitFor();
+      await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'changelog-body', 'Tab from the close button reaches the content');
+      assert.equal(await page.getByRole('region', { name: '更新內容' }).count(), 1);
+      await page.keyboard.press('PageDown');
+      await page.waitForFunction(() => document.getElementById('changelog-body').scrollTop > 0);
+      await context.close();
+    });
     await check('changelog item markup stays text and backticks become code', async () => {
       const { context, page } = await fixture(browser);
       await page.waitForSelector('#runtime-info:not([hidden])');

@@ -43,6 +43,7 @@ import (
 	brainctrl "telebrain/controllers/brain"
 	calendarctrl "telebrain/controllers/calendar"
 	followupctrl "telebrain/controllers/followup"
+	hometopicsctrl "telebrain/controllers/hometopics"
 	inboxctrl "telebrain/controllers/inbox"
 	mcpctrl "telebrain/controllers/mcp"
 	memoryctrl "telebrain/controllers/memory"
@@ -292,6 +293,9 @@ var (
 		conversation.NewService,
 		provideTurnLog,
 		wire.Bind(new(onboardingquery.TurnSource), new(*onboardingservice.TurnLog)),
+		provideTopicRecord,
+		query.NewListHomeTopics,
+		hometopicsctrl.NewController,
 		provideConversation,
 		heartbeat.NewHandle,
 		provideHeartbeatSetup,

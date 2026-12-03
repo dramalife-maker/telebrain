@@ -64,6 +64,14 @@ type Service struct {
 	followups      FollowupSetup
 	// turns, when set, is told how the brain turns end.
 	turns onboardingdomain.TurnRecorder
+	// topics, when set, is told the topics seen in the home group.
+	topics *chat.TopicRecord
+}
+
+// RecordTopics sets where the topics of the home group are noted and returns the service; call it before Start.
+func (service *Service) RecordTopics(record *chat.TopicRecord) *Service {
+	service.topics = record
+	return service
 }
 
 // RecordTurns sets what is told how the brain turns end and returns the service; call it before Start.
@@ -260,6 +268,9 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 		}
 		handle(message, requireMention)
 	})
+	if service.topics != nil {
+		dispatcher.RecordTopics(config.Chat.GroupID, service.topics.Record)
+	}
 	stopHeartbeat := service.startHeartbeat(ctx, conversationBrain)
 	detachDiscussion := func() {}
 	if service.discussion != nil {

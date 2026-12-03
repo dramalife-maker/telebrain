@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 
 	settingscommand "telebrain/application/settings/command"
+	"telebrain/domain/chat"
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/environment"
 	"telebrain/services/conversation"
@@ -21,9 +22,12 @@ func provideTurnLog(options environment.Options) (*onboardingservice.TurnLog, er
 	return onboardingservice.NewTurnLog(database + onboardingservice.ReplyMarkerSuffix), nil
 }
 
+// provideTopicRecord creates the process-wide record of the topics seen in the home group.
+func provideTopicRecord() *chat.TopicRecord { return chat.NewTopicRecord(nil) }
+
 // provideConversation is the conversation the supervisor starts, with the turns of its brain recorded.
-func provideConversation(service *conversation.Service, turns *onboardingservice.TurnLog) supervisor.Conversation {
-	return service.RecordTurns(turns)
+func provideConversation(service *conversation.Service, turns *onboardingservice.TurnLog, topics *chat.TopicRecord) supervisor.Conversation {
+	return service.RecordTopics(topics).RecordTurns(turns)
 }
 
 // provideSaveConfig saves settings; a first start also forgets the brain turns recorded before it.

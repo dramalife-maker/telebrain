@@ -8,6 +8,7 @@ import (
 	eventsctrl "telebrain/controllers/events"
 	followupctrl "telebrain/controllers/followup"
 	"telebrain/controllers/handler"
+	hometopicsctrl "telebrain/controllers/hometopics"
 	inboxctrl "telebrain/controllers/inbox"
 	logsctrl "telebrain/controllers/logs"
 	mcpctrl "telebrain/controllers/mcp"
@@ -63,6 +64,7 @@ type Extras struct {
 	ScheduleDraft *scheduledraftctrl.Controller
 	Setup         *setupctrl.Controller
 	Onboarding    *onboardingctrl.Controller
+	HomeTopics    *hometopicsctrl.Controller
 }
 
 // Console registers the console, settings and MCP routes.
@@ -242,6 +244,7 @@ func (console *Console) Register(app *fiber.App) {
 		settings.Put("/config", handler.BodyHandler(console.settings.Put, handler.WithUnmarshalMessage("設定內容無法解析")))
 		settings.Post("/apply", handler.ResponseHandler(console.settings.Apply))
 		settings.Post("/check-port", handler.BodyHandler(console.extras.PortCheck.Check, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+		settings.Get("/chat/home-threads", handler.ResponseHandler(console.extras.HomeTopics.List))
 		settings.Get("/setup/agents", handler.ResponseHandler(console.extras.Setup.List))
 		settings.Post("/setup/agents/check", handler.BodyHandler(console.extras.Setup.Check, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 		settings.Post("/setup/start", handler.BodyHandler(console.settings.Start, handler.WithUnmarshalMessage("設定內容無法解析")))

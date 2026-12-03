@@ -22,6 +22,9 @@ type Dispatcher struct {
 	botUsername string
 	deliver     func(chat.IncomingMessage)
 	callback    func(CallbackQuery)
+	// homeChatID is the chat whose topics recordTopic is told.
+	homeChatID  int64
+	recordTopic func(chatID int64, threadID *string, name string)
 }
 
 // NewDispatcher creates the dispatcher; botUsername is the bot's username without "@".
@@ -31,6 +34,12 @@ func NewDispatcher(allowlist *Allowlist, botUsername string, deliver func(chat.I
 
 // OnCallback sets who takes the inline button presses; presses are dropped until it is set.
 func (dispatcher *Dispatcher) OnCallback(handle func(CallbackQuery)) { dispatcher.callback = handle }
+
+// RecordTopics sets what is told the topic of every message an allowed user of homeChatID sends there, whatever the
+// topic allowlist says; name is blank when the message does not carry the topic creation message.
+func (dispatcher *Dispatcher) RecordTopics(homeChatID int64, record func(chatID int64, threadID *string, name string)) {
+	dispatcher.homeChatID, dispatcher.recordTopic = homeChatID, record
+}
 
 // Handle delivers the text or document message of update when its chat, sender and topic are allowed; the caption
 // of a document is its text. A button press goes to the callback handler, which checks who pressed it.
@@ -42,7 +51,11 @@ func (dispatcher *Dispatcher) Handle(update Update) {
 		return
 	}
 	message := update.Message
-	if message == nil || (message.Text == "" && message.Document == nil) {
+	if message == nil {
+		return
+	}
+	dispatcher.noteTopic(message)
+	if message.Text == "" && message.Document == nil {
 		return
 	}
 	threadID := IncomingThreadID(message.MessageThreadID)
@@ -73,6 +86,23 @@ func (dispatcher *Dispatcher) Handle(update Update) {
 		incoming.ReplyToMessageID = &replyTo
 	}
 	dispatcher.deliver(incoming)
+}
+
+// noteTopic tells recordTopic the topic of a message of the home chat; the message text and sender are not passed on.
+func (dispatcher *Dispatcher) noteTopic(message *Message) {
+	if dispatcher.recordTopic == nil || message.Chat.ID != dispatcher.homeChatID || message.From == nil ||
+		!dispatcher.allowlist.AdmitPresser(message.Chat.ID, message.From.ID) {
+		return
+	}
+	created := message.ForumTopicCreated
+	if created == nil && message.ReplyToMessage != nil {
+		created = message.ReplyToMessage.ForumTopicCreated
+	}
+	name := ""
+	if created != nil {
+		name = created.Name
+	}
+	dispatcher.recordTopic(message.Chat.ID, IncomingThreadID(message.MessageThreadID), name)
 }
 
 // attachmentOf is the attachment of a document; a document without a file name is named by its unique file id.

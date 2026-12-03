@@ -45,6 +45,7 @@ import (
 	"telebrain/controllers/brain"
 	"telebrain/controllers/calendar"
 	"telebrain/controllers/followup"
+	"telebrain/controllers/hometopics"
 	inbox2 "telebrain/controllers/inbox"
 	mcp2 "telebrain/controllers/mcp"
 	"telebrain/controllers/memory"
@@ -307,7 +308,10 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	getDismissal := query15.NewGetDismissal(dismissalRepository)
 	dismissChecklist := command11.NewDismissChecklist(dismissalRepository)
 	onboardingController := onboarding.NewController(getChecklist, getDismissal, dismissChecklist, state)
-	extras := provideConsoleExtras(followupController, calendarController, changelogController, modelsController, brainController, portcheckController, scheduledraftController, setupController, onboardingController, featureSwitch)
+	topicRecord := provideTopicRecord()
+	listHomeTopics := query.NewListHomeTopics(settingsRepository, topicRecord, sessionRepository)
+	hometopicsController := hometopics.NewController(listHomeTopics)
+	extras := provideConsoleExtras(followupController, calendarController, changelogController, modelsController, brainController, portcheckController, scheduledraftController, setupController, onboardingController, featureSwitch, hometopicsController)
 	console := routers.NewConsole(controller, statusController, eventsController, todoController, todotypeController, todosyncController, memoryController, projectController, scheduleController, sessionController, mcpController, viewsController, logsController, userclientController, inboxController, testticksController, extras, state)
 	upsertSession := command12.NewUpsertSession(sessionRepository, hub, v)
 	setSessionSummary := command12.NewSetSessionSummary(sessionRepository, hub, v)
@@ -340,7 +344,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	markFollowupNotified := command9.NewMarkFollowupNotified(followupRepository)
 	followupSetup := provideFollowupSetup(listPendingNotices, markFollowupNotified, followupNotifier)
 	conversationService := conversation.NewService(resolver, getSession, upsertSession, relayRelay, listVisibleMemories, setSessionSummary, memoryCommands, projectCommands, deleteSession, addAuditLog, service, conversationDownloads, memoryNotifier, workdir, buttons, discussion, heartbeatSetup, followupSetup)
-	supervisorConversation := provideConversation(conversationService, turnLog)
+	supervisorConversation := provideConversation(conversationService, turnLog, topicRecord)
 	todosyncDependencies := provideTodoSyncDependencies(syncRepository, syncRepository, todoTypeRepository, syncRepository, remote, hub, optionsFetcher, featureSwitch)
 	todosyncService := todosync.NewService(todosyncDependencies, runner)
 	disableUserClient := command10.NewDisableUserClient(settingsRepository, settingsRepository)
@@ -385,7 +389,7 @@ var (
 	FollowupSet = wire.NewSet(command9.NewCreateFollowup, command9.NewCancelFollowup, command9.NewCompleteFollowup, command9.NewClaimFollowup, command9.NewAbandonFollowup, command9.NewMarkFollowupNotified, query10.NewListFollowups, query10.NewGetFollowup, query10.NewListDueFollowups, query10.NewListPendingNotices, mcp.NewFollowupTools, followup.NewController)
 
 	// ConversationSet provides the brain conversation: agent sessions, the reply relay and the chat service.
-	ConversationSet = wire.NewSet(query9.NewGetSession, query9.NewListSessions, command12.NewUpsertSession, command12.NewSetSessionSummary, command12.NewDeleteSession, command13.NewAddAuditLog, command13.NewTrimAuditLog, wire.Bind(new(brain2.AuditWriter), new(*command13.AddAuditLog)), wire.Bind(new(brain2.SessionDeleter), new(*command12.DeleteSession)), session.NewController, wire.Bind(new(brain2.SessionReader), new(*query9.GetSession)), wire.Bind(new(query14.SessionReader), new(*query9.GetSession)), wire.Bind(new(brain2.SessionWriter), new(*command12.UpsertSession)), wire.Bind(new(brain2.SummaryWriter), new(*command12.SetSessionSummary)), agent.NewResolver, wire.Bind(new(agent2.Resolver), new(*agent.Resolver)), relay.New, wire.Bind(new(mcp.ReplyQueue), new(*relay.Relay)), wire.Bind(new(mcp.FileQueue), new(*relay.Relay)), wire.Bind(new(command9.ReplyQueue), new(*relay.Relay)), provideBrainWorkdir, conversation.NewFollowupNotifier, wire.Bind(new(followup2.Notifier), new(*conversation.FollowupNotifier)), provideFollowupSetup, conversation.NewMemoryNotifier, wire.Bind(new(mcp.MemoryNotifier), new(*conversation.MemoryNotifier)), conversation.NewService, provideTurnLog, wire.Bind(new(query15.TurnSource), new(*onboarding2.TurnLog)), provideConversation, heartbeat.NewHandle, provideHeartbeatSetup)
+	ConversationSet = wire.NewSet(query9.NewGetSession, query9.NewListSessions, command12.NewUpsertSession, command12.NewSetSessionSummary, command12.NewDeleteSession, command13.NewAddAuditLog, command13.NewTrimAuditLog, wire.Bind(new(brain2.AuditWriter), new(*command13.AddAuditLog)), wire.Bind(new(brain2.SessionDeleter), new(*command12.DeleteSession)), session.NewController, wire.Bind(new(brain2.SessionReader), new(*query9.GetSession)), wire.Bind(new(query14.SessionReader), new(*query9.GetSession)), wire.Bind(new(brain2.SessionWriter), new(*command12.UpsertSession)), wire.Bind(new(brain2.SummaryWriter), new(*command12.SetSessionSummary)), agent.NewResolver, wire.Bind(new(agent2.Resolver), new(*agent.Resolver)), relay.New, wire.Bind(new(mcp.ReplyQueue), new(*relay.Relay)), wire.Bind(new(mcp.FileQueue), new(*relay.Relay)), wire.Bind(new(command9.ReplyQueue), new(*relay.Relay)), provideBrainWorkdir, conversation.NewFollowupNotifier, wire.Bind(new(followup2.Notifier), new(*conversation.FollowupNotifier)), provideFollowupSetup, conversation.NewMemoryNotifier, wire.Bind(new(mcp.MemoryNotifier), new(*conversation.MemoryNotifier)), conversation.NewService, provideTurnLog, wire.Bind(new(query15.TurnSource), new(*onboarding2.TurnLog)), provideTopicRecord, query.NewListHomeTopics, hometopics.NewController, provideConversation, heartbeat.NewHandle, provideHeartbeatSetup)
 
 	// EventSet provides the change-event hub every command publishes to.
 	EventSet = wire.NewSet(

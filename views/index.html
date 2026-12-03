@@ -367,6 +367,7 @@
           <div class="row" data-advanced>
             <label for="f-chat.home_thread_id">主場話題 ID（可選）</label>
             <input id="f-chat.home_thread_id" type="number">
+            <button type="button" id="home-topic-open" class="secondary" data-readfirst-keep>選擇</button>
           </div>
           <div class="section-head" data-advanced>
             <h2>允許的聊天</h2>
@@ -946,6 +947,15 @@
       <div class="actions"><button id="cancel-settings-apply" type="button" class="secondary">先不要</button><button id="alternative-settings-apply" type="button" class="secondary" hidden></button><button id="confirm-settings-apply" type="button">套用並重啟</button></div>
     </div>
   </div>
+  <div id="home-topic-overlay" hidden>
+    <div id="home-topic-dialog" role="dialog" aria-modal="true" aria-labelledby="home-topic-title">
+      <h2 id="home-topic-title">選擇主場話題</h2>
+      <div id="home-topic-list" role="radiogroup" aria-labelledby="home-topic-title"></div>
+      <p class="hint">看不到想要的話題？到那個話題傳一則訊息（或 @bot），清單會自動出現。</p>
+      <p id="home-topic-error" class="field-error" role="alert" hidden>無法取得話題清單，稍後會再試。</p>
+      <div class="actions"><button type="button" id="home-topic-cancel" class="secondary">取消</button><button type="button" id="home-topic-use">使用</button></div>
+    </div>
+  </div>
   <div id="todo-editor-overlay" hidden>
     <div id="todo-editor-dialog" role="dialog" aria-modal="true" aria-labelledby="todo-editor-heading" tabindex="-1">
       <h2 id="todo-editor-heading">編輯待辦</h2>
@@ -1048,7 +1058,7 @@
       <h2 id="changelog-title">更新紀錄</h2>
       <button type="button" id="changelog-close" class="dialog-close-icon" aria-label="關閉"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button>
     </div>
-    <div id="changelog-body"></div>
+    <div id="changelog-body" tabindex="0" role="region" aria-label="更新內容"></div>
   </div>
 </div>
 <script src="/static/js/core/dom.js"></script>
@@ -1083,6 +1093,7 @@
 <script src="/static/js/data/sessions.js"></script>
 <script src="/static/js/settings/state.js"></script>
 <script src="/static/js/settings/chat.js"></script>
+<script src="/static/js/settings/home-topics.js"></script>
 <script src="/static/js/settings/agents.js"></script>
 <script src="/static/js/settings/models.js"></script>
 <script src="/static/js/settings/inbox.js"></script>

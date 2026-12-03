@@ -75,22 +75,31 @@ type Document struct {
 // ReplyTarget is the message a message replies to.
 type ReplyTarget struct {
 	MessageID int64 `json:"message_id"`
+	// ForumTopicCreated is set when the target is the message that created the topic.
+	ForumTopicCreated *ForumTopicCreated `json:"forum_topic_created"`
+}
+
+// ForumTopicCreated is what the service message that creates a topic tells about it.
+type ForumTopicCreated struct {
+	Name string `json:"name"`
 }
 
 // Message is a chat message; only the fields the runtime reads are decoded.
 type Message struct {
-	MessageID       int64          `json:"message_id"`
-	Date            int64          `json:"date"`
-	MessageThreadID *int64         `json:"message_thread_id"`
-	Chat            Chat           `json:"chat"`
-	From            *User          `json:"from"`
-	Text            string         `json:"text"`
-	Entities        []Entity       `json:"entities"`
-	Caption         string         `json:"caption"`
-	CaptionEntities []Entity       `json:"caption_entities"`
-	Document        *Document      `json:"document"`
-	ReplyToMessage  *ReplyTarget   `json:"reply_to_message"`
-	ForwardOrigin   *MessageOrigin `json:"forward_origin"`
+	MessageID       int64        `json:"message_id"`
+	Date            int64        `json:"date"`
+	MessageThreadID *int64       `json:"message_thread_id"`
+	Chat            Chat         `json:"chat"`
+	From            *User        `json:"from"`
+	Text            string       `json:"text"`
+	Entities        []Entity     `json:"entities"`
+	Caption         string       `json:"caption"`
+	CaptionEntities []Entity     `json:"caption_entities"`
+	Document        *Document    `json:"document"`
+	ReplyToMessage  *ReplyTarget `json:"reply_to_message"`
+	// ForumTopicCreated is set on the service message that creates a topic.
+	ForumTopicCreated *ForumTopicCreated `json:"forum_topic_created"`
+	ForwardOrigin     *MessageOrigin     `json:"forward_origin"`
 	// SenderChat is set when a message is sent on behalf of a chat; From is then a placeholder account.
 	SenderChat *Chat `json:"sender_chat"`
 	// ReplyMarkup is the inline keyboard under the message.

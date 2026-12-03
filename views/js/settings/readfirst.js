@@ -27,7 +27,9 @@ function initializeReadfirstRows() {
     const editor = document.createElement('div');
     editor.className = 'readfirst-editor';
     editor.hidden = true;
-    for (const node of [...row.childNodes]) if (node !== label) editor.appendChild(node);
+    // data-readfirst-keep 的元素留在唯讀列，不收進編輯區
+    const kept = row.querySelector('[data-readfirst-keep]');
+    for (const node of [...row.childNodes]) if (node !== label && node !== kept) editor.appendChild(node);
     const summary = document.createElement('div');
     summary.className = 'readfirst-summary';
     const value = document.createElement('span');
@@ -56,7 +58,7 @@ function initializeReadfirstRows() {
     if (expand) {
       summary.append(label, value, badge, expand, edit);
     } else {
-      summary.append(label, value, badge, edit);
+      summary.append(label, value, badge, ...(kept ? [kept] : []), edit);
     }
     row.classList.add('readfirst-row');
     row.append(summary, editor);
