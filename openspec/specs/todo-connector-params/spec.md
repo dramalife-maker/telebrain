@@ -224,7 +224,7 @@ code:
 ---
 ### Requirement: Parameter editing in the settings page and console
 
-The connector editor SHALL show an `額外參數` section listing each definition as an editable row of name, label, description, a required checkbox and default, with controls to add and remove rows, saved together with the connector. Each todo type in settings SHALL offer a `給大腦的說明` textarea limited to 1000 characters that saves the type's `ai_instruction`. The console todo editor dialog SHALL show one field per parameter of the connector resolved from the todo's current type, labeled by `label` with `*` when required, using `default` as placeholder and `description` as help text, and SHALL send the values as `params` when saving; it SHALL hide this section when no connector or no parameter applies. `POST /api/todos` and `PATCH /api/todos/{id}` SHALL accept `params` with the same merge and limit rules as `mytodo_update`, and todo responses SHALL include `params`.
+The connector dialog SHALL let the operator define, edit and remove connector parameters in the mapping step as described by the three-step connector dialog, saved together with the connector. Each todo type in settings SHALL offer a `給大腦的說明` textarea limited to 1000 characters that saves the type's `ai_instruction`. The console todo editor dialog SHALL show one field per parameter of the connector resolved from the todo's current type, labeled by `label` with `*` when required, using `default` as placeholder and `description` as help text; a parameter with cached options SHALL be a select showing option labels and storing option values, keeping and showing the stored value when it is not among the options; and the dialog SHALL send the values as `params` when saving; it SHALL hide this section when no connector or no parameter applies. `POST /api/todos` and `PATCH /api/todos/{id}` SHALL accept `params` with the same merge and limit rules as `mytodo_update`, and todo responses SHALL include `params`.
 
 #### Scenario: Edit a todo's parameter in the console
 
@@ -237,29 +237,29 @@ The connector editor SHALL show an `額外參數` section listing each definitio
 - **WHEN** the operator opens a todo whose type routes to no connector and no default connector is set
 - **THEN** the dialog shows no parameter fields
 
+#### Scenario: Choose a project from cached options
+
+- **GIVEN** type `工作` routes to a connector whose `project` parameter has cached options `工作 (p-1)` and `個人 (p-2)`
+- **WHEN** the operator opens a `工作` todo, chooses `個人` and saves
+- **THEN** the todo's params contain `{"project":"p-2"}`
+
+
 <!-- @trace
-source: todo-connector-params
-updated: 2026-11-19
+source: connector-editor-redesign
+updated: 2026-12-03
 code:
-  - scripts/test-control-panel.cjs
-  - src/static/js/planning/todos.js
-  - src/db/schema.sql
-  - src/static/index.html
-  - src/static/js/settings/todo-sync.js
-  - src/static/js/settings/todo-types.js
-  - src/todo_sync/template.rs
-  - src/mcp/tools.rs
-  - src/brain.rs
-  - src/db/store.rs
-  - src/db/todo_sync.rs
-  - src/db/userdata.rs
-  - src/todo_sync/http.rs
-  - src/static/css/pages.css
-  - src/todo_sync/engine.rs
-  - src/settings/tests.rs
-  - src/todo_sync/mod.rs
-  - src/settings/handlers.rs
-  - src/todo_sync/suggest.rs
+  - controllers/todosync/controller.go
+  - domain/todosync/suggest.go
+  - scripts/test-views.cjs
+  - views/css/pages.css
+  - views/index.html
+  - views/js/app.js
+  - views/js/planning/todos.js
+  - views/js/settings/todo-sync.js
+tests:
+  - contract-tests/todo_connector_options_test.go
+  - controllers/todosync/controller_test.go
+  - domain/todosync/suggest_test.go
 -->
 
 ---
@@ -374,4 +374,244 @@ code:
   - domain/todosync/options_sample.go
 tests:
   - domain/todosync/options_sample_test.go
+-->
+
+---
+### Requirement: Three-step connector dialog
+
+Adding or editing a todo connector in Settings SHALL use a centered dialog with three steps shown as a progress bar — `連線`, `對應欄位`, `試推與儲存` — and fixed `上一步`/`下一步` controls. The connection step SHALL ask for a name, the MCP URL and the access token with plain-language help and SHALL offer `連線並自動設定`, which reads the connector's tools and requests the AI suggestion. The mapping step SHALL let the operator choose the create tool from the fetched tool list, map each of the tool's input fields to a todo field (title, content, due, start), a fixed value, or `每筆待辦自行填寫`, choose each status value from a list when the tool schema enumerates them, and keep the update tool, external id path and raw argument templates under an `進階` section. Choosing `每筆待辦自行填寫` SHALL define a connector parameter in place with its label, default, required flag and options source, showing the cached options and a refresh control. The last step SHALL show a plain-language summary, warnings for parameters that will use defaults, a test push, a list of todo types to apply the connector to with an editable `給大腦的說明` for each, and an enable checkbox, and saving SHALL store the connector and update each chosen type's connector and instruction. When the AI suggestion fails, the mapping step SHALL start empty and remain operable through the same lists.
+
+#### Scenario: AI fills the mapping
+
+- **GIVEN** a fake MCP server with `create_task(title, due, notes, project)` and `list_projects`
+- **WHEN** the operator enters the URL and token and chooses `連線並自動設定`
+- **THEN** the mapping step shows `create_task` selected, title, due and notes mapped to the todo's title, due and content, and `project` as a per-todo parameter whose options source is `list_projects`
+
+#### Scenario: Apply to a todo type with a drafted instruction
+
+- **GIVEN** the mapping defines a required `project` parameter
+- **WHEN** the operator reaches the last step and ticks the type `工作`
+- **THEN** a drafted instruction for `工作` mentions choosing a project from the list and asking the operator when unsure, and saving stores it as that type's `ai_instruction` with this connector
+
+#### Scenario: Suggestion fails
+
+- **WHEN** the AI suggestion returns an error
+- **THEN** the mapping step shows the fetched tools with empty mappings and the error, and the operator can still choose tools and fields from lists
+
+
+<!-- @trace
+source: connector-editor-redesign
+updated: 2026-12-03
+code:
+  - controllers/todosync/controller.go
+  - domain/todosync/suggest.go
+  - scripts/test-views.cjs
+  - views/css/pages.css
+  - views/index.html
+  - views/js/app.js
+  - views/js/planning/todos.js
+  - views/js/settings/todo-sync.js
+tests:
+  - contract-tests/todo_connector_options_test.go
+  - controllers/todosync/controller_test.go
+  - domain/todosync/suggest_test.go
+-->
+
+---
+### Requirement: AI suggestion proposes parameters and instructions
+
+`POST /api/todo-connectors/suggest` SHALL, in addition to the tools and argument templates it returns today, return proposed per-todo parameters (name, label, description, required, default and an `options_source` when a listing tool fits), a field mapping for the create tool, a status mapping, and a drafted `給大腦的說明` built from the proposed parameters. For every parameter with an options source, the draft SHALL state that its value must be one of the options returned by `mytodo_type_list` for that todo type, that the brain must not look the options up with other tools or MCP servers, and that it fills the option value rather than the label. The suggestion SHALL keep running only on backends allowed for untrusted turns, as today.
+
+#### Scenario: Listing tool becomes an options source
+
+- **GIVEN** the tool list contains `create_task` with a `project` field and `list_projects`
+- **WHEN** the suggestion runs
+- **THEN** it proposes a `project` parameter whose `options_source.tool` is `list_projects`
+
+#### Scenario: Draft names the only source of choices
+
+- **WHEN** the suggestion drafts the instruction for a type using a `project` parameter with an options source
+- **THEN** the draft says to pick `project` only from the `mytodo_type_list` options of that type, not to query other tools, and to fill the option value
+
+<!-- @trace
+source: connector-editor-redesign
+updated: 2026-12-03
+code:
+  - controllers/todosync/controller.go
+  - domain/todosync/suggest.go
+  - scripts/test-views.cjs
+  - views/css/pages.css
+  - views/index.html
+  - views/js/app.js
+  - views/js/planning/todos.js
+  - views/js/settings/todo-sync.js
+tests:
+  - contract-tests/todo_connector_options_test.go
+  - controllers/todosync/controller_test.go
+  - domain/todosync/suggest_test.go
+-->
+
+---
+### Requirement: Parameter options can be fetched before saving
+
+The system SHALL expose `POST /api/todo-connectors/options-preview` under the same same-origin check as the other connector APIs, accepting a JSON body with a required `url`, an optional string `token`, an optional integer `id` and a required `options_source` object validated by the same rules as a saved parameter's `options_source`. The token SHALL be chosen by the same rule as `POST /api/todo-connectors/tools`. The call SHALL read and clean the options by the same rules as a cached fetch (list, value and label paths, the 200-item and 500-character limits, control characters, label truncation, duplicate values) and SHALL return `options` as `value` and `label` pairs. A failed fetch SHALL return HTTP 200 with empty `options` and `options_error` with the token masked. An invalid `url` or `options_source` SHALL return HTTP 400 with `error`, and an `id` that names no connector HTTP 404. The call SHALL NOT create or modify a connector and SHALL NOT write the options cache.
+
+The connector dialog SHALL fetch options through this endpoint for every suggested parameter that has an `options_source` right after an AI suggestion is applied, and SHALL offer `抓取選項` on a parameter whose source is not yet saved. A parameter whose saved `options_source` is unchanged SHALL keep using `POST /api/todo-connectors/{id}/params/{name}/refresh-options`. Fetched options SHALL turn the parameter's default value into a select.
+
+#### Scenario: Options appear before the first save
+
+- **GIVEN** no connector is saved and the AI suggests a `project` parameter whose `options_source` points to a fake `list_projects` tool returning three projects
+- **WHEN** the suggestion is applied
+- **THEN** the `project` default value is a select listing the three projects
+- **AND** `GET /api/todo-connectors` still returns no connectors
+
+#### Scenario: Failed preview fetch
+
+- **WHEN** the panel posts an `options_source` whose tool returns an error
+- **THEN** the response is HTTP 200 with empty `options` and `options_error` not containing the token
+
+
+<!-- @trace
+source: connector-test-push-flow
+updated: 2026-12-03
+code:
+  - CHANGELOG.md
+  - scripts/test-views.cjs
+  - views/css/pages.css
+  - views/index.html
+  - views/js/settings/readfirst.js
+  - views/js/settings/todo-sync.js
+-->
+
+---
+### Requirement: Test push saves the dialog and uses parameter values
+
+Before `試推一筆` and `預覽參數`, the connector dialog SHALL save its current contents: a new connector SHALL be created disabled, and an existing connector SHALL be updated with the dialog's values without changing whether it is enabled. After the save the dialog SHALL re-render the parameter rows as saved. The test push confirmation SHALL list every parameter of the connector with its default value filled in, as a select when options are known, and SHALL send the values as `params`.
+
+`POST /api/todo-connectors/{id}/test-push` SHALL accept an optional JSON body with `params`, an object of string values. The sample todo's value for each parameter SHALL be the non-blank value in `params`, otherwise the connector's non-blank `default`, otherwise blank. When a required parameter is still blank the response SHALL be HTTP 400 with `error` naming the missing parameters by label, and the external service SHALL NOT be called. Names in `params` that the connector does not define SHALL be ignored.
+
+#### Scenario: Test push uses the default
+
+- **GIVEN** a connector whose `create_args` is `{"project": "{{param.project}}"}` and whose `project` parameter has default `MIR`
+- **WHEN** the panel posts `{}` to its test-push
+- **THEN** the create tool is called with `{"project": "MIR"}`
+
+#### Scenario: Value chosen in the confirmation
+
+- **GIVEN** the same connector
+- **WHEN** the operator picks `TOP` for `專案` in the test push confirmation and confirms
+- **THEN** the create tool is called with `{"project": "TOP"}`
+
+#### Scenario: Missing required parameter
+
+- **GIVEN** a connector whose required `project` parameter, labelled `專案`, has no default
+- **WHEN** the panel posts `{}` to its test-push
+- **THEN** the response is HTTP 400 with `error` containing `專案`
+- **AND** the external service receives no call
+
+#### Scenario: Edited connector is saved before the push
+
+- **GIVEN** a saved connector being edited whose create tool field was changed to `create_task_v2`
+- **WHEN** the operator confirms `試推一筆`
+- **THEN** the connector is saved with `create_task_v2` before the test push request
+- **AND** the push calls `create_task_v2`
+
+<!-- @trace
+source: connector-test-push-flow
+updated: 2026-12-03
+code:
+  - CHANGELOG.md
+  - scripts/test-views.cjs
+  - views/css/pages.css
+  - views/index.html
+  - views/js/settings/readfirst.js
+  - views/js/settings/todo-sync.js
+-->
+
+---
+### Requirement: AI suggestion samples read-only option sources
+
+After the agent's suggestion is parsed, for each suggested parameter with an `options_source`, the system SHALL call that tool once on the server with the suggestion's arguments when the tool is read-only, and SHALL NOT call it otherwise. A tool is read-only when its MCP annotations set `readOnlyHint` true, or when they do not set `destructiveHint` true and its name starts with `list`, `get`, `search`, `find`, `query` or `fetch` (ignoring case). From the result the system SHALL build a shape description holding only the paths, JSON types and key names of the structured content or of the text parsed as JSON, at most 3 levels deep and at most 50 keys per level, and SHALL NOT include any value. It SHALL ask the agent, with that shape, to choose `list_path`, `value_path` and `label_path`, SHALL parse the result with the chosen paths by the rules of the options cache, and SHALL use the chosen paths and return the parsed `options` with the suggested parameter only when that parse succeeds. When the tool is not called, the call fails, the agent fails or the parse fails, the suggestion SHALL keep the first proposed paths and SHALL return `options_note` for that parameter saying why (`工具未標示唯讀，未試抓`, the fetch error, or the parse error), with the token masked. The suggestion SHALL still succeed in every one of these cases. The whole suggestion, including these calls, SHALL stay within the existing suggestion timeout.
+
+#### Scenario: Paths come from the real result
+
+- **GIVEN** a fake server whose read-only `list_projects` returns `{"result":{"items":[{"key":"MIR","title":"MIR 專案"}]}}` and an agent that first guesses `list_path` `projects`
+- **WHEN** the suggestion is made and the agent, given the shape, picks `result.items`, `key` and `title`
+- **THEN** the suggested `project` parameter has `list_path` `result.items` and returns one option `MIR` labelled `MIR 專案`
+
+#### Scenario: Shape carries no values
+
+- **WHEN** the system asks the agent to choose the paths for that result
+- **THEN** the prompt contains `result.items`, `key` and `title` and does not contain `MIR 專案`
+
+#### Scenario: Tool that may write is not called
+
+- **GIVEN** a suggested options source `sync_projects` without annotations
+- **WHEN** the suggestion is made
+- **THEN** `sync_projects` is not called and the parameter's `options_note` is `工具未標示唯讀，未試抓`
+
+
+<!-- @trace
+source: connector-options-sample
+updated: 2026-12-03
+code:
+  - CHANGELOG.md
+  - application/todosync/query/connector.go
+  - application/todosync/query/suggest.go
+  - cmd/server/wire.go
+  - cmd/server/wire_gen.go
+  - contract-tests/harness/batch11.go
+  - controllers/todosync/controller.go
+  - domain/todosync/connector.go
+  - domain/todosync/options.go
+  - domain/todosync/options_sample.go
+  - domain/todosync/suggest.go
+  - services/todosync/remote.go
+tests:
+  - application/todosync/unit_test/query/suggest_test.go
+  - contract-tests/todo_connector_options_test.go
+  - controllers/todosync/controller_test.go
+  - domain/todosync/options_sample_test.go
+  - services/todosync/remote_test.go
+-->
+
+---
+### Requirement: Options fetch errors show where lists are
+
+When a fetch of options finds no list at `list_path`, the error SHALL list up to 5 paths, at most 3 levels deep, where the result holds a list, as `選項來源的回傳在 <list_path> 找不到清單；回傳裡的清單在：<path>、<path>`, or `回傳裡沒有清單` when there is none, and SHALL NOT include any value of the result. When the structured content has no list at `list_path`, the fetch SHALL read the text content parsed as JSON before failing. The connector dialog SHALL show each listed path as a control that sets the parameter's `list_path` to it. Every failed fetch of options SHALL be logged at WARN with the connector id, parameter name, tool name and error, without the token or the result.
+
+#### Scenario: Error names the real list
+
+- **GIVEN** an options source with `list_path` `projects` whose tool returns `{"data":{"items":[{"id":"1"}]}}`
+- **WHEN** the options are fetched
+- **THEN** the error is `選項來源的回傳在 projects 找不到清單；回傳裡的清單在：data.items`
+
+#### Scenario: Text JSON is read when structured content lacks the list
+
+- **GIVEN** a tool result whose structured content is `{"ok":true}` and whose text is `{"projects":[{"id":"1","name":"A"}]}`
+- **WHEN** the options are fetched with `list_path` `projects`
+- **THEN** one option `1` labelled `A` is returned
+
+<!-- @trace
+source: connector-options-sample
+updated: 2026-12-03
+code:
+  - CHANGELOG.md
+  - application/todosync/query/connector.go
+  - application/todosync/query/suggest.go
+  - cmd/server/wire.go
+  - cmd/server/wire_gen.go
+  - contract-tests/harness/batch11.go
+  - controllers/todosync/controller.go
+  - domain/todosync/connector.go
+  - domain/todosync/options.go
+  - domain/todosync/options_sample.go
+  - domain/todosync/suggest.go
+  - services/todosync/remote.go
+tests:
+  - application/todosync/unit_test/query/suggest_test.go
+  - contract-tests/todo_connector_options_test.go
+  - controllers/todosync/controller_test.go
+  - domain/todosync/options_sample_test.go
+  - services/todosync/remote_test.go
 -->

@@ -13,4 +13,4 @@
 
 ## 4. 整體驗證
 
-- [ ] 4.1 [after: 2.2, 3.1] `make build`、`make test`、`make linter`、`make wire` 通過；`scripts/test-views.cjs` 通過；`make contract-test` 全綠；在系統匣視窗實際走一次新增連接器（用假或測試用 MCP 服務）。
+- [x] 4.1 [after: 2.2, 3.1] `make build`、`make test`、`make linter`、`make wire` 通過；`scripts/test-views.cjs` 通過；`make contract-test` 全綠；在系統匣視窗實際走一次新增連接器（用假或測試用 MCP 服務）。（擁有者 2026-12-03 決定略過實測、封存，外部同步之後重新構思）

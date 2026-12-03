@@ -1686,112 +1686,54 @@ code:
 ---
 ### Requirement: AI fill in the connector editor
 
-The connector editor SHALL show `讓 AI 幫我填` next to the tool list action. It SHALL require the MCP URL field, showing `請先填寫 MCP 網址` without sending a request when it is empty. When any of the create tool, create template, update tool, update template, id path, status or parameter fields already has a value, it SHALL first ask in the shared confirmation dialog whether to overwrite them. It SHALL send `POST /api/todo-connectors/suggest` with the form's URL, the token field when it is being entered, and the id of the connector being edited, disable itself and show `AI 分析中…` while waiting, then fill those fields and the `額外參數` rows from the response without saving, show `有 <n> 個必填參數沒有預設值，請填預設值或在類型說明中告訴大腦怎麼處理` when `n` required suggested parameters have no default, show `notes` as text, and show `儲存前請先用「試推一筆」確認外部編號路徑`. An error response SHALL show its `error` and leave the fields unchanged. Filled values SHALL count as unsaved edits of the connector form only.
+The connector dialog SHALL offer the AI suggestion on its connection step as `連線並自動設定`, and as `讓 AI 重新設定` on that step once the connector is connected or saved. It SHALL require the name and the MCP URL, showing `必填` next to an empty field without sending a request. When any of the create tool, create template, update tool, update template, id path, status or parameter fields already has a value, it SHALL first ask in the shared confirmation dialog whether to overwrite them. It SHALL read the tool list with `POST /api/todo-connectors/tools` and then send `POST /api/todo-connectors/suggest` with the form's URL, the token field when it is being entered, and the id of the connector being edited, disable the button and show `AI 分析中…` while waiting, then fill those fields and the `額外參數` cards from the response without saving, move to the mapping step, show `有 <n> 個必填參數沒有預設值，請填預設值或在類型說明中告訴大腦怎麼處理` when `n` required suggested parameters have no default, show `notes` as text, and show `儲存前請先用「試推一筆」確認外部編號路徑`. When reading the tool list fails the dialog SHALL stay on the connection step and show the error. When the suggestion fails the dialog SHALL move to the mapping step, show the error and leave every field unchanged (empty for a new connector) with the fetched tools still selectable. Filled values SHALL count as unsaved edits of the dialog only.
 
 #### Scenario: Fill without saving
 
-- **GIVEN** a new connector with only URL and token entered
-- **WHEN** the operator selects `讓 AI 幫我填` and the suggestion succeeds
-- **THEN** the create tool, templates, id path, status fields and parameter rows are filled
+- **GIVEN** a new connector with name, URL and token entered
+- **WHEN** the operator selects `連線並自動設定` and the suggestion succeeds
+- **THEN** the create tool, templates, id path, status fields and parameter cards are filled and the mapping step is shown
 - **AND** no create or update request for the connector is sent
 
 #### Scenario: Ask before overwriting
 
 - **GIVEN** the create tool field already contains `create_task`
-- **WHEN** the operator selects `讓 AI 幫我填`
+- **WHEN** the operator selects `讓 AI 重新設定`
 - **THEN** a confirmation dialog asks whether to overwrite and no suggest request is sent until confirmed
 
 #### Scenario: Error keeps the form
 
 - **WHEN** the suggest request returns HTTP 502 with `error`
-- **THEN** the error is shown and every field keeps its previous value
+- **THEN** the mapping step shows the error and every field keeps its previous value
 
 #### Scenario: Required parameters without defaults are flagged
 
 - **WHEN** the suggestion contains two required parameters with null defaults
-- **THEN** the editor shows `有 2 個必填參數沒有預設值，請填預設值或在類型說明中告訴大腦怎麼處理`
+- **THEN** the dialog shows `有 2 個必填參數沒有預設值，請填預設值或在類型說明中告訴大腦怎麼處理`
+
+#### Scenario: Name and URL are required
+
+- **GIVEN** the URL field is empty
+- **WHEN** the operator selects `連線並自動設定`
+- **THEN** `必填` is shown next to the URL field and no request is sent
+
 
 <!-- @trace
-source: todo-connector-params
-updated: 2026-11-19
+source: connector-editor-redesign
+updated: 2026-12-03
 code:
-  - scripts/test-control-panel.cjs
-  - src/static/js/planning/todos.js
-  - src/db/schema.sql
-  - src/static/index.html
-  - src/static/js/settings/todo-sync.js
-  - src/static/js/settings/todo-types.js
-  - src/todo_sync/template.rs
-  - src/mcp/tools.rs
-  - src/brain.rs
-  - src/db/store.rs
-  - src/db/todo_sync.rs
-  - src/db/userdata.rs
-  - src/todo_sync/http.rs
-  - src/static/css/pages.css
-  - src/todo_sync/engine.rs
-  - src/settings/tests.rs
-  - src/todo_sync/mod.rs
-  - src/settings/handlers.rs
-  - src/todo_sync/suggest.rs
--->
-
----
-### Requirement: Connector editor as a step wizard in a side drawer
-
-The connector editor SHALL open in a drawer that slides in from the right as an element with `role="dialog"` and `aria-modal="true"`, titled `新增連接器` when adding and `編輯連接器：<name>` when editing, `min(640px, 100vw)` wide and full screen below a 720px viewport, without a slide animation under `prefers-reduced-motion: reduce`. The sync interval, default connector, type connectors and connector list SHALL stay on the page, and the editor SHALL NOT be rendered inline on the page. Opening SHALL move focus to the first field, Tab SHALL stay within the drawer, and closing SHALL return focus to the control that opened it. The drawer SHALL present five steps named `連線`, `工具`, `狀態`, `參數` and `確認`: step 1 holds name, enabled, URL, token and `讓 AI 幫我填`; step 2 holds `讀取工具清單`, create tool, create template, external id path, update tool and update template; step 3 holds the four status values in a two-by-two grid; step 4 holds the parameter rows; step 5 shows a summary of every step, where an unset update tool reads `不更新` and an empty status reads `不同步`, together with `預覽參數`, `試推一筆` and `儲存連接器`. A step bar SHALL mark the current step with `aria-current="step"`; when adding, only visited steps SHALL be selectable, and when editing an existing connector every step SHALL be selectable. A fixed footer SHALL offer `下一步` and, from step 2 onward, `上一步`. Leaving step 1 with an empty name or URL SHALL show `必填` next to that field and stay on step 1. A successful `讓 AI 幫我填` SHALL fill the fields and move to step 2. A save error SHALL move to the step holding the offending field: template or placeholder errors to step 2, parameter definition errors to step 4, name or URL errors to step 1. Closing by the close button, Escape or the backdrop while the form has unsaved changes SHALL first ask `放棄未儲存的變更？` in the shared confirmation dialog and SHALL stay open when cancelled. A successful save SHALL close the drawer and refresh the connector list.
-
-#### Scenario: Add opens the drawer
-
-- **WHEN** the operator selects `新增連接器`
-- **THEN** a dialog titled `新增連接器` opens on step `連線` with focus in the name field
-- **AND** no connector editor is shown inline on the page
-
-#### Scenario: Step 1 requires name and URL
-
-- **GIVEN** the name field is empty
-- **WHEN** the operator selects `下一步` on step `連線`
-- **THEN** `必填` is shown next to the name field and the drawer stays on step `連線`
-
-#### Scenario: Editing allows jumping to any step
-
-- **WHEN** the operator opens an existing connector and selects `狀態` in the step bar
-- **THEN** the drawer shows step `狀態` with the four status fields
-
-#### Scenario: AI fill moves to the tools step
-
-- **WHEN** `讓 AI 幫我填` succeeds on step `連線`
-- **THEN** the drawer shows step `工具` with the create tool field filled
-
-#### Scenario: Template error returns to the tools step
-
-- **WHEN** saving on step `確認` returns HTTP 400 naming an unknown placeholder
-- **THEN** the drawer shows step `工具` with the error next to the template
-
-#### Scenario: Unsaved changes ask before closing
-
-- **GIVEN** the operator has typed a URL and not saved
-- **WHEN** the operator presses Escape
-- **THEN** the confirmation `放棄未儲存的變更？` is shown and cancelling keeps the drawer open
-
-#### Scenario: Summary shows defaults
-
-- **GIVEN** no update tool and an empty `已取消` status
-- **WHEN** the operator reaches step `確認`
-- **THEN** the summary shows `不更新` for the update tool and `不同步` for `已取消`
-
-<!-- @trace
-source: connector-editor-wizard
-updated: 2026-11-19
-code:
-  - scripts/test-control-panel.cjs
-  - src/brain.rs
-  - docs/design/frontend.md
-  - src/static/js/settings/todo-sync.js
-  - src/static/css/pages.css
-  - src/static/index.html
-  - src/mcp/tools.rs
-  - src/static/js/schedule/detail.js
+  - controllers/todosync/controller.go
+  - domain/todosync/suggest.go
+  - scripts/test-views.cjs
+  - views/css/pages.css
+  - views/index.html
+  - views/js/app.js
+  - views/js/planning/todos.js
+  - views/js/settings/todo-sync.js
+tests:
+  - contract-tests/todo_connector_options_test.go
+  - controllers/todosync/controller_test.go
+  - domain/todosync/suggest_test.go
 -->
 
 ---
@@ -2126,4 +2068,84 @@ code:
 tests:
   - application/userclient/unit_test/query/status_test.go
   - controllers/userclient/controller_test.go
+-->
+
+---
+### Requirement: Connector dialog navigation and dismissal
+
+The connector dialog SHALL be an element with `role="dialog"` and `aria-modal="true"` titled `新增外部同步` when adding and `編輯外部同步：<name>` when editing, centered over the page; the sync interval, default connector and connector list SHALL stay on the page (the todo types a connector applies to are chosen in the dialog's last step) and the dialog SHALL NOT be rendered inline. Opening SHALL move focus to the name field, Tab SHALL stay within the dialog, and closing SHALL return focus to the control that opened it. A progress bar SHALL name the steps `連線`, `對應欄位` and `試推與儲存` and mark the current step with `aria-current="step"`; when adding, only visited steps SHALL be selectable, and when editing an existing connector every step SHALL be selectable. A fixed footer SHALL offer `上一步` from step 2 onward, `下一步` on steps 1 and 2 (`連線並自動設定` on step 1 of a connector that is not connected yet) and `儲存` on step 3. The last step SHALL summarize the connector, where an unset update tool reads `不更新` and an empty status reads `不同步`. A save error SHALL move to the step holding the offending field: template, placeholder, parameter and options source errors to step 2, name or URL errors to step 1, other errors stay on step 3. Closing by the close button, Escape or the backdrop while the form has unsaved changes SHALL first ask `放棄未儲存的變更？` in the shared confirmation dialog and SHALL stay open when cancelled. A successful save SHALL close the dialog and refresh the connector list.
+
+#### Scenario: Add opens the dialog
+
+- **WHEN** the operator selects `新增連接器`
+- **THEN** a dialog titled `新增外部同步` opens on step `連線` with focus in the name field
+- **AND** no connector editor is shown inline on the page
+
+#### Scenario: Step 1 requires name and URL
+
+- **GIVEN** the name field is empty
+- **WHEN** the operator selects `連線並自動設定` on step `連線`
+- **THEN** `必填` is shown next to the name field and the dialog stays on step `連線`
+
+#### Scenario: Editing allows jumping to any step
+
+- **WHEN** the operator opens an existing connector and selects `對應欄位` in the progress bar
+- **THEN** the dialog shows step `對應欄位` with the four status fields
+
+#### Scenario: Template error returns to the mapping step
+
+- **WHEN** saving on step `試推與儲存` returns HTTP 400 naming an unknown placeholder
+- **THEN** the dialog shows step `對應欄位` with the error next to the create tool
+
+#### Scenario: Unsaved changes ask before closing
+
+- **GIVEN** the operator has typed a URL and not saved
+- **WHEN** the operator presses Escape
+- **THEN** the confirmation `放棄未儲存的變更？` is shown and cancelling keeps the dialog open
+
+#### Scenario: Summary shows defaults
+
+- **GIVEN** no update tool and an empty `已取消` status
+- **WHEN** the operator reaches step `試推與儲存`
+- **THEN** the summary shows `不更新` for the update tool and `不同步` for `已取消`
+
+<!-- @trace
+source: connector-editor-redesign
+updated: 2026-12-03
+code:
+  - controllers/todosync/controller.go
+  - domain/todosync/suggest.go
+  - scripts/test-views.cjs
+  - views/css/pages.css
+  - views/index.html
+  - views/js/app.js
+  - views/js/planning/todos.js
+  - views/js/settings/todo-sync.js
+tests:
+  - contract-tests/todo_connector_options_test.go
+  - controllers/todosync/controller_test.go
+  - domain/todosync/suggest_test.go
+-->
+
+---
+### Requirement: Dialog close controls are icons
+
+The close control at the top right of the connector dialog and of the changelog dialog SHALL show a close icon (an X drawn with inline SVG or CSS, not the text `關閉`), SHALL keep `aria-label="關閉"`, SHALL be at least 32 by 32 CSS pixels, and SHALL show a visible focus ring. Both dialogs SHALL use the same close icon style. Each control SHALL behave as before, including the connector dialog asking before discarding unsaved changes.
+
+#### Scenario: Close icon
+
+- **WHEN** the operator opens the connector dialog or the changelog dialog
+- **THEN** its top-right close control shows an icon with no visible text
+- **AND** its accessible name is `關閉`
+
+<!-- @trace
+source: connector-test-push-flow
+updated: 2026-12-03
+code:
+  - CHANGELOG.md
+  - scripts/test-views.cjs
+  - views/css/pages.css
+  - views/index.html
+  - views/js/settings/readfirst.js
+  - views/js/settings/todo-sync.js
 -->

@@ -10,4 +10,4 @@
 ## 3. 整體驗證
 
 - [x] 3.1 [after: 2.1] `make build`、`make test`、`make linter`、`make wire` 通過；`scripts/test-views.cjs` 通過；`make contract-test` 全綠；`spectra validate connector-options-sample`。
-- [ ] 3.2 [after: 3.1] 擁有者在系統匣對實際連接器重新跑一次「連線並自動設定」，確認「專案」選項抓得到。
+- [x] 3.2 [after: 3.1] 擁有者在系統匣對實際連接器重新跑一次「連線並自動設定」，確認「專案」選項抓得到。（擁有者 2026-12-03 決定略過實測、封存，外部同步之後重新構思）
