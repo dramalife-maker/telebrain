@@ -55,7 +55,7 @@
   #changelog-overlay[hidden] { display: none; }
   #changelog-dialog {
     box-sizing: border-box; width: 100%; max-width: 720px;
-    max-height: calc(100vh - 32px); overflow: auto;
+    max-height: calc(100vh - 32px); overflow: hidden;
     border-radius: var(--radius-dialog); padding: 18px 20px 20px;
     display: flex; flex-direction: column; gap: 12px;
     background: var(--surface); color: var(--primary);
@@ -68,8 +68,16 @@
     border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer;
   }
   .dialog-close-icon:hover { background: var(--selected); color: var(--primary); }
+  .icon-add {
+    display: inline-flex; align-items: center; justify-content: center; flex: none;
+    box-sizing: border-box; width: 36px; height: 36px; min-width: 36px; min-height: 36px; padding: 0;
+  }
+  .icon-add svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; pointer-events: none; }
   .dialog-close-icon svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; pointer-events: none; }
-  #changelog-body { display: flex; flex-direction: column; gap: 10px; font-size: var(--font-body); line-height: 1.65; }
+  #changelog-body {
+    display: flex; flex-direction: column; gap: 10px; font-size: var(--font-body); line-height: 1.65;
+    flex: 1 1 auto; min-height: 0; overflow: auto; padding-right: 4px;
+  }
   .changelog-release { border: 1px solid var(--border); border-radius: var(--radius-panel); padding: 0 16px 14px; }
   .changelog-release > summary {
     cursor: pointer; list-style: none; padding: 12px 0; font-weight: 600;

@@ -2510,6 +2510,9 @@
     border-radius: var(--radius-button);
     flex: 1;
     min-width: 0;
+    /* 與同列的 .icon-add 同高 */
+    box-sizing: border-box;
+    height: 36px;
   }
   .agent-list-frame {
     overflow-y: auto;
