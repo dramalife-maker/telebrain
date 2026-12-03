@@ -8,7 +8,7 @@
 - [x] 2.2 [after: 2.1] 落實 Requirement「New sessions are told their projects and memory file」：開新 session 送一則靜默提示列出可存取專案與記憶檔路徑；接續的 session 不再送。驗證：單元測試涵蓋「Two projects listed」、沒有可存取專案時的文字、接續時不送。
 - [x] 2.3 [after: 2.1] 落實 Requirement「Permissions follow the home and the accessible projects」與 `go-task-close-topics`「Project writable gate parity」：閘門只管改檔工具：目標路徑（正規化＋連結解析）都在家或可寫專案內才放行，否則拒絕並記稽核；讀取、Bash、MCP、Skill、ToolSearch 一律放行（擁有者 2026-12-03 選 A）；只有 Claude ACP 以 `_meta permissions.ask=["*"]` 開啟，codex／cursor／agy 照舊。驗證：閘門單元測試涵蓋「Write to a read-only project is refused」「Memory file is writable」「Link escape is refused」「Execute on a writable project is allowed」，以及 Skill、ToolSearch、MCP 工具放行；ACP 開啟參數測試斷言 ask 設定。
 
-- [ ] 2.5 [after: 2.3] 對話 session 閘門對 `AskUserQuestion`、`ExitPlanMode` 維持拒絕（與改版前預設閘門相同）；README 中「agent 只碰得到註冊過的專案」改寫為現行規則（可讀任何位置、改檔限家與可寫專案、Bash 不受限）。驗證：閘門單元測試斷言兩者被拒；README 內容審查。
+- [x] 2.5 [after: 2.3] 對話 session 閘門對 `AskUserQuestion`、`ExitPlanMode` 維持拒絕（與改版前預設閘門相同）；README 中「agent 只碰得到註冊過的專案」改寫為現行規則（可讀任何位置、改檔限家與可寫專案、Bash 不受限）。驗證：閘門單元測試斷言兩者被拒；README 內容審查。
 
 ## 3. 拿掉專案綁定與專案說明
 

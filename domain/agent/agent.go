@@ -52,7 +52,9 @@ type PermissionAsk struct {
 	PathsUnsafe bool
 	// TargetsMalformed is true when a field that names a file the tool works on could not be read.
 	TargetsMalformed bool
-	Command          string
+	// AsksUser is true for a request that carries questions for the user, as AskUserQuestion does.
+	AsksUser bool
+	Command  string
 	// Glob is the file name filter of a search; blank when the request names none.
 	Glob string
 }

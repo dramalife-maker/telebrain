@@ -16,6 +16,8 @@ type toolAccess struct {
 	command   string
 	// glob is the file name filter of a search.
 	glob string
+	// asksUser is true when the raw input holds questions with their options, the input of AskUserQuestion.
+	asksUser bool
 }
 
 // accessOf reads the locations and the raw input of a tool call; either may be absent.
@@ -61,6 +63,7 @@ func accessOf(locations, rawInput json.RawMessage) toolAccess {
 			add(path)
 		}
 	}
+	access.asksUser = holdsQuestions(input["questions"])
 	for key, value := range input {
 		if !knownField(key) && holdsPath(value) {
 			access.unsafe = true
@@ -88,6 +91,23 @@ func accessOf(locations, rawInput json.RawMessage) toolAccess {
 		}
 	}
 	return access
+}
+
+// holdsQuestions reports whether a JSON value is a non-empty list of questions, each with its text and options.
+func holdsQuestions(raw json.RawMessage) bool {
+	var questions []struct {
+		Question string            `json:"question"`
+		Options  []json.RawMessage `json:"options"`
+	}
+	if json.Unmarshal(raw, &questions) != nil || len(questions) == 0 {
+		return false
+	}
+	for _, question := range questions {
+		if question.Question == "" || question.Options == nil {
+			return false
+		}
+	}
+	return true
 }
 
 // knownField reports whether a field of the raw input has its own reading above: the path fields, the patterns and the

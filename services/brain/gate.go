@@ -71,8 +71,9 @@ type AuditWriter interface {
 
 // HomeGate decides the permission requests of a conversation session whose agent asks before every tool. A file edit
 // is allowed only when every file it names is inside the home of the agent or inside an accessible, enabled, writable
-// project, links followed; a refused one is recorded in the audit log. Every other request is allowed. A shell command
-// names no file, so a read-only project does not hold it back.
+// project, links followed. A question for the user and a switch of the session mode (entering or leaving plan mode) are
+// refused: a turn has no prompt to answer them. Every other request is allowed. A shell command names no file, so a
+// read-only project does not hold it back. Every refused request is recorded in the audit log.
 type HomeGate struct {
 	home       string
 	accessible []int64
@@ -91,8 +92,16 @@ func NewHomeGate(home string, accessible []int64, projects ProjectLister, audit 
 // notebookTool is the title claude-agent-acp gives its notebook editor, whose kind is "other".
 const notebookTool = "NotebookEdit"
 
+// switchModeKind is the kind of ExitPlanMode and EnterPlanMode.
+const switchModeKind = "switchmode"
+
 // Allow implements domain.PermissionGate.
 func (gate *HomeGate) Allow(ctx context.Context, ask domain.PermissionAsk) bool {
+	if ask.AsksUser || ask.Kind == switchModeKind {
+		slog.WarnContext(ctx, "refused a request that needs an interactive prompt", "kind", ask.Kind, "title", ask.Title)
+		recordRefusal(ctx, gate.audit, ask)
+		return false
+	}
 	isEdit := ask.Kind == "edit" || ask.Kind == otherKind && ask.Title == notebookTool
 	isRemoval := ask.Kind == "delete" || ask.Kind == "move"
 	if !isEdit && !isRemoval {

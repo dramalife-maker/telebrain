@@ -443,7 +443,7 @@ func (active *session) handleRequest(ctx context.Context, method string, params 
 		access := accessOf(decoded.ToolCall.Locations, decoded.ToolCall.RawInput)
 		allowed = active.options.Gate.Allow(ctx, domain.PermissionAsk{
 			Kind: permissionKind(decoded.ToolCall.Kind), Title: title, Paths: access.paths, PathsUnsafe: access.unsafe, TargetsMalformed: access.malformed,
-			Command: access.command, Glob: access.glob,
+			Command: access.command, Glob: access.glob, AsksUser: access.asksUser,
 		})
 	}
 	return permissionResult{Outcome: pickOutcome(decoded.Options, allowed)}, nil

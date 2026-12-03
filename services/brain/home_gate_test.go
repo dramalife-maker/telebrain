@@ -125,6 +125,28 @@ func Test_HomeGate_EverythingElseIsAllowed(t *testing.T) {
 
 // Feature: 對話 session 的權限閘門
 //
+//	Scenario: 向使用者提問與切換 plan 模式一律拒絕並記稽核（agent-session-home: Permissions follow the home and the accessible projects）
+//	  Given 同一個閘門
+//	  When AskUserQuestion、ExitPlanMode、EnterPlanMode
+//	  Then 全部拒絕，每次一筆稽核
+func Test_HomeGate_RefusesWhatNeedsAnInteractivePrompt(t *testing.T) {
+	f := newGateFixture(t)
+	for _, ask := range []agent.PermissionAsk{
+		{Kind: "other", Title: "要用哪一個？", AsksUser: true},
+		{Kind: "switchmode", Title: "Approve Plan"},
+		{Kind: "switchmode", Title: "EnterPlanMode"},
+	} {
+		if f.gate.Allow(t.Context(), ask) {
+			t.Errorf("allowed %s %s", ask.Kind, ask.Title)
+		}
+	}
+	if lines := f.audit.snapshot(); len(lines) != 3 {
+		t.Fatalf("audit %q", lines)
+	}
+}
+
+// Feature: 對話 session 的權限閘門
+//
 //	Scenario: 家裡指到外面的連結不算家裡；指到可寫專案的算（agent-session-home: Permissions follow the home and the accessible projects）
 //	  Given 家裡有指到唯讀專案與指到可寫專案的 junction
 //	  When 透過兩個連結改檔
