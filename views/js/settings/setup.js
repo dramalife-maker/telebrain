@@ -122,7 +122,7 @@ function renderSetupStepBar(listId, compactId, current) {
 function renderSetupSummary() {
   const brain = BRAIN_GUIDES[brainSetup.selected || brainSelectedInForm()];
   const rows = [
-    ['大腦', brain.name, 'provider'],
+    [assistantName, brain.name, 'provider'],
     ['Bot', setupState.botUsername ? '@' + setupState.botUsername : '啟動時驗證 token', 'token'],
     ['主場', setupHomeName(), 'chats'],
     ['管理員 ID', val('f-chat.admin_id').trim(), ''],
@@ -216,7 +216,7 @@ function leaveProviderStep() {
   }
   openConfirmDialog({
     title: BRAIN_GUIDES[profile].name + ' 還沒安裝',
-    body: '可以先繼續設定，但啟動後大腦無法回覆，直到裝好為止。',
+    body: withAssistantName('可以先繼續設定，但啟動後{assistant}無法回覆，直到裝好為止。'),
     confirmLabel: '仍然繼續',
     cancelLabel: '留在這一步',
     onConfirm: proceed,

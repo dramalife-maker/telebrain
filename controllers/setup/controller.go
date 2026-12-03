@@ -19,11 +19,12 @@ type Controller struct {
 	chats     *settingsquery.ListSetupChats
 	freePort  *settingscommand.UseFreePort
 	inbox     *settingscommand.SaveInboxWatch
+	names     *settingsquery.GetAssistantName
 }
 
 // NewController creates the controller.
-func NewController(profiles *settingsquery.ListBrainProfiles, handshake *settingsquery.GetBrainHandshake, chats *settingsquery.ListSetupChats, freePort *settingscommand.UseFreePort, inbox *settingscommand.SaveInboxWatch) *Controller {
-	return &Controller{profiles: profiles, handshake: handshake, chats: chats, freePort: freePort, inbox: inbox}
+func NewController(profiles *settingsquery.ListBrainProfiles, handshake *settingsquery.GetBrainHandshake, chats *settingsquery.ListSetupChats, freePort *settingscommand.UseFreePort, inbox *settingscommand.SaveInboxWatch, names *settingsquery.GetAssistantName) *Controller {
+	return &Controller{profiles: profiles, handshake: handshake, chats: chats, freePort: freePort, inbox: inbox, names: names}
 }
 
 // Profile is one brain of the list.
@@ -70,7 +71,7 @@ func (controller *Controller) Check(req *handler.BodyRequest[CheckRequest]) erro
 	}
 	err := controller.handshake.Handle(req.Ctx.Context(), settingsdomain.ProfileName(req.Body.Profile))
 	if errors.Is(err, settingsdomain.ErrUnknownBrainProfile) {
-		return errorpkg.ErrInvalidParameter.Err().WithMessage("不支援的大腦 profile：%s", req.Body.Profile).WithCause(err)
+		return errorpkg.ErrInvalidParameter.Err().WithMessage("不支援的%s profile：%s", controller.names.Handle(req.Ctx.Context()), req.Body.Profile).WithCause(err)
 	}
 	response := CheckResponse{OK: true, Passed: err == nil}
 	if err != nil {

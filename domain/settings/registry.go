@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // Keys of the state flags, which a settings save never writes.
@@ -344,6 +346,42 @@ func checkBriefing(text string) error {
 	return nil
 }
 
+// displayName is the display name of the assistant, stored without surrounding blanks; a blank one has no row and
+// reads as DefaultAssistantName.
+var displayName = Setting{
+	Key: displayNameKey, Default: quoted(DefaultAssistantName),
+	apply: func(config *Config, value json.RawMessage) error {
+		text, err := decodeString(displayNameKey, value)
+		if err != nil {
+			return err
+		}
+		if err := checkDisplayName(text); err != nil {
+			return &SettingError{Key: displayNameKey, Reason: err.Error()}
+		}
+		config.Brain.DisplayName = text
+		return nil
+	},
+	encode: func(config Config) (string, bool, error) {
+		text := strings.TrimSpace(config.Brain.DisplayName)
+		if text == "" {
+			return "", false, nil
+		}
+		if err := checkDisplayName(text); err != nil {
+			return "", false, &SettingError{Key: displayNameKey, Reason: err.Error()}
+		}
+		return quoted(text), true, nil
+	},
+}
+
+const displayNameKey = "brain.display_name"
+
+func checkDisplayName(text string) error {
+	if utf8.RuneCountInString(strings.TrimSpace(text)) > MaxAssistantNameChars {
+		return fmt.Errorf("顯示名稱最多 %d 個字", MaxAssistantNameChars)
+	}
+	return nil
+}
+
 func checkActiveHours(text string) error {
 	if _, err := ParseActiveHours(strings.TrimSpace(text)); err != nil {
 		return errors.New("不是 HH:MM-HH:MM 格式")
@@ -380,6 +418,7 @@ var registry = []Setting{
 	nullableText("brain.effort", false, noCheck, func(config *Config) **string { return &config.Brain.Effort }),
 	nullableText("brain.briefing", true, checkBriefing, func(config *Config) **string { return &config.Brain.Briefing }),
 	nullableText("brain.operator_salutation", true, noCheck, func(config *Config) **string { return &config.Brain.OperatorSalutation }),
+	displayName,
 	integerSetting("brain.session_reset_after_hours", uint64(6), 1, math.MaxInt64, func(config *Config) *uint64 { return &config.Brain.SessionResetAfterHours }),
 	integerSetting("brain.doc_download_retention_hours", uint64(168), 0, math.MaxInt64, func(config *Config) *uint64 { return &config.Brain.DocDownloadRetentionHours }),
 	integerSetting("scheduler.poll_interval_seconds", uint64(30), 1, math.MaxInt64, func(config *Config) *uint64 { return &config.Scheduler.PollIntervalSeconds }),

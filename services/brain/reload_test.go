@@ -116,7 +116,7 @@ func Test_Brain_Handle_SkipsMemoryList_Table(t *testing.T) {
 //	Scenario: /reset 先摘要、存起來，再立即開新 session 並依序注入（go-commands-memory: Reset summary parity）
 //	  Given 主聊天 session 聊過一則，agent 以「上次在談報價」回應摘要請求，另有一筆全域記憶
 //	  When 呼叫 Reload，再送下一則訊息
-//	  Then 回「大腦 session 已重載。」；舊 session 最後收到摘要請求並被關閉、摘要存入；新 session 立刻收到開場說明、記憶清單、延續摘要，下一則訊息接在後面且沒有再開 session；摘要沒有送給使用者
+//	  Then 回「助理 session 已重載。」；舊 session 最後收到摘要請求並被關閉、摘要存入；新 session 立刻收到開場說明、記憶清單、延續摘要，下一則訊息接在後面且沒有再開 session；摘要沒有送給使用者
 func Test_Brain_Reload_SummarizesAndInjectsIntoNewSession(t *testing.T) {
 	fixture := newFixture(t, nil)
 	fixture.answerSummary("上次在談報價")
@@ -128,7 +128,7 @@ func Test_Brain_Reload_SummarizesAndInjectsIntoNewSession(t *testing.T) {
 	immediate := promptsOf(fixture, 1)
 	_ = fixture.brain.Handle(t.Context(), message("ping again"))
 
-	if reply != "大腦 session 已重載。" {
+	if reply != "助理 session 已重載。" {
 		t.Fatalf("reply = %q", reply)
 	}
 	old := promptsOf(fixture, 0)
@@ -157,7 +157,7 @@ func Test_Brain_Reload_SummarizesAndInjectsIntoNewSession(t *testing.T) {
 //	Scenario: 摘要失敗或空白時保留舊摘要並照常重載（go-commands-memory: Reset summary parity）
 //	  Given 已存「舊摘要」的主聊天 session
 //	  When agent 對摘要請求回錯誤、或只回空白，呼叫 Reload
-//	  Then 回「大腦 session 已重載。」、舊 session 被關閉、儲存的摘要仍是「舊摘要」，新 session 收到「舊摘要」
+//	  Then 回「助理 session 已重載。」、舊 session 被關閉、儲存的摘要仍是「舊摘要」，新 session 收到「舊摘要」
 func Test_Brain_Reload_KeepsPreviousSummary_Table(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -185,7 +185,7 @@ func Test_Brain_Reload_KeepsPreviousSummary_Table(t *testing.T) {
 
 			reply := fixture.brain.Reload(t.Context(), "1001", nil)
 
-			if reply != "大腦 session 已重載。" || !fixture.backend.sessions[0].closed || fixture.storedSummary(t, nil) != "舊摘要" {
+			if reply != "助理 session 已重載。" || !fixture.backend.sessions[0].closed || fixture.storedSummary(t, nil) != "舊摘要" {
 				t.Fatalf("reply %q, closed %v, summary %q", reply, fixture.backend.sessions[0].closed, fixture.storedSummary(t, nil))
 			}
 			if got := promptsOf(fixture, 1); len(got) < 2 || got[len(got)-1] != summaryInjection+"舊摘要" {
@@ -245,7 +245,7 @@ func Test_Brain_Reload_SummarizesOnlyMainChat(t *testing.T) {
 
 		reply := fixture.brain.Reload(t.Context(), "1001", &topic)
 
-		if reply != "大腦 session 已重載。" || strings.Contains(strings.Join(fixture.backend.snapshotPrompts(), "\n"), summaryRequestMarker) {
+		if reply != "助理 session 已重載。" || strings.Contains(strings.Join(fixture.backend.snapshotPrompts(), "\n"), summaryRequestMarker) {
 			t.Fatalf("reply %q, prompts %q", reply, fixture.backend.snapshotPrompts())
 		}
 		if got := fixture.storedSummary(t, &topic); got != "" {
@@ -287,7 +287,7 @@ func Test_Brain_Reload_NoSession_AndBusyTurn(t *testing.T) {
 
 		reply := fixture.brain.Reload(t.Context(), "1001", nil)
 
-		if reply != "大腦 session 已重載。" || fixture.backend.opened != 1 {
+		if reply != "助理 session 已重載。" || fixture.backend.opened != 1 {
 			t.Fatalf("reply %q, opened %d", reply, fixture.backend.opened)
 		}
 	})
@@ -313,7 +313,7 @@ func Test_Brain_Reload_NoSession_AndBusyTurn(t *testing.T) {
 		reply := fixture.brain.Reload(t.Context(), "1001", nil)
 		<-done
 
-		if reply != "大腦 session 已重載。" || !fixture.backend.sessions[0].closed || fixture.backend.opened != 2 {
+		if reply != "助理 session 已重載。" || !fixture.backend.sessions[0].closed || fixture.backend.opened != 2 {
 			t.Fatalf("reply %q, first closed %v, opened %d", reply, fixture.backend.sessions[0].closed, fixture.backend.opened)
 		}
 	})

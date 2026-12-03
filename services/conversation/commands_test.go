@@ -26,7 +26,7 @@ func (reloader *recordingReloader) Reload(_ context.Context, chatID string, thre
 		thread = *threadID
 	}
 	reloader.calls = append(reloader.calls, chatID+"/"+thread)
-	return "大腦 session 已重載。"
+	return "助理 session 已重載。"
 }
 
 func newRunner(t *testing.T) (*Commands, *recordingReloader, *memoryfake.Memories) {
@@ -65,7 +65,7 @@ func Test_Commands_HelpAndReset(t *testing.T) {
 	if help != command.Usage() || start != command.Usage() {
 		t.Fatalf("help = %q, start = %q", help, start)
 	}
-	if mainReset != "大腦 session 已重載。" || topicReset != "大腦 session 已重載。" || usage != "用法：/reset" {
+	if mainReset != "助理 session 已重載。" || topicReset != "助理 session 已重載。" || usage != "用法：/reset" {
 		t.Fatalf("replies: %q %q %q", mainReset, topicReset, usage)
 	}
 	if strings.Join(reloader.calls, ",") != "1001/,1001/11" {

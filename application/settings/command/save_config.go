@@ -80,6 +80,9 @@ func (command *SaveConfig) prepare(ctx context.Context, input dto.SaveConfigInpu
 		if !input.HasTodoSync {
 			config.Features.TodoSync = original.Features.TodoSync
 		}
+		if !input.HasDisplayName {
+			config.Brain.DisplayName = original.Brain.DisplayName
+		}
 		config.MCP.Token = original.MCP.Token
 	} else {
 		if config.Chat.Token == settingsdomain.SecretMask {

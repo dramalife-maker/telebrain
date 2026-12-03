@@ -111,11 +111,13 @@ function renderTodoTypes() {
       );
       const instruction = document.createElement('label');
       instruction.className = 'todo-type-instruction';
-      instruction.textContent = '給大腦的說明';
+      const instructionText = document.createElement('span');
+      instructionText.append('給', assistantNameNode(), '的說明');
+      instruction.appendChild(instructionText);
       const area = document.createElement('textarea');
       area.maxLength = 1000;
       area.value = type.ai_instruction || '';
-      area.setAttribute('aria-label', '給大腦的說明 ' + type.name);
+      setNamedAttribute(area, 'aria-label', '給{assistant}的說明 ' + type.name);
       area.addEventListener('blur', () => {
         const next = area.value;
         if (next === (type.ai_instruction || '')) return;

@@ -67,7 +67,7 @@ func Test_Controller_UseFreePort_Answers(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			freePort := command.NewUseFreePort(loadedSettings{}, portRuntime{isFree: testCase.isFree}, testCase.status, applyResult{err: testCase.applyErr})
 			app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
-			app.Post("/use-free-port", handler.EmptyHandler(setupctrl.NewController(nil, nil, nil, freePort, nil).UseFreePort))
+			app.Post("/use-free-port", handler.EmptyHandler(setupctrl.NewController(nil, nil, nil, freePort, nil, nil).UseFreePort))
 
 			response, err := app.Test(httptest.NewRequest(http.MethodPost, "/use-free-port", nil))
 			if err != nil {

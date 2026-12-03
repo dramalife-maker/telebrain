@@ -11,7 +11,7 @@ import (
 // settingKeys are the keys of the design table, in the order the registry lists them.
 var settingKeys = []string{
 	"chat.token", "chat.group_id", "chat.admin_id", "chat.home_thread_id", "mcp.host", "mcp.port", "mcp.token",
-	"brain.agent", "brain.model", "brain.effort", "brain.briefing", "brain.operator_salutation",
+	"brain.agent", "brain.model", "brain.effort", "brain.briefing", "brain.operator_salutation", "brain.display_name",
 	"brain.session_reset_after_hours", "brain.doc_download_retention_hours", "scheduler.poll_interval_seconds",
 	"scheduler.max_lateness_minutes", "inbox.digest_times", "inbox.raw_retention_days", "inbox.summary_retention_days",
 	"inbox.processed_retention_days", "heartbeat.enabled", "heartbeat.interval_minutes", "heartbeat.active_hours",
@@ -21,7 +21,7 @@ var settingKeys = []string{
 
 // Feature: 設定 key 的註冊表
 //
-//	Scenario: 註冊表恰好是設計對照表的 29 個 key，key 名稱是小寫，只有 state. 開頭的是狀態旗標（settings-sqlite-store: Application settings are stored as key-value rows）
+//	Scenario: 註冊表恰好是設計對照表的 30 個 key，key 名稱是小寫，只有 state. 開頭的是狀態旗標（settings-sqlite-store: Application settings are stored as key-value rows）
 //	  Given 註冊表
 //	  When 列出所有 key
 //	  Then 與對照表的 key 與順序相同；每個 key 是小寫；狀態旗標恰好是兩個 state. key；查不到的 key 不在表內
@@ -96,6 +96,7 @@ func Test_Registry_RowsRoundTripAConfig(t *testing.T) {
 	original.MCP.Host, original.MCP.Port, original.MCP.Token = "localhost", 9100, "mcp-secret"
 	original.Brain.Agent, original.Brain.Model, original.Brain.Effort, original.Brain.Briefing, original.Brain.OperatorSalutation = "codex", &model, &effort, &briefing, &salutation
 	original.Brain.SessionResetAfterHours, original.Brain.DocDownloadRetentionHours = 12, 0
+	original.Brain.DisplayName = "小美"
 	original.Scheduler.PollIntervalSeconds, original.Scheduler.MaxLatenessMinutes = 45, 5
 	original.Inbox.DigestTimes, original.Inbox.RawRetentionDays, original.Inbox.SummaryRetentionDays, original.Inbox.ProcessedRetentionDays = []string{"09:00"}, 0, 90, 1
 	original.Inbox.UserClientAPIID, original.Inbox.UserClientAPIHash, original.Inbox.AdviceEnabled = &apiID, "hash", true
@@ -149,12 +150,12 @@ func Test_Registry_EmptyValuesHaveNoRow(t *testing.T) {
 			t.Errorf("%s has a row: %s", key, keys[key])
 		}
 	}
-	for key, want := range map[string]string{"mcp.port": "8765", "chat.group_id": "0", "brain.agent": `"claude-code"`, "heartbeat.enabled": "false", "inbox.digest_times": `["12:30","20:00"]`} {
+	for key, want := range map[string]string{"mcp.port": "8765", "chat.group_id": "0", "brain.agent": `"claude-code"`, "brain.display_name": `"助理"`, "heartbeat.enabled": "false", "inbox.digest_times": `["12:30","20:00"]`} {
 		if keys[key] != want {
 			t.Errorf("%s = %q, want %q", key, keys[key], want)
 		}
 	}
-	if err != nil || len(rows) != 16 {
+	if err != nil || len(rows) != 17 {
 		t.Fatalf("err %v, %d rows: %v", err, len(rows), keys)
 	}
 }

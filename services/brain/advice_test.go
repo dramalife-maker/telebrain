@@ -431,7 +431,7 @@ func Test_Brain_Discussion_EveryAgentKindCanDiscuss(t *testing.T) {
 //	Scenario: 開不起來專屬 session 時，錯誤記在該則討論並回傳，不影響主對話（advice-discussion-session: Advice sessions resume across turns and restarts）
 //	  Given 後端打不開 session
 //	  When 使用者回覆建議通知
-//	  Then 回傳錯誤；討論多一則「大腦出錯」；沒有佔位訊息；沒有紀錄
+//	  Then 回傳錯誤；討論多一則「助理出錯」；沒有佔位訊息；沒有紀錄
 func Test_Brain_Discussion_AnOpenFailureIsRecordedInTheDiscussion(t *testing.T) {
 	discussion := discussed()
 	fixture := discussionFixture(t, discussion)

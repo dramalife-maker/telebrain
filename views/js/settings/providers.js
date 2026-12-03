@@ -119,7 +119,7 @@ function providerItem(provider) {
   create.dataset.p = 'create-agent';
   create.addEventListener('click', () => createAgentFromProvider(provider.id));
   const actions = brainElement('div', 'provider-row');
-  actions.append(create, brainElement('span', 'setup-hint', '到 Agent 區新增一筆使用這個 Provider 的 Agent，大腦不變。'));
+  actions.append(create, brainElement('span', 'setup-hint', '到 Agent 區新增一筆使用這個 Provider 的 Agent，' + assistantName + '不變。'));
 
   item.append(brainElement('h3', 'provider-item-title', provider.name), providerField('指令', command), providerField('參數', argsBox), providerField('環境變數', envBox), actions);
   return item;
@@ -293,7 +293,7 @@ function createAgentFromProvider(providerId) {
   filterAgentRows();
   updateSettingsState();
   showSection('agents');
-  showAgentCreatedNote('已新增使用 ' + provider.name + ' 的 Agent「' + name + '」，還沒儲存。可以改名稱或選模型，再按「儲存並套用」。大腦沒有變。');
+  showAgentCreatedNote('已新增使用 ' + provider.name + ' 的 Agent「' + name + '」，還沒儲存。可以改名稱或選模型，再按「儲存並套用」。' + assistantName + '沒有變。');
   const input = [...el('agent-rows').querySelectorAll('[data-f=name]')].find(item => item.value === name);
   input.focus();
   input.select();

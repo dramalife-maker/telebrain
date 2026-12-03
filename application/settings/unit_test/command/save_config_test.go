@@ -210,3 +210,31 @@ func Test_SaveConfig_Handle_ProviderEnvironmentMask(t *testing.T) {
 		t.Fatalf("field %q saved %v", field, repository.saved)
 	}
 }
+
+// Feature: 儲存設定
+//
+//	Scenario: 請求沒帶顯示名稱時沿用原值，帶空白時回到預設（assistant-display-name: Assistant display name setting）
+//	  Given 已儲存顯示名稱「小美」的設定
+//	  When 一次儲存沒帶 display_name，另一次帶空字串
+//	  Then 前者仍是「小美」；後者存成空白（沒有列，讀回「助理」）
+func Test_SaveConfig_Handle_DisplayName_OmittedKeeps_Table(t *testing.T) {
+	for name, testCase := range map[string]struct {
+		present bool
+		want    string
+	}{"omitted": {want: "小美"}, "blank": {present: true}} {
+		t.Run(name, func(t *testing.T) {
+			stored := buildValidConfig()
+			stored.Brain.DisplayName = "小美"
+			repository := &memoryRepository{result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: stored}}
+			handler := command.NewSaveConfig(repository, &fakeRuntime{isPortFree: true})
+			next := buildValidConfig()
+			next.Brain.DisplayName = ""
+
+			err := handler.Handle(context.Background(), dto.SaveConfigInput{Config: next, HasDisplayName: testCase.present})
+
+			if err != nil || repository.saved == nil || repository.saved.Brain.DisplayName != testCase.want {
+				t.Fatalf("err %v, saved %+v", err, repository.saved)
+			}
+		})
+	}
+}

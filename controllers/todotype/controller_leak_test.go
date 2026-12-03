@@ -43,6 +43,7 @@ func Test_Controller_StoreFailure_ShowsFixedMessage_Table(t *testing.T) {
 				todotypecommand.NewCreateTodoType(store, publisher),
 				todotypecommand.NewUpdateTodoType(store, publisher),
 				todotypecommand.NewDeleteTodoType(store, publisher, time.Now),
+				nil,
 			)
 			app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 			app.Post("/api/todo-types", handler.BodyHandler(controller.Create, handler.WithUnmarshalMessage("請求無法解析")))

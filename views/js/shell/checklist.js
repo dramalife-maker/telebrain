@@ -12,14 +12,14 @@ function checklistComplete(data) {
 function checklistRequiredText() {
   const chat = savedConfig?.chat;
   const home = !chat ? '主場' : String(chat.group_id) === String(chat.admin_id) ? SETUP_DM_NAME : '群組 ' + chat.group_id;
-  return '在「' + home + '」傳一句話給 bot，例如「明天下午三點提醒我繳電費」。大腦回覆後這裡會自動打勾。';
+  return '在「' + home + '」傳一句話給 bot，例如「明天下午三點提醒我繳電費」。' + assistantName + '回覆後這裡會自動打勾。';
 }
 
 function checklistItems(data) {
   return [
     { id: 'brain', title: '到 Telegram 跟 bot 說一句話', tag: '必做', done: data.brain_replied, text: data.brain_failure ? '' : checklistRequiredText() },
     { id: 'inbox', title: '連接收件匣', tag: '選做', done: data.inbox_connected, text: '讓 telebrain 看你挑選的對話，主動整理待辦。', open: () => showTool('settings', 'inbox') },
-    { id: 'project', title: '註冊專案', tag: '選做', done: data.project_count > 0, text: '讓大腦知道你的專案資料夾在哪裡。', open: openProjectRegistration },
+    { id: 'project', title: '註冊專案', tag: '選做', done: data.project_count > 0, text: withAssistantName('讓{assistant}知道你的專案資料夾在哪裡。'), open: openProjectRegistration },
     { id: 'autostart', title: '開機自動啟動', tag: '選做', done: data.auto_start, text: CHECKLIST_AUTOSTART_TEXT },
   ];
 }
@@ -32,7 +32,7 @@ function openProjectRegistration() {
 
 // 最近一次大腦回合失敗時的原因與那個 Provider 的登入步驟。
 function checklistFailure(data) {
-  const nodes = [brainElement('p', 'setup-brain-status', '大腦回覆失敗：' + data.brain_failure)];
+  const nodes = [brainElement('p', 'setup-brain-status', assistantName + '回覆失敗：' + data.brain_failure)];
   nodes[0].dataset.state = 'failed';
   if (Object.hasOwn(BRAIN_GUIDES, data.brain_profile)) {
     const guide = brainElement('div', 'setup-brain-guide');
@@ -87,7 +87,7 @@ function renderChecklists() {
   fillChecklist(el('setup-done-checklist'), data);
   const stuck = !!data.brain_failure && !data.brain_replied;
   setText('setup-done-title', stuck ? '還差一步' : '到 Telegram 跟它打個招呼');
-  setText('setup-done-card-title', stuck ? '設定完成，但大腦還沒回覆成功' : '設定完成');
+  setText('setup-done-card-title', stuck ? '設定完成，但' + assistantName + '還沒回覆成功' : '設定完成');
 }
 
 async function refreshChecklist() {

@@ -58,7 +58,7 @@ func postDetect(t *testing.T, mode entity.Mode, repository settingsdomain.Reposi
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 
-	controller := setupctrl.NewController(nil, nil, settingsquery.NewListSetupChats(repository, setupMode(mode), detector), nil, nil)
+	controller := setupctrl.NewController(nil, nil, settingsquery.NewListSetupChats(repository, setupMode(mode), detector), nil, nil, nil)
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 	app.Post("/settings/api/setup/detect", handler.BodyHandler(controller.Detect))
 	request := httptest.NewRequest(http.MethodPost, "/settings/api/setup/detect", strings.NewReader(body))

@@ -41,6 +41,7 @@ function collect() {
       model: optStr('f-brain.model'),
       effort: optStr('f-brain.effort'),
       operator_salutation: optStr('f-brain.operator_salutation'),
+      display_name: val('f-brain.display_name').trim(),
       briefing: optStr('f-brain.briefing'),
       session_reset_after_hours: num('f-brain.session_reset_after_hours'),
     },
@@ -94,6 +95,7 @@ function fillForm(config) {
   setVal('f-brain.effort', config.brain && config.brain.effort);
   setVal('f-brain.session_reset_after_hours', config.brain && config.brain.session_reset_after_hours);
   setVal('f-brain.operator_salutation', config.brain && config.brain.operator_salutation);
+  setVal('f-brain.display_name', config.brain && config.brain.display_name);
   setVal('f-brain.briefing', config.brain && config.brain.briefing);
 
   // agent 列的 Provider 選項來自啟動設定，必須先畫

@@ -16,6 +16,7 @@ func HelloText(config settingsdomain.Config, info Info) string {
 			opening = "👋 " + salutation + "，我回來了。"
 		}
 	}
+	label := config.Brain.AssistantName() + "："
 	model := ""
 	if info.Model != nil {
 		model = strings.TrimSpace(*info.Model)
@@ -23,15 +24,15 @@ func HelloText(config settingsdomain.Config, info Info) string {
 	provider, hasProvider := providerOf(config, info.Agent)
 	if !hasProvider {
 		if model == "" {
-			return opening + "大腦：" + info.Agent
+			return opening + label + info.Agent
 		}
-		return opening + "大腦：" + info.Agent + "（模型：" + model + "）"
+		return opening + label + info.Agent + "（模型：" + model + "）"
 	}
 	detail := "agent：" + info.Agent
 	if model != "" {
 		detail += "，模型：" + model
 	}
-	return opening + "大腦：" + provider + "（" + detail + "）"
+	return opening + label + provider + "（" + detail + "）"
 }
 
 // providerOf is the name of the provider the settings give agent.

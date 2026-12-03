@@ -81,7 +81,7 @@ func Test_Controller_Post_ReturnsTheDraft(t *testing.T) {
 //	Scenario: 失敗各回自己的狀態碼與固定訊息，ok 為 false（go-draft-suggest-kiro: Schedule draft and connector suggestion parity）
 //	  Given 各種請求與 agent 回答
 //	  When 草稿
-//	  Then 缺 sentence 400「請提供 sentence」；空白 400「sentence 不能是空的」；agent 說無法整理 422 帶原因；agent 失敗（含自己回報逾時的錯誤）502「大腦執行失敗」
+//	  Then 缺 sentence 400「請提供 sentence」；空白 400「sentence 不能是空的」；agent 說無法整理 422 帶原因；agent 失敗（含自己回報逾時的錯誤）502「助理執行失敗」
 func Test_Controller_Post_FailureStatuses(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -92,9 +92,9 @@ func Test_Controller_Post_FailureStatuses(t *testing.T) {
 	}{
 		{"no sentence", drafter{answer: weekly}, `{}`, http.StatusBadRequest, "請提供 sentence"},
 		{"blank sentence", drafter{answer: weekly}, `{"sentence":"  "}`, http.StatusBadRequest, "sentence 不能是空的"},
-		{"agent declines", drafter{answer: `{"error":"看不出時間"}`}, `{"sentence":"隨便"}`, http.StatusUnprocessableEntity, "大腦沒有整理出可用的排程：看不出時間"},
-		{"agent fails", drafter{failure: errors.New("boom")}, `{"sentence":"x"}`, http.StatusBadGateway, "大腦執行失敗"},
-		{"agent too slow", drafter{failure: context.DeadlineExceeded}, `{"sentence":"x"}`, http.StatusBadGateway, "大腦執行失敗"},
+		{"agent declines", drafter{answer: `{"error":"看不出時間"}`}, `{"sentence":"隨便"}`, http.StatusUnprocessableEntity, "助理沒有整理出可用的排程：看不出時間"},
+		{"agent fails", drafter{failure: errors.New("boom")}, `{"sentence":"x"}`, http.StatusBadGateway, "助理執行失敗"},
+		{"agent too slow", drafter{failure: context.DeadlineExceeded}, `{"sentence":"x"}`, http.StatusBadGateway, "助理執行失敗"},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {

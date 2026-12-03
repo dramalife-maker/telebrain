@@ -2,10 +2,12 @@
 package todotype
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strconv"
 
+	settingsquery "telebrain/application/settings/query"
 	"telebrain/application/todotype/command"
 	applicationdto "telebrain/application/todotype/dto"
 	"telebrain/application/todotype/query"
@@ -26,6 +28,7 @@ type Controller struct {
 	createType *command.CreateTodoType
 	updateType *command.UpdateTodoType
 	deleteType *command.DeleteTodoType
+	names      *settingsquery.GetAssistantName
 }
 
 // NewController creates the controller.
@@ -34,8 +37,9 @@ func NewController(
 	createType *command.CreateTodoType,
 	updateType *command.UpdateTodoType,
 	deleteType *command.DeleteTodoType,
+	names *settingsquery.GetAssistantName,
 ) *Controller {
-	return &Controller{listTypes: listTypes, createType: createType, updateType: updateType, deleteType: deleteType}
+	return &Controller{listTypes: listTypes, createType: createType, updateType: updateType, deleteType: deleteType, names: names}
 }
 
 // List returns the types in display order.
@@ -70,7 +74,7 @@ func (controller *Controller) Update(req *handler.BodyRequest[dto.UpdateRequest]
 		ID: id, Name: req.Body.Name, SortOrder: req.Body.SortOrder, ConnectorID: connectorID, Instruction: req.Body.AIInstruction,
 	})
 	if err != nil {
-		return describe(err, "更新")
+		return controller.describeUpdate(req.Ctx.Context(), err)
 	}
 	return req.Ctx.JSON(dto.OKResponse{OK: true})
 }
@@ -110,6 +114,14 @@ func idParameter(ctx fiber.Ctx) (int64, error) {
 	return id, nil
 }
 
+// describeUpdate is describe for an update, whose instruction error calls the assistant by its display name.
+func (controller *Controller) describeUpdate(ctx context.Context, err error) error {
+	if errors.Is(err, todo.ErrInstructionTooLong) {
+		return invalid("給%s的說明不可超過 %d 字", controller.names.Handle(ctx), todo.TypeInstructionMaxChars)
+	}
+	return describe(err, "更新")
+}
+
 // describe maps an application failure to the error the console shows; action names the failed operation.
 func describe(err error, action string) error {
 	switch {
@@ -117,8 +129,6 @@ func describe(err error, action string) error {
 		return invalid("類型名稱不可為空")
 	case errors.Is(err, todo.ErrTypeTooLong):
 		return invalid("類型名稱不可超過 %d 字", todo.TypeNameMaxChars)
-	case errors.Is(err, todo.ErrInstructionTooLong):
-		return invalid("給大腦的說明不可超過 %d 字", todo.TypeInstructionMaxChars)
 	case errors.Is(err, todo.ErrTypeDuplicate):
 		return invalid("已有同名的類型")
 	case errors.Is(err, todo.ErrUnknownConnector):

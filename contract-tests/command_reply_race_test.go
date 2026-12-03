@@ -47,7 +47,7 @@ func Test_CommandReplyTextAfter_IgnoresBackgroundEdit(t *testing.T) {
 func Test_CommandReplyTextAfter_IgnoresBackgroundEdit_NoThread(t *testing.T) {
 	const (
 		chatID      = int64(1001)
-		commandText = "大腦 session 已重載。"
+		commandText = "助理 session 已重載。"
 		editText    = "（沒有回應）"
 	)
 	afterSnapshot := []harness.BotRequest{

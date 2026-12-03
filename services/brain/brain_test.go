@@ -417,7 +417,7 @@ func Test_Brain_Handle_DeliversByFormat(t *testing.T) {
 //	Scenario: 回合出錯時回報錯誤與登入提示（go-telegram-brain: Agent session and brain round trip parity）
 //	  Given agent 這一輪回傳「dispatch failure」錯誤
 //	  When 送出訊息
-//	  Then 佔位訊息被改寫為「大腦出錯：」加上登入提示與錯誤文字
+//	  Then 佔位訊息被改寫為「助理出錯：」加上登入提示與錯誤文字
 func Test_Brain_Handle_ReportsAgentError(t *testing.T) {
 	fixture := newFixture(t, nil)
 	fixture.backend.script = func(_ context.Context, _ *fakeSession, text string) error {
@@ -431,7 +431,7 @@ func Test_Brain_Handle_ReportsAgentError(t *testing.T) {
 
 	operations := fixture.messenger.operations()
 	last := operations[len(operations)-1]
-	if err != nil || last.kind != "edit" || !strings.HasPrefix(last.text, "大腦出錯：\n⚠️ 可能是 agent CLI 登入過期") || !strings.HasSuffix(last.text, "dispatch failure") {
+	if err != nil || last.kind != "edit" || !strings.HasPrefix(last.text, "助理出錯：\n⚠️ 可能是 agent CLI 登入過期") || !strings.HasSuffix(last.text, "dispatch failure") {
 		t.Fatalf("err=%v operations=%+v", err, operations)
 	}
 }

@@ -18,7 +18,8 @@
   }
   function clearError() { card.querySelector('.schedule-create-error')?.remove(); }
   function renderSentence(waiting = false) {
-    card.innerHTML = `<strong id="schedule-create-title" class="schedule-create-title">新增排程</strong><p class="schedule-create-description">用一句話描述，大腦會整理成排程，建立前讓你確認。</p><textarea id="sc-sentence" placeholder="例如：每週一早上 9 點提醒我寫週報。可以多寫一點細節，例如要整理哪些內容、用什麼格式回報。"></textarea><div id="sc-error"></div><div class="schedule-create-footer"><span class="schedule-create-hint">Ctrl+Enter 送出 · Esc 關閉</span><div class="schedule-create-actions"><button type="button" id="sc-cancel">取消</button><button type="button" id="sc-submit" class="primary" ${waiting || !sentence.trim() ? 'disabled' : ''}>交給大腦整理</button></div></div>`;
+    card.innerHTML = `<strong id="schedule-create-title" class="schedule-create-title">新增排程</strong><p class="schedule-create-description">用一句話描述，<span data-assistant-name></span>會整理成排程，建立前讓你確認。</p><textarea id="sc-sentence" placeholder="例如：每週一早上 9 點提醒我寫週報。可以多寫一點細節，例如要整理哪些內容、用什麼格式回報。"></textarea><div id="sc-error"></div><div class="schedule-create-footer"><span class="schedule-create-hint">Ctrl+Enter 送出 · Esc 關閉</span><div class="schedule-create-actions"><button type="button" id="sc-cancel">取消</button><button type="button" id="sc-submit" class="primary" ${waiting || !sentence.trim() ? 'disabled' : ''}>交給<span data-assistant-name></span>整理</button></div></div>`;
+    fillAssistantName(card);
     const input = el('sc-sentence'); input.value = sentence;
     input.addEventListener('input', () => { sentence = input.value; el('sc-submit').disabled = !sentence.trim(); });
     el('sc-cancel').addEventListener('click', close);
@@ -31,14 +32,15 @@
     controller = new AbortController();
     renderSentence(true);
     const hint = card.querySelector('.schedule-create-hint');
-    hint.innerHTML = `<span class="spin" aria-hidden="true">◌</span> 大腦正在整理「${esc(sentence)}」… 可以先去處理其他項目。`;
+    hint.innerHTML = `<span class="spin" aria-hidden="true">◌</span> <span><span data-assistant-name></span>正在整理「${esc(sentence)}」… 可以先去處理其他項目。</span>`;
+    fillAssistantName(hint);
     try {
       const response = await fetch('/api/schedules/draft', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({sentence}), signal: controller.signal });
       const data = await response.json();
-      if (!response.ok || !data.ok) { renderSentence(); el('sc-sentence').value = sentence; showError(data.error || '大腦整理失敗'); return; }
+      if (!response.ok || !data.ok) { renderSentence(); el('sc-sentence').value = sentence; showError(data.error || withAssistantName('{assistant}整理失敗')); return; }
       draft = data.draft; renderConfirmation();
     } catch (error) {
-      if (error.name !== 'AbortError') { renderSentence(); el('sc-sentence').value = sentence; showError(error.message || '大腦整理失敗'); }
+      if (error.name !== 'AbortError') { renderSentence(); el('sc-sentence').value = sentence; showError(error.message || withAssistantName('{assistant}整理失敗')); }
     } finally { controller = null; }
   }
   function renderConfirmation() {

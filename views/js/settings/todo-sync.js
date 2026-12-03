@@ -824,7 +824,7 @@ function renderTodoSyncWarnings() {
     const note = document.createElement('p');
     note.className = 'todo-sync-note';
     const label = param.label || param.name;
-    if (param.default == null) note.textContent = '「' + label + '」是必填、又沒有預設值：待辦沒填這個參數時推送會失敗。請設預設值，或在下面的說明告訴大腦怎麼處理。';
+    if (param.default == null) note.textContent = '「' + label + '」是必填、又沒有預設值：待辦沒填這個參數時推送會失敗。請設預設值，或在下面的說明告訴' + assistantName + '怎麼處理。';
     else note.textContent = '「' + label + '」設為每筆待辦自行填寫，沒填時會用預設值「' + param.default + '」。';
     root.appendChild(note);
   }
@@ -865,13 +865,13 @@ function renderTodoSyncApplyList() {
     label.append(box1, document.createTextNode(' ' + type.name + (other ? '（目前使用其他連接器，勾選會改用這個）' : '')));
     const help = document.createElement('p');
     help.className = 'todo-sync-help';
-    help.textContent = state.hasExisting ? '給大腦的說明（這個類型已有說明，可修改）' : '給大腦的說明（AI 擬稿，可修改）';
+    setNamedText(help, state.hasExisting ? '給{assistant}的說明（這個類型已有說明，可修改）' : '給{assistant}的說明（AI 擬稿，可修改）');
     const area = document.createElement('textarea');
     area.id = 'todo-sync-apply-instruction-' + type.id;
     area.rows = 4;
     area.maxLength = TODO_SYNC_INSTRUCTION_MAX;
     area.value = state.text;
-    area.setAttribute('aria-label', type.name + ' 給大腦的說明');
+    setNamedAttribute(area, 'aria-label', type.name + ' 給{assistant}的說明');
     box1.addEventListener('change', () => {
       state.checked = box1.checked;
       row.dataset.checked = String(state.checked);
@@ -1514,7 +1514,7 @@ function updateTodoSyncParamHint() {
   if (!hint) return;
   const missing = readTodoSyncParams().filter(param => param.required && param.default == null).length;
   hint.hidden = !missing;
-  hint.textContent = missing ? '有 ' + missing + ' 個必填參數沒有預設值，請填預設值或在類型說明中告訴大腦怎麼處理' : '';
+  hint.textContent = missing ? '有 ' + missing + ' 個必填參數沒有預設值，請填預設值或在類型說明中告訴' + assistantName + '怎麼處理' : '';
 }
 if (el('todo-sync-token-replace')) {
   el('todo-sync-token-replace').addEventListener('click', () => {

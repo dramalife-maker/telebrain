@@ -481,7 +481,7 @@ async function toChatsStep(page, token = setupToken) {
   await page.locator('#setup-step-2').waitFor();
 }
 
-// assertNoWayToAdvanced 確認精靈的這一步沒有進階設定的入口：沒有按鈕，按大腦指示也不離開精靈。
+// assertNoWayToAdvanced 確認精靈的這一步沒有進階設定的入口：沒有按鈕，按助理指示也不離開精靈。
 async function assertNoWayToAdvanced(page, step) {
   assert.equal(await page.getByRole('button', { name: '進階設定' }).count(), 0, `${step} offers the advanced settings`);
   const shown = await visibleStepCards(page);
@@ -750,7 +750,7 @@ async function check(name, body) {
         await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, draft: { title: '寫週報', kind: 'static', prompt: '記得寫週報', is_recurring: true, cron: '0 9 * * 1', sphere: 'work', chat_id: '123', message_thread_id: null, agent_type: null, project: null, agent_model: null, next_run: '2026-11-16 01:00:00' } }) });
       });
       await page.locator('#sc-submit').click();
-      await page.getByText(/大腦正在整理/).waitFor();
+      await page.getByText(/助理正在整理/).waitFor();
       await page.screenshot({ path: path.join(screenshotRoot, '1440-waiting.png'), fullPage: true });
       await page.setViewportSize({ width: 1024, height: 900 });
       await page.screenshot({ path: path.join(screenshotRoot, '1024-waiting.png'), fullPage: true });
@@ -854,7 +854,7 @@ async function check(name, body) {
       });
       const requestFailed = page.waitForEvent('requestfailed', request => request.url().includes('/api/schedules/draft'));
       await page.locator('#sc-submit').click();
-      await page.getByText(/大腦正在整理/).waitFor();
+      await page.getByText(/助理正在整理/).waitFor();
       await page.locator('#sc-cancel').click();
       await requestFailed;
       assert.equal(await page.locator('#schedule-create-card').isVisible(), false);
@@ -1729,7 +1729,7 @@ async function check(name, body) {
       const required = list.locator('[data-item="brain"]');
       await required.waitFor();
       assert.equal(await page.locator('#setup-done-title').innerText(), '還差一步');
-      assert.equal(await page.locator('#setup-done-card-title').innerText(), '設定完成，但大腦還沒回覆成功');
+      assert.equal(await page.locator('#setup-done-card-title').innerText(), '設定完成，但助理還沒回覆成功');
       assert.equal(await page.locator('#setup-done-port').isVisible(), false);
       assert.equal(await required.getAttribute('data-state'), 'failed');
       assert.match(await required.innerText(), /authentication required/);
@@ -2297,7 +2297,7 @@ async function check(name, body) {
       assert.equal(await added.locator('label', { hasText: 'AI Provider' }).count(), 1);
       assert.equal(await added.locator('label', { hasText: 'Profile' }).count(), 0);
       assert.equal(await page.locator('#settings-save-bar').isVisible(), true);
-      assert.match(await page.locator('#agent-created-note').innerText(), /claude-code-2.*還沒儲存.*大腦沒有變/);
+      assert.match(await page.locator('#agent-created-note').innerText(), /claude-code-2.*還沒儲存.*助理沒有變/);
       await page.locator('#view-settings [data-section="brain"]').click();
       assert.equal(await page.locator('#agent-created-note').isVisible(), false, 'the note stays in the Agent section');
       assert.equal(await page.locator('#banner').isVisible(), false);
@@ -2762,7 +2762,7 @@ async function check(name, body) {
       });
       assert.deepEqual(await page.locator('.settings-group-heading').allTextContents(), ['AI', 'Telegram', '待辦', '系統']);
       assert.deepEqual(await page.locator('#view-settings nav.side [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['ai-overview', 'models', 'agents', 'brain', 'chat', 'inbox', 'todo-types', 'system', 'scheduler', 'logs', 'features']);
-      assert.deepEqual(await page.locator('#view-settings nav.side [data-section]').allInnerTexts().then(texts => texts.map(text => text.split('\n')[0].replace(/\s*未套用\s*$/, ''))), ['AI 總覽', 'AI Provider', 'Agent', '大腦', '聊天', '收件匣', '待辦類型', '連線與連接埠', '排程器', '日誌', '實驗功能']);
+      assert.deepEqual(await page.locator('#view-settings nav.side [data-section]').allInnerTexts().then(texts => texts.map(text => text.split('\n')[0].replace(/\s*未套用\s*$/, ''))), ['AI 總覽', 'AI Provider', 'Agent', '助理', '聊天', '收件匣', '待辦類型', '連線與連接埠', '排程器', '日誌', '實驗功能']);
       assert.match(await page.locator('[data-section="chat"] .settings-summary').textContent(), /主場 -456/);
       assert.match(await page.locator('[data-section="system"] .settings-summary').textContent(), /127\.0\.0\.1:8765/);
       assert.match(await page.locator('[data-section="scheduler"] .settings-summary').textContent(), /秒輪詢 · 台灣時間/);
@@ -3253,7 +3253,7 @@ async function check(name, body) {
     await check('console top navigation and page actions stay visible while detail scrolls', async () => {
       const { context, page, errors } = await fixture(browser);
       assert(await page.locator('.shell > .top-bar > nav.tools').count(), 'navigation belongs to top bar');
-      assert.equal(await page.locator('#brain-indicator').innerText(), '大腦 cursor · cursor-model');
+      assert.equal(await page.locator('#brain-indicator').innerText(), '助理 cursor · cursor-model');
 
       // Clean state: the save bar is hidden
       assert.equal(await page.locator('#save').isVisible(), false);
@@ -3517,7 +3517,7 @@ async function check(name, body) {
       assert(!await page.locator('#runtime-info').isVisible());
       await context.unroute('**/api/status');
       await page.evaluate(() => window.__emitLiveEvent('status'));
-      for (const [agent, model, expected] of [['claude-code', 'sonnet-4.5', '大腦 claude-code · sonnet-4.5'], ['cursor', null, '大腦 cursor · 預設模型'], [null, null, '大腦未就緒']]) {
+      for (const [agent, model, expected] of [['claude-code', 'sonnet-4.5', '助理 claude-code · sonnet-4.5'], ['cursor', null, '助理 cursor · 預設模型'], [null, null, '助理未就緒']]) {
         await context.route('**/api/brain', route => route.fulfill({ json: { ok: true, agent, model } }));
         await page.evaluate(() => refreshBrain());
         assert.equal(await page.locator('#brain-indicator').innerText(), expected);
@@ -6240,11 +6240,11 @@ async function check(name, body) {
       assert.equal(await page.evaluate(() => settingsDirty()), true);
       fail = true;
       await page.evaluate(() => refreshBrain());
-      assert.equal(await page.locator('#brain-current').innerText(), '大腦未就緒');
+      assert.equal(await page.locator('#brain-current').innerText(), '助理未就緒');
       fail = false;
       snapshot = { ok: true, agent: null, model: null, source: null };
       await page.evaluate(() => refreshBrain());
-      assert.equal(await page.locator('#brain-current').innerText(), '大腦未就緒');
+      assert.equal(await page.locator('#brain-current').innerText(), '助理未就緒');
       snapshot = { ok: true, agent: 'agy', model: 'claude-haiku-5.5', source: 'session' };
       await page.evaluate(() => refreshBrain());
       assert.equal(await page.locator('#brain-current').innerText(), 'agy / claude-haiku-5.5');
@@ -6381,7 +6381,7 @@ async function check(name, body) {
         window.__emitLiveEvent('brain');
       });
       await page.waitForFunction(() => document.getElementById('shell-runtime').textContent === '無法連線');
-      assert.match(await page.locator('#brain-indicator').innerText(), /大腦未就緒/);
+      assert.match(await page.locator('#brain-indicator').innerText(), /助理未就緒/);
       assert(await page.locator('#view-schedule').isVisible());
       await context.unroute('**/api/status');
       await context.unroute('**/api/brain');
@@ -6706,7 +6706,7 @@ async function check(name, body) {
       const { context, page, calls, state, errors } = await openSetup(browser);
       await toStartStep(page, 1);
       assert.deepEqual(await page.locator('#setup-summary > div').evaluateAll(rows => rows.map(r => [r.querySelector('dt').textContent, r.querySelector('dd').textContent])),
-        [['大腦', 'Claude Code'], ['Bot', '@my_bot'], ['主場', '家'], ['管理員 ID', '10000001']]);
+        [['助理', 'Claude Code'], ['Bot', '@my_bot'], ['主場', '家'], ['管理員 ID', '10000001']]);
       state.start.body = { ok: false, error: '無法啟動' };
       await page.locator('#setup-start').click();
       await page.locator('#banner.error').waitFor();
@@ -7033,7 +7033,7 @@ async function check(name, body) {
       const dialog = page.locator('#settings-apply-overlay');
       await dialog.waitFor();
       assert.equal(await page.locator('#settings-apply-title').innerText(), 'Antigravity 還沒安裝');
-      assert.match(await page.locator('#settings-apply-description').innerText(), /啟動後大腦無法回覆/);
+      assert.match(await page.locator('#settings-apply-description').innerText(), /啟動後助理無法回覆/);
       await page.locator('#cancel-settings-apply').click();
       assert.equal(await dialog.isVisible(), false);
       assert.deepEqual(await visibleStepCards(page), ['setup-brain']);
@@ -8546,7 +8546,7 @@ async function check(name, body) {
       // Candidate 1 row shows spinner
       await page.waitForFunction(() => document.querySelector('#inbox-list-items button[data-section="candidate-1"] .spin'));
       assert.equal(await page.locator('#inbox-cand-accept').isDisabled(), true);
-      assert.match(await page.locator('#inbox-detail').innerText(), /正在交給大腦整理成待辦/);
+      assert.match(await page.locator('#inbox-detail').innerText(), /正在交給助理整理成待辦/);
 
       // Browse to advice 20
       await page.locator('#inbox-list-items button[data-section="advice-20"]').click();
@@ -8586,7 +8586,7 @@ async function check(name, body) {
 
       // 504 Timeout
       failStatus = 504;
-      failBody = { ok: false, error: '大腦處理逾時' };
+      failBody = { ok: false, error: '助理處理逾時' };
       await page.locator('#inbox-cand-accept').click();
       await page.waitForFunction(() => !document.getElementById('inbox-cand-accept')?.disabled);
       assert.match(await page.locator('#inbox-action-error').innerText(), /可稍後重新整理確認結果/);
@@ -9440,6 +9440,78 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: assistant-display-name / Settings section keeps its title
+    await check('settings edits the assistant display name in the section titled 助理', async () => {
+      const { context, page, calls } = await fixture(browser, { config: { ...config, brain: { agent: 'claude-code', display_name: '小美' } } });
+      assert.equal((await page.locator('#view-settings nav.side [data-section="brain"]').innerText()).split('\n')[0], '助理');
+      await page.locator('[data-section="brain"]').click();
+      assert.equal(await page.locator('#settings-detail-title').innerText(), '助理');
+      assert.equal(await page.locator('label[for="f-brain.display_name"]').innerText(), '顯示名稱');
+      assert.equal(await page.locator('[id="f-brain.display_name"]').inputValue(), '小美');
+      await modifyField(page, '[id="f-brain.display_name"]', '阿福');
+      await page.locator('#save').click();
+      await page.locator('#confirm-settings-apply').click();
+      await page.waitForFunction(() => document.getElementById('reconnect-notice').hidden === false);
+      assert.equal(calls.find(call => call.path === '/settings/api/config').body.brain.display_name, '阿福');
+      await context.close();
+    });
+
+    // spectra-scenario: assistant-display-name / Custom name in the header
+    await check('custom display name shows in the header and changes after saving without a reload', async () => {
+      const { context, page } = await fixture(browser, {
+        config: { ...config, brain: { agent: 'claude-code', display_name: '小美' } },
+        inbox: { ok: true, enabled: true, pending_count: 1, candidates: [], advice: [{ id: 20, chat_title: '窗口', summary: '摘要', next_step: '步驟', questions: [], reply_draft: '草稿', expired: false }] },
+        thread: { ok: true, messages: [], proposal: null, answers: {}, reply_draft: '草稿', busy: false }
+      });
+      const indicator = page.locator('#brain-indicator');
+      await page.waitForFunction(() => document.getElementById('brain-indicator').textContent === '小美 cursor · cursor-model');
+      await page.locator('[data-tool="inbox"]').click();
+      await page.locator('#inbox-list-items button[data-section="advice-20"]').click();
+      await page.locator('section[aria-label="和小美討論"]').waitFor();
+      assert.equal((await page.locator('.inbox-thread-title').innerText()), '和小美討論 #20\n0 則');
+
+      await page.locator('[data-tool="settings"]').click();
+      await page.locator('[data-section="brain"]').click();
+      await modifyField(page, '[id="f-brain.display_name"]', '阿福');
+      await page.evaluate(() => { window.__notReloaded = true; });
+      await page.locator('#save').click();
+      await page.locator('#confirm-settings-apply').click();
+      await page.waitForFunction(() => document.getElementById('brain-indicator').textContent === '阿福 cursor · cursor-model');
+      assert.equal(await page.evaluate(() => window.__notReloaded), true);
+      assert.equal((await page.locator('#view-settings nav.side [data-section="brain"]').innerText()).split('\n')[0], '助理');
+      assert.equal(await indicator.innerText(), '阿福 cursor · cursor-model');
+      assert.equal(await page.locator('#brain-current').innerText(), 'cursor / cursor-model');
+      assert.equal(await page.locator('#brain-card-who h3').textContent(), '誰當阿福');
+      // 開著的畫面就地換名，子元素（討論則數）保留
+      assert.equal(await page.locator('.inbox-thread-title').textContent(), '和阿福討論 #200 則');
+      assert.equal(await page.locator('.inbox-thread-panel').getAttribute('aria-label'), '和阿福討論');
+      await context.close();
+    });
+
+    await check('no screen shows 大腦 to the operator', async () => {
+      const { context, page } = await fixture(browser);
+      const visibleWord = () => page.evaluate(() => {
+        const found = [];
+        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+          const node = walker.currentNode;
+          if (!node.parentElement.closest('script') && node.textContent.includes('大腦')) found.push(node.textContent.trim());
+        }
+        for (const element of document.querySelectorAll('[aria-label], [placeholder], [title]')) {
+          for (const attribute of ['aria-label', 'placeholder', 'title']) {
+            if ((element.getAttribute(attribute) || '').includes('大腦')) found.push(attribute + '=' + element.getAttribute(attribute));
+          }
+        }
+        return found;
+      });
+      for (const tool of ['overview', 'calendar', 'inbox', 'schedule', 'data', 'settings']) {
+        await page.locator(`nav.tools [data-tool="${tool}"]`).click();
+        await page.waitForTimeout(150);
+        assert.deepEqual(await visibleWord(), [], tool);
+      }
+      await context.close();
+    });
+
     await check('inbox advice detail shows its photos as thumbnails that open full size and close with Escape', async () => {
       const { context, page } = await fixture(browser, {
         inbox: {
@@ -9508,12 +9580,12 @@ async function check(name, body) {
         }
       });
       await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
-      await page.waitForSelector('section[aria-label="和大腦討論"]');
+      await page.waitForSelector('section[aria-label="和助理討論"]');
 
-      const panel = page.locator('section[aria-label="和大腦討論"]');
-      assert.equal(await panel.locator('h3').innerText(), '和大腦討論 #20\n0 則');
+      const panel = page.locator('section[aria-label="和助理討論"]');
+      assert.equal(await panel.locator('h3').innerText(), '和助理討論 #20\n0 則');
       assert.equal(await panel.locator('.inbox-thread-sub').innerText(), '與 Telegram 的「建議 #20」同一串，兩邊同步');
-      assert.equal(await panel.locator('.inbox-thread-empty').innerText(), '還沒有討論。回答左邊的問題或要求改草稿，大腦會提議新版草稿；在 Telegram 回覆那則訊息也會出現在這裡。');
+      assert.equal(await panel.locator('.inbox-thread-empty').innerText(), '還沒有討論。回答左邊的問題或要求改草稿，助理會提議新版草稿；在 Telegram 回覆那則訊息也會出現在這裡。');
       await context.close();
     });
 
@@ -9536,7 +9608,7 @@ async function check(name, body) {
           ok: true,
           messages: [
             { id: 1, advice_id: 20, role: 'user', text: '昨天提出時程詢問', via: 'console', created_at: yesterdayIso },
-            { id: 2, advice_id: 20, role: 'brain', text: '今天大腦回覆分析', via: 'telegram', created_at: todayIso1 },
+            { id: 2, advice_id: 20, role: 'brain', text: '今天助理回覆分析', via: 'telegram', created_at: todayIso1 },
             { id: 3, advice_id: 20, role: 'user', text: '今天用戶補充資訊', via: 'console', created_at: todayIso2 }
           ],
           proposal: null,
@@ -9546,9 +9618,9 @@ async function check(name, body) {
         }
       });
       await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
-      await page.waitForSelector('section[aria-label="和大腦討論"]');
+      await page.waitForSelector('section[aria-label="和助理討論"]');
 
-      const panel = page.locator('section[aria-label="和大腦討論"]');
+      const panel = page.locator('section[aria-label="和助理討論"]');
       assert.equal(await panel.locator('#inbox-thread-count').innerText(), '3 則');
 
       const seps = panel.locator('.inbox-thread-sep-text');
@@ -9564,7 +9636,7 @@ async function check(name, body) {
       assert.match(await msgs.nth(0).locator('.inbox-thread-meta').innerText(), /^\d\d:\d\d · 控制台$/);
 
       assert.equal(await msgs.nth(1).getAttribute('data-role'), 'brain');
-      assert.equal(await msgs.nth(1).locator('.inbox-thread-bubble').innerText(), '今天大腦回覆分析');
+      assert.equal(await msgs.nth(1).locator('.inbox-thread-bubble').innerText(), '今天助理回覆分析');
       assert.match(await msgs.nth(1).locator('.inbox-thread-meta').innerText(), /^\d\d:\d\d · Telegram$/);
 
       assert.equal(await msgs.nth(2).getAttribute('data-role'), 'user');
@@ -9595,7 +9667,7 @@ async function check(name, body) {
         }
       });
       await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
-      await page.waitForSelector('section[aria-label="和大腦討論"]');
+      await page.waitForSelector('section[aria-label="和助理討論"]');
 
       const bubble = page.locator('.inbox-thread-msg .inbox-thread-bubble');
       assert.equal(await bubble.innerText(), '<b>粗體測試</b> 與 <script>alert(1)</script>');
@@ -9617,7 +9689,7 @@ async function check(name, body) {
       await page.goto('http://telebrain.test/?view=inbox&section=candidate-10');
       await page.waitForFunction(() => document.getElementById('inbox-cand-accept'));
 
-      assert.equal(await page.locator('section[aria-label="和大腦討論"]').count(), 0);
+      assert.equal(await page.locator('section[aria-label="和助理討論"]').count(), 0);
       await context.close();
     });
 
@@ -9650,7 +9722,7 @@ async function check(name, body) {
         }
       });
       await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
-      await page.waitForSelector('section[aria-label="和大腦討論"]');
+      await page.waitForSelector('section[aria-label="和助理討論"]');
 
       const scrollArea = page.locator('.inbox-thread-messages');
       await scrollArea.waitFor();
@@ -9666,7 +9738,7 @@ async function check(name, body) {
         id: 16,
         advice_id: 20,
         role: 'brain',
-        text: '大腦最新回覆',
+        text: '助理最新回覆',
         via: 'telegram',
         created_at: '2026-11-06T02:00:00Z'
       });
@@ -9719,7 +9791,7 @@ async function check(name, body) {
       });
 
       await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
-      await page.waitForSelector('section[aria-label="和大腦討論"]');
+      await page.waitForSelector('section[aria-label="和助理討論"]');
 
       const input = page.locator('#inbox-thread-input');
       await input.fill('測試中文輸入法');
@@ -9762,7 +9834,7 @@ async function check(name, body) {
       });
 
       await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
-      await page.waitForSelector('section[aria-label="和大腦討論"]');
+      await page.waitForSelector('section[aria-label="和助理討論"]');
 
       const input = page.locator('#inbox-thread-input');
       const sendBtn = page.locator('#inbox-thread-send');
@@ -9799,7 +9871,7 @@ async function check(name, body) {
       });
 
       await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
-      await page.waitForSelector('section[aria-label="和大腦討論"]');
+      await page.waitForSelector('section[aria-label="和助理討論"]');
 
       const input = page.locator('#inbox-thread-input');
       await input.fill('重要事項請記錄');
@@ -9844,7 +9916,7 @@ async function check(name, body) {
       });
 
       await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
-      await page.waitForSelector('section[aria-label="和大腦討論"]');
+      await page.waitForSelector('section[aria-label="和助理討論"]');
 
       const input = page.locator('#inbox-thread-input');
       await input.fill('舊版週五可以先給');
@@ -9859,7 +9931,7 @@ async function check(name, body) {
       // Thinking note displayed
       const thinking = page.locator('#inbox-thread-thinking');
       await thinking.waitFor({ state: 'visible' });
-      assert.match(await thinking.innerText(), /大腦思考中，可以先去處理其他項目/);
+      assert.match(await thinking.innerText(), /助理思考中，可以先去處理其他項目/);
 
       // Brain replies
       threadMessages.push({
@@ -9912,7 +9984,7 @@ async function check(name, body) {
       });
 
       await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
-      await page.waitForSelector('section[aria-label="和大腦討論"]');
+      await page.waitForSelector('section[aria-label="和助理討論"]');
       const thinkingVisible = () => page.evaluate(() => {
         const node = document.getElementById('inbox-thread-thinking');
         return !!node && !node.hidden;
@@ -9955,11 +10027,11 @@ async function check(name, body) {
       });
       const openAdvice = async id => {
         await page.locator(`#inbox-list-items button.inbox-item[data-section="advice-${id}"]`).click();
-        await page.waitForFunction(id => document.querySelector('.inbox-thread-title')?.textContent.startsWith(`和大腦討論 #${id}`) && !isThreadFetching, id);
+        await page.waitForFunction(id => document.querySelector('.inbox-thread-title')?.textContent.startsWith(`和助理討論 #${id}`) && !isThreadFetching, id);
       };
 
       await page.goto('http://telebrain.test/?view=inbox&section=advice-12');
-      await page.waitForSelector('section[aria-label="和大腦討論"]');
+      await page.waitForSelector('section[aria-label="和助理討論"]');
       await page.locator('#inbox-thread-input').fill('先看 12 號');
       await page.locator('#inbox-thread-send').click();
       await page.waitForFunction(() => document.getElementById('inbox-thread-input').value === '');
@@ -9975,7 +10047,7 @@ async function check(name, body) {
 
     // spectra-scenario: go-inbox-advice / Discussion still refused
     await check('inbox discussion shows why a message sent from the console was refused and stops thinking', async () => {
-      const notice = '目前大腦用的 AI Provider「Codex」不支援建議討論；建議討論目前只支援 Claude Code。';
+      const notice = '目前助理用的 AI Provider「Codex」不支援建議討論；建議討論目前只支援 Claude Code。';
       const threadMessages = [];
       const { context, page, errors } = await fixture(browser, {
         inbox: { ok: true, enabled: true, pending_count: 1, candidates: [], advice: [{ id: 20, chat_title: '窗口', summary: '摘要', next_step: '步驟', questions: [], reply_draft: '草稿', expired: false }] },
@@ -9986,12 +10058,12 @@ async function check(name, body) {
         },
       });
       await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
-      await page.waitForSelector('section[aria-label="和大腦討論"]');
+      await page.waitForSelector('section[aria-label="和助理討論"]');
       await page.locator('#inbox-thread-input').fill('幫我改短一點');
       await page.locator('#inbox-thread-send').click();
       await page.waitForFunction(() => document.getElementById('inbox-thread-input').value === '');
 
-      // 大腦拒絕後，討論紀錄裡是操作者那一句與拒絕說明
+      // 助理拒絕後，討論紀錄裡是操作者那一句與拒絕說明
       threadMessages.push({ id: 1, advice_id: 20, role: 'user', text: '幫我改短一點', via: 'console', created_at: '2026-11-06T03:00:00Z' },
         { id: 2, advice_id: 20, role: 'brain', text: notice, via: 'telegram', created_at: '2026-11-06T03:00:01Z' });
       await page.evaluate(() => refreshAdviceThread());
@@ -10050,7 +10122,7 @@ async function check(name, body) {
 
       // Check proposal box title and diff highlight
       const proposalBox = page.locator('.inbox-proposal-box');
-      assert.equal(await proposalBox.locator('.inbox-proposal-title').innerText(), '大腦提議的新草稿 · 綠色是改動處');
+      assert.equal(await proposalBox.locator('.inbox-proposal-title').innerText(), '助理提議的新草稿 · 綠色是改動處');
 
       const highlight = proposalBox.locator('.draft-proposal-change');
       await highlight.waitFor();
@@ -11074,7 +11146,7 @@ async function check(name, body) {
       assert.equal(await page.locator('.todo-sync-map-select[data-key="project_id"]').inputValue(), 'param');
       await page.waitForFunction(() => document.querySelector('.todo-sync-param-default')?.tagName === 'SELECT');
       assert.match(await page.locator('.todo-sync-param-options').textContent(), /選項來源：list_projects.*已抓到 3 個（工作、個人、學習）/);
-      assert.equal(await page.locator('#todo-sync-param-hint').textContent(), '有 1 個必填參數沒有預設值，請填預設值或在類型說明中告訴大腦怎麼處理');
+      assert.equal(await page.locator('#todo-sync-param-hint').textContent(), '有 1 個必填參數沒有預設值，請填預設值或在類型說明中告訴助理怎麼處理');
       assert.equal(await page.locator('#todo-sync-suggest-notes').textContent(), '請確認專案');
       assert.equal(await page.locator('#todo-sync-suggest-hint').textContent(), '儲存前請先用「試推一筆」確認外部編號路徑');
       assert.equal(await button.textContent(), '下一步 →');
@@ -11719,7 +11791,7 @@ async function check(name, body) {
       await page.goto('http://telebrain.test/?view=settings&section=todo-types');
       const area = page.locator('.todo-type-instruction textarea');
       await area.waitFor();
-      assert.match(await page.locator('.todo-type-instruction').innerText(), /給大腦的說明/);
+      assert.match(await page.locator('.todo-type-instruction').innerText(), /給助理的說明/);
       await area.fill('專案一律填 MIR；指派人要先問使用者');
       await area.blur();
       await page.waitForFunction(() => window.__todoTypePatches || true);
@@ -11800,7 +11872,7 @@ async function check(name, body) {
       await page.locator('#todo-sync-next').click();
       await page.waitForFunction(() => document.querySelector('#todo-sync-steps [aria-current="step"]')?.textContent?.includes('對應欄位'));
       await page.locator('#todo-sync-param-hint').waitFor({ state: 'visible' });
-      assert.equal(await page.locator('#todo-sync-param-hint').textContent(), '有 2 個必填參數沒有預設值，請填預設值或在類型說明中告訴大腦怎麼處理');
+      assert.equal(await page.locator('#todo-sync-param-hint').textContent(), '有 2 個必填參數沒有預設值，請填預設值或在類型說明中告訴助理怎麼處理');
       assert.equal(await page.locator('.todo-sync-param-row').count(), 2);
       await context.close();
     });

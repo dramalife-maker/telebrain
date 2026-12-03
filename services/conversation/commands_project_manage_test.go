@@ -11,7 +11,7 @@ import (
 const (
 	readOnlyHint = "  唯讀：agent 只能讀跟分析。要放開用 `project writable`。"
 	writableHint = "  可寫：agent 可以改檔也可以跑任意指令。"
-	resetHint    = "\n若大腦還記得舊權限，打 /reset 清脈絡。"
+	resetHint    = "\n若助理還記得舊權限，打 /reset 清脈絡。"
 )
 
 // Feature: /project list／add／writable／remove 指令執行

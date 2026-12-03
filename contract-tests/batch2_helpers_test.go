@@ -24,7 +24,7 @@ const (
 	memoryInjectPrefix  = "以下是使用者的長期記憶"
 	summaryInjectPrefix = "以下是先前對話的延續摘要，請接續：\n"
 	helpMarker          = "可用指令"
-	reloadedReply       = "大腦 session 已重載。"
+	reloadedReply       = "助理 session 已重載。"
 )
 
 // startWith starts an instance with opts and returns it with a context that bounds the test's I/O.

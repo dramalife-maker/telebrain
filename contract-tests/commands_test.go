@@ -102,7 +102,7 @@ func Test_Help_ListsResetAndRemember(t *testing.T) {
 //	Scenario: /reset 關閉舊 session、開新 session 並送出開場說明
 //	  Given 主聊天已有一個 session（聊過 ping）
 //	  When 管理員送出 /reset，再送一則 ping
-//	  Then 回覆「大腦 session 已重載。」；指令文字沒有轉給 agent；agent 開了第二個 session，先收到開場說明、再收到使用者訊息；session 紀錄指向新的 session
+//	  Then 回覆「助理 session 已重載。」；指令文字沒有轉給 agent；agent 開了第二個 session，先收到開場說明、再收到使用者訊息；session 紀錄指向新的 session
 //
 //	對應 openspec brain-session-reload: User can force-reload the brain session via slash command
 func Test_Reset_ReloadsSession_WithFreshBriefing(t *testing.T) {

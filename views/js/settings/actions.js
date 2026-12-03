@@ -20,6 +20,7 @@ async function load() {
     settingsSource = res.source;
     const completion = new URLSearchParams(location.search);
     settingsSecretHints = res.secret_hints || {};
+    applyAssistantName(res.config?.brain?.display_name);
     fillForm(res.config || {});
     applyTodoSyncFeature(!!res.config?.features?.todo_sync);
     if (res.source === 'template') {
@@ -79,6 +80,7 @@ async function persistSettings() {
   savedConfig = submitted;
   savedBaseline = configSnapshot(submitted);
   applyTodoSyncFeature(!!submitted.features?.todo_sync);
+  applyAssistantName(submitted.brain?.display_name);
   showAgentCreatedNote('');
   pendingApply = true;
   changedGroups.forEach(name => settingsPendingGroups.add(name));

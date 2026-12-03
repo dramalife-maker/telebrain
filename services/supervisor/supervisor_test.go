@@ -249,7 +249,7 @@ func startSupervisorBuilt(t *testing.T, telegramURL string, stored *settingsdoma
 	console := routers.NewConsole(
 		settingsctrl.NewController(query.NewGetConfig(settingsRepository), command.NewSaveConfig(settingsRepository, state), command.NewApplyConfig(gate), command.NewStartSetup(command.NewSaveConfig(settingsRepository, state), gate)),
 		statusctrl.NewController(state),
-		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, routers.Extras{Setup: setupctrl.NewController(nil, nil, nil, command.NewUseFreePort(settingsRepository, state, state, gate), nil)}, state,
+		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, routers.Extras{Setup: setupctrl.NewController(nil, nil, nil, command.NewUseFreePort(settingsRepository, state, state, gate), nil, nil)}, state,
 	)
 	output := &lockedBuffer{}
 	if conversationStarter == nil {

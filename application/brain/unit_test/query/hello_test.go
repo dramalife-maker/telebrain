@@ -43,15 +43,15 @@ func Test_HelloText_Table(t *testing.T) {
 		info       query.Info
 		want       string
 	}{
-		{"salutation, provider and model", text("Power"), query.Info{Agent: "claude-code", Model: text("gpt-5")}, "👋 Power，我回來了。大腦：Codex（agent：claude-code，模型：gpt-5）"},
-		{"no salutation, no model", nil, query.Info{Agent: "cursor"}, "👋 我回來了。大腦：Claude Code（agent：cursor）"},
-		{"blank salutation", text("  \t"), query.Info{Agent: "cursor"}, "👋 我回來了。大腦：Claude Code（agent：cursor）"},
-		{"salutation is trimmed", text(" 阿明 "), query.Info{Agent: "cursor"}, "👋 阿明，我回來了。大腦：Claude Code（agent：cursor）"},
-		{"blank model", nil, query.Info{Agent: "cursor", Model: text(" ")}, "👋 我回來了。大腦：Claude Code（agent：cursor）"},
-		{"provider not found", text("Power"), query.Info{Agent: "orphan", Model: text("m")}, "👋 Power，我回來了。大腦：orphan（模型：m）"},
-		{"provider not found, no model", nil, query.Info{Agent: "orphan"}, "👋 我回來了。大腦：orphan"},
-		{"agent not in the settings", text("Power"), query.Info{Agent: "gone", Model: text("m")}, "👋 Power，我回來了。大腦：gone（模型：m）"},
-		{"agent not in the settings, no model", nil, query.Info{Agent: "gone"}, "👋 我回來了。大腦：gone"},
+		{"salutation, provider and model", text("Power"), query.Info{Agent: "claude-code", Model: text("gpt-5")}, "👋 Power，我回來了。助理：Codex（agent：claude-code，模型：gpt-5）"},
+		{"no salutation, no model", nil, query.Info{Agent: "cursor"}, "👋 我回來了。助理：Claude Code（agent：cursor）"},
+		{"blank salutation", text("  \t"), query.Info{Agent: "cursor"}, "👋 我回來了。助理：Claude Code（agent：cursor）"},
+		{"salutation is trimmed", text(" 阿明 "), query.Info{Agent: "cursor"}, "👋 阿明，我回來了。助理：Claude Code（agent：cursor）"},
+		{"blank model", nil, query.Info{Agent: "cursor", Model: text(" ")}, "👋 我回來了。助理：Claude Code（agent：cursor）"},
+		{"provider not found", text("Power"), query.Info{Agent: "orphan", Model: text("m")}, "👋 Power，我回來了。助理：orphan（模型：m）"},
+		{"provider not found, no model", nil, query.Info{Agent: "orphan"}, "👋 我回來了。助理：orphan"},
+		{"agent not in the settings", text("Power"), query.Info{Agent: "gone", Model: text("m")}, "👋 Power，我回來了。助理：gone（模型：m）"},
+		{"agent not in the settings, no model", nil, query.Info{Agent: "gone"}, "👋 我回來了。助理：gone"},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -67,7 +67,7 @@ func Test_HelloText_Table(t *testing.T) {
 //	Scenario: session 釘住的 agent 與設定不同時，問候寫 session 的 agent、它的 Provider 與模型
 //	  Given brain.agent cursor、稱呼 Power，主對話 session 釘住 claude-code（Provider Codex、模型 gpt-5）
 //	  When 用 GetBrainInfo 的結果組問候
-//	  Then 👋 Power，我回來了。大腦：Codex（agent：claude-code，模型：gpt-5）；沒有 session 時寫設定的 cursor（它啟用且沒有自己的模型，所以沒有模型）
+//	  Then 👋 Power，我回來了。助理：Codex（agent：claude-code，模型：gpt-5）；沒有 session 時寫設定的 cursor（它啟用且沒有自己的模型，所以沒有模型）
 //
 // spectra-scenario: operator-salutation / Hello names the provider of the session agent
 func Test_HelloText_NamesTheAgentTheHomeSessionRunsWith(t *testing.T) {
@@ -78,8 +78,8 @@ func Test_HelloText_NamesTheAgentTheHomeSessionRunsWith(t *testing.T) {
 		record *session.Record
 		want   string
 	}{
-		{"pinned session", &session.Record{Agent: text("claude-code")}, "👋 Power，我回來了。大腦：Codex（agent：claude-code，模型：gpt-5）"},
-		{"no session", nil, "👋 Power，我回來了。大腦：Claude Code（agent：cursor）"},
+		{"pinned session", &session.Record{Agent: text("claude-code")}, "👋 Power，我回來了。助理：Codex（agent：claude-code，模型：gpt-5）"},
+		{"no session", nil, "👋 Power，我回來了。助理：Claude Code（agent：cursor）"},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -109,5 +109,25 @@ func Test_ConfigInfo(t *testing.T) {
 
 	if info.Agent != "cursor" || info.Source != query.SourceConfig || info.Model == nil || *info.Model != "cursor-model" {
 		t.Fatalf("info = %+v", info)
+	}
+}
+
+// Feature: 助理顯示名稱
+//
+//	Scenario: 啟動問候用顯示名稱（assistant-display-name: Operator-facing text uses the display name）
+//	  Given 顯示名稱「小美」
+//	  When 組啟動問候
+//	  Then 原本寫「助理」的地方寫「小美」，有沒有 Provider 都一樣
+//
+// spectra-scenario: assistant-display-name / Startup greeting
+func Test_HelloText_UsesTheDisplayName(t *testing.T) {
+	config := helloConfig(nil)
+	config.Brain.DisplayName = "小美"
+
+	known := query.HelloText(config, query.Info{Agent: "cursor"})
+	orphan := query.HelloText(config, query.Info{Agent: "orphan"})
+
+	if known != "👋 我回來了。小美：Claude Code（agent：cursor）" || orphan != "👋 我回來了。小美：orphan" {
+		t.Fatalf("known %q, orphan %q", known, orphan)
 	}
 }

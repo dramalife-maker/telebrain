@@ -39,7 +39,10 @@ async function refreshTodoSyncFeature() {
   try {
     const res = await fetch('/settings/api/config');
     const body = await res.json();
-    if (res.ok && body.ok !== false && body.config) applyTodoSyncFeature(!!body.config.features?.todo_sync);
+    if (res.ok && body.ok !== false && body.config) {
+      applyTodoSyncFeature(!!body.config.features?.todo_sync);
+      applyAssistantName(body.config.brain?.display_name);
+    }
   } catch (_) {}
 }
 

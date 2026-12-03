@@ -161,10 +161,10 @@ function renderBrainGuide(show) {
 }
 
 function brainStatusText(info) {
-  if (brainSetup.loading) return { state: 'running', text: '檢查這台電腦裝了哪些大腦…' };
+  if (brainSetup.loading) return { state: 'running', text: withAssistantName('檢查這台電腦裝了哪些{assistant}…') };
   if (brainSetup.error) return { state: 'failed', text: brainSetup.error + '。仍可繼續下面的步驟。' };
   if (!info) return null;
-  if (!info.installed) return { state: 'missing', text: '這台電腦找不到指令 ' + info.command + '。照下面的步驟安裝後按「重新檢查」。仍可繼續下面的步驟，但裝好前大腦無法回覆。' };
+  if (!info.installed) return { state: 'missing', text: '這台電腦找不到指令 ' + info.command + '。照下面的步驟安裝後按「重新檢查」。仍可繼續下面的步驟，但裝好前' + assistantName + '無法回覆。' };
   if (!brainSetup.check) return null;
   if (brainSetup.check.state === 'running') return { state: 'running', text: '正在和 ' + BRAIN_GUIDES[info.profile].name + ' 握手…' };
   if (brainSetup.check.state === 'passed') return { state: 'passed', text: BRAIN_PASSED_TEXT };
@@ -234,7 +234,7 @@ async function detectBrains() {
   if (request !== brainSetup.request) return;
   brainSetup.loading = false;
   if (!agents) {
-    brainSetup.error = '無法檢查大腦的安裝狀態';
+    brainSetup.error = withAssistantName('無法檢查{assistant}的安裝狀態');
     renderBrainStep();
     return;
   }

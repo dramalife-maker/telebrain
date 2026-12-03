@@ -13,12 +13,14 @@ import (
 	"telebrain/domain/command"
 	"telebrain/domain/memory"
 	"telebrain/domain/project"
+	settingsdomain "telebrain/domain/settings"
 )
 
 const (
 	rememberRemoveHint = "/remember remove"
-	// writableResetHint follows a /project writable reply: a brain that remembers the old permission needs /reset.
-	writableResetHint = "\n若大腦還記得舊權限，打 /reset 清脈絡。"
+	// writableResetHint follows a /project writable reply: an assistant that remembers the old permission needs /reset.
+	// %s is its display name.
+	writableResetHint = "\n若%s還記得舊權限，打 /reset 清脈絡。"
 )
 
 // Reloader reloads the agent session of a conversation and answers with the text to reply.
@@ -64,6 +66,8 @@ type Commands struct {
 	removeMemory *memorycommand.RemoveMemory
 	listVisible  *memoryquery.ListVisibleMemories
 	projects     ProjectCommands
+	// assistantName is what the replies call the assistant.
+	assistantName string
 }
 
 // NewCommands creates the runner.
@@ -87,6 +91,17 @@ func NewCommands(
 }
 
 // Run parses the message text as a slash command and runs it for the conversation the message came from.
+func (commands *Commands) resetHint() string {
+	brainConfig := settingsdomain.BrainConfig{DisplayName: commands.assistantName}
+	return fmt.Sprintf(writableResetHint, brainConfig.AssistantName())
+}
+
+// WithAssistantName sets the display name the replies call the assistant by and returns commands.
+func (commands *Commands) WithAssistantName(name string) *Commands {
+	commands.assistantName = name
+	return commands
+}
+
 func (commands *Commands) Run(ctx context.Context, message chat.IncomingMessage) string {
 	parsed := command.Parse(message.Text)
 	switch parsed.Kind {
@@ -187,9 +202,9 @@ func (commands *Commands) runProjectManagement(ctx context.Context, parsed comma
 			return "錯誤：" + err.Error()
 		}
 		if parsed.Writable {
-			return parsed.Project + " 現在可寫——agent 在這個專案裡可以改檔並執行任意指令。" + writableResetHint
+			return parsed.Project + " 現在可寫——agent 在這個專案裡可以改檔並執行任意指令。" + commands.resetHint()
 		}
-		return parsed.Project + " 現在唯讀。" + writableResetHint
+		return parsed.Project + " 現在唯讀。" + commands.resetHint()
 	case command.KindProjectRemove:
 		if parsed.IsUsage {
 			return command.ProjectRemoveUsage

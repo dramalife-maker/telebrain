@@ -113,11 +113,12 @@ func (command *DraftSchedule) Handle(ctx context.Context, sentence string) (Resu
 	defer command.isRunning.Store(false)
 
 	loaded, err := command.settings.Load(ctx)
+	name := loaded.Config.Brain.AssistantName()
 	switch {
 	case err != nil:
 		return Result{}, fail(Unreadable, "讀取設定失敗", err)
 	case loaded.State == settingsdomain.LoadStateEmpty:
-		return Result{}, fail(NotReady, "大腦整理尚未就緒", nil)
+		return Result{}, fail(NotReady, name+"整理尚未就緒", nil)
 	case loaded.State == settingsdomain.LoadStateInvalid:
 		return Result{}, fail(NotReady, loaded.Reason, nil)
 	}
@@ -137,19 +138,28 @@ func (command *DraftSchedule) Handle(ctx context.Context, sentence string) (Resu
 	answer, err := command.drafter.Draft(draftCtx, prompt, config.Brain.Agent, config.Brain.Model)
 	switch {
 	case errors.Is(draftCtx.Err(), context.DeadlineExceeded):
-		return Result{}, fail(TimedOut, "大腦整理逾時，請再試一次或換個說法", err)
+		return Result{}, fail(TimedOut, name+"整理逾時，請再試一次或換個說法", err)
 	case err != nil:
-		return Result{}, fail(Failed, "大腦執行失敗", err)
+		return Result{}, fail(Failed, name+"執行失敗", err)
 	}
 	proposed, err := scheduledraft.Parse(answer)
 	if err != nil {
-		return Result{}, declined(err.Error())
+		return Result{}, declined(config, err.Error())
 	}
 	return command.validate(ctx, config, settings, proposed)
 }
 
-func declined(reason string) error {
-	return fail(Declined, "大腦沒有整理出可用的排程："+reason, nil)
+// AssistantName is the display name of the assistant, the default one when the settings cannot be read.
+func (command *DraftSchedule) AssistantName(ctx context.Context) string {
+	loaded, err := command.settings.Load(ctx)
+	if err != nil {
+		return settingsdomain.DefaultAssistantName
+	}
+	return loaded.Config.Brain.AssistantName()
+}
+
+func declined(config settingsdomain.Config, reason string) error {
+	return fail(Declined, config.Brain.AssistantName()+"沒有整理出可用的排程："+reason, nil)
 }
 
 // contextOf describes the installation to the agent; the allowed chats are listed by id.
@@ -183,7 +193,7 @@ func (command *DraftSchedule) contextOf(config settingsdomain.Config, settings s
 // chat only, the brain agent for an agent schedule that names none.
 func (command *DraftSchedule) validate(ctx context.Context, config settingsdomain.Config, settings schedule.Settings, proposed scheduledraft.Draft) (Result, error) {
 	if !settings.AllowsChat(proposed.ChatID) {
-		return Result{}, declined(schedule.OutsideAllowlist)
+		return Result{}, declined(config, schedule.OutsideAllowlist)
 	}
 	var thread *string
 	if proposed.ChatID == strconv.FormatInt(config.Chat.GroupID, 10) && config.Chat.HomeThreadID != nil {
@@ -201,10 +211,10 @@ func (command *DraftSchedule) validate(ctx context.Context, config settingsdomai
 	}, settings, command.projects, command.now())
 	var rule *schedule.RuleError
 	if errors.As(err, &rule) {
-		return Result{}, declined(strings.TrimPrefix(rule.Message, "錯誤："))
+		return Result{}, declined(config, strings.TrimPrefix(rule.Message, "錯誤："))
 	}
 	if err != nil {
-		return Result{}, fail(Failed, "大腦執行失敗", err)
+		return Result{}, fail(Failed, config.Brain.AssistantName()+"執行失敗", err)
 	}
 	return Result{Draft: stored, Project: proposed.Project}, nil
 }

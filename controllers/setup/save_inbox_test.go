@@ -34,7 +34,7 @@ func (store *inboxStore) Save(_ context.Context, config settingsdomain.Config) e
 
 func putInbox(t *testing.T, store *inboxStore, body string) (int, string) {
 	t.Helper()
-	controller := setupctrl.NewController(nil, nil, nil, nil, command.NewSaveInboxWatch(store))
+	controller := setupctrl.NewController(nil, nil, nil, nil, command.NewSaveInboxWatch(store), nil)
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 	app.Put("/inbox", handler.BodyHandler(controller.SaveInbox))
 	response, err := app.Test(httptest.NewRequest(http.MethodPut, "/inbox", strings.NewReader(body)))

@@ -119,7 +119,7 @@ function contextExists(key) {
 function contextInfo(key) {
   if (key === 'memories') return { kind: '總覽', title: '所有記憶', sub: '依情境標示，點標籤可以跳到該情境。' };
   if (key === 'sessions') return { kind: '總覽', title: '所有對話紀錄', sub: '' };
-  if (key === 'global') return { kind: '全域', title: '全域', sub: '不分專案和聊天，大腦一律記得的事。' };
+  if (key === 'global') return { kind: '全域', title: '全域', sub: withAssistantName('不分專案和聊天，{assistant}一律記得的事。') };
   const project = contextProject(key);
   if (project) return { kind: '專案', title: project.name || '(未命名)', sub: project.path || '', project };
   const chat = contextChat(key);

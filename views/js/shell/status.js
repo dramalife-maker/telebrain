@@ -10,15 +10,25 @@ async function shellJson(path) {
   return body;
 }
 
+// renderBrainStatus 在頁首寫「名稱 agent · 模型」、在設定的目前使用寫「agent / 模型」；沒有 agent 時兩處都是「名稱未就緒」。
+function renderBrainStatus(agent, model) {
+  const indicator = el('brain-indicator');
+  const current = el('brain-current');
+  if (!agent) {
+    indicator.replaceChildren(assistantNameNode(), '未就緒');
+    current.replaceChildren(assistantNameNode(), '未就緒');
+    return;
+  }
+  indicator.replaceChildren(assistantNameNode(), ` ${agent} · ${model || '預設模型'}`);
+  current.textContent = `${agent} / ${model || '預設模型'}`;
+}
+
 async function refreshBrain() {
   try {
     const body = await shellJson('/api/brain');
-    const current = body.agent ? body.agent + ' / ' + (body.model || '預設模型') : '大腦未就緒';
-    setText('brain-indicator', body.agent ? '大腦 ' + body.agent + ' · ' + (body.model || '預設模型') : current);
-    setText('brain-current', current);
+    renderBrainStatus(body.agent, body.model);
   } catch (_) {
-    setText('brain-indicator', '大腦未就緒');
-    setText('brain-current', '大腦未就緒');
+    renderBrainStatus();
   }
 }
 

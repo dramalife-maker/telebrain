@@ -82,13 +82,30 @@ type MCPConfig struct {
 
 // BrainConfig describes the main conversation agent.
 type BrainConfig struct {
-	Agent                     string  `json:"agent"`
-	Model                     *string `json:"model"`
-	Effort                    *string `json:"effort"`
-	Briefing                  *string `json:"briefing"`
-	OperatorSalutation        *string `json:"operator_salutation"`
-	SessionResetAfterHours    uint64  `json:"session_reset_after_hours"`
-	DocDownloadRetentionHours uint64  `json:"doc_download_retention_hours"`
+	Agent              string  `json:"agent"`
+	Model              *string `json:"model"`
+	Effort             *string `json:"effort"`
+	Briefing           *string `json:"briefing"`
+	OperatorSalutation *string `json:"operator_salutation"`
+	// DisplayName is what the operator calls the assistant in the console and in the messages telebrain sends; agents are
+	// never told it.
+	DisplayName               string `json:"display_name"`
+	SessionResetAfterHours    uint64 `json:"session_reset_after_hours"`
+	DocDownloadRetentionHours uint64 `json:"doc_download_retention_hours"`
+}
+
+// DefaultAssistantName is the display name of the assistant when none is set; MaxAssistantNameChars the longest one.
+const (
+	DefaultAssistantName  = "助理"
+	MaxAssistantNameChars = 20
+)
+
+// AssistantName is the display name of the assistant without surrounding blanks, DefaultAssistantName when blank.
+func (brain BrainConfig) AssistantName() string {
+	if name := strings.TrimSpace(brain.DisplayName); name != "" {
+		return name
+	}
+	return DefaultAssistantName
 }
 
 // SchedulerConfig describes the schedule runner.
@@ -164,7 +181,7 @@ func newDefaultChat() ChatConfig {
 func newDefaultMCP() MCPConfig { return MCPConfig{Host: "127.0.0.1", Port: 8765} }
 
 func newDefaultBrain() BrainConfig {
-	return BrainConfig{Agent: "claude-code", SessionResetAfterHours: 6, DocDownloadRetentionHours: 168}
+	return BrainConfig{Agent: "claude-code", DisplayName: DefaultAssistantName, SessionResetAfterHours: 6, DocDownloadRetentionHours: 168}
 }
 
 func newDefaultScheduler() SchedulerConfig {

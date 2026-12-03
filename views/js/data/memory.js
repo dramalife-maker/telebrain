@@ -49,7 +49,8 @@ function buildMemoryEditor(initial, placeholder) {
 
 function buildMemoryDraft(key) {
   const box = ctxEl('div', 'ctx-memory ctx-memory-draft');
-  const input = buildMemoryEditor('', '寫下大腦在這個情境要記得的事');
+  const input = buildMemoryEditor('', '');
+  setNamedAttribute(input, 'placeholder', '寫下{assistant}在這個情境要記得的事');
   input.setAttribute('aria-label', '新增記憶內容');
   box.appendChild(input);
   let scope = null;
@@ -182,7 +183,7 @@ function buildMemoryCard(row, key) {
     const preview = (row.content || '').trim().slice(0, 80);
     openConfirmDialog({
       title: '刪除這則記憶？',
-      body: '「' + preview + '」刪除後大腦就不會再記得，無法復原。',
+      body: '「' + preview + '」刪除後' + assistantName + '就不會再記得，無法復原。',
       confirmLabel: '刪除',
       danger: true,
       onConfirm: () => deleteMemory(row),

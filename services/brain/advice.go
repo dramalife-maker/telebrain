@@ -96,7 +96,7 @@ func (brain *Brain) runAdviceTurn(ctx context.Context, message chat.IncomingMess
 	active := &slot{openedAt: brain.options.Now(), cwd: brain.options.Workdir}
 	agentName, err := brain.openAdviceSession(ctx, advice.ID, active)
 	if err != nil {
-		brain.options.Advice.RecordReply(ctx, advice.ID, errorPrefix+failureText(err), message.ConversationID, message.ThreadID, nil)
+		brain.options.Advice.RecordReply(ctx, advice.ID, brain.errorText(err), message.ConversationID, message.ThreadID, nil)
 		return agentName, err
 	}
 	defer func() { _ = active.session.Close(context.WithoutCancel(ctx)) }()

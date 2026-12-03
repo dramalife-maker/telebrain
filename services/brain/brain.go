@@ -22,8 +22,9 @@ import (
 
 const (
 	noReplyFallback = "（沒有回應）"
-	errorPrefix     = "大腦出錯：\n"
-	secondsPerHour  = 3600
+	// errorSuffix, reloadedSuffix and reloadFailedSuffix follow the display name of the assistant.
+	errorSuffix    = "出錯：\n"
+	secondsPerHour = 3600
 
 	// summaryPrompt asks for the continuation summary before a session is closed.
 	summaryPrompt = "[telebrain-session-summary]\n請用簡短繁體中文寫出目前對話的延續摘要，只保留進行中的約定、偏好與未完成事項。\n只輸出摘要本文，不要問候、不要條列標題、不要呼叫任何工具（含 send_message）。"
@@ -33,8 +34,8 @@ const (
 	summaryMaxChars     = 4000
 	summaryTimeout      = 45 * time.Second
 	fileFailurePrefix   = "⚠️ 檔案送出失敗："
-	reloadedReply       = "大腦 session 已重載。"
-	reloadFailedPrefix  = "大腦重載失敗："
+	reloadedSuffix      = " session 已重載。"
+	reloadFailedSuffix  = "重載失敗："
 
 	noProjectLabel           = "none（已清除專案綁定）"
 	systemPromptUpdatedReply = "system prompt 已更新。"
@@ -474,9 +475,9 @@ func (brain *Brain) Reload(ctx context.Context, chatID string, threadID *string)
 	brain.closeLive(ctx, chatID, threadID, brain.isMainChat(chatID, threadID))
 	if _, err := brain.ensureSlot(ctx, chatID, threadID, true); err != nil {
 		slog.ErrorContext(ctx, "could not reload the session", "chat_id", chatID, "error", err)
-		return reloadFailedPrefix + err.Error()
+		return brain.options.Brain.AssistantName() + reloadFailedSuffix + err.Error()
 	}
-	return reloadedReply
+	return brain.options.Brain.AssistantName() + reloadedSuffix
 }
 
 // isExpired reports whether the session has been open longer than session_reset_after_hours.
@@ -696,7 +697,7 @@ func (brain *Brain) runHeldTurn(ctx context.Context, active *slot, chatID string
 	isTimedOut := errors.As(promptErr, &timeout) && timeout.Phase == domain.PhasePrompt
 	if promptErr != nil {
 		slog.ErrorContext(ctx, "agent turn failed", "chat_id", chatID, "error", promptErr)
-		resolved = errorReply(promptErr)
+		resolved = brain.errorReply(promptErr)
 	} else {
 		resolved = brain.takeReply(chatID, replyThread, active)
 	}
@@ -734,8 +735,13 @@ func promptSession(ctx context.Context, session domain.Session, text string, ima
 	return err
 }
 
-func errorReply(err error) resolvedReply {
-	return resolvedReply{text: errorPrefix + failureText(err), format: chat.FormatPlain}
+// errorText is what the chat is told when a turn failed.
+func (brain *Brain) errorText(err error) string {
+	return brain.options.Brain.AssistantName() + errorSuffix + failureText(err)
+}
+
+func (brain *Brain) errorReply(err error) resolvedReply {
+	return resolvedReply{text: brain.errorText(err), format: chat.FormatPlain}
 }
 
 // failureText is the error of a failed turn, with the login hint before it when the error calls for one.

@@ -25,7 +25,7 @@
         <span id="shell-runtime" data-mode="connecting">連線中…</span>
         <button type="button" id="shell-settings" hidden></button>
       </div>
-      <button type="button" id="brain-indicator" class="secondary">大腦未就緒</button>
+      <button type="button" id="brain-indicator" class="secondary"><span data-assistant-name>助理</span>未就緒</button>
     </div>
   </header>
   <div id="service-unreachable-banner" class="service-unreachable-banner" role="alert" hidden>
@@ -211,14 +211,14 @@
     </section>    <section id="view-schedule" class="list-detail automation-view" data-tool-panel="schedule" hidden>
       <div id="tool-state-schedule" class="tool-state-container"></div>
       <p id="schedule-notice" class="settings-notice" hidden></p>
-      <p class="visually-hidden">新增排程請在 Telegram 告訴大腦</p>
+      <p class="visually-hidden">新增排程請在 Telegram 告訴<span data-assistant-name>助理</span></p>
       <nav id="automation-side" class="automation-side" aria-label="自動化">
         <h2 class="automation-side-title">自動化</h2>
         <button type="button" data-automation="schedule" class="active">排程<small id="automation-summary-schedule"></small></button>
         <button type="button" data-automation="followups">追蹤事項<small id="automation-summary-followups"></small></button>
         <button type="button" data-automation="sync" hidden>外部同步<small id="automation-summary-sync"></small></button>
         <button type="button" data-automation="heartbeat">心跳<small id="automation-summary-heartbeat"></small><span id="automation-badge-heartbeat" class="settings-badge" hidden>未套用</span></button>
-        <p class="automation-hint">排程：定時要大腦做事。<br>追蹤事項：交辦後晚點回來確認。<br><span id="automation-hint-sync" hidden>外部同步：把待辦推到其他工具。<br></span>心跳：定時喚醒大腦看一輪待辦清單。</p>
+        <p class="automation-hint">排程：定時要<span data-assistant-name>助理</span>做事。<br>追蹤事項：交辦後晚點回來確認。<br><span id="automation-hint-sync" hidden>外部同步：把待辦推到其他工具。<br></span>心跳：定時喚醒<span data-assistant-name>助理</span>看一輪待辦清單。</p>
       </nav>
       <nav id="schedule-nav" class="list-detail-list schedule-list-nav" aria-label="排程清單">
         <div class="schedule-list-head">
@@ -237,11 +237,11 @@
       <div id="automation-followups" class="main-body list-detail-body automation-panel" hidden>
         <button type="button" class="drill-back">← 自動化</button>
         <h2>追蹤事項</h2>
-        <p class="automation-desc">大腦交辦給其他 agent 的工作，會定時回來確認進度，完成後通知你。</p>
+        <p class="automation-desc"><span data-assistant-name>助理</span>交辦給其他 agent 的工作，會定時回來確認進度，完成後通知你。</p>
         <div id="followup-filters" role="tablist" aria-label="依狀態篩選" class="schedule-filters"></div>
         <p id="followup-error" class="planning-error" role="alert" hidden></p>
         <div id="followup-items" class="followup-items"></div>
-        <p class="automation-desc">追蹤事項由大腦建立，這裡只能查看。</p>
+        <p class="automation-desc">追蹤事項由<span data-assistant-name>助理</span>建立，這裡只能查看。</p>
       </div>
       <div id="automation-sync" class="main-body list-detail-body automation-panel" hidden>
         <button type="button" class="drill-back">← 自動化</button>
@@ -265,7 +265,7 @@
       <div id="automation-heartbeat" class="main-body list-detail-body automation-panel" hidden>
         <button type="button" class="drill-back">← 自動化</button>
         <div class="settings-detail-heading"><h2>心跳</h2><span class="settings-effect">重啟後生效</span></div>
-        <p class="automation-desc">定時喚醒主對話的 agent，依大腦工作目錄的 <code>HEARTBEAT.md</code> 清單行動；回覆 <code>HEARTBEAT_OK</code> 時不發訊息。</p>
+        <p class="automation-desc">定時喚醒主對話的 agent，依<span data-assistant-name>助理</span>工作目錄的 <code>HEARTBEAT.md</code> 清單行動；回覆 <code>HEARTBEAT_OK</code> 時不發訊息。</p>
         <div class="row">
           <label for="f-heartbeat.enabled">啟用心跳</label>
           <input id="f-heartbeat.enabled" type="checkbox">
@@ -293,7 +293,7 @@
     <button type="button" data-section="ai-overview">AI 總覽</button>
     <button type="button" data-section="models">AI Provider</button>
     <button type="button" data-section="agents">Agent</button>
-    <button type="button" data-section="brain">大腦</button>
+    <button type="button" data-section="brain">助理</button>
     <div class="settings-group-heading" data-groups="chat inbox">Telegram</div>
     <button type="button" data-section="chat" class="active">聊天</button>
     <button type="button" data-section="inbox">收件匣</button>
@@ -322,7 +322,7 @@
           <p id="setup-resume" class="setup-note setup-only" hidden><span id="setup-resume-text"></span> <button type="button" id="setup-restart" class="setup-link">從頭開始</button></p>
           <div id="setup-brain" class="setup-card setup-only">
             <div class="setup-card-head"><h2>選擇 AI Provider</h2></div>
-            <p class="setup-text">選一個 AI Provider 擔任大腦，也就是實際回覆你的角色。它要先裝在這台電腦上；telebrain 不會幫你安裝。</p>
+            <p class="setup-text">選一個 AI Provider 擔任<span data-assistant-name>助理</span>，也就是實際回覆你的角色。它要先裝在這台電腦上；telebrain 不會幫你安裝。</p>
             <div id="setup-brain-list" class="setup-results" role="radiogroup" aria-label="AI Provider"></div>
             <p id="setup-brain-status" class="setup-brain-status" role="status" aria-live="polite" hidden></p>
             <div id="setup-brain-guide" class="setup-brain-guide" hidden></div>
@@ -429,7 +429,7 @@
                 <label for="f-inbox.advice_enabled">啟用主動建議</label>
                 <input id="f-inbox.advice_enabled" type="checkbox">
               </div>
-              <p class="hint" style="margin-left:0">收到值得處理的訊息時，大腦會在主場提出建議和回覆草稿，不會代你回覆。</p>
+              <p class="hint" style="margin-left:0">收到值得處理的訊息時，<span data-assistant-name>助理</span>會在主場提出建議和回覆草稿，不會代你回覆。</p>
               <p id="inbox-advice-error" class="field-error" role="alert" hidden></p>
             </div>
             <div class="settings-card">
@@ -473,7 +473,7 @@
           </div>
         </section>
         <section data-section-panel="ai-overview" hidden>
-          <p class="page-description">telebrain 透過三層設定決定「誰」來回你的訊息。由左到右：裝在電腦上的 AI 工具 → 用它建立的 Agent → 擔任大腦的 Agent。</p>
+          <p class="page-description">telebrain 透過三層設定決定「誰」來回你的訊息。由左到右：裝在電腦上的 AI 工具 → 用它建立的 Agent → 擔任<span data-assistant-name>助理</span>的 Agent。</p>
           <div class="ai-flow" id="ai-flow">
             <div class="ai-node" id="ai-node-providers">
               <h3>① AI Provider</h3>
@@ -485,29 +485,29 @@
             <div class="ai-node" id="ai-node-agents">
               <h3>② Agent</h3>
               <b id="ai-agents-count"></b>
-              <p>每個 Agent 用一個 Provider，可設模型與擅長的事，大腦可以把工作派給它。</p>
+              <p>每個 Agent 用一個 Provider，可設模型與擅長的事，<span data-assistant-name>助理</span>可以把工作派給它。</p>
               <button type="button" class="setup-link" data-goto-section="agents">管理 Agent →</button>
             </div>
             <div class="ai-arrow" aria-hidden="true">→</div>
             <div class="ai-node" id="ai-node-brain">
-              <h3>③ 大腦</h3>
+              <h3>③ <span data-assistant-name>助理</span></h3>
               <b id="ai-brain-agent"></b>
               <p>回你 Telegram 訊息的 Agent。<br><span id="ai-brain-detail"></span></p>
-              <button type="button" class="setup-link" data-goto-section="brain">設定大腦 →</button>
+              <button type="button" class="setup-link" data-goto-section="brain">設定<span data-assistant-name>助理</span> →</button>
             </div>
           </div>
           <div class="settings-card" id="ai-faq">
             <h3>常見問題</h3>
-            <p>想換大腦？到「大腦」選另一個 Agent。<br>想用新的 AI 工具？先到「AI Provider」確認已安裝，再按「用這個 Provider 建立 Agent」。</p>
+            <p>想換<span data-assistant-name>助理</span>？到「助理」選另一個 Agent。<br>想用新的 AI 工具？先到「AI Provider」確認已安裝，再按「用這個 Provider 建立 Agent」。</p>
           </div>
         </section>
         <section data-section-panel="brain" data-advanced hidden>
-          <dl class="status-dl brain-current-status" aria-label="目前大腦">
-            <div><dt>目前使用</dt><dd id="brain-current" role="status" aria-live="polite">大腦未就緒</dd></div>
+          <dl class="status-dl brain-current-status" aria-label="目前助理" data-name-aria-label="目前{assistant}">
+            <div><dt>目前使用</dt><dd id="brain-current" role="status" aria-live="polite"><span data-assistant-name>助理</span>未就緒</dd></div>
           </dl>
           <p class="page-description">在 Telegram 用 /agent 切換的會暫時覆蓋這裡的預設。</p>
           <div class="settings-card" id="brain-card-who">
-            <h3>誰當大腦</h3>
+            <h3>誰當<span data-assistant-name>助理</span></h3>
             <div class="row">
               <label for="f-brain.agent">預設 Agent</label>
               <select id="f-brain.agent"></select>
@@ -524,6 +524,11 @@
           </div>
           <div class="settings-card" id="brain-card-talk">
             <h3>對話方式</h3>
+            <div class="row">
+              <label for="f-brain.display_name">顯示名稱</label>
+              <input id="f-brain.display_name" type="text" placeholder="助理">
+            </div>
+            <p class="hint">畫面和 telebrain 傳的訊息用這個名字稱呼它，最多 20 個字；AI 不會知道。空白＝「助理」。</p>
             <div class="row">
               <label for="f-brain.operator_salutation">對你的稱呼</label>
               <input id="f-brain.operator_salutation" type="text">
@@ -689,7 +694,7 @@
         </div>
         <div class="setup-card">
           <div class="setup-card-head"><h2 id="port-conflict-title"></h2></div>
-          <p class="setup-text">telebrain 的大腦工具要用這個 port，所以現在停在設定模式。你原本的設定都還在。</p>
+          <p class="setup-text">telebrain 的<span data-assistant-name>助理</span>工具要用這個 port，所以現在停在設定模式。你原本的設定都還在。</p>
           <p id="port-conflict-message" class="setup-message" role="alert" hidden></p>
           <div class="setup-actions">
             <button type="button" id="use-free-port">改用空的 port 並啟動</button>
@@ -760,7 +765,7 @@
           <fieldset class="setup-results"><legend>群組</legend><div id="inbox-setup-groups" class="setup-results"></div></fieldset>
           <label id="inbox-setup-advice-row" class="setup-option">
             <input id="inbox-setup-advice" type="checkbox">
-            <span class="setup-option-text"><span class="setup-option-name">主動建議</span><span class="setup-option-desc">收到值得處理的訊息時，大腦會在主場提出建議和回覆草稿，不會代你回覆。</span></span>
+            <span class="setup-option-text"><span class="setup-option-name">主動建議</span><span class="setup-option-desc">收到值得處理的訊息時，<span data-assistant-name>助理</span>會在主場提出建議和回覆草稿，不會代你回覆。</span></span>
           </label>
         </div>
         <div class="setup-nav">
@@ -1065,6 +1070,7 @@
   </div>
 </div>
 <script src="/static/js/core/dom.js"></script>
+<script src="/static/js/core/assistant-name.js"></script>
 <script src="/static/js/core/date-placeholder.js"></script>
 <script src="/static/js/core/state.js"></script>
 <script src="/static/js/core/banner.js"></script>

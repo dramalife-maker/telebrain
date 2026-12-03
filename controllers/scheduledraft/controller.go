@@ -56,7 +56,7 @@ func (controller *Controller) Post(req *handler.BodyRequest[Request]) error {
 	}
 	result, err := controller.draft.Handle(req.Ctx.Context(), *req.Body.Sentence)
 	if err != nil {
-		return failure(err)
+		return failure(err, controller.draft.AssistantName(req.Ctx.Context()))
 	}
 	stored := result.Draft
 	draft := Draft{
@@ -83,11 +83,11 @@ var statuses = map[appdraft.FailureKind]int{
 }
 
 // failure answers a failed draft with its own status and text; the cause goes to the log only.
-func failure(err error) error {
+func failure(err error, assistantName string) error {
 	var failed *appdraft.Failure
 	if !errors.As(err, &failed) {
 		slog.Error("could not draft the schedule", "error", err)
-		return errorpkg.ErrUnknown.Err().WithMessage("大腦執行失敗").WithCause(err)
+		return errorpkg.ErrUnknown.Err().WithMessage("%s執行失敗", assistantName).WithCause(err)
 	}
 	if failed.Cause != nil {
 		slog.Error(failed.Message, "error", failed.Cause)

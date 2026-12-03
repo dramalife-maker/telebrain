@@ -14,6 +14,7 @@ views/
 └── js/
     ├── core/           # 基礎 DOM 工具、跨檔全域狀態、全域 banner、即時事件
     │   ├── dom.js      # el, setText, val, setVal, num, optStr, optNum, parseIdList, parseThreadList, formatThreadList, escapeHtml
+    │   ├── assistant-name.js # 助理顯示名稱：applyAssistantName（讀設定與儲存後呼叫，就地重填標記節點）、setNamedText、setNamedAttribute、assistantNameNode、withAssistantName。畫面上指稱助理的文字一律用它，不寫死
     │   ├── state.js    # 頂層跨工具全域狀態（form, banner, simpleMode, activeTool, settingsDefaults 等）
     │   ├── date-placeholder.js # 日期／時間欄位（date、time、datetime-local）空白時設 data-empty，shell.css 據此顯示中文提示（年/月/日、年/月/日 --:--、--:--）；含程式寫入 value 與動態加入的欄位
     │   ├── banner.js   # showBanner, clearBanner 全域橫幅通知控制

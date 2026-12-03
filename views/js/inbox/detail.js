@@ -51,7 +51,7 @@ function renderAdviceTodoAction(advice, mainCol) {
   const hint = document.createElement('span');
   hint.setAttribute('role', 'status');
   hint.className = 'inbox-busy-hint';
-  hint.textContent = '正在交給大腦整理成待辦，可能要十幾秒；可以先處理其他項目。';
+  setNamedText(hint, '正在交給{assistant}整理成待辦，可能要十幾秒；可以先處理其他項目。');
   hint.hidden = !busy;
 
   btn.addEventListener('click', () => { handleAcceptAdvice(advice); });
@@ -430,7 +430,7 @@ function renderCandidateDetail(candidate, container, tz) {
   const statusMsg = document.createElement('span');
   statusMsg.setAttribute('role', 'status');
   statusMsg.className = 'inbox-busy-hint';
-  statusMsg.textContent = '正在交給大腦整理成待辦，可能要十幾秒；可以先處理其他項目。';
+  setNamedText(statusMsg, '正在交給{assistant}整理成待辦，可能要十幾秒；可以先處理其他項目。');
   statusMsg.hidden = !isBusy;
 
   actions.append(acceptBtn, dismissBtn, statusMsg);
@@ -643,11 +643,11 @@ function updateAdviceDetailProposal(proposal, currentReplyDraft) {
 
   const box = document.createElement('section');
   box.className = 'inbox-proposal-box';
-  box.setAttribute('aria-label', '大腦提議的新草稿');
+  setNamedAttribute(box, 'aria-label', '{assistant}提議的新草稿');
 
   const title = document.createElement('div');
   title.className = 'inbox-proposal-title';
-  title.textContent = isOverLimit ? '大腦提議的新草稿 · 內容較長，未標示改動處' : '大腦提議的新草稿 · 綠色是改動處';
+  setNamedText(title, isOverLimit ? '{assistant}提議的新草稿 · 內容較長，未標示改動處' : '{assistant}提議的新草稿 · 綠色是改動處');
 
   const body = document.createElement('p');
   body.className = 'inbox-proposal-body';

@@ -18,6 +18,7 @@
     "effort": null,
     "briefing": null,
     "operator_salutation": null,
+    "display_name": "助理",
     "session_reset_after_hours": 6,
     "doc_download_retention_hours": 168
   },

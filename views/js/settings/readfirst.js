@@ -1,4 +1,4 @@
-const settingsGroupNames = { 'ai-overview': 'AI 總覽', models: 'AI Provider', agents: 'Agent', brain: '大腦', chat: '聊天', inbox: '收件匣', whitelist: '收件匣白名單', 'todo-types': '待辦類型', system: '連線與連接埠', scheduler: '排程器', logs: '日誌', features: '實驗功能', heartbeat: '心跳' };
+const settingsGroupNames = { 'ai-overview': 'AI 總覽', models: 'AI Provider', agents: 'Agent', brain: '助理', chat: '聊天', inbox: '收件匣', whitelist: '收件匣白名單', 'todo-types': '待辦類型', system: '連線與連接埠', scheduler: '排程器', logs: '日誌', features: '實驗功能', heartbeat: '心跳' };
 // 各區變更的生效時機：now 為立即生效，restart 為套用（重啟）後生效。
 const settingsEffects = { 'ai-overview': 'now', models: 'restart', agents: 'restart', brain: 'restart', chat: 'restart', inbox: 'restart', whitelist: 'restart', 'todo-types': 'now', system: 'restart', scheduler: 'restart', logs: 'now', features: 'now' };
 const settingsEffectNotes = { models: '模型勾選即時生效；啟動設定要儲存並套用', agents: '套用後，下次開啟工作階段才用新設定' };
@@ -11,7 +11,7 @@ const settingsReadfirstInputIds = [
   'f-chat.token', 'f-chat.admin_id', 'f-chat.group_id', 'f-chat.home_thread_id',
   'f-inbox.digest_times', 'f-inbox.raw_retention_days', 'f-inbox.summary_retention_days', 'f-inbox.processed_retention_days',
   'f-brain.agent', 'f-brain.model', 'f-brain.effort', 'f-brain.session_reset_after_hours',
-  'f-brain.operator_salutation',
+  'f-brain.display_name', 'f-brain.operator_salutation',
   'f-mcp.host', 'f-mcp.port',
   'f-scheduler.poll_interval_seconds', 'f-scheduler.max_lateness_minutes',
 ];

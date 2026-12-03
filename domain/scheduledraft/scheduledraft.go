@@ -138,9 +138,9 @@ func firstJSONObject(text string) (map[string]any, error) {
 		}
 	}
 	if sawObject {
-		return nil, fmt.Errorf("大腦輸出沒有可解析的 JSON 物件")
+		return nil, fmt.Errorf("輸出沒有可解析的 JSON 物件")
 	}
-	return nil, fmt.Errorf("大腦輸出沒有完整 JSON 物件")
+	return nil, fmt.Errorf("輸出沒有完整 JSON 物件")
 }
 
 // closingBrace is the index of the brace that closes the one at start, or -1.

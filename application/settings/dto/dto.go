@@ -35,6 +35,7 @@ type SaveConfigInput struct {
 	HasHeartbeat     bool
 	HasAdviceEnabled bool
 	HasTodoSync      bool
+	HasDisplayName   bool
 }
 
 // ValidationError lists the fields that failed validation.

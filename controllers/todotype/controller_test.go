@@ -27,6 +27,7 @@ func newApp(t *testing.T) *fiber.App {
 		todotypecommand.NewCreateTodoType(store, publisher),
 		todotypecommand.NewUpdateTodoType(store, publisher),
 		todotypecommand.NewDeleteTodoType(store, publisher, time.Now),
+		nil,
 	)
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 	app.Get("/api/todo-types", handler.ResponseHandler(controller.List))
@@ -97,7 +98,7 @@ func Test_Controller_TypeWrites_Reject_Table(t *testing.T) {
 		{name: "long name", method: http.MethodPost, path: "/api/todo-types", body: `{"name":"` + strings.Repeat("字", 21) + `"}`, wantStatus: http.StatusBadRequest, wantBody: `{"ok":false,"error":"類型名稱不可超過 20 字"}`},
 		{name: "duplicate", method: http.MethodPost, path: "/api/todo-types", body: `{"name":"工作"}`, wantStatus: http.StatusBadRequest, wantBody: `{"ok":false,"error":"已有同名的類型"}`},
 		{name: "unknown connector", method: http.MethodPatch, path: "/api/todo-types/1", body: `{"connector_id":99}`, wantStatus: http.StatusBadRequest, wantBody: `{"ok":false,"error":"找不到該連接器"}`},
-		{name: "long instruction", method: http.MethodPatch, path: "/api/todo-types/1", body: `{"ai_instruction":"` + strings.Repeat("字", 1001) + `"}`, wantStatus: http.StatusBadRequest, wantBody: `{"ok":false,"error":"給大腦的說明不可超過 1000 字"}`},
+		{name: "long instruction", method: http.MethodPatch, path: "/api/todo-types/1", body: `{"ai_instruction":"` + strings.Repeat("字", 1001) + `"}`, wantStatus: http.StatusBadRequest, wantBody: `{"ok":false,"error":"給助理的說明不可超過 1000 字"}`},
 		{name: "missing type on update", method: http.MethodPatch, path: "/api/todo-types/404", body: `{"name":"x"}`, wantStatus: http.StatusNotFound, wantBody: `{"ok":false,"error":"找不到該類型"}`},
 		{name: "missing type on delete", method: http.MethodDelete, path: "/api/todo-types/404", wantStatus: http.StatusNotFound, wantBody: `{"ok":false,"error":"找不到該類型"}`},
 		{name: "connector id must be numeric", method: http.MethodPatch, path: "/api/todo-types/1", body: `{"connector_id":"x"}`, wantStatus: http.StatusBadRequest},

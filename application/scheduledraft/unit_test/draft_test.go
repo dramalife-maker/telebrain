@@ -134,7 +134,7 @@ func Test_DraftSchedule_FillsTheDefaults(t *testing.T) {
 //	Scenario: 失敗各有自己的種類與固定訊息：句子空白、設定未建立或壞掉、agent 失敗、逾時、agent 說無法整理、聊天不在允許清單、排程規則拒絕（go-draft-suggest-kiro: Schedule draft and connector suggestion parity）
 //	  Given 各種情境
 //	  When 草稿
-//	  Then 種類與訊息依序為 BadInput「sentence 不能是空的」、NotReady「大腦整理尚未就緒」、NotReady（壞設定的原因）、Failed「大腦執行失敗」、TimedOut「大腦整理逾時，請再試一次或換個說法」、Declined「大腦沒有整理出可用的排程：看不出時間」、Declined（chat_id 不在允許清單內）、Declined（cron 規格看不懂）
+//	  Then 種類與訊息依序為 BadInput「sentence 不能是空的」、NotReady「助理整理尚未就緒」、NotReady（壞設定的原因）、Failed「助理執行失敗」、TimedOut「助理整理逾時，請再試一次或換個說法」、Declined「助理沒有整理出可用的排程：看不出時間」、Declined（chat_id 不在允許清單內）、Declined（cron 規格看不懂）
 func Test_DraftSchedule_FailureKinds(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -146,18 +146,18 @@ func Test_DraftSchedule_FailureKinds(t *testing.T) {
 		{"blank sentence", func(*fixture) {}, "   ", scheduledraft.BadInput, "sentence 不能是空的"},
 		{"not set up", func(f *fixture) {
 			f.settings.Result = settingsdomain.LoadResult{State: settingsdomain.LoadStateEmpty}
-		}, "x", scheduledraft.NotReady, "大腦整理尚未就緒"},
+		}, "x", scheduledraft.NotReady, "助理整理尚未就緒"},
 		{"invalid settings", func(f *fixture) {
 			f.settings.Result = settingsdomain.LoadResult{State: settingsdomain.LoadStateInvalid, Reason: "壞掉"}
 		}, "x", scheduledraft.NotReady, "壞掉"},
-		{"agent fails", func(f *fixture) { f.drafter.failure = errors.New("boom") }, "x", scheduledraft.Failed, "大腦執行失敗"},
-		{"agent declines", func(f *fixture) { f.drafter.answer = `{"error":"看不出時間"}` }, "x", scheduledraft.Declined, "大腦沒有整理出可用的排程：看不出時間"},
-		{"chat not allowed", func(f *fixture) { f.drafter.answer = strings.Replace(static, `"1001"`, `"-999"`, 1) }, "x", scheduledraft.Declined, "大腦沒有整理出可用的排程：chat_id 不在允許清單內"},
-		{"schedule rules refuse", func(f *fixture) { f.drafter.answer = strings.Replace(static, "0 9 * * 1", "not-a-cron", 1) }, "x", scheduledraft.Declined, "大腦沒有整理出可用的排程：cron 規格看不懂"},
+		{"agent fails", func(f *fixture) { f.drafter.failure = errors.New("boom") }, "x", scheduledraft.Failed, "助理執行失敗"},
+		{"agent declines", func(f *fixture) { f.drafter.answer = `{"error":"看不出時間"}` }, "x", scheduledraft.Declined, "助理沒有整理出可用的排程：看不出時間"},
+		{"chat not allowed", func(f *fixture) { f.drafter.answer = strings.Replace(static, `"1001"`, `"-999"`, 1) }, "x", scheduledraft.Declined, "助理沒有整理出可用的排程：chat_id 不在允許清單內"},
+		{"schedule rules refuse", func(f *fixture) { f.drafter.answer = strings.Replace(static, "0 9 * * 1", "not-a-cron", 1) }, "x", scheduledraft.Declined, "助理沒有整理出可用的排程：cron 規格看不懂"},
 		{"too slow", func(f *fixture) {
 			f.drafter.hold = make(chan struct{})
 			f.command.WithTimeout(20 * time.Millisecond)
-		}, "x", scheduledraft.TimedOut, "大腦整理逾時，請再試一次或換個說法"},
+		}, "x", scheduledraft.TimedOut, "助理整理逾時，請再試一次或換個說法"},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {

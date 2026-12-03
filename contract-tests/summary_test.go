@@ -81,7 +81,7 @@ func Test_Reset_SummarizesMainChat_AndInjectsIntoNewSession(t *testing.T) {
 //	Scenario: 摘要失敗或只有空白時保留舊摘要，重置照常完成
 //	  Given 已存有「舊摘要」的主聊天；接著假 agent 對摘要請求回錯誤，或不回任何文字
 //	  When 管理員再送 /reset
-//	  Then 使用者仍收到「大腦 session 已重載。」、舊 session 已被取代、儲存的摘要仍是「舊摘要」，新 session 收到的延續摘要仍是「舊摘要」
+//	  Then 使用者仍收到「助理 session 已重載。」、舊 session 已被取代、儲存的摘要仍是「舊摘要」，新 session 收到的延續摘要仍是「舊摘要」
 //
 //	對應 openspec session-reset-summary: Summary failures do not block close or clear prior summary
 func Test_Reset_SummaryFailure_KeepsPreviousSummary_Table(t *testing.T) {

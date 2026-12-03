@@ -45,6 +45,9 @@ func (config Config) ValidateForSave(options SaveOptions) []FieldError {
 	check("scheduler.max_lateness_minutes", config.Scheduler.MaxLatenessMinutes == 0, "max_lateness_minutes 不得為 0")
 	check("brain.session_reset_after_hours", config.Brain.SessionResetAfterHours == 0, "session_reset_after_hours 不得為 0")
 	check("heartbeat.interval_minutes", config.Heartbeat.IntervalMinutes < 1, "interval_minutes 不得小於 1")
+	if err := checkDisplayName(config.Brain.DisplayName); err != nil {
+		check(displayNameKey, true, err.Error())
+	}
 	if activeHours := config.Heartbeat.normalizedActiveHours(); activeHours != "" {
 		if err := validateActiveHours(activeHours); err != nil {
 			check("heartbeat.active_hours", true, err.Error())

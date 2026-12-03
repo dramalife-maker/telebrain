@@ -1,4 +1,4 @@
-// 收件匣建議討論面板（和大腦討論）
+// 收件匣建議討論面板（和助理討論）
 let activeThreadAdviceId = null;
 let currentThreadData = null;
 let isThreadFetching = false;
@@ -82,7 +82,7 @@ async function renderAdviceThread(adviceId) {
 
   const panel = document.createElement('section');
   panel.className = 'inbox-thread-panel';
-  panel.setAttribute('aria-label', '和大腦討論');
+  setNamedAttribute(panel, 'aria-label', '和{assistant}討論');
 
   // Head
   const head = document.createElement('div');
@@ -90,7 +90,9 @@ async function renderAdviceThread(adviceId) {
 
   const title = document.createElement('h3');
   title.className = 'inbox-thread-title';
-  title.textContent = `和大腦討論 #${adviceId}`;
+  const titleText = document.createElement('span');
+  titleText.append('和', assistantNameNode(), '討論 #' + adviceId);
+  title.appendChild(titleText);
 
   const countSpan = document.createElement('span');
   countSpan.id = 'inbox-thread-count';
@@ -237,7 +239,8 @@ function updateThinkingDisplay(isThinking) {
         sp.className = 'spin';
         sp.setAttribute('aria-hidden', 'true');
 
-        const text = document.createTextNode('大腦思考中，可以先去處理其他項目');
+        const text = document.createElement('span');
+        setNamedText(text, '{assistant}思考中，可以先去處理其他項目');
         thinkingEl.append(sp, text);
         listContainer.appendChild(thinkingEl);
       }
@@ -325,7 +328,7 @@ function renderThreadMessages(messages, wasAtBottom, prevScrollTop) {
   if (messages.length === 0) {
     const emptyP = document.createElement('p');
     emptyP.className = 'inbox-thread-empty';
-    emptyP.textContent = '還沒有討論。回答左邊的問題或要求改草稿，大腦會提議新版草稿；在 Telegram 回覆那則訊息也會出現在這裡。';
+    setNamedText(emptyP, '還沒有討論。回答左邊的問題或要求改草稿，{assistant}會提議新版草稿；在 Telegram 回覆那則訊息也會出現在這裡。');
     listContainer.appendChild(emptyP);
     if (newMsgBtn) newMsgBtn.hidden = true;
     return;

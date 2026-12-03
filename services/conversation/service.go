@@ -250,7 +250,7 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 	if service.followups.Notifier != nil {
 		detachFollowups = service.followups.Notifier.Attach(conversationBrain)
 	}
-	commands := NewCommands(conversationBrain, conversationBrain, conversationBrain, conversationBrain, enabledAgentNames(config.Agents), service.notifier, service.memoryCommands.Add, service.memoryCommands.Update, service.memoryCommands.Remove, service.memoryCommands.List, service.projects)
+	commands := NewCommands(conversationBrain, conversationBrain, conversationBrain, conversationBrain, enabledAgentNames(config.Agents), service.notifier, service.memoryCommands.Add, service.memoryCommands.Update, service.memoryCommands.Remove, service.memoryCommands.List, service.projects).WithAssistantName(config.Brain.AssistantName())
 	adminID := strconv.FormatInt(config.Chat.AdminID, 10)
 	var turns sync.WaitGroup
 	allowlist := telegram.NewAllowlist(config.Chat)

@@ -44,9 +44,9 @@ func Test_Parse_DeclinesAnUnusableAnswer(t *testing.T) {
 		name, answer, reason string
 	}{
 		{"agent declines", `{"error":"看不出時間"}`, "看不出時間"},
-		{"no object", "沒有物件", "大腦輸出沒有完整 JSON 物件"},
-		{"unclosed object", `{"title":"x"`, "大腦輸出沒有完整 JSON 物件"},
-		{"unreadable object", `{title: x}`, "大腦輸出沒有可解析的 JSON 物件"},
+		{"no object", "沒有物件", "輸出沒有完整 JSON 物件"},
+		{"unclosed object", `{"title":"x"`, "輸出沒有完整 JSON 物件"},
+		{"unreadable object", `{title: x}`, "輸出沒有可解析的 JSON 物件"},
 		{"missing title", `{"kind":"static"}`, "缺少欄位 title"},
 		{"missing agent type", strings.Replace(weekly, `"agent_type":null,`, "", 1), "缺少欄位 agent_type"},
 		{"project of the wrong type", strings.Replace(weekly, `"project":null`, `"project":5`, 1), "欄位 project 格式錯誤"},

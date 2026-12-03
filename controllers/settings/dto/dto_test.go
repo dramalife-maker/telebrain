@@ -12,7 +12,7 @@ const baseConfigJSON = `"chat":{"token":"t","allowed":{},"group_id":0,"admin_id"
 //	Scenario: 記錄選填欄位是否出現、忽略唯讀的 defaults（go-runtime-skeleton: Settings save validation parity）
 //	  Given 帶或不帶 heartbeat、inbox.advice_enabled、features.todo_sync 與 defaults 的請求本文
 //	  When 解碼成 SaveConfigRequest
-//	  Then HasHeartbeat、HasAdviceEnabled 與 HasTodoSync 反映欄位是否存在；defaults 不造成未知欄位錯誤
+//	  Then HasHeartbeat、HasAdviceEnabled、HasTodoSync 與 HasDisplayName 反映欄位是否存在；defaults 不造成未知欄位錯誤
 func Test_SaveConfigRequest_UnmarshalJSON_RecordsPresence_Table(t *testing.T) {
 	tests := []struct {
 		name                 string
@@ -21,6 +21,7 @@ func Test_SaveConfigRequest_UnmarshalJSON_RecordsPresence_Table(t *testing.T) {
 		wantAdviceEnabled    bool
 		wantHeartbeatMinutes uint64
 		wantTodoSync         bool
+		wantDisplayName      bool
 	}{
 		{name: "neither field", body: `{` + baseConfigJSON + `}`, wantHeartbeatMinutes: 30},
 		{name: "heartbeat only", body: `{` + baseConfigJSON + `,"heartbeat":{"interval_minutes":5}}`, wantHeartbeat: true, wantHeartbeatMinutes: 5},
@@ -28,6 +29,7 @@ func Test_SaveConfigRequest_UnmarshalJSON_RecordsPresence_Table(t *testing.T) {
 		{name: "inbox without advice", body: `{` + baseConfigJSON + `,"inbox":{"raw_retention_days":3}}`, wantHeartbeatMinutes: 30},
 		{name: "todo sync only", body: `{` + baseConfigJSON + `,"features":{"todo_sync":false}}`, wantTodoSync: true, wantHeartbeatMinutes: 30},
 		{name: "features without todo sync", body: `{` + baseConfigJSON + `,"features":{}}`, wantHeartbeatMinutes: 30},
+		{name: "display name only", body: `{"chat":{"token":"t","allowed":{},"group_id":0,"admin_id":0},"mcp":{"token":"t"},"brain":{"display_name":""},"providers":[],"agents":{}}`, wantDisplayName: true, wantHeartbeatMinutes: 30},
 		{name: "defaults key is ignored", body: `{` + baseConfigJSON + `,"defaults":{"brain_briefing":"x"}}`, wantHeartbeatMinutes: 30},
 	}
 	for _, testCase := range tests {
@@ -38,7 +40,7 @@ func Test_SaveConfigRequest_UnmarshalJSON_RecordsPresence_Table(t *testing.T) {
 				t.Fatalf("Unmarshal: %v", err)
 			}
 
-			if request.HasHeartbeat != testCase.wantHeartbeat || request.HasAdviceEnabled != testCase.wantAdviceEnabled || request.HasTodoSync != testCase.wantTodoSync || request.Config.Heartbeat.IntervalMinutes != testCase.wantHeartbeatMinutes {
+			if request.HasHeartbeat != testCase.wantHeartbeat || request.HasAdviceEnabled != testCase.wantAdviceEnabled || request.HasTodoSync != testCase.wantTodoSync || request.HasDisplayName != testCase.wantDisplayName || request.Config.Heartbeat.IntervalMinutes != testCase.wantHeartbeatMinutes {
 				t.Fatalf("request = %+v", request)
 			}
 		})
