@@ -27,5 +27,5 @@
 ## Impact
 
 - Affected specs: settings-web-ui
-- Affected code: views/index.html、views/js/settings/state.js、views/js/settings/actions.js、views/js/settings/readfirst.js、scripts/test-views.cjs、CHANGELOG.md
+- Affected code: views/index.html、views/js/settings/state.js、views/js/settings/actions.js、scripts/test-views.cjs、CHANGELOG.md
 
