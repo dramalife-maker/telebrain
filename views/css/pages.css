@@ -2585,6 +2585,7 @@
   .ctx-risk-title { font-weight: 500; }
   .ctx-risk[data-writable="true"] .ctx-risk-title { color: var(--risk-text); }
   .ctx-writable-toggle { flex: 0 0 auto; font-size: var(--font-secondary); }
+  .ctx-risk[data-writable="false"] .ctx-writable-toggle { border-color: var(--risk-border); color: var(--risk-text); }
   .ctx-card > .ctx-error { flex: 1 0 100%; }
   .ctx-rows { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-panel); }
   .ctx-row { padding: 12px 16px; border-bottom: 1px solid var(--divider); }
@@ -3453,7 +3454,7 @@ button.btn-icon.tone-danger, button.btn-icon.tone-danger:hover, button.btn-icon-
 button.btn-icon.tone-danger:hover { background: var(--danger-bg); border-color: var(--danger-line); }
 button.btn-icon-text.tone-danger { background: var(--surface); border: 1px solid var(--danger-line); }
 button.btn-icon-text.tone-danger:hover { background: var(--danger-bg); }
-button.btn-icon.tone-success, button.btn-icon.tone-success:hover, button.tone-success, button.secondary.tone-success { color: var(--success); }
+button.btn-icon.tone-success, button.btn-icon.tone-success:hover { color: var(--success); }
 button.btn-icon.tone-success:hover { background: var(--success-hover); border-color: var(--success-line); }
 button.btn-icon.tone-accent, button.btn-icon.tone-accent:hover { color: var(--accent); }
 button.btn-icon.tone-accent:hover { background: var(--selected); border-color: var(--accent); }

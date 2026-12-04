@@ -30,7 +30,7 @@ An icon-only button SHALL have an accessible name equal to the text the button h
 
 ### Requirement: Button categories
 
-Buttons SHALL follow three categories. Icon-only: back, close, add, per-row edit, delete, rename, field confirm and cancel, move up and down, previous and next month, refresh, recheck, retry, copy, expand and collapse, and immediate sync. Icon with text: save, save and apply, apply, discard, create schedule, add todo, send, download, restart and update, and every delete that removes a whole project, skill or schedule from its detail view. The agent detail header shows its enable or disable toggle and its delete as icon-only buttons next to the agent name. Text only: top-level and side navigation items other than the top bar, tabs, segmented and radio choices, setup wizard step actions, and buttons whose label is a sentence.
+Buttons SHALL follow three categories. Icon-only: back, close, add, per-row edit, delete, rename, field confirm and cancel, move up and down, previous and next month, refresh, recheck, retry, copy, expand and collapse, and immediate sync. Icon with text: 新增環境變數, save, save and apply, apply, discard, create schedule, add todo, send, download, restart and update, and every delete that removes a whole project, skill or schedule from its detail view. The agent detail header shows its enable or disable toggle and its delete as icon-only buttons next to the agent name. Text only: top-level and side navigation items other than the top bar, tabs, segmented and radio choices, setup wizard step actions, and buttons whose label is a sentence.
 
 #### Scenario: Row actions become icons
 
@@ -44,7 +44,7 @@ Buttons SHALL follow three categories. Icon-only: back, close, add, per-row edit
 
 ### Requirement: Action colors
 
-Delete, cancel, discard and disable buttons SHALL use the danger color at rest. Enable buttons SHALL use the success color at rest. Confirm buttons SHALL use the accent color at rest. Other buttons, including the close button of drawers and dialogs, SHALL use the neutral text color. An enable or disable toggle SHALL take the color of the action it performs.
+Delete, cancel, discard and disable buttons SHALL use the danger color at rest. Enable buttons SHALL use the success color at rest. Confirm buttons SHALL use the accent color at rest. Other buttons, including the close button of drawers and dialogs, SHALL use the neutral text color. An enable or disable toggle SHALL take the color of the action it performs. Turning on project write access (開啟可寫) raises risk and SHALL use the existing warning style instead of the success color.
 
 ##### Example: toggle color
 

@@ -233,7 +233,8 @@ function buildWritableCard(project) {
     card.dataset.writable = project.writable ? 'true' : 'false';
     title.textContent = '可寫 · ' + (project.writable ? '已開啟' : '關閉');
     toggle.textContent = project.writable ? '關閉可寫' : '開啟可寫…';
-    setButtonTone(toggle, project.writable ? 'danger' : 'success');
+    // 開啟可寫的警示樣式由 pages.css 的 .ctx-risk[data-writable] 給
+    setButtonTone(toggle, project.writable ? 'danger' : null);
   };
   render();
   const apply = async writable => {

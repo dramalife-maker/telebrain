@@ -102,9 +102,8 @@ function providerItem(provider) {
   const env = brainElement('div', 'provider-env');
   env.dataset.p = 'env';
   env.append(...Object.entries(provider.env || {}).map(([name, value]) => providerEnvRow(name, value)));
-  const addEnv = iconButton({ icon: 'plus', label: '新增環境變數' });
-  addEnv.classList.add('boxed');
-  addEnv.dataset.tipAlign = 'start';
+  const addEnv = iconButton({ icon: 'plus', label: '新增環境變數', withText: true });
+  addEnv.classList.add('secondary', 'small');
   addEnv.dataset.p = 'add-env';
   addEnv.addEventListener('click', () => {
     const row = providerEnvRow('', '');

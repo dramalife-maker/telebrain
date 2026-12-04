@@ -19,6 +19,8 @@
 
 - [x] 4.1 [after: 3.1, 3.2, 3.3, 3.4, 3.5, 3.6] test-views 新增「No glyph icons remain」與「Delete is red before hover」全頁斷言；`CHANGELOG.md` Unreleased 一句白話；`scripts/test-views.cjs` 全部通過。
 
+- [x] 4.2 [after: 4.1] 擁有者 2026-12-04 裁定：情境頁「開啟可寫」改回既有橘色警示樣式（不用啟用的綠色）；AI Provider「新增環境變數」改為圖示加文字。驗證：test-views 斷言「開啟可寫」不帶 success 色調且帶警示樣式、「新增環境變數」有可見文字。
+
 ## 5. 擁有者驗收
 
 - [ ] 5.1 [after: 4.1] 擁有者逐頁目視：圖示可辨認、提示正確、紅綠藍顏色符合原型 icons-c，行為與改版前相同。

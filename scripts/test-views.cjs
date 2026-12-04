@@ -2794,6 +2794,7 @@ async function check(name, body) {
       assert.equal(await block.locator('[data-p=args]').isVisible(), false);
       assert.equal(await page.locator('#settings-save-bar').isVisible(), false, 'showing the providers is not a change');
 
+      assert.deepEqual(await block.locator('[data-p=add-env]').evaluate(node => [node.innerText.trim(), node.querySelector('use')?.getAttribute('href')]), ['新增環境變數', '#i-plus']);
       await block.locator('.provider-env-row').nth(1).locator('[data-e=remove]').click();
       await block.locator('[data-p=add-env]').click();
       const added = block.locator('.provider-env-row').nth(1);
@@ -6388,6 +6389,9 @@ async function check(name, body) {
       assert(await contextReady(page), 'context page renders');
       const toggle = page.locator('#context-writable-toggle');
       assert.equal(await toggle.innerText(), '開啟可寫…');
+      // spectra-scenario: console-icon-buttons / Action colors
+      const style = () => toggle.evaluate(node => [node.classList.contains('tone-success'), getComputedStyle(node).color, getComputedStyle(node).borderTopColor]);
+      assert.deepEqual(await style(), [false, 'rgb(154, 52, 18)', 'rgb(253, 186, 116)'], 'turning write access on uses the warning style');
       assert.match(await page.locator('#context-writable').innerText(), /agent 可以在這個資料夾裡新增、修改、刪除檔案，也能執行指令/);
       await toggle.click();
       assert.equal(await page.locator('#settings-apply-overlay').isVisible(), true);
@@ -6413,6 +6417,7 @@ async function check(name, body) {
       assert.deepEqual(await page.locator('#context-nav [data-context="project-1"] .context-badge').allInnerTexts(), ['可寫']);
       assert.equal(await page.locator('#context-writable').getAttribute('data-writable'), 'true');
       assert.equal(await toggle.innerText(), '關閉可寫');
+      assert.deepEqual((await style()).slice(0, 2), [false, 'rgb(180, 35, 24)'], 'turning write access off uses the danger color');
 
       await toggle.click();
       assert.equal(await page.locator('#settings-apply-overlay').isVisible(), false, 'turning off needs no confirmation');
