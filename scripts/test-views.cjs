@@ -832,15 +832,14 @@ async function check(name, body) {
         return {
           selectedBackground: getComputedStyle(selected).backgroundColor,
           unselectedBackground: getComputedStyle(unselected).backgroundColor,
-          addTimeBackground: getComputedStyle(addTime).backgroundColor,
+          addTimeName: addTime.getAttribute('aria-label'),
           selectedFontSize: getComputedStyle(selected).fontSize,
           unselectedFontSize: getComputedStyle(unselected).fontSize,
-          addTimeFontSize: getComputedStyle(addTime).fontSize,
         };
       });
       assert.notEqual(createButtonStyles.selectedBackground, createButtonStyles.unselectedBackground);
-      assert.equal(createButtonStyles.addTimeBackground, 'rgb(255, 255, 255)');
-      assert.deepEqual([createButtonStyles.selectedFontSize, createButtonStyles.unselectedFontSize, createButtonStyles.addTimeFontSize], ['13px', '13px', '13px']);
+      assert.equal(createButtonStyles.addTimeName, '新增時間');
+      assert.deepEqual([createButtonStyles.selectedFontSize, createButtonStyles.unselectedFontSize], ['13px', '13px']);
       await page.screenshot({ path: path.join(screenshotRoot, '1440-confirm.png'), fullPage: true });
       await page.setViewportSize({ width: 1024, height: 900 });
       await page.screenshot({ path: path.join(screenshotRoot, '1024-confirm.png'), fullPage: true });
@@ -1646,15 +1645,15 @@ async function check(name, body) {
       // 4. Disable agent
       const toggleBtn = shown.locator('.agent-toggle-btn');
       const dot = items.filter({ hasText: '審查' }).locator('.agent-dot');
-      assert.equal(await toggleBtn.textContent(), '停用');
+      assert.equal(await toggleBtn.getAttribute('aria-label'), '停用');
       await toggleBtn.click();
-      assert.equal(await toggleBtn.textContent(), '啟用');
+      assert.equal(await toggleBtn.getAttribute('aria-label'), '啟用');
       assert.equal(await dot.getAttribute('data-enabled'), 'false');
       assert.match(await page.locator('#settings-change-count').textContent(), /^有 1 項變更尚未套用/);
 
       // Re-enable
       await toggleBtn.click();
-      assert.equal(await toggleBtn.textContent(), '停用');
+      assert.equal(await toggleBtn.getAttribute('aria-label'), '停用');
       assert.equal(await dot.getAttribute('data-enabled'), 'true');
       assert(await page.locator('#settings-save-bar').isHidden());
       // 5. Delete dialog, cancel and alternative
@@ -1679,7 +1678,7 @@ async function check(name, body) {
       await page.locator('#alternative-settings-apply').click();
       assert(!await overlay.isVisible());
       assert(await translateRow.isVisible());
-      assert.equal(await translateRow.locator('.agent-toggle-btn').textContent(), '啟用');
+      assert.equal(await translateRow.locator('.agent-toggle-btn').getAttribute('aria-label'), '啟用');
       assert.match(await page.locator('#settings-change-count').textContent(), /^有 1 項變更尚未套用/);
 
       // 6. Add new agent
@@ -1877,6 +1876,179 @@ async function check(name, body) {
     });
 
     // spectra-scenario: agent-home / Select projects
+    // spectra-scenario: console-icon-buttons / Tooltip on focus
+    await check('icon buttons: iconButton keeps a name, shows a tip on focus and falls back to text', async () => {
+      const { context, page } = await fixture(browser);
+      const warnings = [];
+      page.on('console', message => { if (message.type() === 'warning') warnings.push(message.text()); });
+      await page.evaluate(() => {
+        const box = document.createElement('div');
+        box.id = 'icon-probe';
+        box.style.cssText = 'position:fixed;left:200px;top:200px;z-index:999;background:#fff';
+        box.append(
+          iconButton({ icon: 'pencil', label: '修改' }),
+          iconButton({ icon: 'trash', label: '刪除', tone: 'danger' }),
+          iconButton({ icon: 'save', label: '儲存', withText: true }),
+          iconButton({ icon: 'no-such-icon', label: '看得到的字' }));
+        document.body.append(box);
+      });
+      const probe = page.locator('#icon-probe button');
+      const edit = probe.nth(0);
+      assert.equal(await page.getByRole('button', { name: '修改', exact: true }).and(edit).count(), 1);
+      assert.equal(await edit.textContent(), '');
+      assert.equal(await edit.locator('svg.icon use').getAttribute('href'), '#i-pencil');
+      assert.deepEqual(await edit.boundingBox().then(box => [box.width, box.height]), [32, 32]);
+      const tip = locator => locator.evaluate(node => getComputedStyle(node, '::after').content);
+      assert.equal(await tip(edit), 'none');
+      await edit.focus();
+      await page.keyboard.press('Tab');
+      await page.keyboard.press('Shift+Tab');
+      assert.equal(await tip(edit), '"修改"', 'keyboard focus shows the tip');
+      assert.equal(await probe.nth(1).evaluate(node => getComputedStyle(node).color), 'rgb(180, 35, 24)');
+      assert.equal(await probe.nth(2).textContent(), '儲存');
+      assert.equal(await probe.nth(2).locator('svg.icon').count(), 1);
+      assert.equal(await probe.nth(3).textContent(), '看得到的字');
+      assert.equal(await probe.nth(3).locator('svg').count(), 0);
+      assert(warnings.some(text => text.includes('no-such-icon')), 'a missing icon is warned about');
+      const missing = await page.evaluate(() => [...document.querySelectorAll('use')].map(use => use.getAttribute('href')).filter(href => !document.querySelector('symbol' + href)));
+      assert.deepEqual(missing, [], 'every use points at a symbol of the set');
+      await context.close();
+    });
+
+    // spectra-scenario: console-icon-buttons / Top bar icons
+    await check('icon buttons: the shell draws top bar, back and close actions from the set', async () => {
+      const { context, page } = await fixture(browser);
+      const items = await page.locator('nav.tools button').evaluateAll(nodes => nodes.map(node => [node.textContent.trim(), node.querySelector('svg.icon use')?.getAttribute('href')]));
+      assert.deepEqual(items, [['總覽', '#i-home'], ['行事曆', '#i-calendar'], ['收件匣', '#i-inbox'], ['自動化', '#i-clock'], ['情境', '#i-folder'], ['設定', '#i-gear']]);
+      const described = selector => page.locator(selector).evaluateAll(nodes => nodes.map(node => [node.textContent.trim(), node.getAttribute('aria-label'), node.dataset.tip, node.querySelector('svg.icon use')?.getAttribute('href')]));
+      const backShape = name => ['', name, name, '#i-chevron-left'];
+      assert.deepEqual(await described('.drill-back'), ['收件匣', '情境', '排程', '自動化', '自動化', '自動化', '設定'].map(backShape));
+      assert.equal(await page.locator('.drill-back:visible').count(), 0, 'back stays hidden on a wide window');
+      for (const id of ['#changelog-close', '#todo-sync-close', '#agent-drawer-close']) assert.deepEqual(await described(id), [['', '關閉', '關閉', '#i-x']], id);
+      assert.deepEqual(await described('#service-retry-btn'), [['', '立即重試', '立即重試', '#i-refresh']]);
+      assert.deepEqual(await described('#quick-add-btn'), [['新增待辦', null, undefined, '#i-plus']]);
+      assert.equal(await page.locator('.todo-context-arrow svg.icon use').getAttribute('href'), '#i-chevron-right');
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.locator('nav.tools [data-tool="data"]').click();
+      await page.waitForFunction(() => document.getElementById('view-data').getAttribute('data-drill') === 'detail');
+      const back = page.locator('#view-data .drill-back');
+      assert.equal(await back.isVisible(), true);
+      await back.click();
+      await page.waitForFunction(() => !document.getElementById('view-data').hasAttribute('data-drill'));
+      assert.equal(await back.isVisible(), false);
+      await context.close();
+    });
+
+    await check('icon buttons: overview and calendar use icons for month steps and row cancel', async () => {
+      const { context, page } = await fixture(browser, { planning: true });
+      await page.goto('http://telebrain.test/?view=overview');
+      const cancel = page.locator('#view-overview .todo-row .todo-cancel-btn').first();
+      await cancel.waitFor({ state: 'attached' });
+      assert.deepEqual(await cancel.evaluate(node => [node.textContent, node.getAttribute('aria-label'), node.classList.contains('btn-icon'), getComputedStyle(node).color]), ['', '取消', true, 'rgb(180, 35, 24)']);
+      await page.locator('nav.tools [data-tool="calendar"]').click();
+      for (const [id, name, icon] of [['#calendar-prev', '上個月', '#i-chevron-left'], ['#calendar-next', '下個月', '#i-chevron-right']]) {
+        assert.deepEqual(await page.locator(id).evaluate(node => [node.textContent, node.getAttribute('aria-label'), node.dataset.tip, node.querySelector('use').getAttribute('href')]), ['', name, name, icon]);
+      }
+      assert.equal(await page.locator('#calendar-today').textContent(), '今天');
+      await context.close();
+    });
+
+    // spectra-scenario: console-icon-buttons / Save bar keeps text
+    await check('icon buttons: automation actions and the save bar keep their names and colors', async () => {
+      const { context, page } = await fixture(browser);
+      const shape = selector => page.locator(selector).evaluate(node => [node.textContent.trim(), node.getAttribute('aria-label'), node.querySelector('use')?.getAttribute('href'), getComputedStyle(node).color]);
+      const red = 'rgb(180, 35, 24)';
+      for (const [discard, save, apply] of [['#discard-settings', '#save-only', '#save'], ['#heartbeat-discard', '#heartbeat-save-only', '#heartbeat-save']]) {
+        assert.deepEqual(await shape(discard), ['放棄', null, '#i-undo', red]);
+        assert.deepEqual((await shape(save)).slice(0, 3), ['儲存', null, '#i-save']);
+        assert.deepEqual((await shape(apply)).slice(0, 3), ['儲存並套用', null, '#i-apply']);
+      }
+      assert.deepEqual((await shape('#todo-sync-run')).slice(0, 3), ['', '立即同步', '#i-refresh']);
+      assert.deepEqual((await shape('#todo-sync-add')).slice(0, 3), ['', '新增外部同步', '#i-plus']);
+      assert.deepEqual((await shape('#schedule-create-open')).slice(0, 3), ['新增排程', null, '#i-plus']);
+      await context.close();
+    });
+
+    // spectra-scenario: console-icon-buttons / Row actions become icons
+    // spectra-scenario: console-icon-buttons / Delete is red before hover
+    // spectra-scenario: console-icon-buttons / Existing button reference still holds
+    // spectra-scenario: console-icon-buttons / Action colors / toggle color
+    await check('icon buttons: the agent page toggles by color and skill rows edit and delete', async () => {
+      const { context, page, state, item, detail } = await openAgentHomes(browser);
+      const shape = locator => locator.evaluate(node => [node.textContent, node.getAttribute('aria-label'), node.querySelector('use').getAttribute('href'), getComputedStyle(node).color]);
+      const [red, green, neutral] = ['rgb(180, 35, 24)', 'rgb(21, 128, 61)', 'rgb(82, 82, 91)'];
+      const toggle = detail.locator('.agent-toggle-btn');
+      assert.deepEqual(await shape(toggle), ['', '停用', '#i-power', red]);
+      assert.deepEqual(await shape(detail.locator('.agent-delete-btn')), ['', '刪除 agent', '#i-trash', red]);
+      assert.deepEqual(await shape(detail.locator('.agent-edit-field').first()), ['', '修改', '#i-pencil', neutral]);
+      assert.deepEqual(await shape(detail.locator('.agent-skill-add')), ['', '新增 skill', '#i-plus', neutral]);
+      await item('test').click();
+      assert.deepEqual(await shape(toggle), ['', '啟用', '#i-power', green]);
+      await toggle.click();
+      assert.deepEqual(await shape(toggle), ['', '停用', '#i-power', red]);
+
+      // 切回來會重讀一次清單；舊的列做記號，等重畫出來的列
+      await page.locator('#agent-rows .agent-skill-row').first().evaluate(node => { node.dataset.stale = '1'; });
+      await item('crm-devops').click();
+      const line = detail.locator('.agent-skill-row:not([data-stale])').first();
+      await line.waitFor();
+      assert.deepEqual(await shape(line.getByRole('button', { name: '編輯', exact: true })), ['', '編輯', '#i-pencil', neutral]);
+      const remove = line.getByRole('button', { name: '刪除', exact: true });
+      assert.deepEqual(await shape(remove), ['', '刪除', '#i-trash', red]);
+      await line.getByRole('button', { name: '編輯', exact: true }).click();
+      await page.locator('#agent-drawer-title', { hasText: 'crm-update' }).waitFor();
+      await page.locator('#agent-drawer-close').click();
+      await remove.click();
+      assert.equal(await page.locator('#settings-apply-title').textContent(), '刪除 skill「crm-update」？');
+      await page.locator('#cancel-settings-apply').click();
+      assert.deepEqual(state.writes, [], 'cancelling deletes nothing');
+      await remove.click();
+      await page.locator('#confirm-settings-apply').click();
+      await detail.locator('.agent-skill-list .agent-empty', { hasText: '家裡沒有 skill' }).waitFor();
+      assert.deepEqual(state.writes.map(write => [write.method, write.path]), [['DELETE', '/settings/api/agents/7/skills/claude/crm-update']]);
+      await context.close();
+    });
+
+    // spectra-scenario: console-icon-buttons / No glyph icons remain
+    // spectra-scenario: console-icon-buttons / Delete is red before hover
+    // spectra-scenario: console-icon-buttons / Icon-only buttons keep their name / Existing button reference still holds
+    await check('icon buttons: no glyph icons remain and destructive buttons are red on every page', async () => {
+      const agents = { 'crm-devops': { id: 7, provider_id: 1, model: null, effort: null, enabled: true, good_at: '', home_dir: '', projects: [] } };
+      const { context, page } = await fixture(browser, { planning: true, config: { ...config, agents, chat: { ...config.chat, allowed: { 123: { label: '主場', user_ids: [1] } } } } });
+      const problems = new Set();
+      const scan = async where => {
+        for (const problem of await page.evaluate(() => {
+          const glyph = /[＋←→▸▶▾↑↓]/;
+          const found = [];
+          for (const node of document.querySelectorAll('button, summary, a')) {
+            const pseudo = ['::before', '::after'].map(part => getComputedStyle(node, part).content).join(' ');
+            if (glyph.test(node.textContent) || glyph.test(pseudo)) found.push('glyph: ' + node.textContent.trim());
+          }
+          for (const node of document.querySelectorAll('button')) {
+            const name = (node.getAttribute('aria-label') || node.textContent).trim();
+            // 狀態選項與右鍵選單項目不是動作按鈕
+            if (node.dataset.status || node.closest('[role="menu"]') || node.id === 'confirm-settings-apply') continue;
+            if (/^(刪除|移除|取消|放棄|停用)/.test(name) && !node.disabled && getComputedStyle(node).color !== 'rgb(180, 35, 24)') found.push('not red: ' + name + ' #' + node.id + ' .' + node.className);
+            if (node.classList.contains('btn-icon') && (!node.getAttribute('aria-label') || !node.dataset.tip)) found.push('no name or tip: .' + node.className + ' #' + node.id);
+          }
+          return found;
+        })) problems.add(where + ' ' + problem);
+      };
+      for (const tool of ['overview', 'calendar', 'inbox', 'schedule', 'data']) {
+        await page.locator(`nav.tools [data-tool="${tool}"]`).click();
+        await page.waitForTimeout(200);
+        await scan(tool);
+      }
+      await page.locator('nav.tools [data-tool="settings"]').click();
+      for (const section of await page.locator('#view-settings nav.side [data-section]:visible').evaluateAll(nodes => nodes.map(node => node.dataset.section))) {
+        await page.locator(`#view-settings nav.side [data-section="${section}"]`).click();
+        await page.waitForTimeout(100);
+        await scan('settings/' + section);
+      }
+      assert.deepEqual([...problems], []);
+      await context.close();
+    });
+
     // spectra-scenario: settings-web-ui / Save without restart
     // spectra-scenario: settings-web-ui / Apply pending changes later
     await check('save bar: 儲存 only saves, and 套用 later only applies', async () => {
@@ -2845,7 +3017,7 @@ async function check(name, body) {
       holdRefresh = new Promise(resolve => { releaseRefresh = resolve; });
       await refreshBtn.click();
       await page.waitForFunction(() => document.querySelector('[data-refresh-profile="agy"]').disabled);
-      assert.equal(await refreshBtn.textContent(), '刷新中…');
+      assert.equal(await refreshBtn.getAttribute('aria-label'), '刷新中…');
       assert(requests.some(r => r.profile === 'agy' && r.refresh === '1'), 'agy refresh requested');
       releaseRefresh();
       await page.waitForFunction(() => !document.querySelector('[data-refresh-profile="agy"]').disabled);
@@ -5756,7 +5928,7 @@ async function check(name, body) {
       assert(await toast.evaluate(e => e.classList.contains('is-error') || e.textContent.includes('伺服器錯誤')), 'shows error on failure');
 
       await context.unroute('**/api/todos/101');
-      const cancelRowBtn = page.locator('#view-overview .todo-row[data-id="102"] button', { hasText: '取消' });
+      const cancelRowBtn = page.locator('#view-overview .todo-row[data-id="102"]').getByRole('button', { name: '取消', exact: true });
       await page.clock.install();
       await page.clock.pauseAt(new Date());
       await cancelRowBtn.click();
@@ -5922,7 +6094,8 @@ async function check(name, body) {
       await toggle.waitFor({ state: 'visible' });
       const toggleText = await toggle.textContent();
       assert(!toggleText.includes('·'), `toggle should not format as '0 · ▸', got ${toggleText}`);
-      assert.match(toggleText, /未排日期\s*▸/);
+      assert.match(toggleText, /未排日期/);
+      assert.equal(await page.locator('#overview-undated-arrow use').getAttribute('href'), '#i-chevron-right');
       const count = page.locator('#overview-undated-count');
       assert.equal((await count.textContent()).trim(), '4');
 
@@ -6044,7 +6217,8 @@ async function check(name, body) {
         { group: 'projects', title: '專案', items: ['project-1', 'project-2'] },
         { group: 'chats', title: '聊天', items: ['chat--789', 'chat--555', 'chat--456', 'chat--123'] },
       ]);
-      assert.equal(await page.locator('#context-nav .context-group[data-group="projects"] #context-add-project').innerText(), '＋ 新增');
+      assert.equal(await page.locator('#context-nav .context-group[data-group="projects"] #context-add-project').getAttribute('aria-label'), '新增');
+      assert.deepEqual(await page.locator('#context-add-project').evaluate(node => [node.textContent, node.dataset.tip, node.querySelector('use').getAttribute('href'), window.getComputedStyle(node).color]), ['', '新增', '#i-plus', 'rgb(82, 82, 91)']);
       assert.equal(await page.locator('#context-nav .context-group:not([data-group="projects"]) #context-add-project').count(), 0);
       const item = key => page.locator(`#context-nav [data-context="${key}"]`);
       assert.deepEqual(await item('project-1').locator('.context-badge').allInnerTexts(), []);
@@ -6899,8 +7073,8 @@ async function check(name, body) {
         window.__copied = [];
         Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.__copied.push(text); } } });
       });
-      await guide.locator('button:has-text("複製")').first().click();
-      await guide.locator('button:has-text("已複製")').waitFor();
+      await guide.locator('button[aria-label="複製"]').first().click();
+      await guide.locator('button[aria-label="已複製"]').waitFor();
       assert.deepEqual(await page.evaluate(() => window.__copied), ["irm 'https://cursor.com/install?win32=true' | iex"]);
 
       state.installed = ['claude-code', 'cursor', 'agy', 'codex'];
@@ -8087,28 +8261,31 @@ async function check(name, body) {
       assert.equal(await itemBtn.evaluate(el => window.getComputedStyle(el).padding), '12px 20px 12px 17px', 'Item button padding is 12px 20px 12px 17px');
       assert.equal(await itemBtn.evaluate(el => window.getComputedStyle(el).borderRadius), '0px', 'Item button border-radius is 0px');
 
+      const deleteBtn = page.locator('#schedule-action-delete');
+      await deleteBtn.waitFor({ state: 'visible' });
+      assert.deepEqual(await deleteBtn.evaluate(node => [node.textContent, node.querySelector('use').getAttribute('href'), window.getComputedStyle(node).color]), ['刪除…', '#i-trash', 'rgb(180, 35, 24)'], 'delete is red before hover');
       const editBtn = page.locator('#schedule-field-title .schedule-btn-edit');
       await editBtn.waitFor({ state: 'visible' });
       const editBtnColor = await editBtn.evaluate(el => window.getComputedStyle(el).color);
       const editBtnBg = await editBtn.evaluate(el => window.getComputedStyle(el).backgroundColor);
       assert.notEqual(editBtnColor, editBtnBg, 'Edit button text color is not the same as background');
-      assert.equal(editBtnColor, 'rgb(24, 24, 27)', 'Edit button text color is rgb(24, 24, 27)');
+      assert.equal(editBtnColor, 'rgb(82, 82, 91)', 'Edit button icon uses the neutral color');
 
       const promptVal = page.locator('#schedule-field-prompt .schedule-field-value');
       const toggleBtn = page.locator('#schedule-prompt-toggle');
-      assert.equal(await toggleBtn.innerText(), '展開全文');
+      assert.equal(await toggleBtn.getAttribute('aria-label'), '展開全文');
       const collapsedMaxH = await promptVal.evaluate(el => window.getComputedStyle(el).maxHeight);
       const collapsedOverflow = await promptVal.evaluate(el => window.getComputedStyle(el).overflow);
       assert.notEqual(collapsedMaxH, 'none', 'Collapsed prompt max-height is not none');
       assert.equal(collapsedOverflow, 'hidden', 'Collapsed prompt overflow is hidden');
 
       await toggleBtn.click();
-      assert.equal(await toggleBtn.innerText(), '收合');
+      assert.equal(await toggleBtn.getAttribute('aria-label'), '收合');
       const expandedMaxH = await promptVal.evaluate(el => window.getComputedStyle(el).maxHeight);
       assert.equal(expandedMaxH, 'none', 'Expanded prompt max-height is none');
 
       await toggleBtn.click();
-      assert.equal(await toggleBtn.innerText(), '展開全文');
+      assert.equal(await toggleBtn.getAttribute('aria-label'), '展開全文');
       assert.notEqual(await promptVal.evaluate(el => window.getComputedStyle(el).maxHeight), 'none');
 
       assert.equal(await page.locator('#schedule-field-model').count(), 1);
@@ -8131,17 +8308,15 @@ async function check(name, body) {
 
       // 3. Edit and save the title scenario
       const titleRow = page.locator('#schedule-field-title');
-      await titleRow.locator('button:has-text("修改")').click();
+      await titleRow.locator('button[aria-label="修改"]').click();
       const cancelBtn = titleRow.locator('.schedule-btn-cancel');
       const confirmBtn = titleRow.locator('.schedule-btn-confirm');
-      assert.equal(await cancelBtn.evaluate(el => window.getComputedStyle(el).color), 'rgb(24, 24, 27)');
-      assert.equal(await cancelBtn.evaluate(el => window.getComputedStyle(el).backgroundColor), 'rgb(255, 255, 255)');
-      assert.equal(await confirmBtn.evaluate(el => window.getComputedStyle(el).color), 'rgb(255, 255, 255)');
-      assert.equal(await confirmBtn.evaluate(el => window.getComputedStyle(el).backgroundColor), 'rgb(24, 24, 27)');
+      assert.equal(await cancelBtn.evaluate(el => window.getComputedStyle(el).color), 'rgb(180, 35, 24)', 'cancel uses the danger color');
+      assert.equal(await confirmBtn.evaluate(el => window.getComputedStyle(el).color), 'rgb(36, 73, 216)', 'confirm uses the accent color');
 
       const titleInput = titleRow.locator('input');
       await titleInput.fill('早安晨報');
-      await titleRow.locator('button:has-text("確定")').click();
+      await titleRow.locator('button[aria-label="確定"]').click();
 
       // Unsaved badge and save bar
       assert.equal(await titleRow.locator('.schedule-unsaved-badge').isVisible(), true);
@@ -8150,7 +8325,7 @@ async function check(name, body) {
       assert.match(await saveBar.innerText(), /1 項未儲存。儲存後下次執行就會套用，不需重啟。/);
       const discardBtn = saveBar.locator('#schedule-btn-discard');
       const saveBtn = saveBar.locator('#schedule-btn-save');
-      assert.equal(await discardBtn.evaluate(el => window.getComputedStyle(el).color), 'rgb(124, 45, 18)');
+      assert.equal(await discardBtn.evaluate(el => window.getComputedStyle(el).color), 'rgb(180, 35, 24)', 'discard uses the danger color');
       assert.equal(await saveBtn.evaluate(el => window.getComputedStyle(el).color), 'rgb(255, 255, 255)');
       assert.equal(await saveBtn.evaluate(el => window.getComputedStyle(el).backgroundColor), 'rgb(24, 24, 27)');
 
@@ -8161,9 +8336,9 @@ async function check(name, body) {
       assert.equal(await page.locator('#schedule-detail-title').innerText(), '早安晨報');
 
       // 4. Save failure keeps edits scenario
-      await titleRow.locator('button:has-text("修改")').click();
+      await titleRow.locator('button[aria-label="修改"]').click();
       await titleRow.locator('input').fill('失敗標題');
-      await titleRow.locator('button:has-text("確定")').click();
+      await titleRow.locator('button[aria-label="確定"]').click();
       await saveBar.locator('button:has-text("儲存")').click();
       const saveErr = page.locator('#schedule-save-error');
       await saveErr.waitFor({ state: 'visible' });
@@ -8176,9 +8351,9 @@ async function check(name, body) {
 
       // 5. Blank prompt scenario
       const promptRow = page.locator('#schedule-field-prompt');
-      await promptRow.locator('button:has-text("修改")').click();
+      await promptRow.locator('button[aria-label="修改"]').click();
       await promptRow.locator('textarea').fill('   ');
-      await promptRow.locator('button:has-text("確定")').click();
+      await promptRow.locator('button[aria-label="確定"]').click();
       await saveBar.locator('button:has-text("儲存")').click();
       assert.equal(putCalls.length, 2, 'No request sent on blank prompt'); // Only previous 2 calls
       const promptErr = promptRow.locator('.field-error');
@@ -8189,9 +8364,9 @@ async function check(name, body) {
       await saveBar.locator('button:has-text("捨棄")').click();
 
       // 6. Switching with unsaved edits scenario
-      await titleRow.locator('button:has-text("修改")').click();
+      await titleRow.locator('button[aria-label="修改"]').click();
       await titleRow.locator('input').fill('未存標題');
-      await titleRow.locator('button:has-text("確定")').click();
+      await titleRow.locator('button[aria-label="確定"]').click();
       assert.equal(await saveBar.isVisible(), true);
 
       // Try selecting schedule 2 -> confirm dialog opens
@@ -8211,11 +8386,11 @@ async function check(name, body) {
 
       // 7. Change the rule scenario
       const ruleRow = page.locator('#schedule-field-rule');
-      await ruleRow.locator('button:has-text("修改")').click();
+      await ruleRow.locator('button[aria-label="修改"]').click();
       await ruleRow.locator('.rule-repeat-select').selectOption('daily');
       const timeInput = ruleRow.locator('.sc-time').first();
       await timeInput.fill('07:00');
-      await ruleRow.locator('button:has-text("確定")').click();
+      await ruleRow.locator('button[aria-label="確定"]').click();
       await saveBar.locator('button:has-text("儲存")').click();
       await page.waitForFunction(() => document.getElementById('schedule-save-bar').hidden);
       const rulePut = putCalls[putCalls.length - 1];
@@ -8225,9 +8400,9 @@ async function check(name, body) {
 
       // 8. Switch to a reminder scenario
       const kindRow = page.locator('#schedule-field-kind');
-      await kindRow.locator('button:has-text("修改")').click();
+      await kindRow.locator('button[aria-label="修改"]').click();
       await kindRow.locator('.schedule-radio-btn[data-val="static"]').click();
-      await kindRow.locator('button:has-text("確定")').click();
+      await kindRow.locator('button[aria-label="確定"]').click();
       await saveBar.locator('button:has-text("儲存")').click();
       await page.waitForFunction(() => document.getElementById('schedule-save-bar').hidden);
       const reminderPut = putCalls[putCalls.length - 1];
@@ -8240,7 +8415,7 @@ async function check(name, body) {
       await page.locator('#schedule-list-filters [role="tab"]:has-text("結束")').click();
       await page.locator('#schedule-list-items button[data-id="3"]').click();
       await page.waitForFunction(() => document.getElementById('schedule-detail-title')?.textContent === '已結束排程');
-      assert.equal(await page.locator('#schedule-field-rule button:has-text("修改")').count(), 0);
+      assert.equal(await page.locator('#schedule-field-rule button[aria-label="修改"]').count(), 0);
 
       await context.close();
     });
@@ -8320,16 +8495,16 @@ async function check(name, body) {
 
       // the models offered are those of the kind of the agent's provider
       const modelRow = page.locator('#schedule-field-model');
-      await modelRow.locator('button:has-text("修改")').click();
+      await modelRow.locator('button[aria-label="修改"]').click();
       await modelRow.locator('option[value="gpt-4"]').waitFor({ state: 'attached', timeout: 5000 });
       assert.equal(await modelRow.locator('option[value="opus"]').count(), 0);
-      await modelRow.locator('button:has-text("取消")').click();
+      await modelRow.locator('button[aria-label="取消"]').click();
 
       // Change Agent to 'helper' (which uses claude-code profile, excluding gpt-5)
       const agentRow = page.locator('#schedule-field-agent');
-      await agentRow.locator('button:has-text("修改")').click();
+      await agentRow.locator('button[aria-label="修改"]').click();
       await agentRow.locator('select').selectOption('helper');
-      await agentRow.locator('button:has-text("確定")').click();
+      await agentRow.locator('button[aria-label="確定"]').click();
 
       // Verify model resets to follow option and displays reset hint
       const hint = page.locator('#schedule-model-reset-hint');
@@ -8471,10 +8646,10 @@ async function check(name, body) {
 
       // 2b. Fix an expired one-time schedule
       const ruleRow = page.locator('#schedule-field-rule');
-      await ruleRow.locator('button:has-text("修改")').click();
+      await ruleRow.locator('button[aria-label="修改"]').click();
       await ruleRow.locator('.rule-date-input').fill('2026-12-01');
       await ruleRow.locator('.rule-once-time-input').fill('10:00');
-      await ruleRow.locator('button:has-text("確定")').click();
+      await ruleRow.locator('button[aria-label="確定"]').click();
       await page.locator('#schedule-btn-save').click();
       await page.waitForFunction(() => document.getElementById('schedule-save-bar').hidden);
       await pauseBtn.click();
@@ -8984,7 +9159,8 @@ async function check(name, body) {
       });
       assert.equal(pendingRow.same, true);
       assert.deepEqual(pendingRow.children, ['inbox-advice-accept', 'inbox-advice-dismiss', 'inbox-busy-hint']);
-      assert.equal(await page.locator('#inbox-advice-dismiss').getAttribute('class'), 'inbox-btn-secondary');
+      assert.equal(await page.locator('#inbox-advice-dismiss').getAttribute('class'), 'inbox-btn-secondary btn-icon');
+      assert.deepEqual(await page.locator('#inbox-advice-accept, #inbox-advice-dismiss').evaluateAll(nodes => nodes.map(node => [node.textContent, node.getAttribute('aria-label'), node.querySelector('use').getAttribute('href')])), [['加入待辦', null, '#i-plus'], ['', '略過', '#i-x']]);
       await page.locator('#inbox-advice-accept').click();
       await page.waitForFunction(() => document.getElementById('inbox-advice-todo'));
       assert.equal(await page.locator('#inbox-advice-todo').textContent(), '已加入待辦 #42');
@@ -9036,7 +9212,7 @@ async function check(name, body) {
       });
       assert.equal(addedRow.same, true);
       assert.deepEqual(addedRow.children, ['inbox-advice-todo', 'inbox-advice-dismiss']);
-      assert.equal(await page.locator('#inbox-advice-dismiss').getAttribute('class'), 'inbox-btn-secondary');
+      assert.equal(await page.locator('#inbox-advice-dismiss').getAttribute('class'), 'inbox-btn-secondary btn-icon');
       await context.close();
     });
 
@@ -9446,7 +9622,7 @@ async function check(name, body) {
 
       await details.locator('summary').click();
       assert.equal(await button.isVisible(), true);
-      assert.equal((await button.innerText()).trim(), '全部略過');
+      assert.equal(await button.getAttribute('aria-label'), '全部略過');
       assert.equal(await details.locator('summary button').count(), 0);
       assert.equal(await button.evaluate(e => e.closest('summary')), null);
       const buttonBeforeRows = await page.evaluate(() => {
@@ -10643,7 +10819,7 @@ async function check(name, body) {
 
       assert.equal(await section.locator('.overview-inbox-title').innerText(), '收件匣');
       assert.equal(await section.locator('#overview-inbox-summary').innerText(), '3 個待確認 · 1 則建議');
-      assert.equal(await section.locator('#overview-inbox-link').innerText(), '4 →');
+      assert.equal(await section.locator('#overview-inbox-link').innerText(), '4');
 
       // Verify /api/inbox was not requested extra times for overview
       const inboxReads = reads.filter(p => p === '/api/inbox').length;
@@ -10673,7 +10849,7 @@ async function check(name, body) {
       await section.waitFor({ state: 'visible' });
 
       assert.equal(await section.locator('#overview-inbox-summary').innerText(), '都處理完了');
-      assert.equal(await section.locator('#overview-inbox-link').innerText(), '0 →');
+      assert.equal(await section.locator('#overview-inbox-link').innerText(), '0');
 
       await section.locator('#overview-inbox-link').click();
       await page.waitForFunction(() => document.getElementById('view-inbox') && !document.getElementById('view-inbox').hidden);
@@ -10743,7 +10919,7 @@ async function check(name, body) {
       assert.equal(await page.locator('#schedule-nav').isVisible(), false, 'list is hidden after select');
       const backBtn = page.locator('#schedule-detail .drill-back');
       await backBtn.waitFor({ state: 'visible' });
-      assert.equal(await backBtn.innerText(), '← 排程');
+      assert.equal(await backBtn.getAttribute('aria-label'), '排程');
 
       await context.close();
     });
@@ -10834,14 +11010,14 @@ async function check(name, body) {
       await page.waitForSelector('#schedule-detail');
       assert.equal(await page.locator('#schedule-detail').isVisible(), true, 'schedule detail shown for url selection');
       assert.equal(await page.locator('#schedule-nav').isVisible(), false, 'schedule list hidden for url selection');
-      assert.equal(await page.locator('#schedule-detail .drill-back').innerText(), '← 排程');
+      assert.equal(await page.locator('#schedule-detail .drill-back').getAttribute('aria-label'), '排程');
 
       // Direct open inbox with URL selection opens detail with back button directly
       await page.goto('http://telebrain.test/?view=inbox&section=candidate-1');
       await page.waitForSelector('#inbox-detail');
       assert.equal(await page.locator('#inbox-detail').isVisible(), true, 'inbox detail shown for url selection');
       assert.equal(await page.locator('#inbox-nav').isVisible(), false, 'inbox list hidden for url selection');
-      assert.equal(await page.locator('#inbox-detail .drill-back').innerText(), '← 收件匣');
+      assert.equal(await page.locator('#inbox-detail .drill-back').getAttribute('aria-label'), '收件匣');
 
       // Polling does not increase history length
       const historyLenBefore = await page.evaluate(() => history.length);
@@ -10876,7 +11052,7 @@ async function check(name, body) {
       assert.equal(await page.locator('#view-settings nav.side').isVisible(), false);
       const settingsBack = page.locator('#view-settings .drill-back');
       await settingsBack.waitFor({ state: 'visible' });
-      assert.equal(await settingsBack.innerText(), '← 設定');
+      assert.equal(await settingsBack.getAttribute('aria-label'), '設定');
 
       // Hidden column not in focus / not reachable
       assert.equal(await brainBtn.isVisible(), false);
@@ -10904,7 +11080,7 @@ async function check(name, body) {
       assert.equal(await page.locator('#context-nav').isVisible(), false);
       const contextBack = page.locator('#context-detail .drill-back');
       await contextBack.waitFor({ state: 'visible' });
-      assert.equal(await contextBack.innerText(), '← 情境');
+      assert.equal(await contextBack.getAttribute('aria-label'), '情境');
 
       // Click ← 情境
       await contextBack.click();
@@ -11039,7 +11215,7 @@ async function check(name, body) {
       await page.waitForFunction(() => document.getElementById('automation-summary-sync')?.textContent === '運作正常');
       assert.match(await page.locator('.todo-sync-connector', { hasText: '客戶同步' }).innerText(), /尚未套用到任何類型/);
 
-      await page.locator('.todo-sync-connector', { hasText: '客戶同步' }).locator('button', { hasText: '編輯' }).click();
+      await page.locator('.todo-sync-connector', { hasText: '客戶同步' }).locator('button[aria-label="編輯"]').click();
       await page.locator('#todo-sync-steps button', { hasText: '對應欄位' }).click();
       await page.waitForFunction(() => document.getElementById('todo-sync-tools-ok')?.textContent?.includes('1 個工具'));
       assert.equal(await page.locator('#todo-sync-create-tool').inputValue(), 'create_task');
@@ -11066,7 +11242,7 @@ async function check(name, body) {
       assert.equal(await page.locator('#save').isVisible(), false);
 
       await page.locator('#todo-sync-close').click();
-      await page.locator('.todo-sync-connector', { hasText: '客戶同步' }).locator('button', { hasText: '刪除' }).click();
+      await page.locator('.todo-sync-connector', { hasText: '客戶同步' }).locator('button[aria-label="刪除"]').click();
       await page.locator('#settings-apply-overlay').waitFor({ state: 'visible' });
       assert.match(await page.locator('#settings-apply-description').textContent(), /客戶同步/);
       await page.locator('#confirm-settings-apply').click();
@@ -11331,7 +11507,7 @@ async function check(name, body) {
       await page.locator('#todo-sync-close').click();
       await page.locator('#confirm-settings-apply').click();
 
-      await page.locator('.todo-sync-connector', { hasText: '客戶同步' }).locator('button', { hasText: '編輯' }).click();
+      await page.locator('.todo-sync-connector', { hasText: '客戶同步' }).locator('button[aria-label="編輯"]').click();
       await page.locator('#todo-sync-url').fill('');
       await page.locator('#todo-sync-steps button', { hasText: '對應欄位' }).click();
       await page.locator('#todo-sync-editor-error').waitFor({ state: 'visible' });
@@ -11414,7 +11590,7 @@ async function check(name, body) {
       await page.locator('#todo-sync-url').fill('https://mcp.example/notion');
       await page.locator('#todo-sync-token').fill('secret-abcd');
       const button = page.locator('#todo-sync-next');
-      assert.equal(await button.textContent(), '連線並自動設定 →');
+      assert.equal(await button.textContent(), '連線並自動設定');
       await button.click();
       await page.waitForFunction(() => document.getElementById('todo-sync-next')?.textContent === 'AI 分析中…');
       assert.equal(await button.isDisabled(), true);
@@ -11435,7 +11611,7 @@ async function check(name, body) {
       assert.equal(await page.locator('#todo-sync-param-hint').textContent(), '有 1 個必填參數沒有預設值，請填預設值或在類型說明中告訴助理怎麼處理');
       assert.equal(await page.locator('#todo-sync-suggest-notes').textContent(), '請確認專案');
       assert.equal(await page.locator('#todo-sync-suggest-hint').textContent(), '儲存前請先用「試推一筆」確認外部編號路徑');
-      assert.equal(await button.textContent(), '下一步 →');
+      assert.equal(await button.textContent(), '下一步');
       assert.equal(await button.isDisabled(), false);
       const suggestCall = calls.find(call => call.path === '/api/todo-connectors/suggest');
       assert.ok(suggestCall, 'suggest request was sent');
@@ -11677,7 +11853,7 @@ async function check(name, body) {
       const alert = page.locator('#view-schedule .tool-error-block[role="alert"]');
       await alert.waitFor();
       assert.match(await alert.innerText(), /無法載入自動化：/);
-      const retryBtn = alert.locator('button', { hasText: '重試' });
+      const retryBtn = alert.getByRole('button', { name: '重試', exact: true });
       assert.equal(await retryBtn.count(), 1, 'retry button exists');
 
       await retryBtn.click();
@@ -11704,7 +11880,7 @@ async function check(name, body) {
       const alert = page.locator('#view-overview .tool-error-block[role="alert"]');
       await alert.waitFor();
       assert.match(await alert.innerText(), /無法載入總覽：/);
-      const retryBtn = alert.locator('button', { hasText: '重試' });
+      const retryBtn = alert.getByRole('button', { name: '重試', exact: true });
       await retryBtn.click();
 
       await page.waitForSelector('#overview-col-day .todo-row');
@@ -11732,7 +11908,7 @@ async function check(name, body) {
       const alert = page.locator('#view-inbox .tool-error-block[role="alert"]');
       await alert.waitFor();
       assert.match(await alert.innerText(), /無法載入收件匣：/);
-      const retryBtn = alert.locator('button', { hasText: '重試' });
+      const retryBtn = alert.getByRole('button', { name: '重試', exact: true });
       await retryBtn.click();
 
       await page.waitForSelector('#inbox-list-items button.inbox-item');
@@ -11756,7 +11932,7 @@ async function check(name, body) {
       const alert = page.locator('#view-settings .tool-error-block[role="alert"]');
       await alert.waitFor();
       assert.match(await alert.innerText(), /無法載入設定：/);
-      const retryBtn = alert.locator('button', { hasText: '重試' });
+      const retryBtn = alert.getByRole('button', { name: '重試', exact: true });
       await retryBtn.click();
 
       await page.locator('#view-settings .tool-error-block').waitFor({ state: 'detached' });
@@ -12200,12 +12376,12 @@ async function check(name, body) {
       await page.locator('#todo-sync-close').click();
       await page.locator('#todo-sync-editor').waitFor({ state: 'hidden' });
       assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.id), 'todo-sync-add');
-      const edit = page.locator('.todo-sync-connector', { hasText: '客戶同步' }).locator('button', { hasText: '編輯' });
+      const edit = page.locator('.todo-sync-connector', { hasText: '客戶同步' }).locator('button[aria-label="編輯"]');
       await edit.click();
       assert.equal(await page.locator('#todo-sync-drawer-title').textContent(), '編輯外部同步：客戶同步');
       await page.locator('#todo-sync-close').click();
       await page.locator('#todo-sync-editor').waitFor({ state: 'hidden' });
-      assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.textContent), '編輯');
+      assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.getAttribute('aria-label')), '編輯');
       await context.close();
     });
 
@@ -12245,7 +12421,7 @@ async function check(name, body) {
       const { context, page } = await fixture(browser);
       await routeConnectorDrawer(context, connectors);
       await page.goto('http://telebrain.test/?view=schedule&section=sync');
-      await page.locator('.todo-sync-connector', { hasText: '客戶同步' }).locator('button', { hasText: '編輯' }).click();
+      await page.locator('.todo-sync-connector', { hasText: '客戶同步' }).locator('button[aria-label="編輯"]').click();
       const status = page.locator('#todo-sync-steps button', { hasText: '對應欄位' });
       assert.equal(await status.count(), 1);
       await status.click();
@@ -12644,11 +12820,11 @@ async function check(name, body) {
       const { context, page } = await fixture(browser);
       await routeEditableConnector(context, calls);
       await page.goto('http://telebrain.test/?view=schedule&section=sync');
-      await page.locator('.todo-sync-connector', { hasText: '客戶同步' }).locator('button', { hasText: '編輯' }).click();
+      await page.locator('.todo-sync-connector', { hasText: '客戶同步' }).locator('button[aria-label="編輯"]').click();
       assert.equal(await page.locator('#todo-sync-name').inputValue(), '客戶同步');
       assert.equal(await page.locator('#todo-sync-url').inputValue(), 'https://example.test/mcp');
       assert.equal(await page.locator('#todo-sync-token-note').textContent(), '•••• abcd');
-      assert.equal(await page.locator('#todo-sync-next').textContent(), '下一步 →');
+      assert.equal(await page.locator('#todo-sync-next').textContent(), '下一步');
       assert.equal(await page.locator('#todo-sync-suggest').isVisible(), true);
       await page.locator('#todo-sync-next').click();
       await page.waitForFunction(() => document.getElementById('todo-sync-tools-ok')?.textContent?.includes('3 個工具'));
@@ -12690,7 +12866,7 @@ async function check(name, body) {
       const { context, page } = await fixture(browser);
       await routeEditableConnector(context, calls);
       await page.goto('http://telebrain.test/?view=schedule&section=sync');
-      await page.locator('.todo-sync-connector', { hasText: '客戶同步' }).locator('button', { hasText: '編輯' }).click();
+      await page.locator('.todo-sync-connector', { hasText: '客戶同步' }).locator('button[aria-label="編輯"]').click();
       await page.locator('#todo-sync-steps button', { hasText: '對應欄位' }).click();
       await page.locator('.todo-sync-param-clear-source').click();
       assert.equal(await page.locator('.todo-sync-param-options').isHidden(), true);
@@ -12710,7 +12886,7 @@ async function check(name, body) {
       const { context, page } = await fixture(browser);
       await routeEditableConnector(context, calls);
       await page.goto('http://telebrain.test/?view=schedule&section=sync');
-      await page.locator('.todo-sync-connector', { hasText: '客戶同步' }).locator('button', { hasText: '編輯' }).click();
+      await page.locator('.todo-sync-connector', { hasText: '客戶同步' }).locator('button[aria-label="編輯"]').click();
       await page.locator('#todo-sync-steps button', { hasText: '對應欄位' }).click();
       await page.waitForFunction(() => document.getElementById('todo-sync-tools-ok')?.textContent?.includes('3 個工具'));
       await page.locator('#todo-sync-create-tool').selectOption('update_task');

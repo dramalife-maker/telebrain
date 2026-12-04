@@ -106,12 +106,37 @@ async function loadAgentSkills(row) {
     box.replaceChildren(agentNote('家裡沒有 skill'));
     return;
   }
-  box.replaceChildren(...json.skills.map(skill => {
-    const button = agentPick(skill.name, skill.description, '',
-      opener => openAgentDrawer({ kind: 'skill', row, ref: { root: skill.root, folder: skill.folder }, opener }));
-    button.dataset.skill = skill.root + '/' + skill.folder;
-    return button;
-  }));
+  box.replaceChildren(...json.skills.map(skill => agentSkillRow(row, skill)));
+}
+
+// agentSkillRow 是一個 skill 的列：點列或鉛筆打開抽屜，垃圾桶確認後刪掉家裡的資料夾。
+function agentSkillRow(row, skill) {
+  const ref = { root: skill.root, folder: skill.folder };
+  const open = opener => openAgentDrawer({ kind: 'skill', row, ref, opener });
+  const pick = agentPick(skill.name, skill.description, '', open);
+  pick.dataset.skill = skill.root + '/' + skill.folder;
+  const edit = iconButton({ icon: 'pencil', label: '編輯' });
+  edit.classList.add('agent-skill-edit');
+  edit.onclick = () => open(edit);
+  const remove = iconButton({ icon: 'trash', label: '刪除', tone: 'danger' });
+  remove.classList.add('agent-skill-remove');
+  remove.dataset.tipAlign = 'end';
+  remove.onclick = () => confirmDeleteAgentSkill(skill.name, async () => {
+    remove.disabled = true;
+    const url = agentSkillURL({ url: `/settings/api/agents/${row.agentHome.info.id}`, ref });
+    const { error } = await agentRequest(url, { method: 'DELETE' });
+    if (error) {
+      remove.disabled = false;
+      showBanner('error', error);
+      return;
+    }
+    await loadAgentSkills(row);
+    row.querySelector('.agent-skill-add').focus();
+  });
+  const line = document.createElement('div');
+  line.className = 'agent-skill-row';
+  line.append(pick, edit, remove);
+  return line;
 }
 
 // loadAgentHome 重讀一列裡來自家的部分；顯示的是已儲存的家。

@@ -21,6 +21,7 @@
     card.innerHTML = `<strong id="schedule-create-title" class="schedule-create-title">新增排程</strong><p class="schedule-create-description">用一句話描述，<span data-assistant-name></span>會整理成排程，建立前讓你確認。</p><textarea id="sc-sentence" placeholder="例如：每週一早上 9 點提醒我寫週報。可以多寫一點細節，例如要整理哪些內容、用什麼格式回報。"></textarea><div id="sc-error"></div><div class="schedule-create-footer"><span class="schedule-create-hint">Ctrl+Enter 送出 · Esc 關閉</span><div class="schedule-create-actions"><button type="button" id="sc-cancel">取消</button><button type="button" id="sc-submit" class="primary" ${waiting || !sentence.trim() ? 'disabled' : ''}>交給<span data-assistant-name></span>整理</button></div></div>`;
     fillAssistantName(card);
     const input = el('sc-sentence'); input.value = sentence;
+    decorateButton(el('sc-cancel'), { icon: 'x', label: '取消', tone: 'danger', withText: true });
     input.addEventListener('input', () => { sentence = input.value; el('sc-submit').disabled = !sentence.trim(); });
     el('sc-cancel').addEventListener('click', close);
     el('sc-submit').addEventListener('click', submitDraft);
@@ -85,6 +86,7 @@
     card.querySelectorAll('[data-kind]').forEach(button => button.addEventListener('click', () => { draft.kind = button.dataset.kind; card.querySelectorAll('[data-kind]').forEach(b=>b.setAttribute('aria-pressed',String(b===button))); el('sc-agent-label').hidden = draft.kind==='static'; el('sc-agent').hidden = draft.kind==='static'; el('sc-prompt-label').textContent = draft.kind==='static'?'送出文字':'交給 Agent 的指令'; }));
     card.querySelectorAll('[data-chat]').forEach(button=>button.addEventListener('click',()=>{ draft.chat_id=button.dataset.chat; card.querySelectorAll('[data-chat]').forEach(b=>b.setAttribute('aria-pressed',String(b===button))); }));
     el('sc-redescribe').addEventListener('click',()=>renderSentence());
+    decorateButton(el('sc-create'), { icon: 'plus', label: '建立排程', withText: true });
     el('sc-create').addEventListener('click', createSchedule);
     el('sc-agent-label').hidden = kind === 'static';
     el('sc-agent').hidden = kind === 'static';

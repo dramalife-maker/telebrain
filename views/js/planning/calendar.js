@@ -306,8 +306,9 @@ function renderCalendarTodoRow(todo) {
   actions.className = 'item-actions';
   const cancelBtn = document.createElement('button');
   cancelBtn.type = 'button';
-  cancelBtn.className = 'secondary small todo-cancel-btn';
-  cancelBtn.textContent = '取消';
+  cancelBtn.className = 'todo-cancel-btn';
+  decorateButton(cancelBtn, { icon: 'x', label: '取消', tone: 'danger' });
+  cancelBtn.dataset.tipAlign = 'end';
   cancelBtn.addEventListener('click', async () => {
     const prevStatus = todoRecord(todoId).status || 'open';
     try {

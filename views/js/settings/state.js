@@ -46,12 +46,12 @@ function updateSettingsState() {
   const applyLabel = settingsBusy === '套用中…' ? '套用中…' : onlyPending ? '套用' : '儲存並套用';
   for (const id of ['save', 'heartbeat-save']) {
     el(id).disabled = !!settingsBusy || savedBaseline === null;
-    el(id).textContent = applyLabel;
+    setButtonLabel(el(id), applyLabel);
   }
   for (const id of ['save-only', 'heartbeat-save-only']) {
     el(id).hidden = onlyPending;
     el(id).disabled = !!settingsBusy || savedBaseline === null;
-    el(id).textContent = settingsBusy === '儲存中…' ? '儲存中…' : '儲存';
+    setButtonLabel(el(id), settingsBusy === '儲存中…' ? '儲存中…' : '儲存');
   }
   if (typeof renderSettingsGroups === 'function') renderSettingsGroups();
   const unapplied = !simpleMode && (changes.length > 0 || pendingApply);

@@ -20,9 +20,11 @@ function ctxEl(tag, className, text) {
   return node;
 }
 
-function ctxButton(label, className) {
+// icon 是 decorateButton 的選項（label 以第一個參數為準）；不給就是文字按鈕。
+function ctxButton(label, className, icon) {
   const button = ctxEl('button', className, label);
   button.type = 'button';
+  if (icon) decorateButton(button, { ...icon, label });
   return button;
 }
 
@@ -161,7 +163,7 @@ function renderContextList() {
     { key: 'global', title: '全域', items: [contextItem('global', '全域記憶', { meta: String(globalCount) })] },
     { key: 'projects', title: '專案', canAdd: true,
       items: projects.map(project => contextItem('project-' + project.id, project.name || '(未命名)', { writable: !!project.writable, off: project.enabled === false })),
-      empty: contextStore.errors.projects || '還沒有專案。按「＋ 新增」建立第一個工作目錄。' },
+      empty: contextStore.errors.projects || '還沒有專案。按上面的新增鈕建立第一個工作目錄。' },
     { key: 'chats', title: '聊天',
       items: chats.map(chat => contextItem('chat-' + chat.id, chat.name, { stacked: true, meta: chat.memories + ' 則記憶 · ' + chat.sessions + ' 段對話' })),
       empty: '尚無聊天。' },
@@ -175,7 +177,8 @@ function renderContextList() {
     const title = ctxEl('div', 'context-group-title');
     title.appendChild(ctxEl('span', 'context-group-name', group.title));
     if (group.canAdd) {
-      const add = ctxButton('＋ 新增', 'context-add');
+      const add = ctxButton('新增', 'context-add', { icon: 'plus' });
+      add.dataset.tipAlign = 'end';
       add.id = 'context-add-project';
       title.appendChild(add);
     }
@@ -204,7 +207,7 @@ function buildContextHeader(info) {
   text.appendChild(sub);
   header.appendChild(text);
   if (info.project) {
-    const remove = ctxButton('刪除專案…', 'secondary danger');
+    const remove = ctxButton('刪除專案…', 'secondary', { icon: 'trash', tone: 'danger', withText: true });
     remove.id = 'context-delete-project';
     remove.addEventListener('click', () => confirmDeleteProject(info.project));
     header.appendChild(remove);

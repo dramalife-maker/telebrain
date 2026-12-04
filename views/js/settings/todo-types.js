@@ -40,12 +40,11 @@ function setTodoTypeError(message) {
   box.hidden = !message;
 }
 
-function todoTypeButton(className, text, label, onClick, disabled) {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = className + ' secondary small';
-  button.textContent = text;
-  button.setAttribute('aria-label', label);
+// label 是讀屏名稱（含對象），tip 是提示文字。
+function todoTypeButton(className, tip, label, onClick, disabled, icon, tone) {
+  const button = iconButton({ icon, label, tone });
+  button.classList.add(className);
+  button.dataset.tip = tip;
   button.disabled = !!disabled;
   button.addEventListener('click', onClick);
   return button;
@@ -85,8 +84,8 @@ function renderTodoTypes() {
       error.className = 'field-error todo-type-row-error';
       error.setAttribute('role', 'alert');
       error.hidden = true;
-      const save = todoTypeButton('todo-type-rename-save', '確定', '確定改名', () => submitTodoTypeRename(type, input, error), false);
-      const cancel = todoTypeButton('todo-type-rename-cancel', '取消', '取消改名', () => cancelTodoTypeRename(), false);
+      const save = todoTypeButton('todo-type-rename-save', '確定', '確定改名', () => submitTodoTypeRename(type, input, error), false, 'check', 'accent');
+      const cancel = todoTypeButton('todo-type-rename-cancel', '取消', '取消改名', () => cancelTodoTypeRename(), false, 'x', 'danger');
       input.addEventListener('keydown', event => {
         if (event.key === 'Enter') {
           event.preventDefault();
@@ -104,10 +103,10 @@ function renderTodoTypes() {
       count.textContent = (type.todo_count || 0) + ' 筆待辦';
       row.appendChild(count);
       row.append(
-        todoTypeButton('todo-type-rename', '改名', '改名 ' + type.name, () => startTodoTypeRename(type), false),
-        todoTypeButton('todo-type-up', '↑', '上移 ' + type.name, () => moveTodoType(index, -1), index === 0),
-        todoTypeButton('todo-type-down', '↓', '下移 ' + type.name, () => moveTodoType(index, 1), index === types.length - 1),
-        todoTypeButton('todo-type-delete', '刪除', '刪除 ' + type.name, () => confirmDeleteTodoType(type), false)
+        todoTypeButton('todo-type-rename', '改名', '改名 ' + type.name, () => startTodoTypeRename(type), false, 'pencil'),
+        todoTypeButton('todo-type-up', '上移', '上移 ' + type.name, () => moveTodoType(index, -1), index === 0, 'chevron-up'),
+        todoTypeButton('todo-type-down', '下移', '下移 ' + type.name, () => moveTodoType(index, 1), index === types.length - 1, 'chevron-down'),
+        todoTypeButton('todo-type-delete', '刪除', '刪除 ' + type.name, () => confirmDeleteTodoType(type), false, 'trash', 'danger')
       );
       const instruction = document.createElement('label');
       instruction.className = 'todo-type-instruction';

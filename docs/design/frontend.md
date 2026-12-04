@@ -20,6 +20,7 @@ views/
     │   ├── banner.js   # showBanner, clearBanner 全域橫幅通知控制
     │   └── events.js   # onLiveEvent、EventSource('/api/events')、resync／重連全量重抓、斷線 30 秒保底輪詢
     ├── shell/          # 控制台外層控制、導覽與狀態
+    │   ├── icons.js    # 按鈕圖示：iconButton、decorateButton、setButtonLabel、setButtonIcon、setButtonTone；圖示集是 index.html 的 <symbol id="i-…">
     │   ├── url.js      # 視圖解析與 URL 狀態同步（resolveView, currentView, writeView）
     │   ├── page-state.js # 工具載入中（withToolLoading）、讀取失敗重試（showToolError, clearToolError）與狀態容器管理
     │   ├── status.js   # 系統狀態／大腦／收件匣數字重抓、Uptime 格式化、日誌更新
@@ -71,7 +72,7 @@ views/
     │   ├── ai-overview.js # AI 總覽（三張卡與安裝狀態，資料取自表單與 providers.js）與大腦頁的工作指示對話框
     │   ├── updates.js  # 設定的「更新」區（refreshUpdate, renderUpdate）：版本、純文字更新說明、依狀態啟用的四個按鈕與自動檢查開關（/settings/api/update…，下載中每秒重抓）
     │   ├── readfirst.js # 先讀後改列初始化與狀態刷新（initializeReadfirstRows, refreshReadfirstRows）、分組清單摘要與搜尋過濾、共用確認框（openConfirmDialog）
-    │   └── actions.js  # 設定載入（load）、儲存（persistSettings）、儲存並套用（runSettingsAction；底部提示條的「儲存並套用」先開確認視窗，沒有只儲存的入口）
+    │   └── actions.js  # 設定載入（load）、儲存（persistSettings）、儲存與套用（runSettingsAction；底部提示條的「儲存」只存檔，「儲存並套用」／「套用」先開確認視窗）
     └── app.js          # 入口腳本，最後載入；啟動即時事件、初次 refreshShell 與頁面載入（load）
 ```
 
@@ -87,8 +88,10 @@ views/
 - **不使用非同步屬性**：所有 `<script>` 標籤一律置於 `</body>` 之前，不得加上 `async`、`defer` 或 `type="module"` 屬性。
 - **依賴順序載入**：瀏覽器依 HTML 標籤順序同步解析並執行。
   1. `js/core/` 必須最先載入：包含基礎工具（`el()`）、頂層狀態宣告與 `events.js`（`onLiveEvent`／`startLiveEvents`）。
-  2. 各功能工具腳本：頂層程式碼僅能存取 `core/` 與所屬檔案內的識別字；跨工具呼叫必須延遲至函式或事件回呼中。其中自動化工具腳本依 `rule.js → list.js → automation.js → rule-editor.js → detail.js → create.js` 依序載入；收件匣工具依 `list.js → photos.js → detail.js → thread.js` 依序載入。
-  3. `js/app.js` 必須最後載入：註冊頁首／日誌等即時事件、呼叫 `startLiveEvents()`、初次 `refreshShell` 以及初始資料載入。
+  2. `js/shell/icons.js` 排在其他腳本之前（`core/` 之後）：其他腳本的頂層程式碼可以呼叫它。
+  3. 各功能工具腳本：頂層程式碼僅能存取 `core/`、`shell/icons.js` 與所屬檔案內的識別字；跨工具呼叫必須延遲至函式或事件回呼中。其中自動化工具腳本依 `rule.js → list.js → automation.js → rule-editor.js → detail.js → create.js` 依序載入；收件匣工具依 `list.js → photos.js → detail.js → thread.js` 依序載入。
+  4. `js/app.js` 必須最後載入：註冊頁首／日誌等即時事件、呼叫 `startLiveEvents()`、初次 `refreshShell` 以及初始資料載入。
+- **按鈕圖示**：圖示一律取自 `index.html` 開頭的圖示集；腳本用 `iconButton`／`decorateButton`，靜態 HTML 寫同樣的 class（`btn-icon` 或 `btn-icon-text`＋`btn-label`、`tone-*`）與 `<use href="#i-…">`。
 - **無行內程式**：`index.html` 不得包含行內 `<style>` 或不含 `src` 的 `<script>` 區塊。
 
 ## 3. 內嵌與建置

@@ -79,8 +79,8 @@ function buildMemoryDraft(key) {
     box.appendChild(scope);
   }
   const actions = ctxEl('div', 'ctx-editor-actions');
-  const cancel = ctxButton('取消', 'secondary ctx-cancel');
-  const save = ctxButton('儲存', 'ctx-save');
+  const cancel = ctxButton('取消', 'secondary ctx-cancel', { icon: 'x', tone: 'danger', withText: true });
+  const save = ctxButton('儲存', 'ctx-save', { icon: 'save', withText: true });
   actions.append(cancel, save);
   box.appendChild(actions);
   cancel.addEventListener('click', () => {
@@ -126,8 +126,8 @@ function buildMemoryCard(row, key) {
     const input = buildMemoryEditor(row.content || '');
     card.appendChild(input);
     const actions = ctxEl('div', 'ctx-editor-actions');
-    const cancel = ctxButton('取消', 'secondary ctx-cancel');
-    const save = ctxButton('儲存', 'ctx-save');
+    const cancel = ctxButton('取消', 'secondary ctx-cancel', { icon: 'x', tone: 'danger', withText: true });
+    const save = ctxButton('儲存', 'ctx-save', { icon: 'save', withText: true });
     actions.append(cancel, save);
     card.appendChild(actions);
     cancel.addEventListener('click', () => {
@@ -154,9 +154,9 @@ function buildMemoryCard(row, key) {
   const main = ctxEl('div', 'ctx-memory-main');
   main.appendChild(ctxEl('p', 'ctx-memory-body', row.content || ''));
   const actions = ctxEl('div', 'ctx-memory-actions');
-  const edit = ctxButton('編輯', 'secondary small ctx-memory-edit');
-  const remove = ctxButton('刪除…', 'secondary small danger ctx-memory-delete');
-  remove.setAttribute('aria-label', '刪除這則記憶');
+  const edit = ctxButton('編輯', 'ctx-memory-edit', { icon: 'pencil' });
+  const remove = ctxButton('刪除這則記憶', 'ctx-memory-delete', { icon: 'trash', tone: 'danger' });
+  remove.dataset.tipAlign = 'end';
   actions.append(edit, remove);
   main.appendChild(actions);
   card.appendChild(main);
@@ -215,7 +215,8 @@ function buildMemorySection(key) {
   title.append(ctxEl('span', 'ctx-count', String(rows.length)), ctxEl('span', 'ctx-live', '立即生效'));
   head.appendChild(title);
   if (!error) {
-    const add = ctxButton(overview ? '＋ 新增記憶' : '＋ 新增記憶到這裡', 'secondary small');
+    const add = ctxButton(overview ? '新增記憶' : '新增記憶到這裡', '', { icon: 'plus' });
+    add.dataset.tipAlign = 'end';
     add.id = 'context-memory-add';
     add.addEventListener('click', () => {
       memoryUi.draft = true;

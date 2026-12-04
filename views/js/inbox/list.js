@@ -265,7 +265,7 @@ function renderInboxList(activeCand, activeAdv, expItems, selected, isSelectedEx
 
   const summary = document.createElement('summary');
   summary.className = 'inbox-expired-summary';
-  summary.textContent = '已過期 ' + expItems.length + ' · 不計入待處理';
+  summary.append(iconSvg('chevron-right'), '已過期 ' + expItems.length + ' · 不計入待處理');
   details.appendChild(summary);
 
   const actions = document.createElement('div');
@@ -274,7 +274,8 @@ function renderInboxList(activeCand, activeAdv, expItems, selected, isSelectedEx
   dismissAll.type = 'button';
   dismissAll.id = 'inbox-expired-dismiss-all';
   dismissAll.className = 'inbox-btn-secondary inbox-expired-dismiss-all';
-  dismissAll.textContent = '全部略過';
+  decorateButton(dismissAll, { icon: 'x', label: '全部略過' });
+  dismissAll.dataset.tipAlign = 'start';
   dismissAll.disabled = inboxDismissAllBusy;
   dismissAll.addEventListener('click', () => confirmDismissAllExpired());
   actions.appendChild(dismissAll);

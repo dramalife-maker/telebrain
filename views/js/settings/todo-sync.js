@@ -145,13 +145,12 @@ function renderTodoSyncCard(connector) {
   actions.className = 'todo-sync-card-actions';
   const edit = document.createElement('button');
   edit.type = 'button';
-  edit.className = 'secondary small';
-  edit.textContent = '編輯';
+  decorateButton(edit, { icon: 'pencil', label: '編輯' });
   edit.addEventListener('click', () => openTodoSyncEditor(connector));
   const remove = document.createElement('button');
   remove.type = 'button';
-  remove.className = 'secondary small';
-  remove.textContent = '刪除';
+  decorateButton(remove, { icon: 'trash', label: '刪除', tone: 'danger' });
+  remove.dataset.tipAlign = 'end';
   remove.addEventListener('click', () => confirmDeleteConnector(connector));
   actions.append(edit, remove);
   card.append(head, facts, actions);
@@ -399,7 +398,7 @@ function showTodoSyncStep(step, markVisited) {
 
 function refreshTodoSyncFooter() {
   const connected = todoSyncEditingId != null || todoSyncSetupDone;
-  el('todo-sync-next').textContent = todoSyncStep === 1 && !connected ? '連線並自動設定 →' : '下一步 →';
+  setButtonLabel(el('todo-sync-next'), todoSyncStep === 1 && !connected ? '連線並自動設定' : '下一步');
   el('todo-sync-suggest').hidden = !(todoSyncStep === 1 && connected);
 }
 
@@ -1073,9 +1072,9 @@ function applyTodoSyncSuggestion(body) {
 
 function setSuggestBusy(button, busy) {
   button.disabled = busy;
-  if (busy) button.textContent = 'AI 分析中…';
+  if (busy) setButtonLabel(button, 'AI 分析中…');
   else if (button.id === 'todo-sync-next') refreshTodoSyncFooter();
-  else button.textContent = '讓 AI 重新設定';
+  else setButtonLabel(button, '讓 AI 重新設定');
 }
 
 // 讀工具清單後請 AI 建議設定；建議失敗時不動欄位、帶著錯誤進入對應欄位步驟。
@@ -1303,8 +1302,8 @@ function addTodoSyncParamRow(param) {
   required.append(box, document.createTextNode(' 必填'));
   const remove = document.createElement('button');
   remove.type = 'button';
-  remove.className = 'secondary small';
-  remove.textContent = '移除參數';
+  decorateButton(remove, { icon: 'trash', label: '移除參數', tone: 'danger' });
+  remove.dataset.tipAlign = 'end';
   remove.addEventListener('click', () => {
     row.remove();
     updateTodoSyncParamHint();
@@ -1374,8 +1373,8 @@ function renderTodoSyncParamOptions(row) {
   load.type = 'button';
   load.disabled = state.fetching;
   if (saved) {
-    load.className = 'secondary small todo-sync-param-refresh';
-    load.textContent = '重新抓取';
+    load.className = 'todo-sync-param-refresh';
+    decorateButton(load, { icon: 'refresh', label: '重新抓取' });
     load.addEventListener('click', () => { refreshTodoSyncParamOptions(row); });
   } else {
     load.className = 'secondary small todo-sync-param-fetch';
@@ -1385,7 +1384,7 @@ function renderTodoSyncParamOptions(row) {
   box.appendChild(load);
   const clear = document.createElement('button');
   clear.type = 'button';
-  clear.className = 'secondary small todo-sync-param-clear-source';
+  clear.className = 'secondary small tone-danger todo-sync-param-clear-source';
   clear.textContent = '移除選項來源';
   clear.addEventListener('click', () => {
     state.source = null;

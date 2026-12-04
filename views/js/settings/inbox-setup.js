@@ -220,6 +220,7 @@ async function openInboxSetup({ origin, fromPort = null }) {
   setInboxKeyVisible(true);
   if (fromWizard) renderSetupStepBar('inbox-setup-steps', 'inbox-setup-steps-compact', SETUP_STEP_BAR.length - 1);
   setText('inbox-setup-skip', '跳過');
+  setButtonTone(el('inbox-setup-skip'), null);
   if (fromWizard) {
     const url = new URL(location.href);
     url.searchParams.set('setup', 'inbox');
@@ -259,6 +260,7 @@ async function openInboxConnect(mode, { showKey = false } = {}) {
   el('inbox-connect-overlay').hidden = false;
   setText('inbox-connect-title', mode === 'relogin' ? '重新登入 Telegram' : '連接 Telegram 個人帳號');
   setText('inbox-setup-skip', '取消');
+  setButtonTone(el('inbox-setup-skip'), 'danger');
   for (const id of ['inbox-setup-api-id', 'inbox-setup-api-hash', 'inbox-setup-phone', 'inbox-setup-code', 'inbox-setup-password']) el(id).value = '';
   el('inbox-setup-dms').replaceChildren();
   el('inbox-setup-groups').replaceChildren();

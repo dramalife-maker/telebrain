@@ -293,9 +293,17 @@ function renderDetailDOM() {
 
   // Bind actions
   const pauseBtn = el('schedule-action-pause');
-  if (pauseBtn) pauseBtn.addEventListener('click', handleTogglePause);
+  if (pauseBtn) {
+    decorateButton(pauseBtn, { icon: isPaused ? 'play' : 'pause', label: pauseBtn.textContent, withText: true });
+    pauseBtn.addEventListener('click', handleTogglePause);
+  }
   const deleteBtn = el('schedule-action-delete');
-  if (deleteBtn) deleteBtn.addEventListener('click', handleDeleteSchedule);
+  if (deleteBtn) {
+    decorateButton(deleteBtn, { icon: 'trash', label: deleteBtn.textContent, tone: 'danger', withText: true });
+    deleteBtn.addEventListener('click', handleDeleteSchedule);
+  }
+  decorateButton(el('schedule-btn-discard'), { icon: 'undo', label: '捨棄', tone: 'danger', withText: true });
+  decorateButton(el('schedule-btn-save'), { icon: 'save', label: '儲存', withText: true });
 
   el('schedule-btn-discard').addEventListener('click', discardEdits);
   el('schedule-btn-save').addEventListener('click', saveEdits);
@@ -347,7 +355,10 @@ function renderCardRow({
       <p class="field-error" hidden></p>
     `;
     if (editable) {
-      row.querySelector('.schedule-btn-edit').addEventListener('click', () => {
+      const editBtn = row.querySelector('.schedule-btn-edit');
+      decorateButton(editBtn, { icon: 'pencil', label: '修改' });
+      editBtn.dataset.tipAlign = 'end';
+      editBtn.addEventListener('click', () => {
         editingField = field;
         renderFieldRows();
       });
@@ -367,6 +378,8 @@ function renderCardRow({
         </div>
       </div>
     `;
+    decorateButton(row.querySelector('.schedule-btn-cancel'), { icon: 'x', label: '取消', tone: 'danger' });
+    decorateButton(row.querySelector('.schedule-btn-confirm'), { icon: 'check', label: '確定', tone: 'accent' });
     row.querySelector('.schedule-btn-cancel').addEventListener('click', () => {
       editingField = null;
       renderFieldRows();
@@ -657,6 +670,8 @@ function renderPromptRow() {
     onRender: (row) => {
       const toggle = row.querySelector('#schedule-prompt-toggle');
       if (toggle) {
+        decorateButton(toggle, { icon: promptExpanded ? 'chevron-up' : 'chevron-down', label: toggle.textContent });
+        toggle.dataset.tipAlign = 'start';
         toggle.addEventListener('click', () => {
           promptExpanded = !promptExpanded;
           renderPromptRow();

@@ -136,12 +136,12 @@ async function loadModelCatalogCard(profile, refresh) {
 async function refreshModelCatalog(profile, btn) {
   const card = modelCatalogCard(profile);
   if (!card) return;
-  const prevText = btn.textContent;
+  const prevLabel = btn.getAttribute('aria-label');
   btn.setAttribute('disabled', 'disabled');
-  btn.textContent = '刷新中…';
+  setButtonLabel(btn, '刷新中…');
   await loadModelCatalogCard(profile, true);
   btn.removeAttribute('disabled');
-  btn.textContent = prevText;
+  setButtonLabel(btn, prevLabel);
 }
 async function toggleModelCatalogModel(profile, checkbox) {
   const modelId = checkbox.getAttribute('data-toggle-model');

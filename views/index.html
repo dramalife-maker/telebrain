@@ -9,16 +9,43 @@
   <link rel="stylesheet" href="/static/css/pages.css">
 </head>
 <body>
+<svg class="icon-sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z"/></symbol>
+  <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></symbol>
+  <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M3 13h5l2 3h4l2-3h5"/><path d="M5 5h14l2 8v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-6z"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol>
+  <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></symbol>
+  <symbol id="i-chevron-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
+  <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.7-4.4L4 8"/><path d="M4 4v4h4M4 13a8 8 0 0 0 14.7 4.4L20 16"/><path d="M20 20v-4h-4"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></symbol>
+  <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 3h11l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8M7 21v-7h10v7"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></symbol>
+  <symbol id="i-apply" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M21 3 10 14"/><path d="m21 3-7 18-4-7-7-4z"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5"/><path d="M4 20h16"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5v14l11-7z"/></symbol>
+</svg>
 <div class="shell">
   <header class="top-bar">
     <b class="app-brand">telebrain</b>
     <nav class="tools" aria-label="工具">
-    <button type="button" data-tool="overview">總覽</button>
-    <button type="button" data-tool="calendar">行事曆</button>
-    <button type="button" data-tool="inbox">收件匣<span id="inbox-badge" class="inbox-badge" hidden></span></button>
-    <button type="button" data-tool="schedule">自動化</button>
-    <button type="button" data-tool="data">情境</button>
-    <button type="button" data-tool="settings">設定</button>
+    <button type="button" data-tool="overview"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-home"/></svg>總覽</button>
+    <button type="button" data-tool="calendar"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-calendar"/></svg>行事曆</button>
+    <button type="button" data-tool="inbox"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-inbox"/></svg>收件匣<span id="inbox-badge" class="inbox-badge" hidden></span></button>
+    <button type="button" data-tool="schedule"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-clock"/></svg>自動化</button>
+    <button type="button" data-tool="data"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-folder"/></svg>情境</button>
+    <button type="button" data-tool="settings"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-gear"/></svg>設定</button>
     </nav>
     <div class="shell-indicators">
       <div id="shell-status" role="status" aria-live="polite">
@@ -34,7 +61,7 @@
         <span class="service-unreachable-text">無法連線到 telebrain，正在自動重試…</span>
         <span id="service-unreachable-time" class="service-unreachable-time"></span>
       </div>
-      <button type="button" id="service-retry-btn" class="service-retry-btn secondary small">立即重試</button>
+      <button type="button" id="service-retry-btn" class="service-retry-btn btn-icon" aria-label="立即重試" data-tip="立即重試" data-tip-align="end"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-refresh"/></svg></button>
     </div>
   </div>
   <div id="service-reconnected-announce" role="status" class="visually-hidden" aria-live="polite"></div>
@@ -61,7 +88,7 @@
           <h2 id="overview-heading" class="week-heading"></h2>
           <div class="week-strip-actions">
             <button type="button" id="overview-back-today" class="secondary small" style="visibility:hidden">回到今天</button>
-            <a id="overview-goto-calendar" href="#calendar" class="view-link" data-go="calendar">完整月曆 →</a>
+            <a id="overview-goto-calendar" href="#calendar" class="view-link" data-go="calendar">完整月曆<svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"/></svg></a>
           </div>
         </div>
         <div id="overview-week-days" class="week-days-grid" role="region" aria-label="本週日期"></div>
@@ -80,7 +107,7 @@
             <div id="overview-completed" class="overview-completed" hidden>
               <button type="button" id="overview-completed-toggle" class="undated-toggle" aria-expanded="false">
                 <span>已完成 0</span>
-                <span id="overview-completed-arrow">▸</span>
+                <span id="overview-completed-arrow"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"/></svg></span>
               </button>
               <div id="overview-completed-list" tabindex="-1" class="todo-list" hidden></div>
             </div>
@@ -92,7 +119,7 @@
           <section id="overview-col-undated" class="overview-col overview-col-undated" aria-label="未排日期">
             <h2 class="col-title">
               <button id="overview-undated-toggle" type="button" class="undated-toggle" aria-expanded="false" hidden>
-                <span>未排日期 <span id="overview-undated-arrow">▸</span></span>
+                <span>未排日期 <span id="overview-undated-arrow"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"/></svg></span></span>
                 <span id="overview-undated-count">0</span>
               </button>
             </h2>
@@ -126,9 +153,9 @@
         <div class="planning-calendar">
           <div class="cal-toolbar">
             <h2 id="calendar-month-label">月曆</h2>
-            <button type="button" class="secondary small" id="calendar-prev" aria-label="上個月">上月</button>
+            <button type="button" class="btn-icon" id="calendar-prev" aria-label="上個月" data-tip="上個月"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"/></svg></button>
             <button type="button" class="secondary small" id="calendar-today">今天</button>
-            <button type="button" class="secondary small" id="calendar-next" aria-label="下個月">下月</button>
+            <button type="button" class="btn-icon" id="calendar-next" aria-label="下個月" data-tip="下個月"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"/></svg></button>
           </div>
           <div class="calendar-legend-bar">
             <div id="calendar-type-filters" class="calendar-type-filters" role="toolbar" aria-label="待辦類型篩選"></div>
@@ -171,7 +198,7 @@
         <div id="inbox-list-items" class="inbox-list-items"></div>
       </nav>
       <div id="inbox-detail" class="list-detail-detail list-detail-body inbox-detail" role="region" aria-label="收件匣詳情">
-        <button type="button" class="drill-back">← 收件匣</button>
+        <button type="button" class="drill-back btn-icon" aria-label="收件匣" data-tip="收件匣" data-tip-align="start"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"/></svg></button>
       </div>
     </section>
     <section id="view-data" class="list-detail" data-tool-panel="data" hidden>
@@ -185,7 +212,7 @@
         <div id="context-groups"></div>
       </nav>
       <div id="context-detail" class="main-body list-detail-body" data-ready="false">
-        <button type="button" class="drill-back">← 情境</button>
+        <button type="button" class="drill-back btn-icon" aria-label="情境" data-tip="情境" data-tip-align="start"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"/></svg></button>
         <p id="data-notice" hidden></p>
         <div id="context-new-project" class="ctx-section" hidden>
           <h2 class="ctx-new-title">新增專案</h2>
@@ -200,8 +227,8 @@
             </div>
             <p id="project-form-error" class="field-error" hidden></p>
             <div class="ctx-editor-actions">
-              <button type="button" id="project-new-cancel" class="secondary">取消</button>
-              <button type="button" id="project-add">新增</button>
+              <button type="button" id="project-new-cancel" class="secondary btn-icon-text tone-danger"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-x"/></svg><span class="btn-label">取消</span></button>
+              <button type="button" id="project-add" class="btn-icon-text"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg><span class="btn-label">新增</span></button>
             </div>
           </div>
         </div>
@@ -229,12 +256,12 @@
         </div>
       </nav>
       <div id="schedule-detail" class="main-body list-detail-body">
-        <button type="button" class="drill-back">← 排程</button>
+        <button type="button" class="drill-back btn-icon" aria-label="排程" data-tip="排程" data-tip-align="start"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"/></svg></button>
         <div id="schedule-action-status" role="status" class="visually-hidden"></div>
         <div id="schedule-detail-inner"></div>
       </div>
       <div id="automation-followups" class="main-body list-detail-body automation-panel" hidden>
-        <button type="button" class="drill-back">← 自動化</button>
+        <button type="button" class="drill-back btn-icon" aria-label="自動化" data-tip="自動化" data-tip-align="start"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"/></svg></button>
         <h2>追蹤事項</h2>
         <p class="automation-desc"><span data-assistant-name>助理</span>交辦給其他 agent 的工作，會定時回來確認進度，完成後通知你。</p>
         <div id="followup-filters" role="tablist" aria-label="依狀態篩選" class="schedule-filters"></div>
@@ -243,7 +270,7 @@
         <p class="automation-desc">追蹤事項由<span data-assistant-name>助理</span>建立，這裡只能查看。</p>
       </div>
       <div id="automation-sync" class="main-body list-detail-body automation-panel" hidden>
-        <button type="button" class="drill-back">← 自動化</button>
+        <button type="button" class="drill-back btn-icon" aria-label="自動化" data-tip="自動化" data-tip-align="start"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"/></svg></button>
         <h2>外部同步</h2>
         <p class="automation-desc">把待辦推到 Notion、Todoist 等外部工具。變更立即生效，不需要儲存或套用。</p>
         <div class="automation-bar">
@@ -253,8 +280,8 @@
           <label for="todo-sync-default" class="automation-bar-gap">預設連接器</label>
           <select id="todo-sync-default"></select>
           <span class="automation-bar-fill"></span>
-          <button type="button" id="todo-sync-run" class="secondary">立即同步</button>
-          <button type="button" id="todo-sync-add">＋ 新增外部同步</button>
+          <button type="button" id="todo-sync-run" class="btn-icon boxed" aria-label="立即同步" data-tip="立即同步"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-refresh"/></svg></button>
+          <button type="button" id="todo-sync-add" class="btn-icon boxed" aria-label="新增外部同步" data-tip="新增外部同步" data-tip-align="end"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg></button>
         </div>
         <p id="todo-sync-settings-error" class="field-error" role="alert" hidden></p>
         <p id="todo-sync-run-state" role="status"></p>
@@ -262,7 +289,7 @@
         <div id="todo-sync-list" class="todo-sync-list"></div>
       </div>
       <div id="automation-heartbeat" class="main-body list-detail-body automation-panel" hidden>
-        <button type="button" class="drill-back">← 自動化</button>
+        <button type="button" class="drill-back btn-icon" aria-label="自動化" data-tip="自動化" data-tip-align="start"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"/></svg></button>
         <div class="settings-detail-heading"><h2>心跳</h2><span class="settings-effect">重啟後生效</span></div>
         <p class="automation-desc">定時喚醒主對話的 agent，依<span data-assistant-name>助理</span>工作目錄的 <code>HEARTBEAT.md</code> 清單行動；回覆 <code>HEARTBEAT_OK</code> 時不發訊息。</p>
         <div class="row">
@@ -280,7 +307,7 @@
         <p class="hint">時段含起點不含終點，可跨夜，台灣時間；空白＝全天。</p>
         <div id="heartbeat-save-bar" class="settings-save-bar" role="status" hidden>
           <span id="heartbeat-change-count"></span>
-          <div class="actions"><button id="heartbeat-discard" type="button" class="secondary">放棄</button><button id="heartbeat-save-only" type="button" class="secondary">儲存</button><button id="heartbeat-save" type="button">儲存並套用</button></div>
+          <div class="actions"><button id="heartbeat-discard" type="button" class="secondary btn-icon-text tone-danger"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-undo"/></svg><span class="btn-label">放棄</span></button><button id="heartbeat-save-only" type="button" class="secondary btn-icon-text"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-save"/></svg><span class="btn-label">儲存</span></button><button id="heartbeat-save" type="button" class="btn-icon-text"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-apply"/></svg><span class="btn-label">儲存並套用</span></button></div>
         </div>
       </div>    </section>
     <div id="view-settings" data-tool-panel="settings" hidden>
@@ -306,9 +333,9 @@
     <button type="button" data-section="updates" data-advanced>更新</button>
   </nav>
     <div class="main-body list-detail-body">
-      <button type="button" class="drill-back">← 設定</button>
+      <button type="button" class="drill-back btn-icon" aria-label="設定" data-tip="設定" data-tip-align="start"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"/></svg></button>
       <div class="settings-detail-heading"><h2 id="settings-detail-title">聊天</h2><span id="settings-effect" class="settings-effect">重啟後生效</span><span id="inbox-heading-account" class="settings-effect" role="status" hidden></span><span id="settings-effect-note" class="settings-effect-note" hidden></span></div>
-      <div id="settings-conflict" class="settings-notice" role="status" hidden>其他分頁已更新設定，本頁內容仍保留。<button type="button" id="reload-settings" class="secondary small">重新載入設定</button></div>
+      <div id="settings-conflict" class="settings-notice" role="status" hidden>其他分頁已更新設定，本頁內容仍保留。<button id="reload-settings" type="button" class="btn-icon" aria-label="重新載入設定" data-tip="重新載入設定"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-refresh"/></svg></button></div>
       <div id="banner" role="status" aria-live="polite"></div>
       <p id="reconnect-notice" class="settings-notice" hidden><a id="reconnect-link">重新連線查看狀態</a>，確認服務是否已恢復。</p>
       <div id="simple-setup" hidden>
@@ -371,7 +398,7 @@
           </div>
           <div class="section-head" data-advanced>
             <h2>允許的聊天</h2>
-            <button type="button" id="add-allowed" class="secondary small">新增一列</button>
+            <button type="button" id="add-allowed" class="btn-icon boxed" aria-label="新增一列" data-tip="新增一列" data-tip-align="start"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg></button>
           </div>
           <p class="hint" data-advanced style="margin-left:0">使用者 ID 以逗號分隔。空白列儲存時會略過。</p>
           <div id="allowed-rows" data-advanced></div>
@@ -398,7 +425,7 @@
                 <label for="inbox-watch-search" class="visually-hidden">搜尋對話名稱</label>
                 <input id="inbox-watch-search" type="search" placeholder="搜尋對話名稱" autocomplete="off">
                 <span id="inbox-watch-count" class="inbox-watch-count" role="status" aria-live="polite"></span>
-                <button type="button" id="inbox-watch-refresh" class="secondary">重新取得清單</button>
+                <button type="button" id="inbox-watch-refresh" class="btn-icon boxed" aria-label="重新取得清單" data-tip="重新取得清單" data-tip-align="end"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-refresh"/></svg></button>
               </div>
               <p class="hint" style="margin-left:0">勾選後立即生效，不用按儲存。</p>
               <p id="inbox-watch-error" class="field-error" role="alert" hidden></p>
@@ -415,7 +442,7 @@
                   </fieldset>
                   <label>顯示名稱（選填）<input id="inbox-manual-label" autocomplete="off"></label>
                   <p id="inbox-manual-error" class="field-error" role="alert" hidden></p>
-                  <div class="actions"><button type="button" id="inbox-manual-add">加入並儲存</button><button type="button" id="inbox-manual-cancel" class="secondary">取消</button></div>
+                  <div class="actions"><button type="button" id="inbox-manual-add" class="btn-icon-text"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-save"/></svg><span class="btn-label">加入並儲存</span></button><button type="button" id="inbox-manual-cancel" class="secondary btn-icon-text tone-danger"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-x"/></svg><span class="btn-label">取消</span></button></div>
                 </div>
               </div>
               <div class="settings-card" data-inbox-kind="dm"><div id="inbox-watch-dms" class="inbox-watch-list" role="group" aria-label="私訊"></div></div>
@@ -479,21 +506,21 @@
               <h3>① AI Provider</h3>
               <b id="ai-providers-count"></b>
               <ul id="ai-providers-list" class="ai-providers-list"></ul>
-              <button type="button" class="setup-link" data-goto-section="models">管理 AI Provider →</button>
+              <button type="button" class="setup-link" data-goto-section="models">管理 AI Provider<svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"/></svg></button>
             </div>
-            <div class="ai-arrow" aria-hidden="true">→</div>
+            <div class="ai-arrow" aria-hidden="true"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"/></svg></div>
             <div class="ai-node" id="ai-node-agents">
               <h3>② Agent</h3>
               <b id="ai-agents-count"></b>
               <p>每個 Agent 用一個 Provider，可設模型與擅長的事，<span data-assistant-name>助理</span>可以把工作派給它。</p>
-              <button type="button" class="setup-link" data-goto-section="agents">管理 Agent →</button>
+              <button type="button" class="setup-link" data-goto-section="agents">管理 Agent<svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"/></svg></button>
             </div>
-            <div class="ai-arrow" aria-hidden="true">→</div>
+            <div class="ai-arrow" aria-hidden="true"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"/></svg></div>
             <div class="ai-node" id="ai-node-brain">
               <h3>③ <span data-assistant-name>助理</span></h3>
               <b id="ai-brain-agent"></b>
               <p>回你 Telegram 訊息的 Agent。<br><span id="ai-brain-detail"></span></p>
-              <button type="button" class="setup-link" data-goto-section="brain">設定<span data-assistant-name>助理</span> →</button>
+              <button type="button" class="setup-link" data-goto-section="brain">設定<span data-assistant-name>助理</span><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"/></svg></button>
             </div>
           </div>
           <div class="settings-card" id="ai-faq">
@@ -565,7 +592,7 @@
               <div class="agent-search-bar">
                 <label for="agent-search" class="visually-hidden">搜尋 agent</label>
                 <input id="agent-search" type="search" placeholder="搜尋名稱或擅長項目">
-                <button type="button" id="add-agent" class="secondary icon-add" aria-label="新增 agent" title="新增 agent"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 3v10M3 8h10"/></svg></button>
+                <button type="button" id="add-agent" class="icon-add btn-icon boxed" aria-label="新增 agent" data-tip="新增 agent" data-tip-align="end"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg></button>
               </div>
             <div id="agent-list" class="agent-list"></div>
             </div>
@@ -583,7 +610,7 @@
             <div id="provider-panel" class="provider-panel">
               <div class="provider-row">
                 <span id="provider-installed" class="setup-brain-state"></span>
-                <button type="button" id="provider-recheck" class="secondary small">重新檢查</button>
+                <button type="button" id="provider-recheck" class="btn-icon boxed" aria-label="重新檢查" data-tip="重新檢查"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-refresh"/></svg></button>
               </div>
               <p id="provider-check" class="setup-brain-status" role="status" aria-live="polite" hidden></p>
               <p id="provider-default-note" class="setup-hint" hidden></p>
@@ -609,7 +636,7 @@
                 <label for="model-search-cursor" class="visually-hidden">搜尋模型</label>
                 <input id="model-search-cursor" class="model-search" type="search" placeholder="搜尋模型">
                 <button type="button" class="secondary small model-show-all" aria-pressed="false">顯示全部</button>
-                <button type="button" class="secondary small" data-refresh-profile="cursor">刷新目錄</button>
+                <button type="button" class="btn-icon boxed" data-refresh-profile="cursor" aria-label="刷新目錄" data-tip="刷新目錄"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-refresh"/></svg></button>
                 <span class="model-summary">cursor 尚未載入</span>
               </div>
               <div class="model-catalog-list"></div>
@@ -621,7 +648,7 @@
                 <label for="model-search-codex" class="visually-hidden">搜尋模型</label>
                 <input id="model-search-codex" class="model-search" type="search" placeholder="搜尋模型">
                 <button type="button" class="secondary small model-show-all" aria-pressed="false">顯示全部</button>
-                <button type="button" class="secondary small" data-refresh-profile="codex">刷新目錄</button>
+                <button type="button" class="btn-icon boxed" data-refresh-profile="codex" aria-label="刷新目錄" data-tip="刷新目錄"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-refresh"/></svg></button>
                 <span class="model-summary">codex 尚未載入</span>
               </div>
               <div class="model-catalog-list"></div>
@@ -633,7 +660,7 @@
                 <label for="model-search-agy" class="visually-hidden">搜尋模型</label>
                 <input id="model-search-agy" class="model-search" type="search" placeholder="搜尋模型">
                 <button type="button" class="secondary small model-show-all" aria-pressed="false">顯示全部</button>
-                <button type="button" class="secondary small" data-refresh-profile="agy">刷新目錄</button>
+                <button type="button" class="btn-icon boxed" data-refresh-profile="agy" aria-label="刷新目錄" data-tip="刷新目錄"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-refresh"/></svg></button>
                 <span class="model-summary">agy 尚未載入</span>
               </div>
               <div class="model-catalog-list"></div>
@@ -685,8 +712,8 @@
             </div>
             <div class="row update-actions">
               <button type="button" id="update-check" class="secondary small" disabled>檢查更新</button>
-              <button type="button" id="update-download" class="secondary small" disabled>下載</button>
-              <button type="button" id="update-restart" class="secondary small" disabled>重新啟動並更新</button>
+              <button type="button" id="update-download" class="secondary small btn-icon-text" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-download"/></svg><span class="btn-label">下載</span></button>
+              <button type="button" id="update-restart" class="secondary small btn-icon-text" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-apply"/></svg><span class="btn-label">重新啟動並更新</span></button>
               <button type="button" id="update-skip" class="secondary small" disabled>略過這一版</button>
             </div>
             <div class="row" id="update-previous-row" hidden><span class="update-label">舊版備份</span><span id="update-previous"></span></div>
@@ -698,7 +725,7 @@
           <div class="row todo-type-add">
             <label for="todo-type-new">新增類型</label>
             <input id="todo-type-new" type="text" autocomplete="off">
-            <button type="button" id="todo-type-add" class="secondary small">新增</button>
+            <button type="button" id="todo-type-add" class="btn-icon boxed" aria-label="新增" data-tip="新增" data-tip-align="end"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg></button>
           </div>
           <p id="todo-type-error" class="field-error todo-type-error" role="alert" hidden></p>
           <div id="todo-types-list" class="todo-type-list"></div>
@@ -813,7 +840,7 @@
         <div class="setup-card">
           <div class="setup-card-head"><h2 id="setup-done-card-title">設定完成</h2></div>
           <span id="setup-done-live" class="setup-live"><span class="setup-dot" aria-hidden="true"></span>bot 已啟動</span>
-          <div id="setup-done-address" class="setup-url"><span class="setup-text">控制台網址</span><code id="setup-done-url"></code><button type="button" id="setup-done-copy" class="secondary small">複製</button></div>
+          <div id="setup-done-address" class="setup-url"><span class="setup-text">控制台網址</span><code id="setup-done-url"></code><button type="button" id="setup-done-copy" class="btn-icon boxed" aria-label="複製" data-tip="複製"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg></button></div>
           <p id="setup-done-port" class="setup-note" hidden></p>
         </div>
         <div id="setup-done-next" class="setup-card">
@@ -827,7 +854,7 @@
       </section>
       <div id="settings-save-bar" role="status" hidden>
         <span id="settings-change-count"></span>
-        <div class="actions"><button id="discard-settings" type="button" class="secondary">放棄</button><button id="save-only" type="button" class="secondary">儲存</button><button id="save" type="button">儲存並套用</button></div>
+        <div class="actions"><button id="discard-settings" type="button" class="secondary btn-icon-text tone-danger"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-undo"/></svg><span class="btn-label">放棄</span></button><button id="save-only" type="button" class="secondary btn-icon-text"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-save"/></svg><span class="btn-label">儲存</span></button><button id="save" type="button" class="btn-icon-text"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-apply"/></svg><span class="btn-label">儲存並套用</span></button></div>
       </div>
     <section id="view-logs" data-section-panel="logs" data-advanced hidden>
       <p id="log-notice" class="status-reason"></p>
@@ -844,7 +871,7 @@
     <div id="todo-sync-editor" role="dialog" aria-modal="true" aria-labelledby="todo-sync-drawer-title">
       <div class="todo-sync-head">
         <h2 id="todo-sync-drawer-title">新增外部同步</h2>
-        <button type="button" id="todo-sync-close" class="dialog-close-icon" aria-label="關閉"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button>
+        <button type="button" id="todo-sync-close" class="dialog-close-icon btn-icon" aria-label="關閉" data-tip="關閉" data-tip-align="end"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-x"/></svg></button>
       </div>
       <nav id="todo-sync-steps" aria-label="步驟">
         <button type="button" data-step="1">1 連線</button>
@@ -893,7 +920,7 @@
               <h3>額外參數</h3>
               <p id="todo-sync-param-hint" class="todo-sync-note" hidden></p>
               <div id="todo-sync-param-rows"></div>
-              <button type="button" id="todo-sync-param-add" class="secondary small">新增參數</button>
+              <button type="button" id="todo-sync-param-add" class="btn-icon boxed" aria-label="新增參數" data-tip="新增參數" data-tip-align="start"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg></button>
             </section>
           </div>
           <div class="todo-sync-card">
@@ -960,10 +987,10 @@
         </section>
       </div>
       <div class="todo-sync-footer">
-        <button type="button" id="todo-sync-back" class="secondary" hidden>← 上一步</button>
+        <button type="button" id="todo-sync-back" class="secondary btn-icon-text" hidden><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"/></svg><span class="btn-label">上一步</span></button>
         <span class="todo-sync-footer-gap"></span>
-        <button type="button" id="todo-sync-next">下一步 →</button>
-        <button type="button" id="todo-sync-save" hidden>儲存</button>
+        <button type="button" id="todo-sync-next" class="btn-icon-text"><span class="btn-label">下一步</span><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"/></svg></button>
+        <button type="button" id="todo-sync-save" class="btn-icon-text" hidden><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-save"/></svg><span class="btn-label">儲存</span></button>
       </div>
     </div>
   </div>
@@ -972,7 +999,7 @@
     <aside id="agent-drawer" role="dialog" aria-modal="true" aria-labelledby="agent-drawer-title">
       <div class="agent-drawer-head">
         <div><span id="agent-drawer-kind"></span><h2 id="agent-drawer-title"></h2><p id="agent-drawer-path"></p></div>
-        <button type="button" id="agent-drawer-close" class="dialog-close-icon" aria-label="關閉"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button>
+        <button type="button" id="agent-drawer-close" class="dialog-close-icon btn-icon" aria-label="關閉" data-tip="關閉" data-tip-align="end"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-x"/></svg></button>
       </div>
       <div id="agent-drawer-fields">
         <label>名稱<input id="agent-skill-name" type="text" autocomplete="off" spellcheck="false" placeholder="小寫字母、數字與連字號"></label>
@@ -982,7 +1009,7 @@
       <p id="agent-drawer-error" class="field-error" role="alert" hidden></p>
       <div class="agent-drawer-foot">
         <span class="agent-drawer-state"><span id="agent-drawer-dirty" hidden>未儲存</span><span id="agent-drawer-size"></span><span id="agent-drawer-status" role="status"></span></span>
-        <span class="agent-drawer-actions"><button type="button" id="agent-skill-delete" class="secondary danger">刪除 skill</button><button type="button" id="agent-drawer-revert" class="secondary">還原</button><button type="button" id="agent-drawer-save">儲存</button></span>
+        <span class="agent-drawer-actions"><button type="button" id="agent-skill-delete" class="secondary btn-icon-text tone-danger"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-trash"/></svg><span class="btn-label">刪除 skill</span></button><button type="button" id="agent-drawer-revert" class="secondary btn-icon-text tone-danger"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-undo"/></svg><span class="btn-label">還原</span></button><button type="button" id="agent-drawer-save" class="btn-icon-text"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-save"/></svg><span class="btn-label">儲存</span></button></span>
       </div>
     </aside>
   </div>
@@ -1001,7 +1028,7 @@
       <div id="home-topic-list" role="radiogroup" aria-labelledby="home-topic-title"></div>
       <p class="hint">看不到想要的話題？到那個話題傳一則訊息（或 @bot），清單會自動出現。</p>
       <p id="home-topic-error" class="field-error" role="alert" hidden>無法取得話題清單，稍後會再試。</p>
-      <div class="actions"><button type="button" id="home-topic-cancel" class="secondary">取消</button><button type="button" id="home-topic-use">使用</button></div>
+      <div class="actions"><button type="button" id="home-topic-cancel" class="secondary tone-danger">取消</button><button type="button" id="home-topic-use">使用</button></div>
     </div>
   </div>
   <div id="todo-editor-overlay" hidden>
@@ -1050,8 +1077,8 @@
       </div>
       <p id="todo-editor-error" class="planning-error" role="alert" hidden></p>
       <div class="actions">
-        <button type="button" id="todo-editor-cancel" class="secondary">取消</button>
-        <button type="button" id="todo-editor-save">儲存</button>
+        <button type="button" id="todo-editor-cancel" class="secondary btn-icon-text tone-danger"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-x"/></svg><span class="btn-label">取消</span></button>
+        <button type="button" id="todo-editor-save" class="btn-icon-text"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-save"/></svg><span class="btn-label">儲存</span></button>
       </div>
     </div>
   </div>
@@ -1064,14 +1091,12 @@
       <div class="quick-add-footer">
         <span class="quick-add-hint">Enter 新增 · Esc 關閉</span>
         <div class="quick-add-actions">
-          <button type="button" id="qa-cancel" class="quick-add-cancel">取消</button>
-          <button type="button" id="qa-submit" class="quick-add-submit" disabled>新增</button>
+          <button type="button" id="qa-cancel" class="quick-add-cancel btn-icon-text tone-danger"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-x"/></svg><span class="btn-label">取消</span></button>
+          <button type="button" id="qa-submit" class="quick-add-submit btn-icon-text" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg><span class="btn-label">新增</span></button>
         </div>
       </div>
     </div>
-    <button type="button" id="quick-add-btn" aria-expanded="false" class="quick-add-btn">
-      <span aria-hidden="true">＋</span>新增待辦
-    </button>
+    <button type="button" id="quick-add-btn" aria-expanded="false" class="quick-add-btn btn-icon-text"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg><span class="btn-label">新增待辦</span></button>
   </div>
   <div role="status" id="todo-toast" class="todo-toast" hidden>
     <span id="todo-toast-text"></span>
@@ -1087,7 +1112,7 @@
     <div class="todo-context-submenu-wrapper">
       <button type="button" role="menuitem" class="todo-context-item todo-context-parent" data-action="type-menu" aria-haspopup="menu" aria-expanded="false">
         <span class="todo-context-label">設定類型</span>
-        <span class="todo-context-arrow" aria-hidden="true">▶</span>
+        <span class="todo-context-arrow" aria-hidden="true"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"/></svg></span>
       </button>
       <div id="todo-context-type-submenu" role="menu" aria-label="設定類型" class="todo-context-submenu" tabindex="-1" hidden></div>
     </div>
@@ -1096,18 +1121,18 @@
   </div>
   <div id="schedule-create-container" class="schedule-create-container" hidden>
     <section id="schedule-create-card" class="schedule-create-card" role="dialog" aria-labelledby="schedule-create-title" aria-modal="false" hidden></section>
-    <button type="button" id="schedule-create-open" class="schedule-create-open">＋ 新增排程</button>
+    <button type="button" id="schedule-create-open" class="schedule-create-open btn-icon-text"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg><span class="btn-label">新增排程</span></button>
   </div>
   <div id="schedule-create-toast" role="status" class="schedule-create-toast" hidden>已建立</div>
 <button type="button" id="runtime-info" aria-label="更新紀錄" hidden></button>
 <dialog id="inbox-photo-dialog" class="inbox-photo-dialog" aria-label="圖片">
-  <button type="button" id="inbox-photo-close" class="secondary">關閉</button>
+  <button type="button" id="inbox-photo-close" class="btn-icon" aria-label="關閉" data-tip="關閉" data-tip-align="end"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-x"/></svg></button>
 </dialog>
 <div id="changelog-overlay" hidden>
   <div id="changelog-dialog" role="dialog" aria-modal="true" aria-labelledby="changelog-title" tabindex="-1">
     <div class="changelog-header">
       <h2 id="changelog-title">更新紀錄</h2>
-      <button type="button" id="changelog-close" class="dialog-close-icon" aria-label="關閉"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button>
+      <button type="button" id="changelog-close" class="dialog-close-icon btn-icon" aria-label="關閉" data-tip="關閉" data-tip-align="end"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-x"/></svg></button>
     </div>
     <div id="changelog-body" tabindex="0" role="region" aria-label="更新內容"></div>
   </div>
@@ -1118,6 +1143,7 @@
 <script src="/static/js/core/state.js"></script>
 <script src="/static/js/core/banner.js"></script>
 <script src="/static/js/core/events.js"></script>
+<script src="/static/js/shell/icons.js"></script>
 <script src="/static/js/shell/url.js"></script>
 <script src="/static/js/shell/page-state.js"></script>
 <script src="/static/js/shell/status.js"></script>

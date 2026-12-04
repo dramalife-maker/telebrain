@@ -157,7 +157,7 @@ async function renderAdviceThread(adviceId) {
   sendBtn.type = 'submit';
   sendBtn.id = 'inbox-thread-send';
   sendBtn.className = 'inbox-thread-send-btn';
-  sendBtn.textContent = '送出';
+  decorateButton(sendBtn, { icon: 'send', label: '送出', withText: true });
 
   footer.append(label, textarea, sendBtn);
 

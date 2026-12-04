@@ -97,8 +97,13 @@ function renderBrainList() {
 async function copyBrainCommand(command, button) {
   try {
     await navigator.clipboard.writeText(command);
-    button.textContent = '已複製';
+    setButtonIcon(button, 'check');
+    setButtonLabel(button, '已複製');
   } catch (_) {
+    // 失敗的說明必須直接看得到
+    button.className = 'secondary small';
+    button.removeAttribute('aria-label');
+    delete button.dataset.tip;
     button.textContent = '無法複製，請手動選取';
   }
 }
@@ -109,8 +114,8 @@ function brainStepList(steps) {
     const item = brainElement('li', '', step.text);
     if (step.command) {
       const line = brainElement('div', 'setup-brain-command');
-      const button = brainElement('button', 'secondary small', '複製');
-      button.type = 'button';
+      const button = iconButton({ icon: 'copy', label: '複製' });
+      button.dataset.tipAlign = 'end';
       button.addEventListener('click', () => copyBrainCommand(step.command, button));
       line.append(brainElement('code', '', step.command), button);
       item.appendChild(line);

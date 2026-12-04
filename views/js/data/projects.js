@@ -82,8 +82,8 @@ function buildProjectRow(project, field) {
   const value = ctxEl('span', field.mono ? 'ctx-value ctx-mono' : 'ctx-value');
   const status = ctxEl('span', 'ctx-status');
   status.setAttribute('role', 'status');
-  const edit = ctxButton('修改', 'secondary small ctx-edit');
-  edit.setAttribute('aria-label', '修改' + field.label);
+  const edit = ctxButton('修改' + field.label, 'ctx-edit', { icon: 'pencil' });
+  edit.dataset.tipAlign = 'end';
   main.append(value, status, edit);
   row.appendChild(main);
 
@@ -98,8 +98,8 @@ function buildProjectRow(project, field) {
   input.setAttribute('aria-label', field.label);
   editor.appendChild(input);
   const actions = ctxEl('div', 'ctx-editor-actions');
-  const cancel = ctxButton('取消', 'secondary ctx-cancel');
-  const save = ctxButton('儲存', 'ctx-save');
+  const cancel = ctxButton('取消', 'secondary ctx-cancel', { icon: 'x', tone: 'danger', withText: true });
+  const save = ctxButton('儲存', 'ctx-save', { icon: 'save', withText: true });
   actions.append(cancel, save);
   editor.appendChild(actions);
   row.appendChild(editor);
@@ -233,6 +233,7 @@ function buildWritableCard(project) {
     card.dataset.writable = project.writable ? 'true' : 'false';
     title.textContent = '可寫 · ' + (project.writable ? '已開啟' : '關閉');
     toggle.textContent = project.writable ? '關閉可寫' : '開啟可寫…';
+    setButtonTone(toggle, project.writable ? 'danger' : 'success');
   };
   render();
   const apply = async writable => {

@@ -6,7 +6,7 @@ function adviceDismissButton(advice) {
   dismissBtn.type = 'button';
   dismissBtn.id = 'inbox-advice-dismiss';
   dismissBtn.className = 'inbox-btn-secondary';
-  dismissBtn.textContent = '略過';
+  decorateButton(dismissBtn, { icon: 'x', label: '略過' });
   dismissBtn.addEventListener('click', () => {
     if (typeof handleDismissItem === 'function') {
       handleDismissItem('advice', advice.id, advice.summary || ('建議 #' + advice.id));
@@ -46,7 +46,8 @@ function renderAdviceTodoAction(advice, mainCol) {
   btn.id = 'inbox-advice-accept';
   btn.className = 'inbox-btn-primary';
   btn.disabled = busy;
-  btn.textContent = busy ? '加入中…' : '加入待辦';
+  if (busy) btn.textContent = '加入中…';
+  else decorateButton(btn, { icon: 'plus', label: '加入待辦', withText: true });
 
   const hint = document.createElement('span');
   hint.setAttribute('role', 'status');
@@ -356,7 +357,8 @@ function renderCandidateDetail(candidate, container, tz) {
   const backBtn = document.createElement('button');
   backBtn.type = 'button';
   backBtn.className = 'drill-back';
-  backBtn.textContent = '← 收件匣';
+  decorateButton(backBtn, { icon: 'chevron-left', label: '收件匣' });
+  backBtn.dataset.tipAlign = 'start';
   container.appendChild(backBtn);
 
   const isBusy = inboxBusyItems.has(candidate.id);
@@ -417,7 +419,7 @@ function renderCandidateDetail(candidate, container, tz) {
     acceptBtn.appendChild(sp);
     acceptBtn.appendChild(document.createTextNode('加入中…'));
   } else {
-    acceptBtn.textContent = '加入待辦';
+    decorateButton(acceptBtn, { icon: 'plus', label: '加入待辦', withText: true });
   }
 
   const dismissBtn = document.createElement('button');
@@ -425,7 +427,7 @@ function renderCandidateDetail(candidate, container, tz) {
   dismissBtn.id = 'inbox-cand-dismiss';
   dismissBtn.className = 'inbox-btn-secondary';
   dismissBtn.disabled = isBusy;
-  dismissBtn.textContent = '略過';
+  decorateButton(dismissBtn, { icon: 'x', label: '略過' });
 
   const statusMsg = document.createElement('span');
   statusMsg.setAttribute('role', 'status');
@@ -770,7 +772,8 @@ function renderAdviceDetail(advice, container, tz) {
   const backBtn = document.createElement('button');
   backBtn.type = 'button';
   backBtn.className = 'drill-back';
-  backBtn.textContent = '← 收件匣';
+  decorateButton(backBtn, { icon: 'chevron-left', label: '收件匣' });
+  backBtn.dataset.tipAlign = 'start';
   container.appendChild(backBtn);
 
   const layout = document.createElement('div');
@@ -897,7 +900,8 @@ function renderAdviceDetail(advice, container, tz) {
   copyBtn.type = 'button';
   copyBtn.id = 'inbox-advice-copy';
   copyBtn.className = 'inbox-btn-secondary inbox-btn-small';
-  copyBtn.textContent = '複製草稿';
+  decorateButton(copyBtn, { icon: 'copy', label: '複製草稿' });
+  copyBtn.dataset.tipAlign = 'end';
 
   copyWrap.append(copyStatus, copyBtn);
   draftHead.append(draftHeading, copyWrap);

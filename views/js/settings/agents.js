@@ -3,11 +3,11 @@
 
 const agentField = (label, field, control) =>
   '<div class="row agent-field"><label>' + label + '</label><span class="agent-value" data-show="' + field + '"></span>' +
-  '<span class="agent-editor" hidden>' + control + '</span><button type="button" class="secondary small agent-edit-field">修改</button></div>';
+  '<span class="agent-editor" hidden>' + control + '</span><button type="button" class="agent-edit-field"></button></div>';
 
 const AGENT_DETAIL =
-  '<div class="agent-head"><h3 class="agent-name"></h3><button type="button" class="secondary small agent-toggle-btn"></button>' +
-    '<button type="button" class="secondary small danger agent-delete-btn">刪除…</button></div>' +
+  '<div class="agent-head"><h3 class="agent-name"></h3><button type="button" class="agent-toggle-btn"></button>' +
+    '<button type="button" class="agent-delete-btn"></button></div>' +
   '<p class="agent-sub"></p>' +
   '<input data-f="enabled" type="checkbox" hidden>' +
   '<div class="agent-card"><h4>身分</h4>' +
@@ -24,7 +24,7 @@ const AGENT_DETAIL =
     '<div class="row"><label>可存取專案</label><div class="agent-project-list"></div></div>' +
   '</div>' +
   '<div class="agent-card"><h4>記憶</h4><div class="agent-memory"></div></div>' +
-  '<div class="agent-card"><h4>Skill<button type="button" class="secondary small agent-skill-add" disabled>＋ 新增 skill</button></h4><div class="agent-skill-list"></div></div>';
+  '<div class="agent-card"><h4>Skill<button type="button" class="agent-skill-add" disabled></button></h4><div class="agent-skill-list"></div></div>';
 
 // 清單重畫前選中的 agent 名稱，重畫後選回它。
 let selectedAgentName = '';
@@ -69,6 +69,15 @@ function addAgentRow(name, agent, isNew) {
   row.className = 'item-row agent-item-row';
   row.hidden = true;
   row.innerHTML = AGENT_DETAIL;
+  decorateButton(row.querySelector('.agent-toggle-btn'), { icon: 'power', label: '停用' });
+  decorateButton(row.querySelector('.agent-delete-btn'), { icon: 'trash', label: '刪除 agent', tone: 'danger' });
+  const skillAdd = row.querySelector('.agent-skill-add');
+  decorateButton(skillAdd, { icon: 'plus', label: '新增 skill' });
+  skillAdd.dataset.tipAlign = 'end';
+  for (const button of row.querySelectorAll('.agent-edit-field')) {
+    decorateButton(button, { icon: 'pencil', label: '修改' });
+    button.dataset.tipAlign = 'end';
+  }
 
   const listItem = document.createElement('button');
   listItem.type = 'button';
@@ -134,7 +143,9 @@ function addAgentRow(name, agent, isNew) {
     show('home_dir', homeInput.value.trim() || row.agentHome.info?.default_home || '（預設資料夾）');
     const id = row.agentHome.id || row.agentHome.info?.id;
     row.querySelector('.agent-sub').textContent = [curGoodAt, id ? `編號 ${id}` : ''].filter(Boolean).join(' · ');
-    row.querySelector('.agent-toggle-btn').textContent = curEnabled ? '停用' : '啟用';
+    const toggle = row.querySelector('.agent-toggle-btn');
+    setButtonLabel(toggle, curEnabled ? '停用' : '啟用');
+    setButtonTone(toggle, curEnabled ? 'danger' : 'success');
     listItem.querySelector('.agent-list-name').textContent = curName;
     listItem.querySelector('.agent-list-sub').textContent = curEnabled ? curGoodAt : '已停用';
     listItem.querySelector('.agent-dot').dataset.enabled = curEnabled ? 'true' : 'false';

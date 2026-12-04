@@ -86,7 +86,7 @@ function renderScheduleRuleEditor(container, options = {}) {
       <div id="${prefix}-times" class="rule-times">
         ${times.map(t => `<input type="time" class="${prefix}-time sc-time" value="${t}">`).join('')}
       </div>
-      <button type="button" id="${prefix}-add-time" class="rule-add-time">＋ 時間</button>
+      <button type="button" id="${prefix}-add-time" class="rule-add-time"></button>
     `;
 
     const repeatSelect = container.querySelector(`#${prefix}-repeat`);
@@ -116,6 +116,7 @@ function renderScheduleRuleEditor(container, options = {}) {
 
     const addTimeBtn = container.querySelector(`#${prefix}-add-time`);
     if (addTimeBtn) {
+      decorateButton(addTimeBtn, { icon: 'plus', label: '新增時間' });
       addTimeBtn.addEventListener('click', () => {
         const input = document.createElement('input');
         input.type = 'time';

@@ -104,8 +104,9 @@ function showToolError(tool, reason, retryFn) {
 
   const retryBtn = document.createElement('button');
   retryBtn.type = 'button';
-  retryBtn.className = 'tool-error-retry secondary small';
-  retryBtn.textContent = '重試';
+  retryBtn.className = 'tool-error-retry';
+  decorateButton(retryBtn, { icon: 'refresh', label: '重試' });
+  retryBtn.dataset.tipAlign = 'end';
   retryBtn.addEventListener('click', () => {
     const cb = toolRetryCallbacks[tool];
     if (cb) cb();

@@ -392,14 +392,6 @@
   .inbox-expired-summary::-webkit-details-marker {
     display: none;
   }
-  .inbox-expired-summary::before {
-    content: '▸ ';
-    font-size: var(--font-small);
-    margin-right: 4px;
-  }
-  details[open] > .inbox-expired-summary::before {
-    content: '▾ ';
-  }
   .inbox-expired-actions {
     padding: 4px 20px 8px;
   }
@@ -1017,34 +1009,9 @@
     padding: 1px 6px;
     border-radius: 4px;
   }
-  .schedule-btn-edit {
-    font-size: 13px;
-    padding: 4px 10px;
-    border: 1px solid #E4E4E7;
-    background: #FFFFFF;
-    color: var(--text);
-    border-radius: 6px;
-    cursor: pointer;
-    font-family: inherit;
-    min-height: auto;
-  }
-  .schedule-btn-edit:hover {
-    background: #F4F4F5;
-  }
   .schedule-btn-expand {
     align-self: flex-start;
     margin-left: 126px;
-    border: none;
-    background: none;
-    padding: 0;
-    color: #2449D8;
-    font-size: 13px;
-    cursor: pointer;
-    min-height: auto;
-  }
-  .schedule-btn-expand:hover {
-    background: none;
-    text-decoration: underline;
   }
   .schedule-editor {
     display: flex;
@@ -1069,8 +1036,7 @@
   .schedule-create-description, .schedule-create-hint { margin: 0; color: #52525B; font-size: 12px; }
   .schedule-create-footer, .schedule-create-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
   #schedule-create-card .schedule-create-actions button,
-  #schedule-create-card .schedule-create-group button,
-  #schedule-create-card #sc-add-time { min-height: 0; padding: 6px 12px; border: 1px solid #D4D4D8; border-radius: 6px; background: #FFFFFF; color: #18181B; font-size: 13px; line-height: 1.3; cursor: pointer; }
+  #schedule-create-card .schedule-create-group button { min-height: 0; padding: 6px 12px; border: 1px solid #D4D4D8; border-radius: 6px; background: #FFFFFF; color: #18181B; font-size: 13px; line-height: 1.3; cursor: pointer; }
   #schedule-create-card .schedule-create-actions button.primary { background: #18181B; border-color: #18181B; color: #FFFFFF; }
   #schedule-create-card .schedule-create-group button[aria-pressed="true"] { background: #18181B; border-color: #18181B; color: #FFFFFF; }
   #schedule-create-card .schedule-create-actions button:disabled { opacity: .5; }
@@ -1212,20 +1178,6 @@
     border-radius: 6px;
     background: #FFFFFF;
     color: #18181B;
-  }
-  .schedule-rule-editor .rule-add-time {
-    font-size: 13px;
-    padding: 6px 10px;
-    border: 1px solid #D4D4D8;
-    background: #FFFFFF;
-    color: #18181B;
-    border-radius: 6px;
-    cursor: pointer;
-    font-family: inherit;
-    min-height: auto;
-  }
-  .schedule-rule-editor .rule-add-time:hover {
-    background: #F4F4F5;
   }
   .schedule-rule-editor-preview {
     font-size: 12px;
@@ -1692,10 +1644,6 @@
     display: flex;
     gap: 8px;
     align-items: center;
-  }
-  .quick-add-btn span {
-    font-size: 18px;
-    line-height: 1;
   }
 
   /* 底部提示 (Toast) */
@@ -2303,27 +2251,7 @@
     #view-settings nav.side { padding-bottom: 48px; }
     .list-detail > .list-detail-body, #view-data .main-body, #view-schedule #schedule-detail, #view-inbox .inbox-detail { flex: 0 0 auto; overflow: visible; }
   }
-  .drill-back {
-    display: none;
-  }
   @media (max-width: 640px) {
-    .drill-back {
-      display: inline-flex;
-      align-items: center;
-      background: transparent;
-      border: none;
-      color: var(--accent, #2563EB);
-      font-size: 14px;
-      font-weight: 500;
-      padding: 6px 0;
-      margin-bottom: 12px;
-      cursor: pointer;
-      text-align: left;
-      width: auto;
-    }
-    .drill-back:hover {
-      text-decoration: underline;
-    }
     .list-detail:not([data-drill="detail"]) > .list-detail-body,
     .list-detail:not([data-drill="detail"]) > .list-detail-detail,
     .list-detail:not([data-drill="detail"]) > .main-body {
@@ -2365,7 +2293,7 @@
   #settings-save-bar[hidden], .settings-save-bar[hidden], .settings-badge[hidden] { display: none; }
   .settings-badge { font-size: var(--font-small); font-weight: 500; padding: 1px 6px; margin-left: 8px; border-radius: 4px; background: var(--dirty-bg); color: var(--dirty-text); }
   .settings-group-label .settings-badge, .automation-side .settings-badge { display: inline-block; flex: 0 0 auto; width: 8px; height: 8px; margin-left: 8px; padding: 0; border-radius: 50%; background: var(--pending-text); color: transparent; font-size: 0; overflow: hidden; }
-  #discard-settings, #heartbeat-discard { background: transparent; color: var(--pending-text); border-color: var(--pending-text); }
+  #discard-settings, #heartbeat-discard { background: var(--surface); color: var(--danger); border-color: var(--danger-line); }
   #save, #heartbeat-save { min-width: 44px; min-height: 44px; }
   #settings-save-bar button, .settings-save-bar button { min-height: 44px; }
   #settings-apply-overlay { position: fixed; inset: 0; z-index: 200; display: flex; align-items: center; justify-content: center; padding: 16px; background: var(--dialog-backdrop); }
@@ -2515,12 +2443,11 @@
   .readfirst-editor { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: 176px; }
   .readfirst-editor > input, .readfirst-editor > select, .readfirst-editor > textarea { flex: 1 1 160px; width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--input-border); border-radius: var(--radius-button); background: var(--input); color: var(--text); font: inherit; }
   .readfirst-editor[hidden], .readfirst-edit[hidden] { display: none; }
-  .readfirst-row:has(input[type=password]) .readfirst-edit { color: var(--danger); }
   #view-settings:not(.simple-setup) .readfirst-row #token-set-note { display: none; }
   .agent-layout { display: flex; align-items: flex-start; gap: 16px; }
   .agent-side { flex: 0 0 250px; position: sticky; top: 0; max-height: calc(100vh - 220px); display: flex; flex-direction: column; background: var(--nav); border: 1px solid var(--border); border-radius: var(--radius-panel); }
   .agent-search-bar { display: flex; gap: 8px; padding: 12px 10px; align-items: center; }
-  /* 與同列的 .icon-add 同高 */
+  /* 與同列的新增鈕同高 */
   #agent-search { flex: 1; min-width: 0; box-sizing: border-box; height: 36px; padding: 7px 10px; border: 1px solid var(--input-border); border-radius: var(--radius-button); font: inherit; font-size: var(--font-secondary); }
   .agent-list { overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 0 8px 10px; }
   .agent-list .agent-list-item { flex: 0 0 auto; display: flex; align-items: flex-start; gap: 10px; width: 100%; margin: 0; padding: 8px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--text); text-align: left; font: inherit; }
@@ -2615,8 +2542,6 @@
   #context-search:focus { border-color: var(--text); }
   #context-groups { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 8px 16px; }
   .context-group-title { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 14px 8px 4px; font-size: var(--font-small); font-weight: 600; color: var(--subtle); }
-  #context-nav .context-add { min-height: 24px; padding: 0 4px; background: transparent; color: var(--accent); font-size: var(--font-small); border-radius: var(--radius-button); }
-  #context-nav .context-add:hover { background: transparent; color: var(--accent-hover); text-decoration: underline; }
   #context-nav .context-item { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 8px 10px; border-radius: 6px; background: transparent; color: var(--text); text-align: left; font-size: var(--font-body); font-weight: 400; white-space: normal; }
   #context-nav .context-item:hover { background: var(--nav-hover); }
   #context-nav .context-item[aria-current="true"] { background: var(--surface); font-weight: 600; }
@@ -2660,7 +2585,6 @@
   .ctx-risk-title { font-weight: 500; }
   .ctx-risk[data-writable="true"] .ctx-risk-title { color: var(--risk-text); }
   .ctx-writable-toggle { flex: 0 0 auto; font-size: var(--font-secondary); }
-  .ctx-risk[data-writable="false"] .ctx-writable-toggle { border-color: var(--risk-border); color: var(--risk-text); }
   .ctx-card > .ctx-error { flex: 1 0 100%; }
   .ctx-rows { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-panel); }
   .ctx-row { padding: 12px 16px; border-bottom: 1px solid var(--divider); }
@@ -3505,3 +3429,37 @@
 #update-notes { flex: 1; min-width: 0; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; font-size: var(--font-body); }
 
 #update-previous { min-width: 0; overflow-wrap: anywhere; }
+
+/* 圖示按鈕（js/shell/icons.js） */
+.icon-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+svg.icon { width: 16px; height: 16px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+button.btn-icon { position: relative; display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; width: 32px; height: 32px; min-width: 32px; min-height: 32px; padding: 0; border: 1px solid transparent; border-radius: var(--radius-input); background: transparent; color: var(--subtle); }
+button.btn-icon:hover { background: var(--divider); border-color: var(--border); color: var(--text); }
+button.btn-icon.boxed { width: 36px; height: 36px; min-width: 36px; min-height: 36px; background: var(--surface); border-color: var(--border); }
+button.btn-icon-text { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+button.btn-icon[hidden], button.btn-icon-text[hidden] { display: none; }
+#schedule-create-card .schedule-create-actions button.btn-icon-text.tone-danger { color: var(--danger); border-color: var(--danger-line); }
+.agent-skill-row { display: flex; align-items: center; gap: 2px; padding-right: 12px; border-bottom: 1px solid var(--divider); }
+.agent-skill-row:last-child { border-bottom: 0; }
+.agent-card .agent-skill-row .agent-pick { flex: 1; min-width: 0; border-bottom: 0; }
+button.btn-icon.drill-back { display: none; }
+@media (max-width: 640px) { button.btn-icon.drill-back { display: inline-flex; justify-content: flex-start; margin-bottom: 8px; color: var(--accent); } }
+.top-bar nav.tools button:not([hidden]) { display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
+@media (max-width: 640px) { .top-bar nav.tools button:not([hidden]) { flex-direction: column; gap: 2px; padding: 4px 2px; font-size: var(--font-small); } }
+.view-link svg.icon, .setup-link svg.icon, #overview-inbox-link svg.icon { display: inline-block; margin-left: 4px; vertical-align: -3px; }
+.inbox-expired-summary svg.icon { display: inline-block; margin-right: 4px; vertical-align: -3px; }
+details[open] > .inbox-expired-summary svg.icon { transform: rotate(90deg); }
+button.btn-icon.tone-danger, button.btn-icon.tone-danger:hover, button.btn-icon-text.tone-danger, button.btn-icon-text.tone-danger:hover, button.tone-danger, button.secondary.tone-danger { color: var(--danger); }
+button.btn-icon.tone-danger:hover { background: var(--danger-bg); border-color: var(--danger-line); }
+button.btn-icon-text.tone-danger { background: var(--surface); border: 1px solid var(--danger-line); }
+button.btn-icon-text.tone-danger:hover { background: var(--danger-bg); }
+button.btn-icon.tone-success, button.btn-icon.tone-success:hover, button.tone-success, button.secondary.tone-success { color: var(--success); }
+button.btn-icon.tone-success:hover { background: var(--success-hover); border-color: var(--success-line); }
+button.btn-icon.tone-accent, button.btn-icon.tone-accent:hover { color: var(--accent); }
+button.btn-icon.tone-accent:hover { background: var(--selected); border-color: var(--accent); }
+button[data-tip]:hover::after, button[data-tip]:focus-visible::after { content: attr(data-tip); position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); z-index: 300; padding: 3px 8px; border-radius: var(--radius-button); background: var(--primary); color: #FFFFFF; font-size: var(--font-small); font-weight: 400; line-height: 1.5; white-space: nowrap; pointer-events: none; }
+button[data-tip-align="end"]:hover::after, button[data-tip-align="end"]:focus-visible::after { left: auto; right: 0; transform: none; }
+button[data-tip-align="start"]:hover::after, button[data-tip-align="start"]:focus-visible::after { left: 0; transform: none; }
+@media (max-width: 640px) {
+  button.btn-icon, button.btn-icon.boxed { width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
+}

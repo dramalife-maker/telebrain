@@ -57,8 +57,8 @@ function providerEnvRow(name, value) {
   valueInput.placeholder = '值';
   // 選取整段，打字就取代遮罩
   valueInput.addEventListener('focus', () => valueInput.select());
-  const remove = brainElement('button', 'secondary small', '移除');
-  remove.type = 'button';
+  const remove = iconButton({ icon: 'trash', label: '移除', tone: 'danger' });
+  remove.dataset.tipAlign = 'end';
   remove.dataset.e = 'remove';
   remove.addEventListener('click', () => { row.remove(); updateSettingsState(); });
   row.append(nameInput, valueInput, remove);
@@ -102,8 +102,9 @@ function providerItem(provider) {
   const env = brainElement('div', 'provider-env');
   env.dataset.p = 'env';
   env.append(...Object.entries(provider.env || {}).map(([name, value]) => providerEnvRow(name, value)));
-  const addEnv = brainElement('button', 'secondary small', '新增環境變數');
-  addEnv.type = 'button';
+  const addEnv = iconButton({ icon: 'plus', label: '新增環境變數' });
+  addEnv.classList.add('boxed');
+  addEnv.dataset.tipAlign = 'start';
   addEnv.dataset.p = 'add-env';
   addEnv.addEventListener('click', () => {
     const row = providerEnvRow('', '');

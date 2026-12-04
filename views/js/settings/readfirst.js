@@ -42,18 +42,21 @@ function initializeReadfirstRows() {
     if (input.id === 'f-brain.briefing' || input.tagName === 'TEXTAREA') {
       expand = document.createElement('button');
       expand.type = 'button';
-      expand.className = 'secondary small readfirst-expand';
-      expand.textContent = '展開';
+      expand.className = 'readfirst-expand';
+      decorateButton(expand, { icon: 'chevron-down', label: '展開' });
       expand.hidden = true;
     }
     const edit = document.createElement('button');
     edit.type = 'button';
-    edit.className = 'secondary readfirst-edit';
-    edit.textContent = settingsSecretPaths[input.id] ? '更換' : '修改';
+    edit.className = 'readfirst-edit';
+    decorateButton(edit, { icon: 'pencil', label: settingsSecretPaths[input.id] ? '更換' : '修改' });
+    edit.dataset.tipAlign = 'end';
     const cancel = document.createElement('button');
-    cancel.type = 'button'; cancel.className = 'secondary readfirst-cancel'; cancel.textContent = '取消';
+    cancel.type = 'button'; cancel.className = 'readfirst-cancel';
+    decorateButton(cancel, { icon: 'x', label: '取消', tone: 'danger' });
     const confirm = document.createElement('button');
-    confirm.type = 'button'; confirm.className = 'readfirst-confirm'; confirm.textContent = '確定';
+    confirm.type = 'button'; confirm.className = 'readfirst-confirm';
+    decorateButton(confirm, { icon: 'check', label: '確定', tone: 'accent' });
     editor.append(cancel, confirm);
     if (expand) {
       summary.append(label, value, badge, expand, edit);
@@ -67,7 +70,6 @@ function initializeReadfirstRows() {
     if (expand) {
       expand.onclick = () => {
         meta.expanded = !meta.expanded;
-        expand.textContent = meta.expanded ? '收起' : '展開';
         refreshReadfirstRows();
       };
     }
@@ -154,8 +156,8 @@ function refreshReadfirstRows(changes = settingsChanges()) {
         if (lines.length > 3) {
           if (meta.expand) {
             meta.expand.hidden = false;
-            const targetText = meta.expanded ? '收起' : '展開';
-            if (meta.expand.textContent !== targetText) meta.expand.textContent = targetText;
+            setButtonLabel(meta.expand, meta.expanded ? '收起' : '展開');
+            setButtonIcon(meta.expand, meta.expanded ? 'chevron-up' : 'chevron-down');
           }
           text = meta.expanded ? val : lines.slice(0, 3).join('\n');
         } else {
@@ -304,6 +306,7 @@ for (const button of document.querySelectorAll('#view-settings nav.side [data-se
 }
 el('settings-search').addEventListener('input', filterSettingsGroups);
 
+const APPLY_CONFIRM_LABEL = '套用並重啟';
 let confirmDialogTrigger = null;
 let confirmDialogCallbacks = {};
 
@@ -335,6 +338,8 @@ function openConfirmDialog({
 
   const confirmBtn = el('confirm-settings-apply');
   confirmBtn.textContent = confirmLabel;
+  confirmBtn.classList.remove('btn-icon-text');
+  if (confirmLabel === APPLY_CONFIRM_LABEL) decorateButton(confirmBtn, { icon: 'apply', label: confirmLabel, withText: true });
   if (danger) {
     confirmBtn.classList.add('danger');
   } else {
@@ -343,12 +348,14 @@ function openConfirmDialog({
 
   const cancelBtn = el('cancel-settings-apply');
   cancelBtn.textContent = cancelLabel;
+  setButtonTone(cancelBtn, cancelLabel === '取消' ? 'danger' : null);
 
   const altBtn = el('alternative-settings-apply');
   if (altBtn) {
     const altText = typeof alternative === 'string' ? alternative : alternative?.label;
     if (altText) {
       altBtn.textContent = altText;
+      setButtonTone(altBtn, altText === '改為停用' ? 'danger' : null);
       altBtn.hidden = false;
     } else {
       altBtn.hidden = true;
@@ -379,7 +386,7 @@ function openSettingsApplyDialog() {
   openConfirmDialog({
     title: '套用並重啟 bot？',
     body: '套用後 bot 會重新啟動，約需數秒；期間 Telegram 的新訊息會在啟動後處理，進行中的工作最多等待 60 秒後中斷。',
-    confirmLabel: '套用並重啟',
+    confirmLabel: APPLY_CONFIRM_LABEL,
     cancelLabel: '先不要',
     onConfirm: () => runSettingsAction(true),
   });

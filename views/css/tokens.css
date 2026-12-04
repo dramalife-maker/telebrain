@@ -7,7 +7,8 @@
     --primary: #18181B; --success: #15803D; --danger: #B42318;
     --ink: var(--text); --raised: var(--divider); --warn: #CA8A04;
     --success-bg: #DCFCE7; --success-text: #166534;
-    --danger-bg: #FEF2F2; --danger-text: #991B1B;
+    --danger-bg: #FEF2F2; --danger-text: #991B1B; --danger-line: #F3C1BD;
+    --success-hover: #F0FDF4; --success-line: #BBF7D0;
     --pending-bg: #FEF3C7; --pending-text: #713F12;
     --dirty-bg: #FFEDD5; --dirty-text: #7C2D12;
     --dirty-border: #D6B49A;

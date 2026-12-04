@@ -153,8 +153,9 @@ function renderOverviewTodoRow(todo, opts = {}) {
 
   const cancelBtn = document.createElement('button');
   cancelBtn.type = 'button';
-  cancelBtn.className = 'secondary small danger todo-cancel-btn';
-  cancelBtn.textContent = '取消';
+  cancelBtn.className = 'todo-cancel-btn';
+  decorateButton(cancelBtn, { icon: 'x', label: '取消', tone: 'danger' });
+  cancelBtn.dataset.tipAlign = 'end';
   cancelBtn.addEventListener('click', async () => {
     const prevStatus = todoRecord(todoId).status || 'open';
     try {
@@ -371,7 +372,7 @@ function renderOverviewTodos() {
     label.textContent = '已完成 ' + completedForDay.length;
     const arrow = document.createElement('span');
     arrow.id = 'overview-completed-arrow';
-    arrow.textContent = overviewCompletedExpanded ? '▾' : '▸';
+    arrow.appendChild(iconSvg(overviewCompletedExpanded ? 'chevron-down' : 'chevron-right'));
     completedToggle.append(label, arrow);
   }
   if (completedList) {
@@ -396,7 +397,7 @@ function renderOverviewTodos() {
     undatedToggle.hidden = !planningToday;
     undatedToggle.setAttribute('aria-expanded', overviewUndatedExpanded ? 'true' : 'false');
   }
-  if (undatedArrow) undatedArrow.textContent = overviewUndatedExpanded ? '▾' : '▸';
+  if (undatedArrow) undatedArrow.replaceChildren(iconSvg(overviewUndatedExpanded ? 'chevron-down' : 'chevron-right'));
 
   if (undatedPreview) {
     if (overviewUndatedExpanded || undated.length === 0) {
@@ -472,7 +473,7 @@ function updateOverviewInboxEntry(data) {
   const pendingCount = Number(current.pending_count || 0);
 
   if (linkEl) {
-    linkEl.textContent = `${pendingCount} →`;
+    linkEl.replaceChildren(String(pendingCount), iconSvg('chevron-right'));
     linkEl.hidden = false;
   }
 

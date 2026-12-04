@@ -159,31 +159,35 @@ function requestCloseAgentDrawer() {
   });
 }
 
-function deleteAgentSkill() {
-  const drawer = agentDrawer;
-  if (drawer?.kind !== 'skill') return;
+function confirmDeleteAgentSkill(name, onConfirm) {
   openConfirmDialog({
-    title: `刪除 skill「${drawer.saved.name}」？`,
+    title: `刪除 skill「${name}」？`,
     body: '會刪掉家裡這個 skill 的整個資料夾，無法復原。',
     confirmLabel: '刪除',
     cancelLabel: '取消',
     danger: true,
-    onConfirm: async () => {
-      // busy 期間不能關閉、儲存或再刪一次
-      drawer.busy = true;
+    onConfirm,
+  });
+}
+
+function deleteAgentSkill() {
+  const drawer = agentDrawer;
+  if (drawer?.kind !== 'skill') return;
+  confirmDeleteAgentSkill(drawer.saved.name, async () => {
+    // busy 期間不能關閉、儲存或再刪一次
+    drawer.busy = true;
+    renderAgentDrawer();
+    const { error } = await agentRequest(agentSkillURL(drawer), { method: 'DELETE' });
+    drawer.busy = false;
+    if (error) {
+      showAgentDrawerError(error);
       renderAgentDrawer();
-      const { error } = await agentRequest(agentSkillURL(drawer), { method: 'DELETE' });
-      drawer.busy = false;
-      if (error) {
-        showAgentDrawerError(error);
-        renderAgentDrawer();
-        return;
-      }
-      await loadAgentSkills(drawer.row);
-      drawer.opener = null;
-      drawer.ref = null;
-      if (agentDrawer === drawer) closeAgentDrawer();
-    },
+      return;
+    }
+    await loadAgentSkills(drawer.row);
+    drawer.opener = null;
+    drawer.ref = null;
+    if (agentDrawer === drawer) closeAgentDrawer();
   });
 }
 

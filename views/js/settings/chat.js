@@ -112,14 +112,14 @@ function addAllowedRow(chatId, access, expanded) {
         '<span class="allowed-summary-topics"></span>' +
       '</div>' +
       '<div class="allowed-summary-actions">' +
-        '<button type="button" class="secondary small edit-row">編輯</button>' +
-        '<button type="button" class="secondary small danger remove-row">刪除</button>' +
+        '<button type="button" class="edit-row"></button>' +
+        '<button type="button" class="remove-row"></button>' +
       '</div>' +
     '</div>' +
     '<div class="allowed-editor"' + (expanded ? '' : ' hidden') + '>' +
       '<div class="item-head">' +
-        '<button type="button" class="secondary small edit-done">收合</button>' +
-        '<button type="button" class="secondary small danger remove-row">刪除</button>' +
+        '<button type="button" class="edit-done"></button>' +
+        '<button type="button" class="remove-row"></button>' +
       '</div>' +
       '<div class="row"><label>Chat ID</label><input data-f="chat-id" type="text"></div>' +
       '<div class="row"><label>名稱</label><input data-f="label" type="text"></div>' +
@@ -134,6 +134,12 @@ function addAllowedRow(chatId, access, expanded) {
   row.querySelector('[data-f=mention]').checked = !!access.require_mention;
   row.querySelector('[data-f=threads]').value = formatThreadList(access.thread_ids);
 
+  decorateButton(row.querySelector('.edit-row'), { icon: 'pencil', label: '編輯' });
+  decorateButton(row.querySelector('.edit-done'), { icon: 'chevron-up', label: '收合' });
+  for (const button of row.querySelectorAll('.remove-row')) {
+    decorateButton(button, { icon: 'trash', label: '刪除', tone: 'danger' });
+    button.dataset.tipAlign = 'end';
+  }
   updateAllowedRowSummary(row);
 
   row.querySelector('.edit-row').onclick = () => setAllowedRowExpanded(row, true);
