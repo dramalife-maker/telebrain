@@ -4,5 +4,5 @@
 
 ## 2. 擁有者驗收
 
-- [ ] 2.1 [after: 1.1] 與 `settings-search-digest-lines` 2.1 同一次目視：收件匣摘要時間分兩行。
+- [x] 2.1 [after: 1.1] 與 `settings-search-digest-lines` 2.1 同一次目視：收件匣摘要時間分兩行。（擁有者已驗收 2026-12-04）
 
