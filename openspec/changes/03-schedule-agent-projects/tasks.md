@@ -12,7 +12,7 @@
 
 - [x] 3.1 [after: 2.1, 2.3] `AGENTS.md` 排程與追蹤事項段落改寫為在 agent 的家執行、使用可存取專案；`CHANGELOG.md` Unreleased 一句白話；README「權限模型」的排程段落與 MCP `project_list` 說明（不再寫「只有列在這裡的專案 agent 碰得到」）改為現行規則；`make build`、`make test`、`make linter`、`make wire` 通過，`gofmt -l`、`go vet` 乾淨，`scripts/test-views.cjs` 通過。
 
-- [ ] 3.2 [after: 3.1] README 架構段過時文字改為現行（一般對話 session 在 agent 的家執行、不再有任務 session）；刪除 `domain/permission` 中已無正式程式呼叫的 `Permits`／`Allows`／`Trigger`（先 grep 確認無呼叫者）。驗證：README 內容審查；`make build`、`make test`、`make linter` 通過。
+- [x] 3.2 [after: 3.1] README 架構段過時文字改為現行（一般對話 session 在 agent 的家執行、不再有任務 session）；刪除 `domain/permission` 中已無正式程式呼叫的 `Permits`／`Allows`／`Trigger`（先 grep 確認無呼叫者）。驗證：README 內容審查；`make build`、`make test`、`make linter` 通過。
 
 ## 4. 擁有者驗收
 

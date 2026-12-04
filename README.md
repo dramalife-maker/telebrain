@@ -21,18 +21,18 @@
                               └─────┬─────┘
                                     │
                               ┌─────▼─────┐
-                              │  Backend  ├─── ACP ──► agent CLI（在你的 repo 裡幹活）
+                              │  Backend  ├─── ACP ──► agent CLI（在 agent 的家裡幹活）
                               └───────────┘
 
    排程器 ──► static：直接送 prompt 到 chat
            └► agent：開全新 session 執行，結果／失敗直接通知（不建 run）
 ```
 
-**一般對話**對應 `(chat_id, thread_id=None)` 的一條常駐 session；**任務 topic** 對應
-`(chat_id, topic_id)`。各自吃你現有的訂閱。session 只活在 process 記憶體裡，重啟即開新的。
+**一般對話**對應 `(chat_id, thread_id=None)` 的一條常駐 session；每個**話題**對應
+`(chat_id, topic_id)` 各一條。各自吃你現有的訂閱。session 只活在 process 記憶體裡，重啟即開新的。
 
-一般對話 session 的工作目錄是空的、主要靠 MCP 工具；回覆必須呼叫 `send_message`。
-任務 session 掛上同一套 telebrain MCP，同樣用 `send_message` 決定送出內容與格式。
+一般對話與話題的 session 都在該 agent 的家資料夾執行，掛同一套 telebrain MCP；回覆必須呼叫
+`send_message`，由它決定送出的內容與格式。
 
 **排程觸發不建 run**：結果或失敗都直接送到該排程綁定的聊天／topic，不落執行歷史、
 也不接續上次的 agent session。
@@ -148,7 +148,7 @@ node scripts/test-views.cjs
 
 **3. 把 bot 加進去，給它管理員權限**（forum `group_id` 時）
 
-必須勾到 **Manage Topics（管理話題）**，否則開不了任務 topic。
+必須勾到 **Manage Topics（管理話題）**，否則無法建立與關閉話題。
 
 ⚠️ 如果你是在啟用 Topics **之前**就把 bot 設成管理員的，這個開關預設是關的，
 要回去補勾。telebrain 啟動時會檢查 forum `group_id`；私聊則看 `has_topics_enabled`。
@@ -416,7 +416,7 @@ plain/richMessage/html；markdown 為 richMessage 別名）。同一 topic 裡�
 
 telebrain **重啟後** session 登記表清空，下則訊息會開新 session（已知限制）。
 
-任務**進行中**不要插話，目前還不支援，它只會回你「還在跑」。
+agent 還在回覆時傳的訊息，會等這一輪結束才處理。
 
 ### 心跳
 
