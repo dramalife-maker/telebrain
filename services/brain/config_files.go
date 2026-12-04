@@ -9,30 +9,25 @@ import (
 	"telebrain/domain/project"
 )
 
-// configurationFiles are the files of a home that make the CLI of an agent run commands or load MCP servers.
-var configurationFiles = []string{
-	filepath.Join(".claude", "settings.json"),
-	filepath.Join(".claude", "settings.local.json"),
-	".mcp.json",
-}
+// configurationFolders are the folders of a home the CLI of an agent takes settings, hooks, subagents and skills from;
+// mcpFile names the MCP servers it loads.
+var configurationFolders = []string{".claude", ".agents"}
 
-// configurationFolder holds configuration files; a removal or a move that names it changes them.
-const configurationFolder = ".claude"
+const mcpFile = ".mcp.json"
 
-// ChangesConfiguration tells whether ask edits, removes or moves a configuration file of the home: every way of writing
-// its path counts, links followed and letter case ignored, and a removal or a move of the folder that holds such files.
-// A shell command names no file and is not seen.
+// ChangesConfiguration tells whether ask edits, removes or moves the configuration of the CLI in the home: the .claude
+// and .agents folders with everything in them, and .mcp.json. Every way of writing a path counts, links followed and
+// letter case ignored. A shell command names no file and is not seen, nor is a file outside these that a link inside
+// them leads to.
 func (gate *HomeGate) ChangesConfiguration(ask domain.PermissionAsk) bool {
 	if !ChangesFiles(ask) {
 		return false
 	}
-	var protected []string
-	for _, name := range configurationFiles {
-		protected = append(protected, gate.spellings(name)...)
+	var folders []string
+	for _, name := range configurationFolders {
+		folders = append(folders, gate.spellings(name)...)
 	}
-	if !isEdit(ask) {
-		protected = append(protected, gate.spellings(configurationFolder)...)
-	}
+	files := gate.spellings(mcpFile)
 	for _, path := range ask.Paths {
 		if !filepath.IsAbs(path) {
 			path = gate.home + string(filepath.Separator) + path
@@ -43,7 +38,9 @@ func (gate *HomeGate) ChangesConfiguration(ask domain.PermissionAsk) bool {
 			targets = append(targets, asOpened(real))
 		}
 		for _, target := range targets {
-			if slices.ContainsFunc(protected, func(file string) bool { return strings.EqualFold(file, target) }) {
+			isFile := func(file string) bool { return strings.EqualFold(file, target) }
+			isUnder := func(folder string) bool { return isInside(strings.ToLower(folder), strings.ToLower(target)) }
+			if slices.ContainsFunc(files, isFile) || slices.ContainsFunc(folders, isUnder) {
 				return true
 			}
 		}

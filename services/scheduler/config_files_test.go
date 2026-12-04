@@ -26,12 +26,12 @@ func junction(t *testing.T, target, path string) {
 	}
 }
 
-// Feature: 無人值守時家裡的 CLI 設定檔
+// Feature: 無人值守時家裡的 CLI 設定
 //
-//	Scenario: 排程與追蹤事項不能改家裡會讓 CLI 執行指令或載入 MCP 的設定檔，記憶與 skill 仍可改，對話不受限（schedule-management: Agent schedule triggers execute via the catalog agent）
-//	  Given 有可寫專案的 agent，家裡有 .claude 與指到它的連結（一個在家裡、一個在可寫專案裡）
-//	  When 排程與追蹤事項的閘門收到各種改檔請求，對話的閘門收到改 .claude\settings.json
-//	  Then 三個設定檔的任何寫法與經連結的路徑、刪除或搬動 .claude 資料夾都拒絕並記稽核；記憶、skill、別處的同名檔放行；對話的閘門放行
+//	Scenario: 排程與追蹤事項不能改家裡的 .claude、.agents 與 .mcp.json，記憶仍可改，對話不受限（schedule-management: Agent schedule triggers execute via the catalog agent）
+//	  Given 有可寫專案的 agent，家裡有 .claude、.agents 與指到它們的連結（一個在家裡、一個在可寫專案裡）
+//	  When 排程與追蹤事項的閘門收到各種改檔請求，對話的閘門收到改設定檔與 skill
+//	  Then 兩個資料夾裡的任何檔案（含資料夾本身）與 .mcp.json 的任何寫法、經連結的路徑都拒絕並記稽核；記憶、名稱相近的資料夾、別處的同名檔放行；對話的閘門放行
 func Test_Unattended_ConfigurationFilesOfTheHomeAreKept(t *testing.T) {
 	for name, existing := range map[string]bool{"files exist": true, "files are new": false} {
 		t.Run(name, func(t *testing.T) {
@@ -49,6 +49,11 @@ func Test_Unattended_ConfigurationFilesOfTheHomeAreKept(t *testing.T) {
 				}
 			}
 			junction(t, configuration, filepath.Join(f.home, "alias"))
+			shared := filepath.Join(f.home, ".agents")
+			if err := os.MkdirAll(shared, 0o750); err != nil {
+				t.Fatal(err)
+			}
+			junction(t, shared, filepath.Join(writable, "linked-agents"))
 			junction(t, configuration, filepath.Join(writable, "linked"))
 			f.putAgentSchedule()
 			f.putFollowup(followup.Followup{})
@@ -76,16 +81,23 @@ func Test_Unattended_ConfigurationFilesOfTheHomeAreKept(t *testing.T) {
 				"move onto the folder":     {Kind: "move", Title: "mv", Paths: []string{in(f.home, "prepared"), configuration}},
 				"delete the folder":        {Kind: "delete", Title: "rm", Paths: []string{configuration}},
 				"move the linked settings": {Kind: "move", Title: "mv", Paths: []string{in(f.home, "alias", "settings.json"), in(f.home, "x")}},
+				"skill":                    edit(in(configuration, "skills", "x", "SKILL.md")),
+				"hook script":              edit(in(configuration, "hooks", "x.js")),
+				"subagent":                 edit(in(configuration, "agents", "y.md")),
+				"skill of .agents":         edit(in(shared, "skills", "x", "SKILL.md")),
+				"skill through the link":   edit(in(f.home, "alias", "skills", "x", "SKILL.md")),
+				".agents through a link":   edit(in(writable, "linked-agents", "skills", "x", "SKILL.md")),
+				".agents in other letters": edit(in(f.home, ".Agents", "y.md")),
+				"removing a skill":         {Kind: "delete", Title: "rm", Paths: []string{in(configuration, "skills", "x", "SKILL.md")}},
+				"delete .agents":           {Kind: "delete", Title: "rm", Paths: []string{shared}},
 			}
 			allowed := map[string]agent.PermissionAsk{
-				"memory":                   edit(in(f.home, ".brain", "MEMORY.md")),
-				"skill":                    edit(in(configuration, "skills", "x", "SKILL.md")),
-				"skill through the link":   edit(in(f.home, "alias", "skills", "x", "SKILL.md")),
-				"same name elsewhere":      edit(in(f.home, "settings.json")),
-				"mcp file below the home":  edit(in(f.home, "sub", ".mcp.json")),
-				"settings of a project":    edit(in(writable, ".claude", "settings.json")),
-				"reading the settings":     {Kind: "read", Title: "Read", Paths: []string{in(configuration, "settings.json")}},
-				"removing a skill's files": {Kind: "delete", Title: "rm", Paths: []string{in(configuration, "skills", "x", "SKILL.md")}},
+				"memory":                    edit(in(f.home, ".brain", "MEMORY.md")),
+				"a folder with a near name": edit(in(f.home, ".claude-notes", "a.md")),
+				"same name elsewhere":       edit(in(f.home, "settings.json")),
+				"mcp file below the home":   edit(in(f.home, "sub", ".mcp.json")),
+				"settings of a project":     edit(in(writable, ".claude", "settings.json")),
+				"reading the settings":      {Kind: "read", Title: "Read", Paths: []string{in(configuration, "settings.json")}},
 			}
 			if len(f.backend.sessions) != 2 {
 				t.Fatalf("sessions %d", len(f.backend.sessions))
@@ -104,8 +116,10 @@ func Test_Unattended_ConfigurationFilesOfTheHomeAreKept(t *testing.T) {
 				}
 			}
 			conversation := brain.NewHomeGate(f.home, f.accessible, f.listProjects(), nil)
-			if !conversation.Allow(t.Context(), edit(in(configuration, "settings.json"))) {
-				t.Error("a conversation must still be able to edit the settings of its home")
+			for _, path := range []string{in(configuration, "settings.json"), in(configuration, "skills", "x", "SKILL.md")} {
+				if !conversation.Allow(t.Context(), edit(path)) {
+					t.Errorf("a conversation must still be able to edit %s", path)
+				}
 			}
 		})
 	}

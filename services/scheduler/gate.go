@@ -35,7 +35,7 @@ type RunRules interface {
 // gate decides the permission requests of a run nobody is online to be asked in. The reserved titles are refused and the
 // listed ones allowed, unless the request carries a command. Every other request has to pass the rules of the home (a
 // file change stays in the home and the writable projects, a question and a switch of the mode are refused) and may not
-// change the configuration files of the home, which a later session would act on; after that
+// change the CLI configuration of the home, which a later session would act on; after that
 // a read is allowed and a command only for an agent that may write some project. Of the tools that report no kind, the
 // MCP tools, ToolSearch and Skill are allowed and any other built-in tool is refused.
 type gate struct {
