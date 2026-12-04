@@ -216,7 +216,7 @@ tests:
 ---
 ### Requirement: Advice sessions start without home context
 
-A new advice session SHALL NOT receive the briefing, the memories, the summary or the recorded system prompt of the home conversation, and SHALL NOT be bound to a project; its working directory SHALL be the brain working directory. Every turn SHALL carry the advice note of that advice.
+A new advice session SHALL NOT receive the briefing, the memories, the summary or the recorded system prompt of the home conversation; its working directory SHALL be the home of its agent, as for every conversation session in `agent-session-home`, and it SHALL receive the accessible project list and memory file prompt defined there. Every turn SHALL carry the advice note of that advice.
 
 #### Scenario: New session gets no memories
 
@@ -224,51 +224,59 @@ A new advice session SHALL NOT receive the briefing, the memories, the summary o
 - **WHEN** the first turn of `#12` opens its session
 - **THEN** the session receives no briefing, memory or summary prompt
 
+#### Scenario: Advice session works in the agent home
+
+- **GIVEN** the brain agent `test` has id `7` and no custom home
+- **WHEN** the first turn of `#12` opens its session
+- **THEN** its working directory is the default home of agent `7`
+
 
 <!-- @trace
-source: advice-discussion-own-session
-updated: 2026-12-03
+source: 02-agent-session-home
+updated: 2026-12-04
 code:
   - AGENTS.md
   - CHANGELOG.md
-  - application/inbox/command/advice_thread.go
-  - cmd/rdbms/migrate/files/1796259000_create_inbox_advice_sessions.go
+  - PRODUCT.md
+  - README.md
+  - cmd/rdbms/migrate/files/1796312000_drop_project_binding.go
   - cmd/rdbms/migrate/version.go
-  - cmd/server/providers.go
   - cmd/server/wire_gen.go
-  - database/repository/inbox_advice_session.go
-  - domain/agent/gate.go
-  - domain/inbox/advice_discussion.go
-  - domain/inbox/advice_discussion_errors.go
-  - domain/inbox/advice_session.go
-  - domain/permission/secret.go
-  - domain/relay/relay.go
+  - database/repository/project.go
+  - database/repository/session.go
+  - domain/agent/agent.go
+  - domain/chat/preflight.go
+  - domain/command/command.go
+  - domain/command/usage.txt
+  - domain/session/session.go
+  - domain/settings/default_briefing.txt
   - scripts/test-views.cjs
+  - services/agent/acp/ask.go
+  - services/agent/acp/backend.go
+  - services/brain/access.go
   - services/brain/advice.go
   - services/brain/brain.go
-  - services/brain/secret.go
-  - services/conversation/discussion.go
+  - services/brain/gate.go
+  - services/brain/home.go
+  - services/brain/topic.go
+  - services/conversation/commands.go
   - services/conversation/service.go
-  - services/inbox/discussion.go
-  - telebrain-desktop.zip
+  - views/index.html
+  - views/js/data/nav.js
+  - views/js/data/projects.js
+  - views/js/data/sessions.js
 tests:
-  - cmd/rdbms/migrate/advice_sessions_test.go
-  - contract-tests/inbox_advice_codex_test.go
-  - contract-tests/inbox_advice_thread_test.go
-  - controllers/inbox/controller_test.go
-  - database/repository/inbox_advice_session_test.go
-  - database/repository/inbox_advice_thread_command_test.go
-  - domain/inbox/advice_discussion_test.go
-  - domain/permission/secret_test.go
-  - domain/relay/relay_test.go
-  - services/brain/advice_concurrency_test.go
-  - services/brain/advice_secret_test.go
-  - services/brain/advice_session_test.go
+  - cmd/rdbms/migrate/drop_project_binding_test.go
+  - cmd/rdbms/migrate/providers_test.go
+  - contract-tests/batch6_helpers_test.go
+  - contract-tests/permission_gate_test.go
+  - services/agent/acp/ask_internal_test.go
+  - services/brain/access_note_test.go
   - services/brain/advice_test.go
-  - services/brain/secret_internal_test.go
-  - services/conversation/route_test.go
-  - services/events/tables_test.go
-  - services/inbox/advice_await_test.go
+  - services/brain/attachment_test.go
+  - services/brain/brain_test.go
+  - services/brain/home_gate_test.go
+  - services/brain/home_test.go
 -->
 
 ---

@@ -6,68 +6,69 @@ Requires the Go reimplementation's `/task`, `/close` and forum topic operations 
 
 ## Requirements
 
-### Requirement: Task command parity
-
-The Go implementation SHALL handle `/task` for the configured admin as the Rust implementation does: ask the agent to extract a matching enabled project and a condensed title, fall back to the existing behavior when extraction fails or matches nothing, create a forum topic with that title, open the new topic's session with the matched project's path as working directory and persist the project, run the original description in that session, and honor `--agent` by selecting that enabled agent or, for an invalid or disabled name, reply with the Rust rejection text without creating a topic.
-
-#### Scenario: Task contract tests
-
-- **WHEN** `Test_Task_ExtractsProject_OpensWithCwd_AndRuns`, `Test_Task_ExtractionFallback`, `Test_Task_AgentFlag_SelectsBackend`, `Test_Task_InvalidAgent_DoesNotOpenTopic` and `Test_SystemPrompt_FreshSessionReceivesLayers` run against the Go executable
-- **THEN** they pass
-
-
-<!-- @trace
-source: go-task-close-topics
-updated: 2026-11-21
-code:
-  - contract-tests/README.md
-  - contract-tests/cmd/fakeagent/main.go
-  - contract-tests/harness/audit.go
-  - contract-tests/harness/fakeagent.go
-  - contract-tests/harness/state.go
-  - contract-tests/internal/agentscript/script.go
-tests:
-  - contract-tests/batch6_helpers_test.go
-  - contract-tests/harness/harness_test.go
-  - contract-tests/permission_gate_test.go
-  - contract-tests/project_catalog_test.go
-  - contract-tests/resume_rederive_test.go
--->
-
----
 ### Requirement: Project writable gate parity
 
-For a session bound to a project, the Go implementation SHALL decide permission requests that are not in the MCP allowed-titles whitelist with the same rules as the Rust `permissions` module and `task-project-routing` "Non-whitelisted actions on a project-scoped thread are gated by the project's writable flag": on a read-only project a write action SHALL be denied and recorded in the audit log, read and execute actions SHALL be allowed; on a writable project write and execute SHALL be allowed; whitelisted MCP titles SHALL be allowed regardless of the flag. A session with no project SHALL keep its current permission behavior. The gate SHALL apply to every session opened with a project, including `/task`, `/project switch` and resumed sessions.
+The Go implementation SHALL decide permission requests of conversation sessions as defined in `agent-session-home` "Permissions follow the home and the accessible projects": a file-editing request whose target lies in a read-only accessible project or outside the home and every writable accessible project SHALL be denied and recorded in the audit log; file-editing inside a writable accessible project SHALL be allowed; reads, shell execution, MCP tools, `Skill` and `ToolSearch` SHALL be allowed. The gate SHALL apply to every conversation session, including resumed sessions.
 
 #### Scenario: Write on a read-only project is denied
 
-- **GIVEN** a session bound to a project with `writable` false
-- **WHEN** the agent requests a write action that is not whitelisted
+- **GIVEN** the session's agent may access a project with `writable` false
+- **WHEN** the agent requests a file edit inside that project
 - **THEN** the request is denied and an audit log entry is recorded
 
-#### Scenario: Execute on a read-only project is allowed
+#### Scenario: Execute on a writable project is allowed
 
-- **GIVEN** a session bound to a project with `writable` false
-- **WHEN** the agent requests an execute action that is not whitelisted
+- **GIVEN** the session's agent may access a project with `writable` true
+- **WHEN** the agent requests a shell command or a file edit inside that project
 - **THEN** the request is allowed
 
 
 <!-- @trace
-source: go-task-close-topics
-updated: 2026-11-21
+source: 02-agent-session-home
+updated: 2026-12-04
 code:
-  - contract-tests/README.md
-  - contract-tests/cmd/fakeagent/main.go
-  - contract-tests/harness/audit.go
-  - contract-tests/harness/fakeagent.go
-  - contract-tests/harness/state.go
-  - contract-tests/internal/agentscript/script.go
+  - AGENTS.md
+  - CHANGELOG.md
+  - PRODUCT.md
+  - README.md
+  - cmd/rdbms/migrate/files/1796312000_drop_project_binding.go
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/wire_gen.go
+  - database/repository/project.go
+  - database/repository/session.go
+  - domain/agent/agent.go
+  - domain/chat/preflight.go
+  - domain/command/command.go
+  - domain/command/usage.txt
+  - domain/session/session.go
+  - domain/settings/default_briefing.txt
+  - scripts/test-views.cjs
+  - services/agent/acp/ask.go
+  - services/agent/acp/backend.go
+  - services/brain/access.go
+  - services/brain/advice.go
+  - services/brain/brain.go
+  - services/brain/gate.go
+  - services/brain/home.go
+  - services/brain/topic.go
+  - services/conversation/commands.go
+  - services/conversation/service.go
+  - views/index.html
+  - views/js/data/nav.js
+  - views/js/data/projects.js
+  - views/js/data/sessions.js
 tests:
+  - cmd/rdbms/migrate/drop_project_binding_test.go
+  - cmd/rdbms/migrate/providers_test.go
   - contract-tests/batch6_helpers_test.go
-  - contract-tests/harness/harness_test.go
   - contract-tests/permission_gate_test.go
-  - contract-tests/project_catalog_test.go
-  - contract-tests/resume_rederive_test.go
+  - services/agent/acp/ask_internal_test.go
+  - services/brain/access_note_test.go
+  - services/brain/advice_test.go
+  - services/brain/attachment_test.go
+  - services/brain/brain_test.go
+  - services/brain/home_gate_test.go
+  - services/brain/home_test.go
 -->
 
 ---

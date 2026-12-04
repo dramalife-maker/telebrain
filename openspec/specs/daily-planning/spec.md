@@ -204,7 +204,7 @@ The system SHALL expose `GET /api/calendar` with inclusive `from` and `to` dates
 ---
 ### Requirement: Active agent work API
 
-The system SHALL expose `GET /api/followups` under the same same-origin check with an optional `status` of `active` (the default), `done` or `abandoned`, returning followups of that status with `id`, `title`, `status`, `agent_type`, `project` (the project name or null), `attempt_count`, `next_run` converted to `scheduler.timezone` in `YYYY-MM-DD HH:MM`, and `result_summary` (null when absent). An unknown `status` SHALL return HTTP 400. When the store is unavailable the response SHALL be HTTP 503.
+The system SHALL expose `GET /api/followups` under the same same-origin check with an optional `status` of `active` (the default), `done` or `abandoned`, returning followups of that status with `id`, `title`, `status`, `agent_type`, `attempt_count`, `next_run` converted to `scheduler.timezone` in `YYYY-MM-DD HH:MM`, and `result_summary` (null when absent). Followups carry no project, so the response SHALL NOT include a `project` field. An unknown `status` SHALL return HTTP 400. When the store is unavailable the response SHALL be HTTP 503.
 
 #### Scenario: Only active followups
 
@@ -223,48 +223,131 @@ The system SHALL expose `GET /api/followups` under the same same-origin check wi
 - **WHEN** the panel requests `GET /api/followups?status=bogus`
 - **THEN** the response is HTTP 400
 
+#### Scenario: No project field
+
+- **WHEN** the panel requests `GET /api/followups`
+- **THEN** no returned followup has a `project` field
+
 
 <!-- @trace
-source: automation-tab
-updated: 2026-12-02
+source: 03-schedule-agent-projects
+updated: 2026-12-04
 code:
+  - AGENTS.md
   - CHANGELOG.md
+  - README.md
+  - application/followup/command/followup.go
   - application/followup/query/followup.go
   - application/followup/unit_test/fake/fake.go
-  - application/todosync/dto/status.go
-  - application/todosync/query/connector.go
-  - application/todosync/unit_test/fake/fake.go
+  - application/project/query/project.go
+  - application/schedule/command/schedule.go
+  - application/schedule/query/schedule.go
+  - application/schedule/settings.go
+  - application/schedule/unit_test/fake/fake.go
+  - application/scheduledraft/scheduledraft.go
+  - cmd/rdbms/migrate/files/1796316000_drop_schedule_project.go
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/app.go
+  - cmd/server/providers.go
+  - cmd/server/tray_windows.go
+  - cmd/server/wire.go
+  - cmd/server/wire_gen.go
+  - contract-tests/harness/schedule.go
   - controllers/followup/controller.go
-  - controllers/todosync/controller.go
+  - controllers/schedule/controller.go
+  - controllers/schedule/dto/dto.go
+  - controllers/scheduledraft/controller.go
+  - controllers/selfupdate/controller.go
+  - controllers/status/controller.go
+  - database/models/followup.go
+  - database/models/schedule.go
   - database/repository/followup.go
-  - database/repository/todo_sync.go
+  - database/repository/schedule.go
+  - database/repository/update_preferences.go
   - docs/design/frontend.md
+  - domain/agent/agent.go
   - domain/followup/followup.go
-  - domain/todosync/sync.go
+  - domain/permission/permission.go
+  - domain/schedule/schedule.go
+  - domain/scheduledraft/scheduledraft.go
+  - domain/settings/registry.go
+  - domain/settings/update.go
+  - main.go
   - routers/console.go
   - scripts/test-views.cjs
-  - services/todosync/engine.go
+  - services/agent/acp/ask.go
+  - services/agent/acp/backend.go
+  - services/brain/brain.go
+  - services/brain/config_files.go
+  - services/brain/gate.go
+  - services/conversation/service.go
+  - services/desktop/selfupdate/busy.go
+  - services/desktop/selfupdate/cleanup.go
+  - services/desktop/selfupdate/endpoint.go
+  - services/desktop/selfupdate/endpoint_updatetest.go
+  - services/desktop/selfupdate/manager.go
+  - services/desktop/selfupdate/previous.go
+  - services/desktop/selfupdate/schedule.go
+  - services/desktop/selfupdate/source.go
+  - services/desktop/shell_windows.go
+  - services/events/sources.go
+  - services/mcp/followup_tools.go
+  - services/mcp/schedule_tools.go
+  - services/mcp/server.go
+  - services/scheduler/activity.go
+  - services/scheduler/agent.go
+  - services/scheduler/followup.go
+  - services/scheduler/gate.go
+  - services/scheduler/scheduler.go
   - views/css/pages.css
   - views/index.html
-  - views/js/app.js
   - views/js/schedule/automation.js
-  - views/js/schedule/list.js
-  - views/js/settings/actions.js
+  - views/js/schedule/create.js
+  - views/js/schedule/detail.js
   - views/js/settings/chat.js
   - views/js/settings/readfirst.js
-  - views/js/settings/todo-sync.js
-  - views/js/shell/nav.js
-  - views/js/shell/page-state.js
+  - views/js/settings/updates.js
+  - views/js/shell/status.js
   - views/js/shell/url.js
 tests:
-  - application/todosync/unit_test/query/connector_test.go
+  - application/followup/unit_test/command/command_test.go
+  - application/project/unit_test/query/query_test.go
+  - application/schedule/unit_test/command/command_test.go
+  - application/schedule/unit_test/command/target_guard_test.go
+  - application/scheduledraft/unit_test/draft_test.go
+  - contract-tests/batch11_helpers_test.go
   - contract-tests/console_api_batch11_test.go
-  - contract-tests/todo_sync_test.go
   - controllers/followup/controller_test.go
-  - controllers/todosync/controller_test.go
+  - controllers/schedule/controller_test.go
+  - controllers/scheduledraft/controller_test.go
+  - controllers/selfupdate/controller_test.go
   - database/repository/followup_test.go
-  - database/repository/todo_sync_test.go
-  - services/todosync/engine_test.go
+  - database/repository/schedule_test.go
+  - database/repository/update_preferences_test.go
+  - domain/permission/permission_test.go
+  - domain/schedule/schedule_test.go
+  - domain/scheduledraft/scheduledraft_test.go
+  - domain/settings/registry_test.go
+  - services/agent/acp/ask_internal_test.go
+  - services/brain/home_gate_test.go
+  - services/brain/working_test.go
+  - services/desktop/selfupdate/busy_test.go
+  - services/desktop/selfupdate/cleanup_test.go
+  - services/desktop/selfupdate/export_test.go
+  - services/desktop/selfupdate/fixture_test.go
+  - services/desktop/selfupdate/manager_test.go
+  - services/desktop/selfupdate/previous_test.go
+  - services/desktop/selfupdate/schedule_test.go
+  - services/events/sources_test.go
+  - services/mcp/followup_tools_test.go
+  - services/mcp/no_project_test.go
+  - services/mcp/schedule_tools_test.go
+  - services/mcp/short_lived_test.go
+  - services/scheduler/activity_test.go
+  - services/scheduler/config_files_test.go
+  - services/scheduler/followup_test.go
+  - services/scheduler/scheduler_test.go
+  - services/scheduler/unattended_test.go
 -->
 
 ---

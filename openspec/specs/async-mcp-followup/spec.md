@@ -83,7 +83,7 @@ code:
 ---
 ### Requirement: Brain can create cancel and list followups via MCP
 
-The telebrain MCP server SHALL expose `followup_add`, `followup_list`, and `followup_cancel`. `followup_add` SHALL require non-empty `title`, `prompt`, `chat_id`, and a catalog-valid `agent_type`; it SHALL accept optional `message_thread_id`, `interval_seconds` (default 300, minimum 60), `project`, and `agent_model`. On success it SHALL set `next_run` to approximately now plus `interval_seconds` and `attempt_count` to 0. `followup_list` SHALL return followup rows only. `followup_cancel` SHALL mark an `active` followup as cancelled or done-equivalent so it is no longer due; unknown ids SHALL return an error string without affecting other rows. These tool names SHALL be included in the brain tool allowlist and permission-title generation.
+The telebrain MCP server SHALL expose `followup_add`, `followup_list`, and `followup_cancel`. `followup_add` SHALL require non-empty `title`, `prompt`, `chat_id`, and a catalog-valid `agent_type`; it SHALL accept optional `message_thread_id`, `interval_seconds` (default 300, minimum 60), and `agent_model`, and SHALL NOT accept a project. On success it SHALL set `next_run` to approximately now plus `interval_seconds` and `attempt_count` to 0. `followup_list` SHALL return followup rows only. `followup_cancel` SHALL mark an `active` followup as cancelled or done-equivalent so it is no longer due; unknown ids SHALL return an error string without affecting other rows. These tool names SHALL be included in the brain tool allowlist and permission-title generation.
 
 #### Scenario: followup_add schedules the first check about five minutes out
 
@@ -112,66 +112,130 @@ The telebrain MCP server SHALL expose `followup_add`, `followup_list`, and `foll
 
 
 <!-- @trace
-source: async-mcp-followup
-updated: 2026-09-08
+source: 03-schedule-agent-projects
+updated: 2026-12-04
 code:
-  - src/chat/rich_message.rs
-  - src/followup.rs
-  - src/placeholder_status.rs
-  - src/inbox/runtime.rs
-  - src/agents/acp.rs
-  - src/bin/acp_shim.rs
-  - src/inbox/record.rs
-  - src/logging.rs
-  - src/inbox/confirm.rs
-  - src/permissions.rs
-  - src/telegram_user/session_store.rs
-  - src/mcp/tools.rs
-  - tauri.conf.json
-  - src/projects.rs
-  - Cargo.toml
-  - src/mcp/relay.rs
-  - src/inbox/digest.rs
-  - src/telegram_user/receive.rs
-  - src/inbox/candidates.rs
-  - src/inbox/mention.rs
-  - src/inbox/summary.rs
-  - src/settings/handlers.rs
-  - src/telegram_user/grammers_login.rs
-  - src/db/schema.sql
-  - src/brain.rs
-  - src/lib.rs
-  - src/inbox/names.rs
-  - src/settings/state.rs
-  - src/inbox/schedule.rs
-  - src/inbox/mod.rs
-  - examples/mcp_smoke.rs
-  - src/inbox/store.rs
-  - src/inbox/gate.rs
-  - src/db/userdata.rs
-  - src/settings/tests.rs
-  - src/agents/profiles/kiro.rs
-  - src/inbox/capture.rs
-  - src/db/settings.rs
-  - src/telegram_user/auth.rs
-  - src/telegram_user/mod.rs
-  - src/agents/profiles/claude_code.rs
-  - src/inbox/classifier.rs
-  - src/agents/profiles/cursor.rs
-  - src/agents/profiles/codex.rs
-  - src/main.rs
-  - src/chat/telegram.rs
-  - src/inbox/pipeline.rs
-  - src/db/store.rs
+  - AGENTS.md
   - CHANGELOG.md
-  - src/scheduler.rs
-  - src/mcp/server.rs
+  - README.md
+  - application/followup/command/followup.go
+  - application/followup/query/followup.go
+  - application/followup/unit_test/fake/fake.go
+  - application/project/query/project.go
+  - application/schedule/command/schedule.go
+  - application/schedule/query/schedule.go
+  - application/schedule/settings.go
+  - application/schedule/unit_test/fake/fake.go
+  - application/scheduledraft/scheduledraft.go
+  - cmd/rdbms/migrate/files/1796316000_drop_schedule_project.go
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/app.go
+  - cmd/server/providers.go
+  - cmd/server/tray_windows.go
+  - cmd/server/wire.go
+  - cmd/server/wire_gen.go
+  - contract-tests/harness/schedule.go
+  - controllers/followup/controller.go
+  - controllers/schedule/controller.go
+  - controllers/schedule/dto/dto.go
+  - controllers/scheduledraft/controller.go
+  - controllers/selfupdate/controller.go
+  - controllers/status/controller.go
+  - database/models/followup.go
+  - database/models/schedule.go
+  - database/repository/followup.go
+  - database/repository/schedule.go
+  - database/repository/update_preferences.go
+  - docs/design/frontend.md
+  - domain/agent/agent.go
+  - domain/followup/followup.go
+  - domain/permission/permission.go
+  - domain/schedule/schedule.go
+  - domain/scheduledraft/scheduledraft.go
+  - domain/settings/registry.go
+  - domain/settings/update.go
+  - main.go
+  - routers/console.go
+  - scripts/test-views.cjs
+  - services/agent/acp/ask.go
+  - services/agent/acp/backend.go
+  - services/brain/brain.go
+  - services/brain/config_files.go
+  - services/brain/gate.go
+  - services/conversation/service.go
+  - services/desktop/selfupdate/busy.go
+  - services/desktop/selfupdate/cleanup.go
+  - services/desktop/selfupdate/endpoint.go
+  - services/desktop/selfupdate/endpoint_updatetest.go
+  - services/desktop/selfupdate/manager.go
+  - services/desktop/selfupdate/previous.go
+  - services/desktop/selfupdate/schedule.go
+  - services/desktop/selfupdate/source.go
+  - services/desktop/shell_windows.go
+  - services/events/sources.go
+  - services/mcp/followup_tools.go
+  - services/mcp/schedule_tools.go
+  - services/mcp/server.go
+  - services/scheduler/activity.go
+  - services/scheduler/agent.go
+  - services/scheduler/followup.go
+  - services/scheduler/gate.go
+  - services/scheduler/scheduler.go
+  - views/css/pages.css
+  - views/index.html
+  - views/js/schedule/automation.js
+  - views/js/schedule/create.js
+  - views/js/schedule/detail.js
+  - views/js/settings/chat.js
+  - views/js/settings/readfirst.js
+  - views/js/settings/updates.js
+  - views/js/shell/status.js
+  - views/js/shell/url.js
+tests:
+  - application/followup/unit_test/command/command_test.go
+  - application/project/unit_test/query/query_test.go
+  - application/schedule/unit_test/command/command_test.go
+  - application/schedule/unit_test/command/target_guard_test.go
+  - application/scheduledraft/unit_test/draft_test.go
+  - contract-tests/batch11_helpers_test.go
+  - contract-tests/console_api_batch11_test.go
+  - controllers/followup/controller_test.go
+  - controllers/schedule/controller_test.go
+  - controllers/scheduledraft/controller_test.go
+  - controllers/selfupdate/controller_test.go
+  - database/repository/followup_test.go
+  - database/repository/schedule_test.go
+  - database/repository/update_preferences_test.go
+  - domain/permission/permission_test.go
+  - domain/schedule/schedule_test.go
+  - domain/scheduledraft/scheduledraft_test.go
+  - domain/settings/registry_test.go
+  - services/agent/acp/ask_internal_test.go
+  - services/brain/home_gate_test.go
+  - services/brain/working_test.go
+  - services/desktop/selfupdate/busy_test.go
+  - services/desktop/selfupdate/cleanup_test.go
+  - services/desktop/selfupdate/export_test.go
+  - services/desktop/selfupdate/fixture_test.go
+  - services/desktop/selfupdate/manager_test.go
+  - services/desktop/selfupdate/previous_test.go
+  - services/desktop/selfupdate/schedule_test.go
+  - services/events/sources_test.go
+  - services/mcp/followup_tools_test.go
+  - services/mcp/no_project_test.go
+  - services/mcp/schedule_tools_test.go
+  - services/mcp/short_lived_test.go
+  - services/scheduler/activity_test.go
+  - services/scheduler/config_files_test.go
+  - services/scheduler/followup_test.go
+  - services/scheduler/scheduler_test.go
+  - services/scheduler/unattended_test.go
 -->
 
 ---
 ### Requirement: Due followups run a fresh short-lived agent
 
-When the followup runner selects an `active` row whose `next_run` is due, the system SHALL open a new catalog-agent ACP session for that row's `agent_type` (with optional model/project overrides), SHALL apply bypass-permission execution arguments, SHALL attach the telebrain built-in MCP server via hybrid `mcp_servers`, SHALL NOT resume a prior followup or brain session, and SHALL prompt with the stored followup `prompt` (including enough context for the agent to identify the followup id for completion). The runner SHALL NOT hold the resident brain session lock for the target `(chat_id, message_thread_id)` while only waiting for the followup's future `next_run`. Intermediate progress updates to the user SHALL be delivered through the agent's normal reply channel tools (such as `send_message`) to the followup's bound chat/thread, and SHALL NOT be silent-injected into the resident brain session.
+When the followup runner selects an `active` row whose `next_run` is due, the system SHALL open a new catalog-agent ACP session for that row's `agent_type` (with an optional model override), with the agent's home as its working directory and the agent's accessible projects given with the same opening prompt as a conversation session of that agent, SHALL apply the unattended permission rule defined in schedule-management "Agent schedule triggers execute via the catalog agent", SHALL attach the telebrain built-in MCP server via hybrid `mcp_servers`, SHALL NOT resume a prior followup or brain session, and SHALL prompt with the stored followup `prompt` (including enough context for the agent to identify the followup id for completion). The runner SHALL NOT hold the resident brain session lock for the target `(chat_id, message_thread_id)` while only waiting for the followup's future `next_run`. Intermediate progress updates to the user SHALL be delivered through the agent's normal reply channel tools (such as `send_message`) to the followup's bound chat/thread, and SHALL NOT be silent-injected into the resident brain session.
 
 #### Scenario: A due followup opens a fresh agent with telebrain MCP attached
 
@@ -186,61 +250,132 @@ When the followup runner selects an `active` row whose `next_run` is due, the sy
 - **THEN** the resident brain session for that conversation does not receive a followup-result silent prompt for that progress text
 
 
+#### Scenario: Followup runs in the agent home
+
+- **GIVEN** agent `crm-devops` whose home is `E:\work\crm-tools`
+- **WHEN** a followup of `crm-devops` becomes due
+- **THEN** its session's working directory is `E:\work\crm-tools`
+
+
 <!-- @trace
-source: async-mcp-followup
-updated: 2026-09-08
+source: 03-schedule-agent-projects
+updated: 2026-12-04
 code:
-  - src/chat/rich_message.rs
-  - src/followup.rs
-  - src/placeholder_status.rs
-  - src/inbox/runtime.rs
-  - src/agents/acp.rs
-  - src/bin/acp_shim.rs
-  - src/inbox/record.rs
-  - src/logging.rs
-  - src/inbox/confirm.rs
-  - src/permissions.rs
-  - src/telegram_user/session_store.rs
-  - src/mcp/tools.rs
-  - tauri.conf.json
-  - src/projects.rs
-  - Cargo.toml
-  - src/mcp/relay.rs
-  - src/inbox/digest.rs
-  - src/telegram_user/receive.rs
-  - src/inbox/candidates.rs
-  - src/inbox/mention.rs
-  - src/inbox/summary.rs
-  - src/settings/handlers.rs
-  - src/telegram_user/grammers_login.rs
-  - src/db/schema.sql
-  - src/brain.rs
-  - src/lib.rs
-  - src/inbox/names.rs
-  - src/settings/state.rs
-  - src/inbox/schedule.rs
-  - src/inbox/mod.rs
-  - examples/mcp_smoke.rs
-  - src/inbox/store.rs
-  - src/inbox/gate.rs
-  - src/db/userdata.rs
-  - src/settings/tests.rs
-  - src/agents/profiles/kiro.rs
-  - src/inbox/capture.rs
-  - src/db/settings.rs
-  - src/telegram_user/auth.rs
-  - src/telegram_user/mod.rs
-  - src/agents/profiles/claude_code.rs
-  - src/inbox/classifier.rs
-  - src/agents/profiles/cursor.rs
-  - src/agents/profiles/codex.rs
-  - src/main.rs
-  - src/chat/telegram.rs
-  - src/inbox/pipeline.rs
-  - src/db/store.rs
+  - AGENTS.md
   - CHANGELOG.md
-  - src/scheduler.rs
-  - src/mcp/server.rs
+  - README.md
+  - application/followup/command/followup.go
+  - application/followup/query/followup.go
+  - application/followup/unit_test/fake/fake.go
+  - application/project/query/project.go
+  - application/schedule/command/schedule.go
+  - application/schedule/query/schedule.go
+  - application/schedule/settings.go
+  - application/schedule/unit_test/fake/fake.go
+  - application/scheduledraft/scheduledraft.go
+  - cmd/rdbms/migrate/files/1796316000_drop_schedule_project.go
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/app.go
+  - cmd/server/providers.go
+  - cmd/server/tray_windows.go
+  - cmd/server/wire.go
+  - cmd/server/wire_gen.go
+  - contract-tests/harness/schedule.go
+  - controllers/followup/controller.go
+  - controllers/schedule/controller.go
+  - controllers/schedule/dto/dto.go
+  - controllers/scheduledraft/controller.go
+  - controllers/selfupdate/controller.go
+  - controllers/status/controller.go
+  - database/models/followup.go
+  - database/models/schedule.go
+  - database/repository/followup.go
+  - database/repository/schedule.go
+  - database/repository/update_preferences.go
+  - docs/design/frontend.md
+  - domain/agent/agent.go
+  - domain/followup/followup.go
+  - domain/permission/permission.go
+  - domain/schedule/schedule.go
+  - domain/scheduledraft/scheduledraft.go
+  - domain/settings/registry.go
+  - domain/settings/update.go
+  - main.go
+  - routers/console.go
+  - scripts/test-views.cjs
+  - services/agent/acp/ask.go
+  - services/agent/acp/backend.go
+  - services/brain/brain.go
+  - services/brain/config_files.go
+  - services/brain/gate.go
+  - services/conversation/service.go
+  - services/desktop/selfupdate/busy.go
+  - services/desktop/selfupdate/cleanup.go
+  - services/desktop/selfupdate/endpoint.go
+  - services/desktop/selfupdate/endpoint_updatetest.go
+  - services/desktop/selfupdate/manager.go
+  - services/desktop/selfupdate/previous.go
+  - services/desktop/selfupdate/schedule.go
+  - services/desktop/selfupdate/source.go
+  - services/desktop/shell_windows.go
+  - services/events/sources.go
+  - services/mcp/followup_tools.go
+  - services/mcp/schedule_tools.go
+  - services/mcp/server.go
+  - services/scheduler/activity.go
+  - services/scheduler/agent.go
+  - services/scheduler/followup.go
+  - services/scheduler/gate.go
+  - services/scheduler/scheduler.go
+  - views/css/pages.css
+  - views/index.html
+  - views/js/schedule/automation.js
+  - views/js/schedule/create.js
+  - views/js/schedule/detail.js
+  - views/js/settings/chat.js
+  - views/js/settings/readfirst.js
+  - views/js/settings/updates.js
+  - views/js/shell/status.js
+  - views/js/shell/url.js
+tests:
+  - application/followup/unit_test/command/command_test.go
+  - application/project/unit_test/query/query_test.go
+  - application/schedule/unit_test/command/command_test.go
+  - application/schedule/unit_test/command/target_guard_test.go
+  - application/scheduledraft/unit_test/draft_test.go
+  - contract-tests/batch11_helpers_test.go
+  - contract-tests/console_api_batch11_test.go
+  - controllers/followup/controller_test.go
+  - controllers/schedule/controller_test.go
+  - controllers/scheduledraft/controller_test.go
+  - controllers/selfupdate/controller_test.go
+  - database/repository/followup_test.go
+  - database/repository/schedule_test.go
+  - database/repository/update_preferences_test.go
+  - domain/permission/permission_test.go
+  - domain/schedule/schedule_test.go
+  - domain/scheduledraft/scheduledraft_test.go
+  - domain/settings/registry_test.go
+  - services/agent/acp/ask_internal_test.go
+  - services/brain/home_gate_test.go
+  - services/brain/working_test.go
+  - services/desktop/selfupdate/busy_test.go
+  - services/desktop/selfupdate/cleanup_test.go
+  - services/desktop/selfupdate/export_test.go
+  - services/desktop/selfupdate/fixture_test.go
+  - services/desktop/selfupdate/manager_test.go
+  - services/desktop/selfupdate/previous_test.go
+  - services/desktop/selfupdate/schedule_test.go
+  - services/events/sources_test.go
+  - services/mcp/followup_tools_test.go
+  - services/mcp/no_project_test.go
+  - services/mcp/schedule_tools_test.go
+  - services/mcp/short_lived_test.go
+  - services/scheduler/activity_test.go
+  - services/scheduler/config_files_test.go
+  - services/scheduler/followup_test.go
+  - services/scheduler/scheduler_test.go
+  - services/scheduler/unattended_test.go
 -->
 
 ---

@@ -12,48 +12,6 @@ TBD - created by archiving change 'session-system-prompt'. Update Purpose after 
 
 ## Requirements
 
-### Requirement: A project can have a default system prompt
-
-`/project system <name> <text>` SHALL set the `system_prompt` column of the `projects` row identified by `<name>` (case-insensitive) to `<text>`. When `<name>` does not match any registered project, the system SHALL reply with an error and SHALL NOT modify any row. When `<text>` is an empty string, the system SHALL clear the project's `system_prompt` (set it to `NULL`).
-
-#### Scenario: Setting a project's default system prompt
-
-- **WHEN** a user sends `/project system crm-tool 這個專案是 CRM 工具，改動前先看 CHANGELOG.md`
-- **THEN** the `crm-tool` project's `system_prompt` column is set to that text
-- **AND** the user receives a confirmation reply
-
-#### Scenario: Clearing a project's default system prompt
-
-- **WHEN** a user sends `/project system crm-tool ""`
-- **THEN** the `crm-tool` project's `system_prompt` column is set to `NULL`
-
-#### Scenario: Unknown project name is rejected
-
-- **WHEN** a user sends `/project system not-a-real-project <text>`
-- **THEN** the system replies with an error
-- **AND** no `projects` row is modified
-
-
-<!-- @trace
-source: session-system-prompt
-updated: 2026-08-06
-code:
-  - src/telebrain/db/userdata.py
-  - src/telebrain/commands.py
-  - uv.lock
-  - src/telebrain/projects.py
-  - src/telebrain/__main__.py
-  - src/telebrain/db/schema.sql
-  - src/telebrain/db/store.py
-  - src/telebrain/brain.py
-tests:
-  - tests/test_sessions_store.py
-  - tests/test_brain.py
-  - tests/test_commands.py
-  - tests/test_projects.py
--->
-
----
 ### Requirement: A thread can have its own system prompt, settable at any time
 
 `/system <text>` SHALL set the `system_prompt` column of the `sessions` row for the `(chat_id, thread_id)` where the command was issued, overwriting any previously stored value for that row (not appending to it). When no `sessions` row exists yet for that `(chat_id, thread_id)`, the system SHALL first ensure a session exists for that key, using the same defaults as ordinary conversation (`cwd` is the brain's fixed working directory when the key has no associated project), before setting `system_prompt`. When `<text>` is empty, the system SHALL clear the thread's `system_prompt` (set it to `NULL`) and SHALL NOT send any prompt to the session. `/system` SHALL be usable for any `(chat_id, thread_id)` with a known or ensurable session, not only threads opened by `/task`.
@@ -135,44 +93,67 @@ tests:
 ---
 ### Requirement: A freshly created underlying session receives both system prompt layers
 
-Whenever the system creates a new underlying agent session for a `(chat_id, thread_id)` — whether because none existed, or because a resume attempt failed and a fresh session was opened instead, or because `/agent` rebuilt the session — the system SHALL send, as separate standalone `prompt()` turns and before any existing briefing, first the `system_prompt` of the session's associated project (if the session has a matched project and that project has a non-empty `system_prompt`), then the `system_prompt` persisted in that session's own `sessions` row (if non-empty). Neither layer replaces the other. When the underlying session is resumed successfully (not freshly created), the system SHALL NOT resend either layer, since the resumed session's history already contains them.
+Whenever the system creates a new underlying agent session for a `(chat_id, thread_id)` — whether because none existed, or because a resume attempt failed and a fresh session was opened instead, or because `/agent` rebuilt the session — the system SHALL send, as a standalone `prompt()` turn and before any existing briefing, the `system_prompt` persisted in that session's own `sessions` row (if non-empty). When the underlying session is resumed successfully (not freshly created), the system SHALL NOT resend it, since the resumed session's history already contains it.
 
-#### Scenario: A new /task topic bound to a project receives the project's default first
+#### Scenario: Thread layer is sent
 
-- **WHEN** `/task` opens a new topic bound to project `crm-tool`, whose `system_prompt` is `這個專案是 CRM 工具`, and the thread has no prior `sessions.system_prompt`
-- **THEN** the new session receives one `prompt()` turn with `這個專案是 CRM 工具`
-- **AND** no second system-prompt turn is sent (the thread has no `sessions.system_prompt` yet)
+- **WHEN** a fresh session is created for a `(chat_id, thread_id)` whose `sessions` row has `system_prompt` set to `S`
+- **THEN** the session receives a `prompt()` turn with `S`
 
-#### Scenario: Both layers are sent in order
+#### Scenario: Successful resume does not resend the layer
 
-- **WHEN** a fresh session is created for a `(chat_id, thread_id)` whose associated project has `system_prompt` set to `P`, and whose `sessions` row already has `system_prompt` set to `S`
-- **THEN** the session receives a `prompt()` turn with `P`, followed by a `prompt()` turn with `S`
+- **WHEN** a `(chat_id, thread_id)` session with `system_prompt` set is resumed successfully (not freshly created)
+- **THEN** no system-prompt `prompt()` turn is sent for this resume
 
-#### Scenario: Successful resume does not resend either layer
+#### Scenario: Rebuilding a session via /agent also receives the layer
 
-- **WHEN** a `(chat_id, thread_id)` session with both layers set is resumed successfully (not freshly created)
-- **THEN** no system-prompt `prompt()` turns are sent for this resume
-
-#### Scenario: Rebuilding a session via /agent also receives both layers
-
-- **WHEN** `/agent <name>` rebuilds the session for a `(chat_id, thread_id)` that has both a matched project with `system_prompt` set and its own `sessions.system_prompt` set
-- **THEN** the rebuilt session receives both layers as separate `prompt()` turns, in the same order as a fresh open
+- **WHEN** `/agent <name>` rebuilds the session for a `(chat_id, thread_id)` that has its own `sessions.system_prompt` set
+- **THEN** the rebuilt session receives that layer as a `prompt()` turn, as on a fresh open
 
 <!-- @trace
-source: session-system-prompt
-updated: 2026-08-06
+source: 02-agent-session-home
+updated: 2026-12-04
 code:
-  - src/telebrain/db/userdata.py
-  - src/telebrain/commands.py
-  - uv.lock
-  - src/telebrain/projects.py
-  - src/telebrain/__main__.py
-  - src/telebrain/db/schema.sql
-  - src/telebrain/db/store.py
-  - src/telebrain/brain.py
+  - AGENTS.md
+  - CHANGELOG.md
+  - PRODUCT.md
+  - README.md
+  - cmd/rdbms/migrate/files/1796312000_drop_project_binding.go
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/wire_gen.go
+  - database/repository/project.go
+  - database/repository/session.go
+  - domain/agent/agent.go
+  - domain/chat/preflight.go
+  - domain/command/command.go
+  - domain/command/usage.txt
+  - domain/session/session.go
+  - domain/settings/default_briefing.txt
+  - scripts/test-views.cjs
+  - services/agent/acp/ask.go
+  - services/agent/acp/backend.go
+  - services/brain/access.go
+  - services/brain/advice.go
+  - services/brain/brain.go
+  - services/brain/gate.go
+  - services/brain/home.go
+  - services/brain/topic.go
+  - services/conversation/commands.go
+  - services/conversation/service.go
+  - views/index.html
+  - views/js/data/nav.js
+  - views/js/data/projects.js
+  - views/js/data/sessions.js
 tests:
-  - tests/test_sessions_store.py
-  - tests/test_brain.py
-  - tests/test_commands.py
-  - tests/test_projects.py
+  - cmd/rdbms/migrate/drop_project_binding_test.go
+  - cmd/rdbms/migrate/providers_test.go
+  - contract-tests/batch6_helpers_test.go
+  - contract-tests/permission_gate_test.go
+  - services/agent/acp/ask_internal_test.go
+  - services/brain/access_note_test.go
+  - services/brain/advice_test.go
+  - services/brain/attachment_test.go
+  - services/brain/brain_test.go
+  - services/brain/home_gate_test.go
+  - services/brain/home_test.go
 -->

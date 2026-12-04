@@ -94,7 +94,7 @@ The detail column SHALL show `排程 · <rule>`, the title as a heading, and a l
 ---
 ### Requirement: Read-first schedule fields
 
-The detail SHALL list the fields 標題, 類型, 執行方式, 重複, 聊天, 話題 and Prompt, and for schedules whose `kind` is `agent` also Agent, 模型 and 專案, each first showing its name and current value with an edit control. Editing SHALL open the input in place; confirming SHALL keep the value as an unsaved edit marked `未儲存`, and cancelling SHALL restore the value held before editing. 類型 SHALL be a button group of `個人` and `工作` for `personal` and `work`. 執行方式 SHALL be a button group of `提醒` and `Agent` for `static` and `agent`; switching to `Agent` SHALL show Agent, 模型 and 專案 with the brain agent, the follow option and `（無）`, and switching to `提醒` SHALL hide them. 重複 SHALL show the plain-language rule and edit it with the rule editor of the new schedule card, showing the next run returned by `POST /api/schedules/preview` or the preview error, which SHALL block saving. 重複 SHALL NOT be editable for a done schedule. 聊天 SHALL be a button group of the allowed chats from settings, labelled by their label or chat id, plus the schedule's current chat when it is not allowed. 話題 SHALL be a text input where blank means the main topic. Prompt longer than 80 characters SHALL be collapsed with `展開全文`. 專案 SHALL be a select whose first option `（無）` means no project. While there are unsaved edits the detail SHALL show `<n> 項未儲存。儲存後下次執行就會套用，不需重啟。` with `捨棄` and `儲存`. Saving SHALL send one `PUT /api/schedules/{id}` with `title`, `prompt`, `sphere`, `chat_id`, `message_thread_id` (null when blank), `cron` and `is_recurring` when 重複 was edited, and, when 執行方式 is `Agent`, `agent` with `agent_type`, `agent_model` and `project_id`. A blank title, prompt or chat SHALL open that field with an error and SHALL NOT send the request. A failed save SHALL keep every edit and show the returned error in a red block. Discard SHALL restore every field. Selecting another schedule or filter while edits are unsaved SHALL ask for confirmation through the shared confirmation dialog.
+The detail SHALL list the fields 標題, 類型, 執行方式, 重複, 聊天, 話題 and Prompt, and for schedules whose `kind` is `agent` also Agent and 模型, each first showing its name and current value with an edit control. Editing SHALL open the input in place; confirming SHALL keep the value as an unsaved edit marked `未儲存`, and cancelling SHALL restore the value held before editing. 類型 SHALL be a button group of `個人` and `工作` for `personal` and `work`. 執行方式 SHALL be a button group of `提醒` and `Agent` for `static` and `agent`; switching to `Agent` SHALL show Agent and 模型 with the brain agent and the follow option, and switching to `提醒` SHALL hide them. The detail SHALL NOT show a 專案 field. 重複 SHALL show the plain-language rule and edit it with the rule editor of the new schedule card, showing the next run returned by `POST /api/schedules/preview` or the preview error, which SHALL block saving. 重複 SHALL NOT be editable for a done schedule. 聊天 SHALL be a button group of the allowed chats from settings, labelled by their label or chat id, plus the schedule's current chat when it is not allowed. 話題 SHALL be a text input where blank means the main topic. Prompt longer than 80 characters SHALL be collapsed with `展開全文`. While there are unsaved edits the detail SHALL show `<n> 項未儲存。儲存後下次執行就會套用，不需重啟。` with `捨棄` and `儲存`. Saving SHALL send one `PUT /api/schedules/{id}` with `title`, `prompt`, `sphere`, `chat_id`, `message_thread_id` (null when blank), `cron` and `is_recurring` when 重複 was edited, and, when 執行方式 is `Agent`, `agent` with `agent_type` and `agent_model`. A blank title, prompt or chat SHALL open that field with an error and SHALL NOT send the request. A failed save SHALL keep every edit and show the returned error in a red block. Discard SHALL restore every field. Selecting another schedule or filter while edits are unsaved SHALL ask for confirmation through the shared confirmation dialog.
 
 #### Scenario: Edit and save the title
 
@@ -133,7 +133,129 @@ The detail SHALL list the fields 標題, 類型, 執行方式, 重複, 聊天, �
 - **GIVEN** an agent schedule
 - **WHEN** the operator switches 執行方式 to `提醒` and saves
 - **THEN** the request has no `agent` field
-- **AND** Agent, 模型 and 專案 are no longer shown
+- **AND** Agent and 模型 are no longer shown
+
+
+<!-- @trace
+source: 03-schedule-agent-projects
+updated: 2026-12-04
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - README.md
+  - application/followup/command/followup.go
+  - application/followup/query/followup.go
+  - application/followup/unit_test/fake/fake.go
+  - application/project/query/project.go
+  - application/schedule/command/schedule.go
+  - application/schedule/query/schedule.go
+  - application/schedule/settings.go
+  - application/schedule/unit_test/fake/fake.go
+  - application/scheduledraft/scheduledraft.go
+  - cmd/rdbms/migrate/files/1796316000_drop_schedule_project.go
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/app.go
+  - cmd/server/providers.go
+  - cmd/server/tray_windows.go
+  - cmd/server/wire.go
+  - cmd/server/wire_gen.go
+  - contract-tests/harness/schedule.go
+  - controllers/followup/controller.go
+  - controllers/schedule/controller.go
+  - controllers/schedule/dto/dto.go
+  - controllers/scheduledraft/controller.go
+  - controllers/selfupdate/controller.go
+  - controllers/status/controller.go
+  - database/models/followup.go
+  - database/models/schedule.go
+  - database/repository/followup.go
+  - database/repository/schedule.go
+  - database/repository/update_preferences.go
+  - docs/design/frontend.md
+  - domain/agent/agent.go
+  - domain/followup/followup.go
+  - domain/permission/permission.go
+  - domain/schedule/schedule.go
+  - domain/scheduledraft/scheduledraft.go
+  - domain/settings/registry.go
+  - domain/settings/update.go
+  - main.go
+  - routers/console.go
+  - scripts/test-views.cjs
+  - services/agent/acp/ask.go
+  - services/agent/acp/backend.go
+  - services/brain/brain.go
+  - services/brain/config_files.go
+  - services/brain/gate.go
+  - services/conversation/service.go
+  - services/desktop/selfupdate/busy.go
+  - services/desktop/selfupdate/cleanup.go
+  - services/desktop/selfupdate/endpoint.go
+  - services/desktop/selfupdate/endpoint_updatetest.go
+  - services/desktop/selfupdate/manager.go
+  - services/desktop/selfupdate/previous.go
+  - services/desktop/selfupdate/schedule.go
+  - services/desktop/selfupdate/source.go
+  - services/desktop/shell_windows.go
+  - services/events/sources.go
+  - services/mcp/followup_tools.go
+  - services/mcp/schedule_tools.go
+  - services/mcp/server.go
+  - services/scheduler/activity.go
+  - services/scheduler/agent.go
+  - services/scheduler/followup.go
+  - services/scheduler/gate.go
+  - services/scheduler/scheduler.go
+  - views/css/pages.css
+  - views/index.html
+  - views/js/schedule/automation.js
+  - views/js/schedule/create.js
+  - views/js/schedule/detail.js
+  - views/js/settings/chat.js
+  - views/js/settings/readfirst.js
+  - views/js/settings/updates.js
+  - views/js/shell/status.js
+  - views/js/shell/url.js
+tests:
+  - application/followup/unit_test/command/command_test.go
+  - application/project/unit_test/query/query_test.go
+  - application/schedule/unit_test/command/command_test.go
+  - application/schedule/unit_test/command/target_guard_test.go
+  - application/scheduledraft/unit_test/draft_test.go
+  - contract-tests/batch11_helpers_test.go
+  - contract-tests/console_api_batch11_test.go
+  - controllers/followup/controller_test.go
+  - controllers/schedule/controller_test.go
+  - controllers/scheduledraft/controller_test.go
+  - controllers/selfupdate/controller_test.go
+  - database/repository/followup_test.go
+  - database/repository/schedule_test.go
+  - database/repository/update_preferences_test.go
+  - domain/permission/permission_test.go
+  - domain/schedule/schedule_test.go
+  - domain/scheduledraft/scheduledraft_test.go
+  - domain/settings/registry_test.go
+  - services/agent/acp/ask_internal_test.go
+  - services/brain/home_gate_test.go
+  - services/brain/working_test.go
+  - services/desktop/selfupdate/busy_test.go
+  - services/desktop/selfupdate/cleanup_test.go
+  - services/desktop/selfupdate/export_test.go
+  - services/desktop/selfupdate/fixture_test.go
+  - services/desktop/selfupdate/manager_test.go
+  - services/desktop/selfupdate/previous_test.go
+  - services/desktop/selfupdate/schedule_test.go
+  - services/events/sources_test.go
+  - services/mcp/followup_tools_test.go
+  - services/mcp/no_project_test.go
+  - services/mcp/schedule_tools_test.go
+  - services/mcp/short_lived_test.go
+  - services/scheduler/activity_test.go
+  - services/scheduler/config_files_test.go
+  - services/scheduler/followup_test.go
+  - services/scheduler/scheduler_test.go
+  - services/scheduler/unattended_test.go
+-->
 
 ---
 ### Requirement: Schedule model follows the agent
@@ -360,7 +482,7 @@ After a successful draft the card SHALL show `確認這個排程` with editable 
 ---
 ### Requirement: Create the confirmed schedule
 
-`建立排程` SHALL send `POST /api/schedules` with the edited fields, the draft's `sphere`, `message_thread_id` and `project`, and a null `agent_model`, and with no agent type or project for `提醒`. On success the card SHALL close, the Schedule tool SHALL select the new schedule with the `全部` filter, and the panel SHALL announce `已建立` in a `role="status"` region. On failure the card SHALL show the error in a red block and keep every field.
+`建立排程` SHALL send `POST /api/schedules` with the edited fields, the draft's `sphere` and `message_thread_id`, and a null `agent_model`, with no agent type for `提醒` and never a project. On success the card SHALL close, the Schedule tool SHALL select the new schedule with the `全部` filter, and the panel SHALL announce `已建立` in a `role="status"` region. On failure the card SHALL show the error in a red block and keep every field.
 
 #### Scenario: Create
 
@@ -371,3 +493,124 @@ After a successful draft the card SHALL show `確認這個排程` with editable 
 
 - **WHEN** the server returns HTTP 400 with `error`
 - **THEN** the card shows the error and every edited field keeps its value
+
+<!-- @trace
+source: 03-schedule-agent-projects
+updated: 2026-12-04
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - README.md
+  - application/followup/command/followup.go
+  - application/followup/query/followup.go
+  - application/followup/unit_test/fake/fake.go
+  - application/project/query/project.go
+  - application/schedule/command/schedule.go
+  - application/schedule/query/schedule.go
+  - application/schedule/settings.go
+  - application/schedule/unit_test/fake/fake.go
+  - application/scheduledraft/scheduledraft.go
+  - cmd/rdbms/migrate/files/1796316000_drop_schedule_project.go
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/app.go
+  - cmd/server/providers.go
+  - cmd/server/tray_windows.go
+  - cmd/server/wire.go
+  - cmd/server/wire_gen.go
+  - contract-tests/harness/schedule.go
+  - controllers/followup/controller.go
+  - controllers/schedule/controller.go
+  - controllers/schedule/dto/dto.go
+  - controllers/scheduledraft/controller.go
+  - controllers/selfupdate/controller.go
+  - controllers/status/controller.go
+  - database/models/followup.go
+  - database/models/schedule.go
+  - database/repository/followup.go
+  - database/repository/schedule.go
+  - database/repository/update_preferences.go
+  - docs/design/frontend.md
+  - domain/agent/agent.go
+  - domain/followup/followup.go
+  - domain/permission/permission.go
+  - domain/schedule/schedule.go
+  - domain/scheduledraft/scheduledraft.go
+  - domain/settings/registry.go
+  - domain/settings/update.go
+  - main.go
+  - routers/console.go
+  - scripts/test-views.cjs
+  - services/agent/acp/ask.go
+  - services/agent/acp/backend.go
+  - services/brain/brain.go
+  - services/brain/config_files.go
+  - services/brain/gate.go
+  - services/conversation/service.go
+  - services/desktop/selfupdate/busy.go
+  - services/desktop/selfupdate/cleanup.go
+  - services/desktop/selfupdate/endpoint.go
+  - services/desktop/selfupdate/endpoint_updatetest.go
+  - services/desktop/selfupdate/manager.go
+  - services/desktop/selfupdate/previous.go
+  - services/desktop/selfupdate/schedule.go
+  - services/desktop/selfupdate/source.go
+  - services/desktop/shell_windows.go
+  - services/events/sources.go
+  - services/mcp/followup_tools.go
+  - services/mcp/schedule_tools.go
+  - services/mcp/server.go
+  - services/scheduler/activity.go
+  - services/scheduler/agent.go
+  - services/scheduler/followup.go
+  - services/scheduler/gate.go
+  - services/scheduler/scheduler.go
+  - views/css/pages.css
+  - views/index.html
+  - views/js/schedule/automation.js
+  - views/js/schedule/create.js
+  - views/js/schedule/detail.js
+  - views/js/settings/chat.js
+  - views/js/settings/readfirst.js
+  - views/js/settings/updates.js
+  - views/js/shell/status.js
+  - views/js/shell/url.js
+tests:
+  - application/followup/unit_test/command/command_test.go
+  - application/project/unit_test/query/query_test.go
+  - application/schedule/unit_test/command/command_test.go
+  - application/schedule/unit_test/command/target_guard_test.go
+  - application/scheduledraft/unit_test/draft_test.go
+  - contract-tests/batch11_helpers_test.go
+  - contract-tests/console_api_batch11_test.go
+  - controllers/followup/controller_test.go
+  - controllers/schedule/controller_test.go
+  - controllers/scheduledraft/controller_test.go
+  - controllers/selfupdate/controller_test.go
+  - database/repository/followup_test.go
+  - database/repository/schedule_test.go
+  - database/repository/update_preferences_test.go
+  - domain/permission/permission_test.go
+  - domain/schedule/schedule_test.go
+  - domain/scheduledraft/scheduledraft_test.go
+  - domain/settings/registry_test.go
+  - services/agent/acp/ask_internal_test.go
+  - services/brain/home_gate_test.go
+  - services/brain/working_test.go
+  - services/desktop/selfupdate/busy_test.go
+  - services/desktop/selfupdate/cleanup_test.go
+  - services/desktop/selfupdate/export_test.go
+  - services/desktop/selfupdate/fixture_test.go
+  - services/desktop/selfupdate/manager_test.go
+  - services/desktop/selfupdate/previous_test.go
+  - services/desktop/selfupdate/schedule_test.go
+  - services/events/sources_test.go
+  - services/mcp/followup_tools_test.go
+  - services/mcp/no_project_test.go
+  - services/mcp/schedule_tools_test.go
+  - services/mcp/short_lived_test.go
+  - services/scheduler/activity_test.go
+  - services/scheduler/config_files_test.go
+  - services/scheduler/followup_test.go
+  - services/scheduler/scheduler_test.go
+  - services/scheduler/unattended_test.go
+-->

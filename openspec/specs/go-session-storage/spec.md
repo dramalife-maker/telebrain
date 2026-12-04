@@ -95,7 +95,7 @@ When the brain opens a conversation whose stored session has a NULL `agent`, it 
 ---
 ### Requirement: Saving settings preserves unchanged agents
 
-Saving the settings SHALL update agents in place by name: it SHALL insert agents that are new, update agents whose fields changed, and delete only the agents that are absent from the saved settings. Saving settings SHALL NOT delete and recreate an agent that is present both before and after the save.
+Saving the settings SHALL update agents in place by id: it SHALL insert agents without an id, update agents whose fields changed, and delete only the agents whose id is absent from the saved settings. Saving settings SHALL NOT delete and recreate an agent that is present both before and after the save, and SHALL NOT clear an agent's home when the saved settings do not carry it. When an agent's name changes, the same transaction SHALL update every reference to the old name: session agents, schedule and followup agent types, advice discussion sessions and the configured brain agent.
 
 #### Scenario: Saving the same agents keeps every session agent
 
@@ -114,6 +114,64 @@ Saving the settings SHALL update agents in place by name: it SHALL insert agents
 - **GIVEN** an agent `claude-code` with model `haiku` and a session that references it
 - **WHEN** the settings are saved with model `sonnet` for `claude-code`
 - **THEN** the agent's model is `sonnet` and the session still references `claude-code`
+
+#### Scenario: Renaming keeps identity and references
+
+- **GIVEN** agent id 7 named `test`, the brain agent `test` and a schedule with agent type `test`
+- **WHEN** the settings are saved with id 7 named `測試助手`
+- **THEN** id 7 keeps its home and accessible projects, the brain agent is `測試助手` and the schedule's agent type is `測試助手`
+
+
+<!-- @trace
+source: 01-agent-home
+updated: 2026-12-04
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - application/agenthome/command/manage_skills.go
+  - application/agenthome/command/save_memory.go
+  - application/agenthome/dto/dto.go
+  - application/agenthome/query/get_agents.go
+  - application/settings/command/save_config.go
+  - cmd/rdbms/migrate/files/1796306460_update_agents_home.go
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/providers.go
+  - cmd/server/wire.go
+  - cmd/server/wire_gen.go
+  - controllers/agenthome/controller.go
+  - controllers/agenthome/dto/dto.go
+  - database/models/settings.go
+  - database/repository/settings.go
+  - docs/design/frontend.md
+  - domain/agenthome/agenthome.go
+  - domain/agenthome/skill.go
+  - domain/settings/agent_home.go
+  - domain/settings/config.go
+  - domain/settings/validate.go
+  - go.mod
+  - routers/console.go
+  - scripts/test-views.cjs
+  - services/agenthome/files.go
+  - services/agenthome/skills.go
+  - views/css/pages.css
+  - views/index.html
+  - views/js/settings/actions.js
+  - views/js/settings/agent-drawer.js
+  - views/js/settings/agent-home.js
+  - views/js/settings/agents.js
+  - views/js/settings/form.js
+tests:
+  - application/settings/unit_test/command/agent_home_test.go
+  - cmd/rdbms/migrate/agent_home_test.go
+  - cmd/rdbms/migrate/providers_test.go
+  - contract-tests/remove_kiro_upgrade_test.go
+  - controllers/agenthome/controller_test.go
+  - database/repository/settings_agent_home_test.go
+  - database/repository/settings_test.go
+  - domain/agenthome/agenthome_test.go
+  - domain/settings/agent_home_test.go
+  - domain/settings/providers_test.go
+-->
 
 ---
 ### Requirement: Migration preserves existing session data

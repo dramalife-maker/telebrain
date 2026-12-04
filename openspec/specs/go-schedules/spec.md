@@ -51,7 +51,7 @@ The migration that brings `schedules`, `followups` and `doc_downloads` to the Go
 ---
 ### Requirement: Permission titles of current claude-agent-acp are recognized
 
-Every gate that allows telebrain MCP tools by permission title (agent schedules, followups, short-lived agents and advice discussion turns) SHALL recognize the title form `telebrain: <tool>` in addition to the forms it already recognizes. A title naming another MCP server in the same form SHALL still be refused as an unknown tool.
+Every gate that allows telebrain MCP tools by permission title (agent schedules, followups, short-lived agents and advice discussion turns) SHALL recognize the title form `telebrain: <tool>` in addition to the forms it already recognizes. Agent schedule and followup sessions SHALL allow a title naming another MCP server in the same form, as part of the unattended permission rule in `schedule-management` "Agent schedule triggers execute via the catalog agent", and an agent schedule session SHALL refuse telebrain tools reserved for followup runs such as `telebrain: followup_complete`. Other gates SHALL keep their current handling of a title naming another MCP server.
 
 #### Scenario: Schedule sends its message with the new title form
 
@@ -59,23 +59,133 @@ Every gate that allows telebrain MCP tools by permission title (agent schedules,
 - **WHEN** the schedule runs
 - **THEN** the request is allowed and the schedule message is delivered
 
-#### Scenario: Other server is still refused
+#### Scenario: Other server is allowed in a schedule
 
-- **WHEN** an agent schedule requests permission with the title `other: send_message`
-- **THEN** the request is refused as an unknown tool
+- **WHEN** an agent schedule requests permission with the title `other: send_message` and `other` is an MCP server attached to that session
+- **THEN** the request is allowed
+
+#### Scenario: Followup-only tool is refused in a schedule
+
+- **WHEN** an agent schedule requests permission with the title `telebrain: followup_complete`
+- **THEN** the request is refused
 
 <!-- @trace
-source: acp-permission-title-server-colon
-updated: 2026-11-27
+source: 03-schedule-agent-projects
+updated: 2026-12-04
 code:
-  - contract-tests/cmd/fakeagent/main.go
+  - AGENTS.md
+  - CHANGELOG.md
+  - README.md
+  - application/followup/command/followup.go
+  - application/followup/query/followup.go
+  - application/followup/unit_test/fake/fake.go
+  - application/project/query/project.go
+  - application/schedule/command/schedule.go
+  - application/schedule/query/schedule.go
+  - application/schedule/settings.go
+  - application/schedule/unit_test/fake/fake.go
+  - application/scheduledraft/scheduledraft.go
+  - cmd/rdbms/migrate/files/1796316000_drop_schedule_project.go
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/app.go
+  - cmd/server/providers.go
+  - cmd/server/tray_windows.go
+  - cmd/server/wire.go
+  - cmd/server/wire_gen.go
   - contract-tests/harness/schedule.go
-  - contract-tests/internal/agentscript/script.go
+  - controllers/followup/controller.go
+  - controllers/schedule/controller.go
+  - controllers/schedule/dto/dto.go
+  - controllers/scheduledraft/controller.go
+  - controllers/selfupdate/controller.go
+  - controllers/status/controller.go
+  - database/models/followup.go
+  - database/models/schedule.go
+  - database/repository/followup.go
+  - database/repository/schedule.go
+  - database/repository/update_preferences.go
+  - docs/design/frontend.md
+  - domain/agent/agent.go
+  - domain/followup/followup.go
+  - domain/permission/permission.go
+  - domain/schedule/schedule.go
+  - domain/scheduledraft/scheduledraft.go
+  - domain/settings/registry.go
+  - domain/settings/update.go
+  - main.go
+  - routers/console.go
+  - scripts/test-views.cjs
+  - services/agent/acp/ask.go
+  - services/agent/acp/backend.go
+  - services/brain/brain.go
+  - services/brain/config_files.go
+  - services/brain/gate.go
+  - services/conversation/service.go
+  - services/desktop/selfupdate/busy.go
+  - services/desktop/selfupdate/cleanup.go
+  - services/desktop/selfupdate/endpoint.go
+  - services/desktop/selfupdate/endpoint_updatetest.go
+  - services/desktop/selfupdate/manager.go
+  - services/desktop/selfupdate/previous.go
+  - services/desktop/selfupdate/schedule.go
+  - services/desktop/selfupdate/source.go
+  - services/desktop/shell_windows.go
+  - services/events/sources.go
+  - services/mcp/followup_tools.go
+  - services/mcp/schedule_tools.go
   - services/mcp/server.go
+  - services/scheduler/activity.go
+  - services/scheduler/agent.go
+  - services/scheduler/followup.go
+  - services/scheduler/gate.go
+  - services/scheduler/scheduler.go
+  - views/css/pages.css
+  - views/index.html
+  - views/js/schedule/automation.js
+  - views/js/schedule/create.js
+  - views/js/schedule/detail.js
+  - views/js/settings/chat.js
+  - views/js/settings/readfirst.js
+  - views/js/settings/updates.js
+  - views/js/shell/status.js
+  - views/js/shell/url.js
 tests:
-  - contract-tests/schedule_exec_test.go
-  - services/brain/advice_test.go
-  - services/mcp/permission_titles_test.go
-  - services/scheduler/run_credentials_test.go
+  - application/followup/unit_test/command/command_test.go
+  - application/project/unit_test/query/query_test.go
+  - application/schedule/unit_test/command/command_test.go
+  - application/schedule/unit_test/command/target_guard_test.go
+  - application/scheduledraft/unit_test/draft_test.go
+  - contract-tests/batch11_helpers_test.go
+  - contract-tests/console_api_batch11_test.go
+  - controllers/followup/controller_test.go
+  - controllers/schedule/controller_test.go
+  - controllers/scheduledraft/controller_test.go
+  - controllers/selfupdate/controller_test.go
+  - database/repository/followup_test.go
+  - database/repository/schedule_test.go
+  - database/repository/update_preferences_test.go
+  - domain/permission/permission_test.go
+  - domain/schedule/schedule_test.go
+  - domain/scheduledraft/scheduledraft_test.go
+  - domain/settings/registry_test.go
+  - services/agent/acp/ask_internal_test.go
+  - services/brain/home_gate_test.go
+  - services/brain/working_test.go
+  - services/desktop/selfupdate/busy_test.go
+  - services/desktop/selfupdate/cleanup_test.go
+  - services/desktop/selfupdate/export_test.go
+  - services/desktop/selfupdate/fixture_test.go
+  - services/desktop/selfupdate/manager_test.go
+  - services/desktop/selfupdate/previous_test.go
+  - services/desktop/selfupdate/schedule_test.go
+  - services/events/sources_test.go
+  - services/mcp/followup_tools_test.go
+  - services/mcp/no_project_test.go
+  - services/mcp/schedule_tools_test.go
+  - services/mcp/short_lived_test.go
+  - services/scheduler/activity_test.go
+  - services/scheduler/config_files_test.go
+  - services/scheduler/followup_test.go
   - services/scheduler/scheduler_test.go
+  - services/scheduler/unattended_test.go
 -->

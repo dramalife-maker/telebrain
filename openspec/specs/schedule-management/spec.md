@@ -16,7 +16,7 @@ TBD - created by archiving change 'redesign-schedules-table'. Update Purpose aft
 
 ### Requirement: Schedule record fields and validation
 
-A schedule SHALL be stored with the fields `id, title, kind, prompt, cron, is_recurring, next_run, status, chat_id, message_thread_id, sphere, project_id, agent_type, agent_model, template_id, created_at`. `kind` SHALL be either `static` or `agent`. `sphere` SHALL be either `personal` or `work`. When `kind` is `static`, `agent_type`, `agent_model`, and `project_id` SHALL be `NULL`. When `kind` is `agent`, `agent_type` SHALL be non-`NULL` and SHALL match an entry key in the currently loaded agent catalog (`config.agents`). `template_id` SHALL be `NULL` unless the schedule was created by applying a schedule template, in which case it SHALL hold that template's `id`. `template_id` SHALL NOT be constrained by a foreign key, since the template catalog is compile-time data rather than a database table.
+A schedule SHALL be stored with the fields `id, title, kind, prompt, cron, is_recurring, next_run, status, chat_id, message_thread_id, sphere, agent_type, agent_model, created_at`. A schedule SHALL NOT have a project field. `kind` SHALL be either `static` or `agent`. `sphere` SHALL be either `personal` or `work`. When `kind` is `static`, `agent_type` and `agent_model` SHALL be `NULL`. When `kind` is `agent`, `agent_type` SHALL be non-`NULL` and SHALL match an entry key in the currently loaded agent catalog (`config.agents`).
 
 #### Scenario: Creating a static schedule with an agent-only field set
 
@@ -33,29 +33,131 @@ A schedule SHALL be stored with the fields `id, title, kind, prompt, cron, is_re
 - **WHEN** a caller creates a schedule with `kind=agent` and an `agent_type` matching a catalog entry
 - **THEN** the system SHALL accept the creation
 
-#### Scenario: Schedule created without a template has a null template_id
+#### Scenario: Schedules carry no project
 
-- **WHEN** a caller creates a schedule through the existing manual creation path (not via applying a template)
-- **THEN** the created schedule's `template_id` SHALL be `NULL`
+- **WHEN** a caller reads a schedule through `GET /api/schedules/{id}` or MCP `schedule_list`
+- **THEN** the result has no project field
 
 
 <!-- @trace
-source: schedule-templates
-updated: 2026-09-21
+source: 03-schedule-agent-projects
+updated: 2026-12-04
 code:
-  - src/settings/page.html
-  - src/lib.rs
-  - src/schedule_templates.rs
-  - init_headers.txt
-  - src/db/store.rs
-  - src/settings/handlers.rs
-  - src/mcp/tools.rs
-  - .tmp_mcp_init.json
-  - src/scheduler.rs
-  - src/db/schema.sql
-  - src/db/userdata.rs
-  - init_body.txt
-  - src/settings/tests.rs
+  - AGENTS.md
+  - CHANGELOG.md
+  - README.md
+  - application/followup/command/followup.go
+  - application/followup/query/followup.go
+  - application/followup/unit_test/fake/fake.go
+  - application/project/query/project.go
+  - application/schedule/command/schedule.go
+  - application/schedule/query/schedule.go
+  - application/schedule/settings.go
+  - application/schedule/unit_test/fake/fake.go
+  - application/scheduledraft/scheduledraft.go
+  - cmd/rdbms/migrate/files/1796316000_drop_schedule_project.go
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/app.go
+  - cmd/server/providers.go
+  - cmd/server/tray_windows.go
+  - cmd/server/wire.go
+  - cmd/server/wire_gen.go
+  - contract-tests/harness/schedule.go
+  - controllers/followup/controller.go
+  - controllers/schedule/controller.go
+  - controllers/schedule/dto/dto.go
+  - controllers/scheduledraft/controller.go
+  - controllers/selfupdate/controller.go
+  - controllers/status/controller.go
+  - database/models/followup.go
+  - database/models/schedule.go
+  - database/repository/followup.go
+  - database/repository/schedule.go
+  - database/repository/update_preferences.go
+  - docs/design/frontend.md
+  - domain/agent/agent.go
+  - domain/followup/followup.go
+  - domain/permission/permission.go
+  - domain/schedule/schedule.go
+  - domain/scheduledraft/scheduledraft.go
+  - domain/settings/registry.go
+  - domain/settings/update.go
+  - main.go
+  - routers/console.go
+  - scripts/test-views.cjs
+  - services/agent/acp/ask.go
+  - services/agent/acp/backend.go
+  - services/brain/brain.go
+  - services/brain/config_files.go
+  - services/brain/gate.go
+  - services/conversation/service.go
+  - services/desktop/selfupdate/busy.go
+  - services/desktop/selfupdate/cleanup.go
+  - services/desktop/selfupdate/endpoint.go
+  - services/desktop/selfupdate/endpoint_updatetest.go
+  - services/desktop/selfupdate/manager.go
+  - services/desktop/selfupdate/previous.go
+  - services/desktop/selfupdate/schedule.go
+  - services/desktop/selfupdate/source.go
+  - services/desktop/shell_windows.go
+  - services/events/sources.go
+  - services/mcp/followup_tools.go
+  - services/mcp/schedule_tools.go
+  - services/mcp/server.go
+  - services/scheduler/activity.go
+  - services/scheduler/agent.go
+  - services/scheduler/followup.go
+  - services/scheduler/gate.go
+  - services/scheduler/scheduler.go
+  - views/css/pages.css
+  - views/index.html
+  - views/js/schedule/automation.js
+  - views/js/schedule/create.js
+  - views/js/schedule/detail.js
+  - views/js/settings/chat.js
+  - views/js/settings/readfirst.js
+  - views/js/settings/updates.js
+  - views/js/shell/status.js
+  - views/js/shell/url.js
+tests:
+  - application/followup/unit_test/command/command_test.go
+  - application/project/unit_test/query/query_test.go
+  - application/schedule/unit_test/command/command_test.go
+  - application/schedule/unit_test/command/target_guard_test.go
+  - application/scheduledraft/unit_test/draft_test.go
+  - contract-tests/batch11_helpers_test.go
+  - contract-tests/console_api_batch11_test.go
+  - controllers/followup/controller_test.go
+  - controllers/schedule/controller_test.go
+  - controllers/scheduledraft/controller_test.go
+  - controllers/selfupdate/controller_test.go
+  - database/repository/followup_test.go
+  - database/repository/schedule_test.go
+  - database/repository/update_preferences_test.go
+  - domain/permission/permission_test.go
+  - domain/schedule/schedule_test.go
+  - domain/scheduledraft/scheduledraft_test.go
+  - domain/settings/registry_test.go
+  - services/agent/acp/ask_internal_test.go
+  - services/brain/home_gate_test.go
+  - services/brain/working_test.go
+  - services/desktop/selfupdate/busy_test.go
+  - services/desktop/selfupdate/cleanup_test.go
+  - services/desktop/selfupdate/export_test.go
+  - services/desktop/selfupdate/fixture_test.go
+  - services/desktop/selfupdate/manager_test.go
+  - services/desktop/selfupdate/previous_test.go
+  - services/desktop/selfupdate/schedule_test.go
+  - services/events/sources_test.go
+  - services/mcp/followup_tools_test.go
+  - services/mcp/no_project_test.go
+  - services/mcp/schedule_tools_test.go
+  - services/mcp/short_lived_test.go
+  - services/scheduler/activity_test.go
+  - services/scheduler/config_files_test.go
+  - services/scheduler/followup_test.go
+  - services/scheduler/scheduler_test.go
+  - services/scheduler/unattended_test.go
 -->
 
 ---
@@ -180,7 +282,7 @@ tests:
 ---
 ### Requirement: Agent schedule triggers execute via the catalog agent
 
-When a schedule with `kind=agent` triggers, the system SHALL look up the agent catalog entry keyed by `agent_type`, SHALL launch it with its provider's kind, effective command, effective args and environment variables, and SHALL override the entry's `model` with `agent_model` when `agent_model` is non-`NULL`. The system SHALL apply the existing schedule permission handling, since no interactive user is available to answer a permission prompt at trigger time. When opening the agent ACP session for that trigger, the system SHALL pass the telebrain built-in MCP server in `mcp_servers` (hybrid attach). The resulting output SHALL be sent to the schedule's `chat_id`/`message_thread_id`.
+When a schedule with `kind=agent` triggers, the system SHALL look up the agent catalog entry keyed by `agent_type`, SHALL launch it with its provider's kind, effective command, effective args and environment variables, and SHALL override the entry's `model` with `agent_model` when `agent_model` is non-`NULL`. The session SHALL use the agent's home as its working directory and SHALL be given the agent's accessible projects with the same opening prompt as a conversation session of that agent. Because no interactive user is available at trigger time, the session SHALL use the unattended permission rule: reads SHALL be allowed; file-editing requests SHALL be allowed only when every target path, after normalization and link resolution, lies inside the agent home or an accessible enabled writable project, and refused with an audit entry otherwise; file-editing requests that target anything under a `.claude`, `.agents` or `.cursor` folder at any depth inside the home, or the file `<home>\.mcp.json`, SHALL be refused with an audit entry even though they lie inside the home, so skills, hook scripts and agent configuration can only be changed from the console or a conversation session; the memory file under `<home>\.brain\` stays writable; shell execution SHALL be allowed only when the agent has at least one accessible enabled writable project, and refused otherwise; MCP tools SHALL be allowed, including the owner's own MCP servers, `Skill` and `ToolSearch`, except telebrain tools reserved for followup runs (such as `followup_complete`), which SHALL be refused in schedule sessions; `AskUserQuestion`, `EnterPlanMode` and `ExitPlanMode` SHALL be refused; other built-in tools whose permission request carries no tool kind SHALL be refused. For Claude ACP the session SHALL be opened with `_meta` `permissions.ask` `["*"]`; codex, cursor and agy SHALL be opened as before. When opening the agent ACP session for that trigger, the system SHALL pass the telebrain built-in MCP server in `mcp_servers` (hybrid attach). The resulting output SHALL be sent to the schedule's `chat_id`/`message_thread_id`. When the agent's home cannot be used, the trigger SHALL fail and be reported to the schedule's chat as other trigger failures are.
 
 #### Scenario: An agent schedule fires with an explicit model override
 
@@ -197,85 +299,132 @@ When a schedule with `kind=agent` triggers, the system SHALL look up the agent c
 - **WHEN** an `agent` schedule triggers
 - **THEN** the ACP session open for that trigger includes the telebrain built-in MCP server in `mcp_servers`
 
+#### Scenario: Agent schedule runs in the agent home
+
+- **GIVEN** agent `crm-devops` whose home is `E:\work\crm-tools` and whose accessible projects include `crm`
+- **WHEN** an agent schedule of `crm-devops` triggers
+- **THEN** the session's working directory is `E:\work\crm-tools` and its prompt lists `crm` with its path and access
+
 
 <!-- @trace
-source: ai-provider-entity
-updated: 2026-12-01
+source: 03-schedule-agent-projects
+updated: 2026-12-04
 code:
   - AGENTS.md
   - CHANGELOG.md
   - README.md
-  - application/onboarding/query/get_checklist.go
-  - application/settings/query/list_brain_profiles.go
-  - cmd/rdbms/migrate/files/1795181516_update_agents_table.go
-  - cmd/rdbms/migrate/files/1795850875_create_providers_table.go
-  - cmd/rdbms/migrate/files/schema.sql
+  - application/followup/command/followup.go
+  - application/followup/query/followup.go
+  - application/followup/unit_test/fake/fake.go
+  - application/project/query/project.go
+  - application/schedule/command/schedule.go
+  - application/schedule/query/schedule.go
+  - application/schedule/settings.go
+  - application/schedule/unit_test/fake/fake.go
+  - application/scheduledraft/scheduledraft.go
+  - cmd/rdbms/migrate/files/1796316000_drop_schedule_project.go
   - cmd/rdbms/migrate/version.go
+  - cmd/server/app.go
   - cmd/server/providers.go
+  - cmd/server/tray_windows.go
+  - cmd/server/wire.go
   - cmd/server/wire_gen.go
-  - contract-tests/harness/instance.go
-  - contract-tests/harness/providers.go
-  - controllers/setup/controller.go
-  - database/models/settings.go
-  - database/repository/settings.go
-  - docs/design/architecture.md
+  - contract-tests/harness/schedule.go
+  - controllers/followup/controller.go
+  - controllers/schedule/controller.go
+  - controllers/schedule/dto/dto.go
+  - controllers/scheduledraft/controller.go
+  - controllers/selfupdate/controller.go
+  - controllers/status/controller.go
+  - database/models/followup.go
+  - database/models/schedule.go
+  - database/repository/followup.go
+  - database/repository/schedule.go
+  - database/repository/update_preferences.go
   - docs/design/frontend.md
-  - docs/design/implementation-gap.md
-  - domain/settings/brain_probe.go
-  - domain/settings/config.go
-  - domain/settings/providers.go
-  - domain/settings/repository.go
-  - domain/settings/secrets.go
-  - domain/settings/testdata/first_run_config.json
-  - domain/settings/validate.go
-  - pkg/rdbms/open.go
+  - domain/agent/agent.go
+  - domain/followup/followup.go
+  - domain/permission/permission.go
+  - domain/schedule/schedule.go
+  - domain/scheduledraft/scheduledraft.go
+  - domain/settings/registry.go
+  - domain/settings/update.go
+  - main.go
+  - routers/console.go
   - scripts/test-views.cjs
+  - services/agent/acp/ask.go
   - services/agent/acp/backend.go
-  - services/agent/acp/handshake.go
-  - services/agent/codex/backend.go
-  - services/agent/codex/handshake.go
-  - services/agent/prober.go
-  - services/agent/registry.go
-  - services/agent/resolver.go
-  - services/events/tables.go
+  - services/brain/brain.go
+  - services/brain/config_files.go
+  - services/brain/gate.go
+  - services/conversation/service.go
+  - services/desktop/selfupdate/busy.go
+  - services/desktop/selfupdate/cleanup.go
+  - services/desktop/selfupdate/endpoint.go
+  - services/desktop/selfupdate/endpoint_updatetest.go
+  - services/desktop/selfupdate/manager.go
+  - services/desktop/selfupdate/previous.go
+  - services/desktop/selfupdate/schedule.go
+  - services/desktop/selfupdate/source.go
+  - services/desktop/shell_windows.go
+  - services/events/sources.go
+  - services/mcp/followup_tools.go
+  - services/mcp/schedule_tools.go
+  - services/mcp/server.go
+  - services/scheduler/activity.go
+  - services/scheduler/agent.go
+  - services/scheduler/followup.go
+  - services/scheduler/gate.go
+  - services/scheduler/scheduler.go
   - views/css/pages.css
   - views/index.html
+  - views/js/schedule/automation.js
+  - views/js/schedule/create.js
   - views/js/schedule/detail.js
-  - views/js/settings/actions.js
-  - views/js/settings/agents.js
-  - views/js/settings/brain-setup.js
-  - views/js/settings/form.js
-  - views/js/settings/inbox-setup.js
-  - views/js/settings/providers.js
+  - views/js/settings/chat.js
   - views/js/settings/readfirst.js
+  - views/js/settings/updates.js
+  - views/js/shell/status.js
+  - views/js/shell/url.js
 tests:
-  - application/onboarding/unit_test/query/get_checklist_test.go
-  - application/settings/unit_test/command/save_config_test.go
-  - cmd/rdbms/migrate/providers_test.go
-  - cmd/rdbms/migrate/session_schema_test.go
-  - cmd/rdbms/migrate/sessions_schema_test.go
-  - contract-tests/ai_provider_test.go
-  - contract-tests/harness/harness_test.go
-  - contract-tests/kiro_brain_test.go
-  - contract-tests/resume_rederive_test.go
-  - contract-tests/setup_brain_test.go
-  - controllers/settings/controller_test.go
-  - controllers/settings/dto/dto_test.go
-  - controllers/settings/providers_test.go
-  - controllers/setup/controller_test.go
-  - database/repository/session_test.go
-  - database/repository/settings_agents_test.go
-  - database/repository/settings_providers_test.go
-  - database/repository/settings_test.go
-  - database/repository/todo_integrity_test.go
-  - domain/settings/config_test.go
-  - domain/settings/providers_test.go
-  - pkg/rdbms/open_log_test.go
-  - services/agent/environment_test.go
-  - services/agent/prober_test.go
-  - services/agent/resolver_test.go
-  - services/events/tables_test.go
-  - services/supervisor/supervisor_test.go
+  - application/followup/unit_test/command/command_test.go
+  - application/project/unit_test/query/query_test.go
+  - application/schedule/unit_test/command/command_test.go
+  - application/schedule/unit_test/command/target_guard_test.go
+  - application/scheduledraft/unit_test/draft_test.go
+  - contract-tests/batch11_helpers_test.go
+  - contract-tests/console_api_batch11_test.go
+  - controllers/followup/controller_test.go
+  - controllers/schedule/controller_test.go
+  - controllers/scheduledraft/controller_test.go
+  - controllers/selfupdate/controller_test.go
+  - database/repository/followup_test.go
+  - database/repository/schedule_test.go
+  - database/repository/update_preferences_test.go
+  - domain/permission/permission_test.go
+  - domain/schedule/schedule_test.go
+  - domain/scheduledraft/scheduledraft_test.go
+  - domain/settings/registry_test.go
+  - services/agent/acp/ask_internal_test.go
+  - services/brain/home_gate_test.go
+  - services/brain/working_test.go
+  - services/desktop/selfupdate/busy_test.go
+  - services/desktop/selfupdate/cleanup_test.go
+  - services/desktop/selfupdate/export_test.go
+  - services/desktop/selfupdate/fixture_test.go
+  - services/desktop/selfupdate/manager_test.go
+  - services/desktop/selfupdate/previous_test.go
+  - services/desktop/selfupdate/schedule_test.go
+  - services/events/sources_test.go
+  - services/mcp/followup_tools_test.go
+  - services/mcp/no_project_test.go
+  - services/mcp/schedule_tools_test.go
+  - services/mcp/short_lived_test.go
+  - services/scheduler/activity_test.go
+  - services/scheduler/config_files_test.go
+  - services/scheduler/followup_test.go
+  - services/scheduler/scheduler_test.go
+  - services/scheduler/unattended_test.go
 -->
 
 ---
@@ -564,7 +713,7 @@ After each trigger and each on-demand execution, the system SHALL record on the 
 ---
 ### Requirement: Shared schedule creation validation
 
-MCP `schedule_add` and `POST /api/schedules` SHALL validate a new schedule with the same rules and error texts: required title, prompt, cron and chat id; `kind` of `static` or `agent`; `sphere` of `personal` or `work`; no agent type, model or project for `static`; an enabled catalog agent for `agent`; a known project name; a parseable rule whose first run is in the future. `POST /api/schedules` SHALL additionally require `chat_id` to be an allowed chat, SHALL use the request's `message_thread_id` as given, and SHALL return HTTP 201 with the created schedule in the shape of `GET /api/schedules/{id}`, or HTTP 400 with `error`.
+MCP `schedule_add` and `POST /api/schedules` SHALL validate a new schedule with the same rules and error texts: required title, prompt, cron and chat id; `kind` of `static` or `agent`; `sphere` of `personal` or `work`; no agent type or model for `static`; an enabled catalog agent for `agent`; a parseable rule whose first run is in the future. Neither SHALL accept a project. `POST /api/schedules` SHALL additionally require `chat_id` to be an allowed chat, SHALL use the request's `message_thread_id` as given, and SHALL return HTTP 201 with the created schedule in the shape of `GET /api/schedules/{id}`, or HTTP 400 with `error`.
 
 #### Scenario: Create from the panel
 
@@ -580,6 +729,128 @@ MCP `schedule_add` and `POST /api/schedules` SHALL validate a new schedule with 
 
 - **WHEN** the panel posts a one-time schedule whose time has passed
 - **THEN** the response is HTTP 400 with the same error text `schedule_add` returns
+
+
+<!-- @trace
+source: 03-schedule-agent-projects
+updated: 2026-12-04
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - README.md
+  - application/followup/command/followup.go
+  - application/followup/query/followup.go
+  - application/followup/unit_test/fake/fake.go
+  - application/project/query/project.go
+  - application/schedule/command/schedule.go
+  - application/schedule/query/schedule.go
+  - application/schedule/settings.go
+  - application/schedule/unit_test/fake/fake.go
+  - application/scheduledraft/scheduledraft.go
+  - cmd/rdbms/migrate/files/1796316000_drop_schedule_project.go
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/app.go
+  - cmd/server/providers.go
+  - cmd/server/tray_windows.go
+  - cmd/server/wire.go
+  - cmd/server/wire_gen.go
+  - contract-tests/harness/schedule.go
+  - controllers/followup/controller.go
+  - controllers/schedule/controller.go
+  - controllers/schedule/dto/dto.go
+  - controllers/scheduledraft/controller.go
+  - controllers/selfupdate/controller.go
+  - controllers/status/controller.go
+  - database/models/followup.go
+  - database/models/schedule.go
+  - database/repository/followup.go
+  - database/repository/schedule.go
+  - database/repository/update_preferences.go
+  - docs/design/frontend.md
+  - domain/agent/agent.go
+  - domain/followup/followup.go
+  - domain/permission/permission.go
+  - domain/schedule/schedule.go
+  - domain/scheduledraft/scheduledraft.go
+  - domain/settings/registry.go
+  - domain/settings/update.go
+  - main.go
+  - routers/console.go
+  - scripts/test-views.cjs
+  - services/agent/acp/ask.go
+  - services/agent/acp/backend.go
+  - services/brain/brain.go
+  - services/brain/config_files.go
+  - services/brain/gate.go
+  - services/conversation/service.go
+  - services/desktop/selfupdate/busy.go
+  - services/desktop/selfupdate/cleanup.go
+  - services/desktop/selfupdate/endpoint.go
+  - services/desktop/selfupdate/endpoint_updatetest.go
+  - services/desktop/selfupdate/manager.go
+  - services/desktop/selfupdate/previous.go
+  - services/desktop/selfupdate/schedule.go
+  - services/desktop/selfupdate/source.go
+  - services/desktop/shell_windows.go
+  - services/events/sources.go
+  - services/mcp/followup_tools.go
+  - services/mcp/schedule_tools.go
+  - services/mcp/server.go
+  - services/scheduler/activity.go
+  - services/scheduler/agent.go
+  - services/scheduler/followup.go
+  - services/scheduler/gate.go
+  - services/scheduler/scheduler.go
+  - views/css/pages.css
+  - views/index.html
+  - views/js/schedule/automation.js
+  - views/js/schedule/create.js
+  - views/js/schedule/detail.js
+  - views/js/settings/chat.js
+  - views/js/settings/readfirst.js
+  - views/js/settings/updates.js
+  - views/js/shell/status.js
+  - views/js/shell/url.js
+tests:
+  - application/followup/unit_test/command/command_test.go
+  - application/project/unit_test/query/query_test.go
+  - application/schedule/unit_test/command/command_test.go
+  - application/schedule/unit_test/command/target_guard_test.go
+  - application/scheduledraft/unit_test/draft_test.go
+  - contract-tests/batch11_helpers_test.go
+  - contract-tests/console_api_batch11_test.go
+  - controllers/followup/controller_test.go
+  - controllers/schedule/controller_test.go
+  - controllers/scheduledraft/controller_test.go
+  - controllers/selfupdate/controller_test.go
+  - database/repository/followup_test.go
+  - database/repository/schedule_test.go
+  - database/repository/update_preferences_test.go
+  - domain/permission/permission_test.go
+  - domain/schedule/schedule_test.go
+  - domain/scheduledraft/scheduledraft_test.go
+  - domain/settings/registry_test.go
+  - services/agent/acp/ask_internal_test.go
+  - services/brain/home_gate_test.go
+  - services/brain/working_test.go
+  - services/desktop/selfupdate/busy_test.go
+  - services/desktop/selfupdate/cleanup_test.go
+  - services/desktop/selfupdate/export_test.go
+  - services/desktop/selfupdate/fixture_test.go
+  - services/desktop/selfupdate/manager_test.go
+  - services/desktop/selfupdate/previous_test.go
+  - services/desktop/selfupdate/schedule_test.go
+  - services/events/sources_test.go
+  - services/mcp/followup_tools_test.go
+  - services/mcp/no_project_test.go
+  - services/mcp/schedule_tools_test.go
+  - services/mcp/short_lived_test.go
+  - services/scheduler/activity_test.go
+  - services/scheduler/config_files_test.go
+  - services/scheduler/followup_test.go
+  - services/scheduler/scheduler_test.go
+  - services/scheduler/unattended_test.go
+-->
 
 ---
 ### Requirement: Schedule rule preview
@@ -599,11 +870,11 @@ MCP `schedule_add` and `POST /api/schedules` SHALL validate a new schedule with 
 ---
 ### Requirement: Schedule draft from a sentence
 
-`POST /api/schedules/draft` with a non-empty `sentence` SHALL open a new session of the configured brain agent and model that has no MCP tools and denies every permission request, ask it to return one schedule as JSON, close the session, and SHALL NOT write any schedule or touch the brain's conversation session. The request context given to the agent SHALL include the current local time and `scheduler.timezone`, the allowed chats with their labels, the home chat, the enabled agents and the enabled projects. The draft SHALL use the home chat and home topic when the sentence names no chat, the brain agent when an agent schedule names no agent, `personal` when the sphere is unclear, and a null `agent_model`. The draft SHALL pass the shared creation validation, and the response SHALL include its `next_run`. The response SHALL be HTTP 400 for an empty sentence, 409 while another draft is running, 422 with `error` when the agent declines or its output is not a valid schedule, 502 when the agent run fails, 503 when the drafter is unavailable and 504 after 120 seconds. When the client aborts the request the session SHALL be closed.
+`POST /api/schedules/draft` with a non-empty `sentence` SHALL open a new session of the configured brain agent and model that has no MCP tools and denies every permission request, ask it to return one schedule as JSON, close the session, and SHALL NOT write any schedule or touch the brain's conversation session. The request context given to the agent SHALL include the current local time and `scheduler.timezone`, the allowed chats with their labels, the home chat and the enabled agents, and SHALL NOT include projects. The draft SHALL use the home chat and home topic when the sentence names no chat, the brain agent when an agent schedule names no agent, `personal` when the sphere is unclear, and a null `agent_model`, and SHALL NOT contain a project. The draft SHALL pass the shared creation validation, and the response SHALL include its `next_run`. The response SHALL be HTTP 400 for an empty sentence, 409 while another draft is running, 422 with `error` when the agent declines or its output is not a valid schedule, 502 when the agent run fails, 503 when the drafter is unavailable and 504 after 120 seconds. When the client aborts the request the session SHALL be closed.
 
 #### Scenario: Weekly reminder
 
-- **GIVEN** the drafter returns `{"title":"寫週報","kind":"static","prompt":"記得寫週報","is_recurring":true,"cron":"0 9 * * 1","sphere":"work","chat_id":"<home chat>","agent_type":null,"project":null}`
+- **GIVEN** the drafter returns `{"title":"寫週報","kind":"static","prompt":"記得寫週報","is_recurring":true,"cron":"0 9 * * 1","sphere":"work","chat_id":"<home chat>","agent_type":null}`
 - **WHEN** the panel posts `每週一早上 9 點提醒我寫週報`
 - **THEN** the response is HTTP 200 with that draft and its `next_run`
 - **AND** no schedule is created
@@ -626,10 +897,132 @@ MCP `schedule_add` and `POST /api/schedules` SHALL validate a new schedule with 
 - **WHEN** the panel posts another sentence
 - **THEN** the response is HTTP 409
 
+
+<!-- @trace
+source: 03-schedule-agent-projects
+updated: 2026-12-04
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - README.md
+  - application/followup/command/followup.go
+  - application/followup/query/followup.go
+  - application/followup/unit_test/fake/fake.go
+  - application/project/query/project.go
+  - application/schedule/command/schedule.go
+  - application/schedule/query/schedule.go
+  - application/schedule/settings.go
+  - application/schedule/unit_test/fake/fake.go
+  - application/scheduledraft/scheduledraft.go
+  - cmd/rdbms/migrate/files/1796316000_drop_schedule_project.go
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/app.go
+  - cmd/server/providers.go
+  - cmd/server/tray_windows.go
+  - cmd/server/wire.go
+  - cmd/server/wire_gen.go
+  - contract-tests/harness/schedule.go
+  - controllers/followup/controller.go
+  - controllers/schedule/controller.go
+  - controllers/schedule/dto/dto.go
+  - controllers/scheduledraft/controller.go
+  - controllers/selfupdate/controller.go
+  - controllers/status/controller.go
+  - database/models/followup.go
+  - database/models/schedule.go
+  - database/repository/followup.go
+  - database/repository/schedule.go
+  - database/repository/update_preferences.go
+  - docs/design/frontend.md
+  - domain/agent/agent.go
+  - domain/followup/followup.go
+  - domain/permission/permission.go
+  - domain/schedule/schedule.go
+  - domain/scheduledraft/scheduledraft.go
+  - domain/settings/registry.go
+  - domain/settings/update.go
+  - main.go
+  - routers/console.go
+  - scripts/test-views.cjs
+  - services/agent/acp/ask.go
+  - services/agent/acp/backend.go
+  - services/brain/brain.go
+  - services/brain/config_files.go
+  - services/brain/gate.go
+  - services/conversation/service.go
+  - services/desktop/selfupdate/busy.go
+  - services/desktop/selfupdate/cleanup.go
+  - services/desktop/selfupdate/endpoint.go
+  - services/desktop/selfupdate/endpoint_updatetest.go
+  - services/desktop/selfupdate/manager.go
+  - services/desktop/selfupdate/previous.go
+  - services/desktop/selfupdate/schedule.go
+  - services/desktop/selfupdate/source.go
+  - services/desktop/shell_windows.go
+  - services/events/sources.go
+  - services/mcp/followup_tools.go
+  - services/mcp/schedule_tools.go
+  - services/mcp/server.go
+  - services/scheduler/activity.go
+  - services/scheduler/agent.go
+  - services/scheduler/followup.go
+  - services/scheduler/gate.go
+  - services/scheduler/scheduler.go
+  - views/css/pages.css
+  - views/index.html
+  - views/js/schedule/automation.js
+  - views/js/schedule/create.js
+  - views/js/schedule/detail.js
+  - views/js/settings/chat.js
+  - views/js/settings/readfirst.js
+  - views/js/settings/updates.js
+  - views/js/shell/status.js
+  - views/js/shell/url.js
+tests:
+  - application/followup/unit_test/command/command_test.go
+  - application/project/unit_test/query/query_test.go
+  - application/schedule/unit_test/command/command_test.go
+  - application/schedule/unit_test/command/target_guard_test.go
+  - application/scheduledraft/unit_test/draft_test.go
+  - contract-tests/batch11_helpers_test.go
+  - contract-tests/console_api_batch11_test.go
+  - controllers/followup/controller_test.go
+  - controllers/schedule/controller_test.go
+  - controllers/scheduledraft/controller_test.go
+  - controllers/selfupdate/controller_test.go
+  - database/repository/followup_test.go
+  - database/repository/schedule_test.go
+  - database/repository/update_preferences_test.go
+  - domain/permission/permission_test.go
+  - domain/schedule/schedule_test.go
+  - domain/scheduledraft/scheduledraft_test.go
+  - domain/settings/registry_test.go
+  - services/agent/acp/ask_internal_test.go
+  - services/brain/home_gate_test.go
+  - services/brain/working_test.go
+  - services/desktop/selfupdate/busy_test.go
+  - services/desktop/selfupdate/cleanup_test.go
+  - services/desktop/selfupdate/export_test.go
+  - services/desktop/selfupdate/fixture_test.go
+  - services/desktop/selfupdate/manager_test.go
+  - services/desktop/selfupdate/previous_test.go
+  - services/desktop/selfupdate/schedule_test.go
+  - services/events/sources_test.go
+  - services/mcp/followup_tools_test.go
+  - services/mcp/no_project_test.go
+  - services/mcp/schedule_tools_test.go
+  - services/mcp/short_lived_test.go
+  - services/scheduler/activity_test.go
+  - services/scheduler/config_files_test.go
+  - services/scheduler/followup_test.go
+  - services/scheduler/scheduler_test.go
+  - services/scheduler/unattended_test.go
+-->
+
 ---
 ### Requirement: Panel edits the schedule rule and kind
 
-`PUT /api/schedules/{id}` SHALL accept optional `cron` and `is_recurring`, which SHALL be sent together. When they are present the system SHALL validate the rule with the same rules and error texts as MCP `schedule_edit`, SHALL set `next_run` to the next occurrence after the current time, SHALL reject a rule whose first run has passed with HTTP 400, and SHALL keep `paused_at` unchanged. A request with an `agent` field SHALL set `kind` to `agent`; a request without it SHALL set `kind` to `static` and clear `agent_type`, `agent_model` and `project_id`. Editing a done schedule SHALL fail with HTTP 400.
+`PUT /api/schedules/{id}` SHALL accept optional `cron` and `is_recurring`, which SHALL be sent together. When they are present the system SHALL validate the rule with the same rules and error texts as MCP `schedule_edit`, SHALL set `next_run` to the next occurrence after the current time, SHALL reject a rule whose first run has passed with HTTP 400, and SHALL keep `paused_at` unchanged. A request with an `agent` field SHALL set `kind` to `agent`; a request without it SHALL set `kind` to `static` and clear `agent_type` and `agent_model`. Editing a done schedule SHALL fail with HTTP 400.
 
 #### Scenario: Change a weekly rule to daily
 
@@ -650,6 +1043,127 @@ MCP `schedule_add` and `POST /api/schedules` SHALL validate a new schedule with 
 
 #### Scenario: Agent schedule becomes a reminder
 
-- **GIVEN** an agent schedule with a project
+- **GIVEN** an agent schedule
 - **WHEN** the panel sends `PUT` without `agent`
-- **THEN** `kind` is `static` and `agent_type`, `agent_model` and `project_id` are null
+- **THEN** `kind` is `static` and `agent_type` and `agent_model` are null
+
+<!-- @trace
+source: 03-schedule-agent-projects
+updated: 2026-12-04
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - README.md
+  - application/followup/command/followup.go
+  - application/followup/query/followup.go
+  - application/followup/unit_test/fake/fake.go
+  - application/project/query/project.go
+  - application/schedule/command/schedule.go
+  - application/schedule/query/schedule.go
+  - application/schedule/settings.go
+  - application/schedule/unit_test/fake/fake.go
+  - application/scheduledraft/scheduledraft.go
+  - cmd/rdbms/migrate/files/1796316000_drop_schedule_project.go
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/app.go
+  - cmd/server/providers.go
+  - cmd/server/tray_windows.go
+  - cmd/server/wire.go
+  - cmd/server/wire_gen.go
+  - contract-tests/harness/schedule.go
+  - controllers/followup/controller.go
+  - controllers/schedule/controller.go
+  - controllers/schedule/dto/dto.go
+  - controllers/scheduledraft/controller.go
+  - controllers/selfupdate/controller.go
+  - controllers/status/controller.go
+  - database/models/followup.go
+  - database/models/schedule.go
+  - database/repository/followup.go
+  - database/repository/schedule.go
+  - database/repository/update_preferences.go
+  - docs/design/frontend.md
+  - domain/agent/agent.go
+  - domain/followup/followup.go
+  - domain/permission/permission.go
+  - domain/schedule/schedule.go
+  - domain/scheduledraft/scheduledraft.go
+  - domain/settings/registry.go
+  - domain/settings/update.go
+  - main.go
+  - routers/console.go
+  - scripts/test-views.cjs
+  - services/agent/acp/ask.go
+  - services/agent/acp/backend.go
+  - services/brain/brain.go
+  - services/brain/config_files.go
+  - services/brain/gate.go
+  - services/conversation/service.go
+  - services/desktop/selfupdate/busy.go
+  - services/desktop/selfupdate/cleanup.go
+  - services/desktop/selfupdate/endpoint.go
+  - services/desktop/selfupdate/endpoint_updatetest.go
+  - services/desktop/selfupdate/manager.go
+  - services/desktop/selfupdate/previous.go
+  - services/desktop/selfupdate/schedule.go
+  - services/desktop/selfupdate/source.go
+  - services/desktop/shell_windows.go
+  - services/events/sources.go
+  - services/mcp/followup_tools.go
+  - services/mcp/schedule_tools.go
+  - services/mcp/server.go
+  - services/scheduler/activity.go
+  - services/scheduler/agent.go
+  - services/scheduler/followup.go
+  - services/scheduler/gate.go
+  - services/scheduler/scheduler.go
+  - views/css/pages.css
+  - views/index.html
+  - views/js/schedule/automation.js
+  - views/js/schedule/create.js
+  - views/js/schedule/detail.js
+  - views/js/settings/chat.js
+  - views/js/settings/readfirst.js
+  - views/js/settings/updates.js
+  - views/js/shell/status.js
+  - views/js/shell/url.js
+tests:
+  - application/followup/unit_test/command/command_test.go
+  - application/project/unit_test/query/query_test.go
+  - application/schedule/unit_test/command/command_test.go
+  - application/schedule/unit_test/command/target_guard_test.go
+  - application/scheduledraft/unit_test/draft_test.go
+  - contract-tests/batch11_helpers_test.go
+  - contract-tests/console_api_batch11_test.go
+  - controllers/followup/controller_test.go
+  - controllers/schedule/controller_test.go
+  - controllers/scheduledraft/controller_test.go
+  - controllers/selfupdate/controller_test.go
+  - database/repository/followup_test.go
+  - database/repository/schedule_test.go
+  - database/repository/update_preferences_test.go
+  - domain/permission/permission_test.go
+  - domain/schedule/schedule_test.go
+  - domain/scheduledraft/scheduledraft_test.go
+  - domain/settings/registry_test.go
+  - services/agent/acp/ask_internal_test.go
+  - services/brain/home_gate_test.go
+  - services/brain/working_test.go
+  - services/desktop/selfupdate/busy_test.go
+  - services/desktop/selfupdate/cleanup_test.go
+  - services/desktop/selfupdate/export_test.go
+  - services/desktop/selfupdate/fixture_test.go
+  - services/desktop/selfupdate/manager_test.go
+  - services/desktop/selfupdate/previous_test.go
+  - services/desktop/selfupdate/schedule_test.go
+  - services/events/sources_test.go
+  - services/mcp/followup_tools_test.go
+  - services/mcp/no_project_test.go
+  - services/mcp/schedule_tools_test.go
+  - services/mcp/short_lived_test.go
+  - services/scheduler/activity_test.go
+  - services/scheduler/config_files_test.go
+  - services/scheduler/followup_test.go
+  - services/scheduler/scheduler_test.go
+  - services/scheduler/unattended_test.go
+-->

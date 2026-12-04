@@ -21,4 +21,4 @@
 
 ## 5. 擁有者驗收
 
-- [ ] 5.1 [after: 4.1] 重啟後在 Agent 頁把 crm-devops 的家設成 `E:\workspace\zhaizhai\crm-tools`，看得到 crm update skill；新增一個 agent 確認家在 `agents\<編號>`；改名後記憶與專案清單仍在；編輯記憶檔存檔後檔案內容正確。
+- [x] 5.1 [after: 4.1] 重啟後在 Agent 頁把 crm-devops 的家設成 `E:\workspace\zhaizhai\crm-tools`，看得到 crm update skill；新增一個 agent 確認家在 `agents\<編號>`；改名後記憶與專案清單仍在；編輯記憶檔存檔後檔案內容正確。（擁有者已驗收 2026-12-04）

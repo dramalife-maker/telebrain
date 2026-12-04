@@ -14,7 +14,7 @@ The Project tool SHALL let the operator list every row in the `projects` table (
 
 - **GIVEN** an enabled project `crm` and a disabled project `old`
 - **WHEN** the Project tool loads the list
-- **THEN** both rows appear with id, name, path, writable, enabled, description, aliases, and system_prompt
+- **THEN** both rows appear with id, name, path, writable, enabled, description and aliases
 
 #### Scenario: Add registers a read-only enabled project
 
@@ -53,21 +53,51 @@ The Project tool SHALL let the operator list every row in the `projects` table (
 
 
 <!-- @trace
-source: desktop-project-crud
-updated: 2026-08-18
+source: 02-agent-session-home
+updated: 2026-12-04
 code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - PRODUCT.md
   - README.md
-  - src/scheduler.rs
-  - src/settings/handlers.rs
-  - src/settings/tests.rs
-  - src/main.rs
-  - src/brain.rs
-  - config.example.yaml
-  - src/settings/page.html
-  - src/projects.rs
-  - src/mcp/tools.rs
-  - src/commands.rs
-  - src/config.rs
+  - cmd/rdbms/migrate/files/1796312000_drop_project_binding.go
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/wire_gen.go
+  - database/repository/project.go
+  - database/repository/session.go
+  - domain/agent/agent.go
+  - domain/chat/preflight.go
+  - domain/command/command.go
+  - domain/command/usage.txt
+  - domain/session/session.go
+  - domain/settings/default_briefing.txt
+  - scripts/test-views.cjs
+  - services/agent/acp/ask.go
+  - services/agent/acp/backend.go
+  - services/brain/access.go
+  - services/brain/advice.go
+  - services/brain/brain.go
+  - services/brain/gate.go
+  - services/brain/home.go
+  - services/brain/topic.go
+  - services/conversation/commands.go
+  - services/conversation/service.go
+  - views/index.html
+  - views/js/data/nav.js
+  - views/js/data/projects.js
+  - views/js/data/sessions.js
+tests:
+  - cmd/rdbms/migrate/drop_project_binding_test.go
+  - cmd/rdbms/migrate/providers_test.go
+  - contract-tests/batch6_helpers_test.go
+  - contract-tests/permission_gate_test.go
+  - services/agent/acp/ask_internal_test.go
+  - services/brain/access_note_test.go
+  - services/brain/advice_test.go
+  - services/brain/attachment_test.go
+  - services/brain/brain_test.go
+  - services/brain/home_gate_test.go
+  - services/brain/home_test.go
 -->
 
 ---
