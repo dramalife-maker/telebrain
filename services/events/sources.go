@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"telebrain/domain/event"
@@ -24,6 +25,12 @@ func StatusSource(provider runtimedomain.StatusProvider) Source {
 		}
 		return fmt.Sprintf("%s|%s|%t", snapshot.Mode, reason, snapshot.SettingsPendingApply)
 	}}
+}
+
+// UpdateSource publishes status when a newer version appears or goes away; available answers the updateAvailable field
+// of GET /api/status.
+func UpdateSource(available func(ctx context.Context) bool) Source {
+	return Source{Topic: event.TopicStatus, Fingerprint: func(ctx context.Context) string { return strconv.FormatBool(available(ctx)) }}
 }
 
 // BrainSource publishes brain when the response of GET /api/brain changes; current produces that response and

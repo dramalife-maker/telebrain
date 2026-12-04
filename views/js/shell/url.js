@@ -26,7 +26,7 @@ function resolveView(name, section) {
     return { tool: name, section: sec };
   }
   if (name === 'settings' && section === 'whitelist') section = 'inbox';
-  const sections = name === 'settings' ? ['chat', 'inbox', 'brain', 'agents', 'models', 'ai-overview', 'system', 'scheduler', 'todo-types', 'logs', 'features'] : [];
+  const sections = name === 'settings' ? ['chat', 'inbox', 'brain', 'agents', 'models', 'ai-overview', 'system', 'scheduler', 'todo-types', 'logs', 'features', 'updates'] : [];
   if (!sections.includes(section)) section = sections[0] || null;
   return { tool: name, section };
 }

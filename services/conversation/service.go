@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	attachmentcommand "telebrain/application/attachment/command"
@@ -64,6 +65,8 @@ type Service struct {
 	followups      FollowupSetup
 	// homes are where the sessions of every agent run.
 	homes agenthome.Homes
+	// current is the brain of the running service, nil while it is stopped.
+	current atomic.Pointer[brain.Brain]
 	// turns, when set, is told how the brain turns end.
 	turns onboardingdomain.TurnRecorder
 	// topics, when set, is told the topics seen in the home group.
@@ -159,6 +162,16 @@ func NewService(
 	}
 }
 
+// Working tells whether the running brain is answering in a conversation or topic, and whether it is discussing an
+// advice.
+func (service *Service) Working() (conversation, advice bool) {
+	running := service.current.Load()
+	if running == nil {
+		return false, false
+	}
+	return running.Working()
+}
+
 // adviceDiscussion is how the brain finds the advice a reply belongs to, or nil without the advice discussion.
 func (service *Service) adviceDiscussion() brain.AdviceDiscussion {
 	if service.discussion == nil || service.discussion.Advice == nil {
@@ -245,6 +258,7 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 	if service.downloads.Sweep != nil {
 		stopSweep = service.downloads.Sweep.Start(ctx, downloads.Options{})
 	}
+	service.current.Store(conversationBrain)
 	detachNotifier := service.notifier.Attach(conversationBrain)
 	detachFollowups := func() {}
 	if service.followups.Notifier != nil {

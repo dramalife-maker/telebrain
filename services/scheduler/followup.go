@@ -109,6 +109,7 @@ func followupFailure(row followup.Followup, err error) string {
 // turn that stops for another reason than end_turn without completing the followup is reported with what the
 // agent said.
 func (scheduler *Scheduler) runFollowupAgent(ctx context.Context, row followup.Followup) error {
+	defer count(&scheduler.deps.Activity.followups)()
 	resolved, err := scheduler.deps.Resolver.Resolve(ctx, row.AgentType)
 	if err != nil {
 		return err

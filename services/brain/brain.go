@@ -224,6 +224,22 @@ func (brain *Brain) receiveAttachments(ctx context.Context, cwd string, message 
 	return notices, images
 }
 
+// Working tells whether a turn of a conversation or a topic is running, and whether a discussion of an advice is.
+func (brain *Brain) Working() (conversation, advice bool) {
+	brain.slotsMutex.Lock()
+	for _, active := range brain.slots {
+		if !active.turn.TryLock() {
+			conversation = true
+			continue
+		}
+		active.turn.Unlock()
+	}
+	brain.slotsMutex.Unlock()
+	brain.advicesMutex.Lock()
+	defer brain.advicesMutex.Unlock()
+	return conversation, len(brain.advices) > 0
+}
+
 // Close ends every live session.
 func (brain *Brain) Close(ctx context.Context) {
 	brain.slotsMutex.Lock()

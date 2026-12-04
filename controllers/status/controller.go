@@ -2,6 +2,8 @@
 package status
 
 import (
+	"context"
+
 	"telebrain/controllers/handler"
 	runtimedomain "telebrain/domain/runtime"
 	"telebrain/entity"
@@ -11,6 +13,18 @@ import (
 // Controller reports the runtime mode.
 type Controller struct {
 	provider runtimedomain.StatusProvider
+	updates  Updates
+}
+
+// Updates tells whether there is a newer version to tell the operator about.
+type Updates interface {
+	Available(ctx context.Context) bool
+}
+
+// WithUpdates makes the status tell about newer versions and returns the controller.
+func (controller *Controller) WithUpdates(updates Updates) *Controller {
+	controller.updates = updates
+	return controller
 }
 
 // NewController creates the controller.
@@ -30,10 +44,12 @@ type Response struct {
 	OccupiedPort *uint16 `json:"occupied_port"`
 	// StartupComplete is true once running mode has started every component and sent its greeting.
 	StartupComplete bool `json:"startup_complete"`
+	// UpdateAvailable is true while there is a newer version that was not skipped.
+	UpdateAvailable bool `json:"updateAvailable"`
 }
 
 // Get returns the mode, version and uptime.
-func (controller *Controller) Get(*handler.EmptyRequest) (Response, error) {
+func (controller *Controller) Get(request *handler.EmptyRequest) (Response, error) {
 	snapshot := controller.provider.Snapshot()
 	return Response{
 		OK:                   true,
@@ -44,5 +60,6 @@ func (controller *Controller) Get(*handler.EmptyRequest) (Response, error) {
 		SettingsPendingApply: snapshot.SettingsPendingApply,
 		OccupiedPort:         snapshot.OccupiedPort,
 		StartupComplete:      snapshot.StartupComplete,
+		UpdateAvailable:      controller.updates != nil && controller.updates.Available(request.Ctx.Context()),
 	}, nil
 }

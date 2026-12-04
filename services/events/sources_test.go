@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"telebrain/domain/event"
 	runtimedomain "telebrain/domain/runtime"
 	"telebrain/entity"
 	"telebrain/environment"
@@ -153,5 +154,26 @@ func Test_OnboardingSource_FingerprintFollowsResponse(t *testing.T) {
 
 	if source.Topic != "onboarding" || same != base || changed == base || failed == changed {
 		t.Fatalf("topic %q: %q %q %q %q", source.Topic, base, same, changed, failed)
+	}
+}
+
+// Feature: 控制台即時事件
+//
+//	Scenario: 有沒有新版改變時指紋跟著改（desktop-self-update: Update notice in the console）
+//	  Given 沒有新版
+//	  When 出現新版，之後又沒有
+//	  Then 指紋改變後回到原值
+func Test_UpdateSource_FingerprintFollowsAvailability(t *testing.T) {
+	available := false
+	source := events.UpdateSource(func(context.Context) bool { return available })
+	base := source.Fingerprint(t.Context())
+
+	available = true
+	found := source.Fingerprint(t.Context())
+	available = false
+	gone := source.Fingerprint(t.Context())
+
+	if source.Topic != event.TopicStatus || found == base || gone != base {
+		t.Fatalf("topic %s, %q %q %q", source.Topic, base, found, gone)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 	"time"
 
+	"telebrain/services/desktop/selfupdate"
 	"telebrain/services/events"
 	"telebrain/services/supervisor"
 )
@@ -25,12 +26,17 @@ type App struct {
 	supervisor *supervisor.Supervisor
 	state      *supervisor.State
 	watcher    *events.Watcher
+	updates    *selfupdate.Manager
 }
 
-// NewApp wraps the supervisor, the runtime state it maintains and the watcher of the state outside the database.
-func NewApp(supervisorInstance *supervisor.Supervisor, state *supervisor.State, watcher *events.Watcher) *App {
-	return &App{supervisor: supervisorInstance, state: state, watcher: watcher}
+// NewApp wraps the supervisor, the runtime state it maintains, the watcher of the state outside the database and the
+// update of the build.
+func NewApp(supervisorInstance *supervisor.Supervisor, state *supervisor.State, watcher *events.Watcher, updates *selfupdate.Manager) *App {
+	return &App{supervisor: supervisorInstance, state: state, watcher: watcher, updates: updates}
 }
+
+// Updates is the update of the build; the tray enables it.
+func (app *App) Updates() *selfupdate.Manager { return app.updates }
 
 // State is the runtime state: the mode and the address the console is served at.
 func (app *App) State() *supervisor.State { return app.state }

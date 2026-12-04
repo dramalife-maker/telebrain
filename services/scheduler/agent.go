@@ -20,6 +20,7 @@ import (
 // send_message; text the agent only streamed is not a result. A failed turn is an error, and a turn that ends
 // without a reply or with another stop reason than end_turn is a failed outcome the chat has been told about.
 func (scheduler *Scheduler) runAgent(ctx context.Context, row schedule.Schedule) (outcome, error) {
+	defer count(&scheduler.deps.Activity.schedules)()
 	if row.AgentType == nil || *row.AgentType == "" {
 		return outcome{}, errors.New("找不到 agent catalog 項目")
 	}

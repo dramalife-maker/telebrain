@@ -9,41 +9,41 @@ package servercmd
 import (
 	"context"
 	"github.com/google/wire"
-	command12 "telebrain/application/agenthome/command"
-	query16 "telebrain/application/agenthome/query"
-	command15 "telebrain/application/attachment/command"
-	query17 "telebrain/application/attachment/query"
-	command14 "telebrain/application/audit/command"
-	query14 "telebrain/application/brain/query"
-	query13 "telebrain/application/calendar/query"
-	query6 "telebrain/application/common/query"
-	command9 "telebrain/application/followup/command"
-	query10 "telebrain/application/followup/query"
-	command8 "telebrain/application/inbox/command"
-	query12 "telebrain/application/inbox/query"
-	command5 "telebrain/application/memory/command"
-	query5 "telebrain/application/memory/query"
+	command15 "telebrain/application/agenthome/command"
+	query17 "telebrain/application/agenthome/query"
+	command8 "telebrain/application/attachment/command"
+	query7 "telebrain/application/attachment/query"
+	command5 "telebrain/application/audit/command"
+	query15 "telebrain/application/brain/query"
+	query14 "telebrain/application/calendar/query"
+	query11 "telebrain/application/common/query"
+	command7 "telebrain/application/followup/command"
+	query6 "telebrain/application/followup/query"
+	command10 "telebrain/application/inbox/command"
+	query13 "telebrain/application/inbox/query"
+	command3 "telebrain/application/memory/command"
+	query3 "telebrain/application/memory/query"
 	"telebrain/application/modelcatalog"
-	command11 "telebrain/application/onboarding/command"
-	query15 "telebrain/application/onboarding/query"
-	command6 "telebrain/application/project/command"
-	query7 "telebrain/application/project/query"
+	command14 "telebrain/application/onboarding/command"
+	query16 "telebrain/application/onboarding/query"
+	command4 "telebrain/application/project/command"
+	query4 "telebrain/application/project/query"
 	"telebrain/application/schedule"
-	command7 "telebrain/application/schedule/command"
-	query8 "telebrain/application/schedule/query"
+	command6 "telebrain/application/schedule/command"
+	query5 "telebrain/application/schedule/query"
 	"telebrain/application/scheduledraft"
-	command13 "telebrain/application/session/command"
-	query9 "telebrain/application/session/query"
+	command2 "telebrain/application/session/command"
+	query2 "telebrain/application/session/query"
 	"telebrain/application/settings/command"
 	"telebrain/application/settings/query"
-	command2 "telebrain/application/todo/command"
-	query2 "telebrain/application/todo/query"
-	command4 "telebrain/application/todosync/command"
-	query4 "telebrain/application/todosync/query"
-	command3 "telebrain/application/todotype/command"
-	query3 "telebrain/application/todotype/query"
-	command10 "telebrain/application/userclient/command"
-	query11 "telebrain/application/userclient/query"
+	command9 "telebrain/application/todo/command"
+	query8 "telebrain/application/todo/query"
+	command12 "telebrain/application/todosync/command"
+	query10 "telebrain/application/todosync/query"
+	command11 "telebrain/application/todotype/command"
+	query9 "telebrain/application/todotype/query"
+	command13 "telebrain/application/userclient/command"
+	query12 "telebrain/application/userclient/query"
 	agenthome2 "telebrain/controllers/agenthome"
 	"telebrain/controllers/brain"
 	"telebrain/controllers/calendar"
@@ -58,10 +58,10 @@ import (
 	"telebrain/controllers/project"
 	"telebrain/controllers/schedule"
 	scheduledraft2 "telebrain/controllers/scheduledraft"
+	"telebrain/controllers/selfupdate"
 	"telebrain/controllers/session"
 	"telebrain/controllers/settings"
 	"telebrain/controllers/setup"
-	"telebrain/controllers/status"
 	"telebrain/controllers/todo"
 	todosync2 "telebrain/controllers/todosync"
 	"telebrain/controllers/todotype"
@@ -92,6 +92,7 @@ import (
 	"telebrain/services/agenthome"
 	brain2 "telebrain/services/brain"
 	"telebrain/services/conversation"
+	selfupdate2 "telebrain/services/desktop/selfupdate"
 	"telebrain/services/downloads"
 	"telebrain/services/events"
 	"telebrain/services/heartbeat"
@@ -126,127 +127,173 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	applyConfig := command.NewApplyConfig(applyGate)
 	startSetup := command.NewStartSetup(saveConfig, applyGate)
 	controller := settings.NewController(getConfig, saveConfig, applyConfig, startSetup)
-	statusController := status.NewController(state)
+	updatePreferencesRepository := repository.NewUpdatePreferencesRepository(db)
+	resolver := agent.NewResolver(settingsRepository)
+	sessionRepository := repository.NewSessionRepository(db)
+	getSession := query2.NewGetSession(sessionRepository)
 	hub, cleanup2, err := provideEventHub(db)
 	if err != nil {
 		cleanup()
 		return nil, nil, err
 	}
-	eventsController := provideEventsController(hub)
-	todoRepository := repository.NewTodoRepository(db)
 	v := provideClock()
-	createTodo := command2.NewCreateTodo(todoRepository, hub, v)
-	updateTodo := command2.NewUpdateTodo(todoRepository, hub, v)
-	listActiveTodos := query2.NewListActiveTodos(todoRepository, v)
-	listCompletedTodos := query2.NewListCompletedTodos(todoRepository)
-	getTodo := query2.NewGetTodo(todoRepository)
-	todoController := todo.NewController(createTodo, updateTodo, listActiveTodos, listCompletedTodos, getTodo)
-	todoTypeRepository := repository.NewTodoTypeRepository(db)
-	listTodoTypes := query3.NewListTodoTypes(todoTypeRepository)
-	createTodoType := command3.NewCreateTodoType(todoTypeRepository, hub)
-	updateTodoType := command3.NewUpdateTodoType(todoTypeRepository, hub)
-	deleteTodoType := command3.NewDeleteTodoType(todoTypeRepository, hub, v)
-	getAssistantName := query.NewGetAssistantName(settingsRepository)
-	todotypeController := todotype.NewController(listTodoTypes, createTodoType, updateTodoType, deleteTodoType, getAssistantName)
-	syncRepository := repository.NewSyncRepository(db)
-	listConnectors := query4.NewListConnectors(syncRepository, syncRepository)
-	remote := provideRemote()
-	optionsFetcher := provideOptionsFetcher(syncRepository, syncRepository, remote)
-	createConnector := command4.NewCreateConnector(syncRepository, hub, optionsFetcher)
-	updateConnector := command4.NewUpdateConnector(syncRepository, hub, optionsFetcher)
-	deleteConnector := command4.NewDeleteConnector(syncRepository, hub)
-	probeTools := query4.NewProbeTools(syncRepository, remote)
-	listConnectorTools := query4.NewListConnectorTools(syncRepository, remote)
-	previewConnector := query4.NewPreviewConnector(syncRepository, todoRepository)
-	testPush := query4.NewTestPush(syncRepository, remote)
-	getSettings := query4.NewGetSettings(syncRepository)
-	saveSettings := command4.NewSaveSettings(syncRepository, hub)
-	runner := todosync.NewRunner()
-	getStatus := query4.NewGetStatus(syncRepository, syncRepository, runner)
-	resolver := agent.NewResolver(settingsRepository)
-	suggester := provideConnectorSuggester(resolver, settingsRepository)
-	suggestConnector := query4.NewSuggestConnector(probeTools, suggester)
-	refreshParamOptions := command4.NewRefreshParamOptions(syncRepository, optionsFetcher, syncRepository, hub)
-	previewOptions := query4.NewPreviewOptions(syncRepository, remote)
-	todosyncController := todosync2.NewController(listConnectors, createConnector, updateConnector, deleteConnector, probeTools, listConnectorTools, previewConnector, testPush, getSettings, saveSettings, getStatus, runner, suggestConnector, refreshParamOptions, previewOptions)
-	memoryRepository := repository.NewMemoryRepository(db)
-	listAllMemories := query5.NewListAllMemories(memoryRepository)
-	getChatLabels := query6.NewGetChatLabels(settingsRepository)
-	addMemory := command5.NewAddMemory(memoryRepository, hub, v)
-	updateMemory := command5.NewUpdateMemory(memoryRepository, hub, v)
-	removeMemory := command5.NewRemoveMemory(memoryRepository, hub)
-	memoryController := memory.NewController(listAllMemories, getChatLabels, addMemory, updateMemory, removeMemory)
-	projectRepository := repository.NewProjectRepository(db)
-	listProjects := query7.NewListProjects(projectRepository)
-	createProject := command6.NewCreateProject(projectRepository, hub, v)
-	updateProject := command6.NewUpdateProject(projectRepository, hub)
-	deleteProject := command6.NewDeleteProject(projectRepository, hub)
-	projectController := project.NewController(listProjects, createProject, updateProject, deleteProject)
-	scheduleRepository := repository.NewScheduleRepository(db)
-	listSchedules := query8.NewListSchedules(scheduleRepository)
-	getSchedule := query8.NewGetSchedule(scheduleRepository)
-	previewRule := query8.NewPreviewRule(v)
-	settingsReader := scheduling.NewSettingsReader(settingsRepository)
-	createSchedule := command7.NewCreateSchedule(scheduleRepository, settingsReader, hub, v)
-	replaceSchedule := command7.NewReplaceSchedule(scheduleRepository, settingsReader, hub, v)
-	deleteSchedule := command7.NewDeleteSchedule(scheduleRepository, hub)
-	pauseSchedule := command7.NewPauseSchedule(scheduleRepository, hub, v)
-	resumeSchedule := command7.NewResumeSchedule(scheduleRepository, hub, v)
-	scheduleController := schedule.NewController(listSchedules, getSchedule, previewRule, createSchedule, replaceSchedule, deleteSchedule, pauseSchedule, resumeSchedule)
-	sessionRepository := repository.NewSessionRepository(db)
-	listSessions := query9.NewListSessions(sessionRepository)
-	sessionController := session.NewController(listSessions)
-	runRegistry := mcp.NewRunRegistry()
-	setTodoStatus := command2.NewSetTodoStatus(todoRepository, hub, v)
-	listTodosByStatus := query2.NewListTodosByStatus(todoRepository)
-	connectorRepository := repository.NewConnectorRepository(db)
-	getTypeCatalog := query3.NewGetTypeCatalog(todoTypeRepository, connectorRepository)
-	featureSwitch := query4.NewFeatureSwitch(settingsRepository)
-	todoTools := mcp.NewTodoTools(createTodo, updateTodo, setTodoStatus, getTodo, listTodosByStatus, getTypeCatalog, featureSwitch)
+	upsertSession := command2.NewUpsertSession(sessionRepository, hub, v)
 	relayRelay := relay.New()
-	messageTools := mcp.NewMessageTools(relayRelay)
-	listVisibleMemories := query5.NewListVisibleMemories(memoryRepository)
-	memoryNotifier := conversation.NewMemoryNotifier()
-	memoryTools := mcp.NewMemoryTools(addMemory, updateMemory, removeMemory, listVisibleMemories, memoryNotifier)
-	editSchedule := command7.NewEditSchedule(scheduleRepository, settingsReader, hub, v)
-	cancelSchedule := command7.NewCancelSchedule(scheduleRepository, hub)
-	listForTool := query8.NewListForTool(scheduleRepository)
-	sessionThreads := mcp.NewSessionThreads(listSessions)
+	memoryRepository := repository.NewMemoryRepository(db)
+	listVisibleMemories := query3.NewListVisibleMemories(memoryRepository)
+	setSessionSummary := command2.NewSetSessionSummary(sessionRepository, hub, v)
+	addMemory := command3.NewAddMemory(memoryRepository, hub, v)
+	updateMemory := command3.NewUpdateMemory(memoryRepository, hub, v)
+	removeMemory := command3.NewRemoveMemory(memoryRepository, hub)
+	memoryCommands := provideMemoryCommands(addMemory, updateMemory, removeMemory, listVisibleMemories)
+	projectRepository := repository.NewProjectRepository(db)
+	listProjects := query4.NewListProjects(projectRepository)
+	createProject := command4.NewCreateProject(projectRepository, hub, v)
+	setProjectWritable := command4.NewSetProjectWritable(projectRepository, hub)
+	removeProject := command4.NewRemoveProject(projectRepository, hub)
+	projectCommands := provideProjectCommands(listProjects, createProject, setProjectWritable, removeProject)
+	deleteSession := command2.NewDeleteSession(sessionRepository, hub)
+	auditRepository := repository.NewAuditRepository(db)
+	addAuditLog := command5.NewAddAuditLog(auditRepository, v)
+	scheduleRepository := repository.NewScheduleRepository(db)
+	listDue := query5.NewListDue(scheduleRepository)
+	getSchedule := query5.NewGetSchedule(scheduleRepository)
+	claimSchedule := command6.NewClaimSchedule(scheduleRepository, hub)
+	recordScheduleRun := command6.NewRecordScheduleRun(scheduleRepository, hub)
+	trimAuditLog := command5.NewTrimAuditLog(auditRepository)
+	runRegistry := mcp.NewRunRegistry()
+	followupRepository := repository.NewFollowupRepository(db)
+	listDueFollowups := query6.NewListDueFollowups(followupRepository)
+	getFollowup := query6.NewGetFollowup(followupRepository)
+	claimFollowup := command7.NewClaimFollowup(followupRepository)
+	abandonFollowup := command7.NewAbandonFollowup(followupRepository)
+	activity := scheduler.NewActivity()
+	dependencies := provideSchedulerDependencies(listDue, getSchedule, claimSchedule, recordScheduleRun, addAuditLog, trimAuditLog, resolver, relayRelay, runRegistry, listDueFollowups, getFollowup, claimFollowup, abandonFollowup, activity)
 	executor := scheduler.NewExecutor()
-	scheduleTools := mcp.NewScheduleTools(createSchedule, editSchedule, cancelSchedule, pauseSchedule, resumeSchedule, listForTool, getSchedule, sessionThreads, executor)
+	service := scheduler.NewService(dependencies, executor)
+	downloadRepository := repository.NewDownloadRepository(db)
+	getRetention := query7.NewGetRetention(settingsRepository)
+	cleanupDownloads := command8.NewCleanupDownloads(downloadRepository, v)
+	downloadsService := downloads.NewService(getRetention, cleanupDownloads)
+	userclientHub := userclient.NewHub()
+	conversationDownloads := provideDownloads(downloadRepository, downloadsService, userclientHub)
+	memoryNotifier := conversation.NewMemoryNotifier()
 	workdir, err := provideBrainWorkdir(options)
 	if err != nil {
 		cleanup2()
 		cleanup()
 		return nil, nil, err
 	}
+	inboxCandidateRepository := repository.NewInboxCandidateRepository(db)
 	root := provideInboxRoot(workdir)
 	store := inbox.NewStore(root)
+	todoRepository := repository.NewTodoRepository(db)
+	createTodo := command9.NewCreateTodo(todoRepository, hub, v)
+	mytodoSink := inbox.NewMytodoSink(createTodo, todoRepository)
+	addCandidate := command10.NewAddCandidate(inboxCandidateRepository, store, mytodoSink, v)
+	dismissCandidate := command10.NewDismissCandidate(inboxCandidateRepository, v)
 	inboxAdviceRepository := repository.NewInboxAdviceRepository(db)
-	inboxCandidateRepository := repository.NewInboxCandidateRepository(db)
-	agentClassifier := provideInboxClassifier(resolver, settingsRepository)
-	userclientHub := userclient.NewHub()
-	titles := provideInboxTitles(userclientHub)
-	gate := provideInboxGate(options, inboxFeed)
-	digest := provideDigest(store, inboxAdviceRepository, root, inboxCandidateRepository, inboxCandidateRepository, inboxCandidateRepository, settingsRepository, agentClassifier, titles, gate, v)
-	summaries := inbox.NewSummaries(root)
 	agentAdviceAnalyzer := provideAdviceAnalyzer(resolver, settingsRepository)
+	gate := provideInboxGate(options, inboxFeed)
 	photoStore := provideAdvicePhotos(options)
 	adviceRunner := provideAdviceRunner(inboxAdviceRepository, store, agentAdviceAnalyzer, gate, userclientHub, photoStore, v)
 	awaitingAdvice := provideAwaitingAdvice(inboxAdviceRepository, adviceRunner)
-	proposeAdvice := command8.NewProposeAdvice(awaitingAdvice, v)
-	adoptAdviceDraft := command8.NewAdoptAdviceDraft(awaitingAdvice, v)
-	dismissAdvice := command8.NewDismissAdvice(awaitingAdvice, v)
+	acceptAdvice := command10.NewAcceptAdvice(awaitingAdvice, inboxCandidateRepository, store, addCandidate, v)
+	buttons := provideInboxButtons(addCandidate, dismissCandidate, acceptAdvice, awaitingAdvice)
+	discussion := provideDiscussion(awaitingAdvice, inboxAdviceRepository, adviceRunner, photoStore, v)
+	handle := heartbeat.NewHandle()
+	heartbeatSetup := provideHeartbeatSetup(settingsRepository, handle)
+	listPendingNotices := query6.NewListPendingNotices(followupRepository)
+	markFollowupNotified := command7.NewMarkFollowupNotified(followupRepository)
+	followupNotifier := conversation.NewFollowupNotifier()
+	followupSetup := provideFollowupSetup(listPendingNotices, markFollowupNotified, followupNotifier)
+	homes, err := provideAgentHomes(options)
+	if err != nil {
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	conversationService := conversation.NewService(resolver, getSession, upsertSession, relayRelay, listVisibleMemories, setSessionSummary, memoryCommands, projectCommands, deleteSession, addAuditLog, service, conversationDownloads, memoryNotifier, workdir, buttons, discussion, heartbeatSetup, followupSetup, homes)
+	runner := todosync.NewRunner()
+	manager := provideUpdates(updatePreferencesRepository, conversationService, activity, runner)
+	statusController := provideStatusController(state, manager)
+	eventsController := provideEventsController(hub)
+	updateTodo := command9.NewUpdateTodo(todoRepository, hub, v)
+	listActiveTodos := query8.NewListActiveTodos(todoRepository, v)
+	listCompletedTodos := query8.NewListCompletedTodos(todoRepository)
+	getTodo := query8.NewGetTodo(todoRepository)
+	todoController := todo.NewController(createTodo, updateTodo, listActiveTodos, listCompletedTodos, getTodo)
+	todoTypeRepository := repository.NewTodoTypeRepository(db)
+	listTodoTypes := query9.NewListTodoTypes(todoTypeRepository)
+	createTodoType := command11.NewCreateTodoType(todoTypeRepository, hub)
+	updateTodoType := command11.NewUpdateTodoType(todoTypeRepository, hub)
+	deleteTodoType := command11.NewDeleteTodoType(todoTypeRepository, hub, v)
+	getAssistantName := query.NewGetAssistantName(settingsRepository)
+	todotypeController := todotype.NewController(listTodoTypes, createTodoType, updateTodoType, deleteTodoType, getAssistantName)
+	syncRepository := repository.NewSyncRepository(db)
+	listConnectors := query10.NewListConnectors(syncRepository, syncRepository)
+	remote := provideRemote()
+	optionsFetcher := provideOptionsFetcher(syncRepository, syncRepository, remote)
+	createConnector := command12.NewCreateConnector(syncRepository, hub, optionsFetcher)
+	updateConnector := command12.NewUpdateConnector(syncRepository, hub, optionsFetcher)
+	deleteConnector := command12.NewDeleteConnector(syncRepository, hub)
+	probeTools := query10.NewProbeTools(syncRepository, remote)
+	listConnectorTools := query10.NewListConnectorTools(syncRepository, remote)
+	previewConnector := query10.NewPreviewConnector(syncRepository, todoRepository)
+	testPush := query10.NewTestPush(syncRepository, remote)
+	getSettings := query10.NewGetSettings(syncRepository)
+	saveSettings := command12.NewSaveSettings(syncRepository, hub)
+	getStatus := query10.NewGetStatus(syncRepository, syncRepository, runner)
+	suggester := provideConnectorSuggester(resolver, settingsRepository)
+	suggestConnector := query10.NewSuggestConnector(probeTools, suggester)
+	refreshParamOptions := command12.NewRefreshParamOptions(syncRepository, optionsFetcher, syncRepository, hub)
+	previewOptions := query10.NewPreviewOptions(syncRepository, remote)
+	todosyncController := todosync2.NewController(listConnectors, createConnector, updateConnector, deleteConnector, probeTools, listConnectorTools, previewConnector, testPush, getSettings, saveSettings, getStatus, runner, suggestConnector, refreshParamOptions, previewOptions)
+	listAllMemories := query3.NewListAllMemories(memoryRepository)
+	getChatLabels := query11.NewGetChatLabels(settingsRepository)
+	memoryController := memory.NewController(listAllMemories, getChatLabels, addMemory, updateMemory, removeMemory)
+	updateProject := command4.NewUpdateProject(projectRepository, hub)
+	deleteProject := command4.NewDeleteProject(projectRepository, hub)
+	projectController := project.NewController(listProjects, createProject, updateProject, deleteProject)
+	listSchedules := query5.NewListSchedules(scheduleRepository)
+	previewRule := query5.NewPreviewRule(v)
+	settingsReader := scheduling.NewSettingsReader(settingsRepository)
+	createSchedule := command6.NewCreateSchedule(scheduleRepository, settingsReader, hub, v)
+	replaceSchedule := command6.NewReplaceSchedule(scheduleRepository, settingsReader, hub, v)
+	deleteSchedule := command6.NewDeleteSchedule(scheduleRepository, hub)
+	pauseSchedule := command6.NewPauseSchedule(scheduleRepository, hub, v)
+	resumeSchedule := command6.NewResumeSchedule(scheduleRepository, hub, v)
+	scheduleController := schedule.NewController(listSchedules, getSchedule, previewRule, createSchedule, replaceSchedule, deleteSchedule, pauseSchedule, resumeSchedule)
+	listSessions := query2.NewListSessions(sessionRepository)
+	sessionController := session.NewController(listSessions)
+	setTodoStatus := command9.NewSetTodoStatus(todoRepository, hub, v)
+	listTodosByStatus := query8.NewListTodosByStatus(todoRepository)
+	connectorRepository := repository.NewConnectorRepository(db)
+	getTypeCatalog := query9.NewGetTypeCatalog(todoTypeRepository, connectorRepository)
+	featureSwitch := query10.NewFeatureSwitch(settingsRepository)
+	todoTools := mcp.NewTodoTools(createTodo, updateTodo, setTodoStatus, getTodo, listTodosByStatus, getTypeCatalog, featureSwitch)
+	messageTools := mcp.NewMessageTools(relayRelay)
+	memoryTools := mcp.NewMemoryTools(addMemory, updateMemory, removeMemory, listVisibleMemories, memoryNotifier)
+	editSchedule := command6.NewEditSchedule(scheduleRepository, settingsReader, hub, v)
+	cancelSchedule := command6.NewCancelSchedule(scheduleRepository, hub)
+	listForTool := query5.NewListForTool(scheduleRepository)
+	sessionThreads := mcp.NewSessionThreads(listSessions)
+	scheduleTools := mcp.NewScheduleTools(createSchedule, editSchedule, cancelSchedule, pauseSchedule, resumeSchedule, listForTool, getSchedule, sessionThreads, executor)
+	agentClassifier := provideInboxClassifier(resolver, settingsRepository)
+	titles := provideInboxTitles(userclientHub)
+	digest := provideDigest(store, inboxAdviceRepository, root, inboxCandidateRepository, inboxCandidateRepository, inboxCandidateRepository, settingsRepository, agentClassifier, titles, gate, v)
+	summaries := inbox.NewSummaries(root)
+	proposeAdvice := command10.NewProposeAdvice(awaitingAdvice, v)
+	adoptAdviceDraft := command10.NewAdoptAdviceDraft(awaitingAdvice, v)
+	dismissAdvice := command10.NewDismissAdvice(awaitingAdvice, v)
 	inboxTools := provideInboxTools(settingsRepository, digest, summaries, proposeAdvice, adoptAdviceDraft, dismissAdvice)
 	projectProposalRepository := repository.NewProjectProposalRepository(db)
-	proposeProject := command6.NewProposeProject(projectRepository, projectProposalRepository, v)
+	proposeProject := command4.NewProposeProject(projectRepository, projectProposalRepository, v)
 	generalTools := provideGeneralTools(settingsRepository, listProjects, proposeProject, relayRelay, v, workdir)
-	followupRepository := repository.NewFollowupRepository(db)
-	createFollowup := command9.NewCreateFollowup(followupRepository, settingsReader, v)
-	listFollowups := query10.NewListFollowups(followupRepository)
-	cancelFollowup := command9.NewCancelFollowup(followupRepository)
-	followupNotifier := conversation.NewFollowupNotifier()
-	completeFollowup := command9.NewCompleteFollowup(followupRepository, relayRelay, followupNotifier)
+	createFollowup := command7.NewCreateFollowup(followupRepository, settingsReader, v)
+	listFollowups := query6.NewListFollowups(followupRepository)
+	cancelFollowup := command7.NewCancelFollowup(followupRepository)
+	completeFollowup := command7.NewCompleteFollowup(followupRepository, relayRelay, followupNotifier)
 	followupTools := mcp.NewFollowupTools(createFollowup, listFollowups, cancelFollowup, completeFollowup, sessionThreads)
 	handler := mcp.NewHandler(todoTools, messageTools, memoryTools, scheduleTools, inboxTools, generalTools, followupTools, runRegistry)
 	mcpController := mcp2.NewController(state, runRegistry, handler)
@@ -254,32 +301,26 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	logsController := provideLogs(options)
 	pending := userclient.NewPending()
 	source := provideUserClientSource(options, settingsRepository, pending, userclientHub)
-	queryGetStatus := query11.NewGetStatus(source)
-	listDialogs := query11.NewListDialogs(source)
-	searchDialogs := query11.NewSearchDialogs(source)
+	queryGetStatus := query12.NewGetStatus(source)
+	listDialogs := query12.NewListDialogs(source)
+	searchDialogs := query12.NewSearchDialogs(source)
 	commandSession := provideUserClientSession(options, settingsRepository, settingsRepository, pending, userclientHub)
 	loginFactory := provideLoginFactory()
-	startLogin := command10.NewStartLogin(commandSession, loginFactory)
-	submitCode := command10.NewSubmitCode(commandSession)
-	submitPassword := command10.NewSubmitPassword(commandSession)
+	startLogin := command13.NewStartLogin(commandSession, loginFactory)
+	submitCode := command13.NewSubmitCode(commandSession)
+	submitPassword := command13.NewSubmitPassword(commandSession)
 	userclientController := userclient2.NewController(queryGetStatus, listDialogs, searchDialogs, startLogin, submitCode, submitPassword)
-	listInbox := query12.NewListInbox(settingsRepository, inboxCandidateRepository, inboxCandidateRepository, awaitingAdvice, v)
-	mytodoSink := inbox.NewMytodoSink(createTodo, todoRepository)
-	addCandidate := command8.NewAddCandidate(inboxCandidateRepository, store, mytodoSink, v)
-	dismissCandidate := command8.NewDismissCandidate(inboxCandidateRepository, v)
-	restoreCandidate := command8.NewRestoreCandidate(inboxCandidateRepository, v)
-	acceptAdvice := command8.NewAcceptAdvice(awaitingAdvice, inboxCandidateRepository, store, addCandidate, v)
-	restoreAdvice := command8.NewRestoreAdvice(awaitingAdvice, v)
-	discussion := provideDiscussion(awaitingAdvice, inboxAdviceRepository, adviceRunner, photoStore, v)
-	getAdviceThread := command8.NewGetAdviceThread(awaitingAdvice, discussion)
-	sendAdviceMessage := command8.NewSendAdviceMessage(awaitingAdvice, discussion, v)
-	discardAdviceProposal := command8.NewDiscardAdviceProposal(awaitingAdvice, v)
-	advicePhotos := query12.NewAdvicePhotos(awaitingAdvice, photoStore)
+	listInbox := query13.NewListInbox(settingsRepository, inboxCandidateRepository, inboxCandidateRepository, awaitingAdvice, v)
+	restoreCandidate := command10.NewRestoreCandidate(inboxCandidateRepository, v)
+	restoreAdvice := command10.NewRestoreAdvice(awaitingAdvice, v)
+	getAdviceThread := command10.NewGetAdviceThread(awaitingAdvice, discussion)
+	sendAdviceMessage := command10.NewSendAdviceMessage(awaitingAdvice, discussion, v)
+	discardAdviceProposal := command10.NewDiscardAdviceProposal(awaitingAdvice, v)
+	advicePhotos := query13.NewAdvicePhotos(awaitingAdvice, photoStore)
 	inboxController := inbox2.NewController(listInbox, addCandidate, dismissCandidate, restoreCandidate, acceptAdvice, dismissAdvice, restoreAdvice, getAdviceThread, sendAdviceMessage, adoptAdviceDraft, discardAdviceProposal, advicePhotos, state)
-	handle := heartbeat.NewHandle()
 	testticksController := provideTestTicks(tickTriggers, adviceRunner, handle, settingsRepository, state)
 	followupController := followup.NewController(listFollowups)
-	getCalendar := query13.NewGetCalendar(todoRepository, scheduleRepository, v)
+	getCalendar := query14.NewGetCalendar(todoRepository, scheduleRepository, v)
 	calendarController := calendar.NewController(getCalendar)
 	changelogController := provideChangelogController()
 	modelCatalogRepository := repository.NewModelCatalogRepository(db)
@@ -287,8 +328,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	listModels := modelcatalog.NewListModels(modelCatalogRepository, modelLister)
 	toggleModel := modelcatalog.NewToggleModel(modelCatalogRepository)
 	modelsController := models.NewController(listModels, toggleModel)
-	getSession := query9.NewGetSession(sessionRepository)
-	getBrainInfo := query14.NewGetBrainInfo(settingsRepository, getSession)
+	getBrainInfo := query15.NewGetBrainInfo(settingsRepository, getSession)
 	brainController := brain.NewController(getBrainInfo, state)
 	portcheckController := portcheck.NewController(state)
 	drafter := provideScheduleDrafter(resolver)
@@ -308,69 +348,34 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 		cleanup()
 		return nil, nil, err
 	}
-	getChecklist := query15.NewGetChecklist(settingsRepository, turnLog, queryGetStatus, listProjects, autoStartReader)
+	getChecklist := query16.NewGetChecklist(settingsRepository, turnLog, queryGetStatus, listProjects, autoStartReader)
 	dismissalRepository := repository.NewDismissalRepository(db)
-	getDismissal := query15.NewGetDismissal(dismissalRepository)
-	dismissChecklist := command11.NewDismissChecklist(dismissalRepository)
+	getDismissal := query16.NewGetDismissal(dismissalRepository)
+	dismissChecklist := command14.NewDismissChecklist(dismissalRepository)
 	onboardingController := onboarding.NewController(getChecklist, getDismissal, dismissChecklist, state)
 	topicRecord := provideTopicRecord()
 	listHomeTopics := query.NewListHomeTopics(settingsRepository, topicRecord, sessionRepository)
 	hometopicsController := hometopics.NewController(listHomeTopics)
-	homes, err := provideAgentHomes(options)
-	if err != nil {
-		cleanup2()
-		cleanup()
-		return nil, nil, err
-	}
 	files := agenthome.Files{}
-	agents := query16.NewAgents(settingsRepository, homes, files)
-	saveMemory := command12.NewSaveMemory(agents, files)
-	manageSkills := command12.NewManageSkills(agents, files)
+	agents := query17.NewAgents(settingsRepository, homes, files)
+	saveMemory := command15.NewSaveMemory(agents, files)
+	manageSkills := command15.NewManageSkills(agents, files)
 	agenthomeController := agenthome2.NewController(agents, saveMemory, manageSkills)
-	extras := provideConsoleExtras(followupController, calendarController, changelogController, modelsController, brainController, portcheckController, scheduledraftController, setupController, onboardingController, featureSwitch, hometopicsController, agenthomeController)
+	selfupdateController := selfupdate.NewController(manager)
+	extras := provideConsoleExtras(followupController, calendarController, changelogController, modelsController, brainController, portcheckController, scheduledraftController, setupController, onboardingController, featureSwitch, hometopicsController, agenthomeController, selfupdateController)
 	console := routers.NewConsole(controller, statusController, eventsController, todoController, todotypeController, todosyncController, memoryController, projectController, scheduleController, sessionController, mcpController, viewsController, logsController, userclientController, inboxController, testticksController, extras, state)
-	upsertSession := command13.NewUpsertSession(sessionRepository, hub, v)
-	setSessionSummary := command13.NewSetSessionSummary(sessionRepository, hub, v)
-	memoryCommands := provideMemoryCommands(addMemory, updateMemory, removeMemory, listVisibleMemories)
-	setProjectWritable := command6.NewSetProjectWritable(projectRepository, hub)
-	removeProject := command6.NewRemoveProject(projectRepository, hub)
-	projectCommands := provideProjectCommands(listProjects, createProject, setProjectWritable, removeProject)
-	deleteSession := command13.NewDeleteSession(sessionRepository, hub)
-	auditRepository := repository.NewAuditRepository(db)
-	addAuditLog := command14.NewAddAuditLog(auditRepository, v)
-	listDue := query8.NewListDue(scheduleRepository)
-	claimSchedule := command7.NewClaimSchedule(scheduleRepository, hub)
-	recordScheduleRun := command7.NewRecordScheduleRun(scheduleRepository, hub)
-	trimAuditLog := command14.NewTrimAuditLog(auditRepository)
-	listDueFollowups := query10.NewListDueFollowups(followupRepository)
-	getFollowup := query10.NewGetFollowup(followupRepository)
-	claimFollowup := command9.NewClaimFollowup(followupRepository)
-	abandonFollowup := command9.NewAbandonFollowup(followupRepository)
-	dependencies := provideSchedulerDependencies(listDue, getSchedule, claimSchedule, recordScheduleRun, addAuditLog, trimAuditLog, resolver, relayRelay, runRegistry, listDueFollowups, getFollowup, claimFollowup, abandonFollowup)
-	service := scheduler.NewService(dependencies, executor)
-	downloadRepository := repository.NewDownloadRepository(db)
-	getRetention := query17.NewGetRetention(settingsRepository)
-	cleanupDownloads := command15.NewCleanupDownloads(downloadRepository, v)
-	downloadsService := downloads.NewService(getRetention, cleanupDownloads)
-	conversationDownloads := provideDownloads(downloadRepository, downloadsService, userclientHub)
-	buttons := provideInboxButtons(addCandidate, dismissCandidate, acceptAdvice, awaitingAdvice)
-	heartbeatSetup := provideHeartbeatSetup(settingsRepository, handle)
-	listPendingNotices := query10.NewListPendingNotices(followupRepository)
-	markFollowupNotified := command9.NewMarkFollowupNotified(followupRepository)
-	followupSetup := provideFollowupSetup(listPendingNotices, markFollowupNotified, followupNotifier)
-	conversationService := conversation.NewService(resolver, getSession, upsertSession, relayRelay, listVisibleMemories, setSessionSummary, memoryCommands, projectCommands, deleteSession, addAuditLog, service, conversationDownloads, memoryNotifier, workdir, buttons, discussion, heartbeatSetup, followupSetup, homes)
 	supervisorConversation := provideConversation(conversationService, turnLog, topicRecord)
 	todosyncDependencies := provideTodoSyncDependencies(syncRepository, syncRepository, todoTypeRepository, syncRepository, remote, hub, optionsFetcher, featureSwitch)
 	todosyncService := todosync.NewService(todosyncDependencies, runner)
-	disableUserClient := command10.NewDisableUserClient(settingsRepository, settingsRepository)
+	disableUserClient := command13.NewDisableUserClient(settingsRepository, settingsRepository)
 	capture := provideInboxCapture(options, settingsRepository, store, inboxFeed)
 	userclientService := provideUserClientService(options, settingsRepository, userclientHub, disableUserClient, capture, inboxFeed)
 	inboxService := provideInboxService(digest, root, inboxCandidateRepository, adviceRunner)
 	writer := provideOutput()
 	supervisorDependencies := provideSupervisorDependencies(settingsRepository, state, applyGate, console, supervisorConversation, todosyncService, userclientService, inboxService, getBrainInfo, telegramBaseURL, writer)
 	supervisorSupervisor := provideSupervisor(supervisorDependencies)
-	watcher := provideEventWatcher(hub, state, brainController, onboardingController, options)
-	app := NewApp(supervisorSupervisor, state, watcher)
+	watcher := provideEventWatcher(hub, state, brainController, onboardingController, manager, options)
+	app := NewApp(supervisorSupervisor, state, watcher, manager)
 	return app, func() {
 		cleanup2()
 		cleanup()
@@ -386,25 +391,25 @@ var (
 	)
 
 	// MemorySet provides the long-term memory use cases and their controller.
-	MemorySet = wire.NewSet(command5.NewAddMemory, command5.NewUpdateMemory, command5.NewRemoveMemory, query5.NewListVisibleMemories, wire.Bind(new(brain2.MemoryReader), new(*query5.ListVisibleMemories)), query5.NewListAllMemories, query6.NewGetChatLabels, wire.Bind(new(memory.LabelProvider), new(*query6.GetChatLabels)), memory.NewController, provideMemoryCommands)
+	MemorySet = wire.NewSet(command3.NewAddMemory, command3.NewUpdateMemory, command3.NewRemoveMemory, query3.NewListVisibleMemories, wire.Bind(new(brain2.MemoryReader), new(*query3.ListVisibleMemories)), query3.NewListAllMemories, query11.NewGetChatLabels, wire.Bind(new(memory.LabelProvider), new(*query11.GetChatLabels)), memory.NewController, provideMemoryCommands)
 
 	// ProjectSet provides the project use cases and their controller.
-	ProjectSet = wire.NewSet(command6.NewCreateProject, command6.NewUpdateProject, command6.NewDeleteProject, command6.NewSetProjectWritable, command6.NewRemoveProject, query7.NewListProjects, wire.Bind(new(query15.ProjectLister), new(*query7.ListProjects)), repository.NewProjectProposalRepository, wire.Bind(new(project2.ProposalRepository), new(*repository.ProjectProposalRepository)), command6.NewProposeProject, wire.Bind(new(mcp.ProjectLister), new(*query7.ListProjects)), wire.Bind(new(mcp.ProjectProposer), new(*command6.ProposeProject)), project.NewController, provideProjectCommands)
+	ProjectSet = wire.NewSet(command4.NewCreateProject, command4.NewUpdateProject, command4.NewDeleteProject, command4.NewSetProjectWritable, command4.NewRemoveProject, query4.NewListProjects, wire.Bind(new(query16.ProjectLister), new(*query4.ListProjects)), repository.NewProjectProposalRepository, wire.Bind(new(project2.ProposalRepository), new(*repository.ProjectProposalRepository)), command4.NewProposeProject, wire.Bind(new(mcp.ProjectLister), new(*query4.ListProjects)), wire.Bind(new(mcp.ProjectProposer), new(*command4.ProposeProject)), project.NewController, provideProjectCommands)
 
 	// ScheduleSet provides the schedule use cases, their controller, the brain's schedule tools and the scheduler.
-	ScheduleSet = wire.NewSet(scheduling.NewSettingsReader, wire.Bind(new(scheduling.SettingsSource), new(*scheduling.SettingsReader)), command7.NewCreateSchedule, command7.NewEditSchedule, command7.NewReplaceSchedule, command7.NewCancelSchedule, command7.NewDeleteSchedule, command7.NewPauseSchedule, command7.NewResumeSchedule, command7.NewClaimSchedule, command7.NewRecordScheduleRun, query8.NewListSchedules, query8.NewListForTool, query8.NewGetSchedule, query8.NewPreviewRule, query8.NewListDue, schedule.NewController, mcp.NewSessionThreads, wire.Bind(new(mcp.ThreadResolver), new(*mcp.SessionThreads)), scheduler.NewExecutor, wire.Bind(new(mcp.ScheduleExecutor), new(*scheduler.Executor)), provideSchedulerDependencies, scheduler.NewService, wire.Bind(new(conversation.SchedulerStarter), new(*scheduler.Service)))
+	ScheduleSet = wire.NewSet(scheduling.NewSettingsReader, wire.Bind(new(scheduling.SettingsSource), new(*scheduling.SettingsReader)), command6.NewCreateSchedule, command6.NewEditSchedule, command6.NewReplaceSchedule, command6.NewCancelSchedule, command6.NewDeleteSchedule, command6.NewPauseSchedule, command6.NewResumeSchedule, command6.NewClaimSchedule, command6.NewRecordScheduleRun, query5.NewListSchedules, query5.NewListForTool, query5.NewGetSchedule, query5.NewPreviewRule, query5.NewListDue, schedule.NewController, mcp.NewSessionThreads, wire.Bind(new(mcp.ThreadResolver), new(*mcp.SessionThreads)), scheduler.NewExecutor, wire.Bind(new(mcp.ScheduleExecutor), new(*scheduler.Executor)), provideSchedulerDependencies, scheduler.NewActivity, scheduler.NewService, wire.Bind(new(conversation.SchedulerStarter), new(*scheduler.Service)))
 
 	// TodoSyncSet provides the todo connectors, the sync settings and status, and the sync service.
-	TodoSyncSet = wire.NewSet(command4.NewCreateConnector, command4.NewUpdateConnector, command4.NewDeleteConnector, command4.NewSaveSettings, command4.NewRefreshParamOptions, query4.NewListConnectors, query4.NewProbeTools, query4.NewPreviewOptions, wire.Bind(new(query4.ToolServer), new(*query4.ProbeTools)), provideConnectorSuggester, query4.NewSuggestConnector, query4.NewListConnectorTools, query4.NewPreviewConnector, query4.NewTestPush, query4.NewGetSettings, query4.NewGetStatus, query4.NewFeatureSwitch, wire.Bind(new(todosync3.FeatureSwitch), new(*query4.FeatureSwitch)), todosync.NewRunner, wire.Bind(new(todosync3.Trigger), new(*todosync.Runner)), wire.Bind(new(query4.RunState), new(*todosync.Runner)), provideRemote, wire.Bind(new(todosync3.Remote), new(*todosync.Remote)), provideOptionsFetcher, wire.Bind(new(todosync3.OptionsRefresher), new(*todosync.OptionsFetcher)), provideTodoSyncDependencies, todosync.NewService, wire.Bind(new(supervisor.SyncStarter), new(*todosync.Service)), todosync2.NewController)
+	TodoSyncSet = wire.NewSet(command12.NewCreateConnector, command12.NewUpdateConnector, command12.NewDeleteConnector, command12.NewSaveSettings, command12.NewRefreshParamOptions, query10.NewListConnectors, query10.NewProbeTools, query10.NewPreviewOptions, wire.Bind(new(query10.ToolServer), new(*query10.ProbeTools)), provideConnectorSuggester, query10.NewSuggestConnector, query10.NewListConnectorTools, query10.NewPreviewConnector, query10.NewTestPush, query10.NewGetSettings, query10.NewGetStatus, query10.NewFeatureSwitch, wire.Bind(new(todosync3.FeatureSwitch), new(*query10.FeatureSwitch)), todosync.NewRunner, wire.Bind(new(todosync3.Trigger), new(*todosync.Runner)), wire.Bind(new(query10.RunState), new(*todosync.Runner)), provideRemote, wire.Bind(new(todosync3.Remote), new(*todosync.Remote)), provideOptionsFetcher, wire.Bind(new(todosync3.OptionsRefresher), new(*todosync.OptionsFetcher)), provideTodoSyncDependencies, todosync.NewService, wire.Bind(new(supervisor.SyncStarter), new(*todosync.Service)), todosync2.NewController)
 
 	// AttachmentSet provides the cleanup of the documents users uploaded and the records the conversation keeps of them.
-	AttachmentSet = wire.NewSet(query17.NewGetRetention, wire.Bind(new(downloads.RetentionSource), new(*query17.GetRetention)), command15.NewCleanupDownloads, wire.Bind(new(downloads.Cleaner), new(*command15.CleanupDownloads)), downloads.NewService, wire.Bind(new(conversation.SweepStarter), new(*downloads.Service)), provideDownloads)
+	AttachmentSet = wire.NewSet(query7.NewGetRetention, wire.Bind(new(downloads.RetentionSource), new(*query7.GetRetention)), command8.NewCleanupDownloads, wire.Bind(new(downloads.Cleaner), new(*command8.CleanupDownloads)), downloads.NewService, wire.Bind(new(conversation.SweepStarter), new(*downloads.Service)), provideDownloads)
 
 	// FollowupSet provides the followup use cases, the brain's followup tools and the console list.
-	FollowupSet = wire.NewSet(command9.NewCreateFollowup, command9.NewCancelFollowup, command9.NewCompleteFollowup, command9.NewClaimFollowup, command9.NewAbandonFollowup, command9.NewMarkFollowupNotified, query10.NewListFollowups, query10.NewGetFollowup, query10.NewListDueFollowups, query10.NewListPendingNotices, mcp.NewFollowupTools, followup.NewController)
+	FollowupSet = wire.NewSet(command7.NewCreateFollowup, command7.NewCancelFollowup, command7.NewCompleteFollowup, command7.NewClaimFollowup, command7.NewAbandonFollowup, command7.NewMarkFollowupNotified, query6.NewListFollowups, query6.NewGetFollowup, query6.NewListDueFollowups, query6.NewListPendingNotices, mcp.NewFollowupTools, followup.NewController)
 
 	// ConversationSet provides the brain conversation: agent sessions, the reply relay and the chat service.
-	ConversationSet = wire.NewSet(query9.NewGetSession, query9.NewListSessions, command13.NewUpsertSession, command13.NewSetSessionSummary, command13.NewDeleteSession, command14.NewAddAuditLog, command14.NewTrimAuditLog, wire.Bind(new(brain2.AuditWriter), new(*command14.AddAuditLog)), wire.Bind(new(brain2.SessionDeleter), new(*command13.DeleteSession)), session.NewController, wire.Bind(new(brain2.SessionReader), new(*query9.GetSession)), wire.Bind(new(query14.SessionReader), new(*query9.GetSession)), wire.Bind(new(brain2.SessionWriter), new(*command13.UpsertSession)), wire.Bind(new(brain2.SummaryWriter), new(*command13.SetSessionSummary)), agent.NewResolver, wire.Bind(new(agent2.Resolver), new(*agent.Resolver)), relay.New, wire.Bind(new(mcp.ReplyQueue), new(*relay.Relay)), wire.Bind(new(mcp.FileQueue), new(*relay.Relay)), wire.Bind(new(command9.ReplyQueue), new(*relay.Relay)), provideBrainWorkdir, conversation.NewFollowupNotifier, wire.Bind(new(followup2.Notifier), new(*conversation.FollowupNotifier)), provideFollowupSetup, conversation.NewMemoryNotifier, wire.Bind(new(mcp.MemoryNotifier), new(*conversation.MemoryNotifier)), conversation.NewService, provideTurnLog, wire.Bind(new(query15.TurnSource), new(*onboarding2.TurnLog)), provideTopicRecord, query.NewListHomeTopics, hometopics.NewController, provideAgentHomes, wire.Struct(new(agenthome.Files)), wire.Bind(new(agenthome3.Files), new(agenthome.Files)), query16.NewAgents, command12.NewSaveMemory, command12.NewManageSkills, agenthome2.NewController, provideConversation, heartbeat.NewHandle, provideHeartbeatSetup)
+	ConversationSet = wire.NewSet(query2.NewGetSession, query2.NewListSessions, command2.NewUpsertSession, command2.NewSetSessionSummary, command2.NewDeleteSession, command5.NewAddAuditLog, command5.NewTrimAuditLog, wire.Bind(new(brain2.AuditWriter), new(*command5.AddAuditLog)), wire.Bind(new(brain2.SessionDeleter), new(*command2.DeleteSession)), session.NewController, wire.Bind(new(brain2.SessionReader), new(*query2.GetSession)), wire.Bind(new(query15.SessionReader), new(*query2.GetSession)), wire.Bind(new(brain2.SessionWriter), new(*command2.UpsertSession)), wire.Bind(new(brain2.SummaryWriter), new(*command2.SetSessionSummary)), agent.NewResolver, wire.Bind(new(agent2.Resolver), new(*agent.Resolver)), relay.New, wire.Bind(new(mcp.ReplyQueue), new(*relay.Relay)), wire.Bind(new(mcp.FileQueue), new(*relay.Relay)), wire.Bind(new(command7.ReplyQueue), new(*relay.Relay)), provideBrainWorkdir, conversation.NewFollowupNotifier, wire.Bind(new(followup2.Notifier), new(*conversation.FollowupNotifier)), provideFollowupSetup, conversation.NewMemoryNotifier, wire.Bind(new(mcp.MemoryNotifier), new(*conversation.MemoryNotifier)), conversation.NewService, provideTurnLog, wire.Bind(new(query16.TurnSource), new(*onboarding2.TurnLog)), provideTopicRecord, query.NewListHomeTopics, hometopics.NewController, provideAgentHomes, wire.Struct(new(agenthome.Files)), wire.Bind(new(agenthome3.Files), new(agenthome.Files)), query17.NewAgents, command15.NewSaveMemory, command15.NewManageSkills, agenthome2.NewController, provideConversation, heartbeat.NewHandle, provideHeartbeatSetup)
 
 	// EventSet provides the change-event hub every command publishes to.
 	EventSet = wire.NewSet(
@@ -414,7 +419,7 @@ var (
 
 	// TodoSet provides the todo and todo type use cases and their controllers.
 	TodoSet = wire.NewSet(
-		provideClock, command2.NewCreateTodo, command2.NewUpdateTodo, command2.NewSetTodoStatus, query2.NewListActiveTodos, query2.NewListCompletedTodos, query2.NewListTodosByStatus, query2.NewGetTodo, command3.NewCreateTodoType, command3.NewUpdateTodoType, command3.NewDeleteTodoType, query3.NewListTodoTypes, query3.NewGetTypeCatalog, todo.NewController, todotype.NewController,
+		provideClock, command9.NewCreateTodo, command9.NewUpdateTodo, command9.NewSetTodoStatus, query8.NewListActiveTodos, query8.NewListCompletedTodos, query8.NewListTodosByStatus, query8.NewGetTodo, command11.NewCreateTodoType, command11.NewUpdateTodoType, command11.NewDeleteTodoType, query9.NewListTodoTypes, query9.NewGetTypeCatalog, todo.NewController, todotype.NewController,
 	)
 
 	// MCPSet provides the MCP todo tools and the guarded endpoint.
@@ -426,13 +431,13 @@ var (
 	// UserClientSet provides the Telegram user account: the login, the status, the dialogs and the receive task.
 	UserClientSet = wire.NewSet(userclient.NewPending, userclient.NewHub, provideLoginFactory,
 		provideUserClientSession,
-		provideUserClientSource, command10.NewStartLogin, command10.NewSubmitCode, command10.NewSubmitPassword, command10.NewDisableUserClient, query11.NewGetStatus, wire.Bind(new(query15.UserClientStatus), new(*query11.GetStatus)), query11.NewListDialogs, query11.NewSearchDialogs, provideUserClientService, wire.Bind(new(supervisor.UserClientStarter), new(*userclient3.Service)), userclient2.NewController,
+		provideUserClientSource, command13.NewStartLogin, command13.NewSubmitCode, command13.NewSubmitPassword, command13.NewDisableUserClient, query12.NewGetStatus, wire.Bind(new(query16.UserClientStatus), new(*query12.GetStatus)), query12.NewListDialogs, query12.NewSearchDialogs, provideUserClientService, wire.Bind(new(supervisor.UserClientStarter), new(*userclient3.Service)), userclient2.NewController,
 	)
 
 	// InboxSet provides the inbox: the candidates, the digest and its background task, the todo destination, the console
 	// listing and the confirmation buttons.
 	InboxSet = wire.NewSet(
-		provideInboxRoot, inbox.NewStore, provideInboxCapture, repository.NewInboxCandidateRepository, repository.NewInboxAdviceRepository, provideAwaitingAdvice, wire.Bind(new(inbox3.AdviceRepository), new(*inbox.AwaitingAdvice)), wire.Bind(new(inbox.SurfacedSources), new(*repository.InboxAdviceRepository)), wire.Bind(new(inbox3.CandidateRepository), new(*repository.InboxCandidateRepository)), wire.Bind(new(inbox3.DigestStateRepository), new(*repository.InboxCandidateRepository)), wire.Bind(new(inbox3.ProcessedRepository), new(*repository.InboxCandidateRepository)), wire.Bind(new(inbox3.RecordFinder), new(*inbox.Store)), inbox.NewMytodoSink, wire.Bind(new(inbox3.TodoSink), new(*inbox.MytodoSink)), command8.NewAddCandidate, command8.NewDismissCandidate, command8.NewRestoreCandidate, command8.NewAcceptAdvice, command8.NewDismissAdvice, command8.NewRestoreAdvice, command8.NewProposeAdvice, command8.NewAdoptAdviceDraft, command8.NewDiscardAdviceProposal, command8.NewGetAdviceThread, command8.NewSendAdviceMessage, provideDiscussion, wire.Bind(new(inbox3.DiscussionPort), new(*conversation.Discussion)), query12.NewAdvicePhotos, query12.NewListInbox, provideInboxGate,
+		provideInboxRoot, inbox.NewStore, provideInboxCapture, repository.NewInboxCandidateRepository, repository.NewInboxAdviceRepository, provideAwaitingAdvice, wire.Bind(new(inbox3.AdviceRepository), new(*inbox.AwaitingAdvice)), wire.Bind(new(inbox.SurfacedSources), new(*repository.InboxAdviceRepository)), wire.Bind(new(inbox3.CandidateRepository), new(*repository.InboxCandidateRepository)), wire.Bind(new(inbox3.DigestStateRepository), new(*repository.InboxCandidateRepository)), wire.Bind(new(inbox3.ProcessedRepository), new(*repository.InboxCandidateRepository)), wire.Bind(new(inbox3.RecordFinder), new(*inbox.Store)), inbox.NewMytodoSink, wire.Bind(new(inbox3.TodoSink), new(*inbox.MytodoSink)), command10.NewAddCandidate, command10.NewDismissCandidate, command10.NewRestoreCandidate, command10.NewAcceptAdvice, command10.NewDismissAdvice, command10.NewRestoreAdvice, command10.NewProposeAdvice, command10.NewAdoptAdviceDraft, command10.NewDiscardAdviceProposal, command10.NewGetAdviceThread, command10.NewSendAdviceMessage, provideDiscussion, wire.Bind(new(inbox3.DiscussionPort), new(*conversation.Discussion)), query13.NewAdvicePhotos, query13.NewListInbox, provideInboxGate,
 		provideInboxClassifier, wire.Bind(new(inbox.Classifier), new(*inbox.AgentClassifier)), provideInboxTitles,
 		provideAdviceAnalyzer, wire.Bind(new(inbox.AdviceAnalyzer), new(*inbox.AgentAdviceAnalyzer)), provideAdviceRunner,
 		provideAdvicePhotos, wire.Bind(new(inbox3.PhotoReader), new(*inbox.PhotoStore)), provideTestTicks,
@@ -448,12 +453,17 @@ var (
 
 	// ConsoleSet provides the calendar, changelog, model catalog, brain information and port check of the console.
 	ConsoleSet = wire.NewSet(
-		provideScheduleDrafter, scheduledraft.NewDraftSchedule, scheduledraft2.NewController, query13.NewGetCalendar, calendar.NewController, provideChangelogController,
-		provideModelLister, wire.Bind(new(modelcatalog2.CLIReader), new(*agent.ModelLister)), modelcatalog.NewListModels, modelcatalog.NewToggleModel, models.NewController, query14.NewGetBrainInfo, brain.NewController, portcheck.NewController, provideBrainProber, wire.Bind(new(settings2.BrainProbe), new(*agent.Prober)), query.NewListBrainProfiles, query.NewGetBrainHandshake, provideChatDetector, wire.Bind(new(settings2.ChatDetector), new(*telegram.ChatDetector)), query.NewListSetupChats, query.NewGetAssistantName, command.NewUseFreePort, command.NewSaveInboxWatch, provideAutoStartReader, query15.NewGetChecklist, repository.NewDismissalRepository, wire.Bind(new(onboarding3.DismissalRepository), new(*repository.DismissalRepository)), query15.NewGetDismissal, command11.NewDismissChecklist, onboarding.NewController, setup.NewController, provideConsoleExtras,
+		provideScheduleDrafter, scheduledraft.NewDraftSchedule, scheduledraft2.NewController, query14.NewGetCalendar, calendar.NewController, provideChangelogController,
+		provideModelLister, wire.Bind(new(modelcatalog2.CLIReader), new(*agent.ModelLister)), modelcatalog.NewListModels, modelcatalog.NewToggleModel, models.NewController, query15.NewGetBrainInfo, brain.NewController, portcheck.NewController, provideBrainProber, wire.Bind(new(settings2.BrainProbe), new(*agent.Prober)), query.NewListBrainProfiles, query.NewGetBrainHandshake, provideChatDetector, wire.Bind(new(settings2.ChatDetector), new(*telegram.ChatDetector)), query.NewListSetupChats, query.NewGetAssistantName, command.NewUseFreePort, command.NewSaveInboxWatch, provideAutoStartReader, query16.NewGetChecklist, repository.NewDismissalRepository, wire.Bind(new(onboarding3.DismissalRepository), new(*repository.DismissalRepository)), query16.NewGetDismissal, command14.NewDismissChecklist, onboarding.NewController, setup.NewController, provideConsoleExtras,
 	)
 
+	// UpdateSet provides the update of the tray build and its API.
+	UpdateSet = wire.NewSet(repository.NewUpdatePreferencesRepository, wire.Bind(new(settings2.UpdatePreferences), new(*repository.UpdatePreferencesRepository)), provideUpdates, wire.Bind(new(selfupdate.Updates), new(*selfupdate2.Manager)), selfupdate.NewController)
+
 	// RouteSet provides the HTTP routes.
-	RouteSet = wire.NewSet(status.NewController, provideViews,
+	RouteSet = wire.NewSet(
+		provideStatusController,
+		provideViews,
 		provideLogs, routers.NewConsole,
 	)
 )

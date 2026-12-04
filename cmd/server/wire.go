@@ -9,8 +9,10 @@ import (
 	agenthomecommand "telebrain/application/agenthome/command"
 	agenthomequery "telebrain/application/agenthome/query"
 	agenthomectrl "telebrain/controllers/agenthome"
+	selfupdatectrl "telebrain/controllers/selfupdate"
 	agenthomedomain "telebrain/domain/agenthome"
 	agenthomeservice "telebrain/services/agenthome"
+	"telebrain/services/desktop/selfupdate"
 
 	attachmentcommand "telebrain/application/attachment/command"
 	attachmentquery "telebrain/application/attachment/query"
@@ -61,7 +63,6 @@ import (
 	sessionctrl "telebrain/controllers/session"
 	settingsctrl "telebrain/controllers/settings"
 	setupctrl "telebrain/controllers/setup"
-	statusctrl "telebrain/controllers/status"
 	todoctrl "telebrain/controllers/todo"
 	todosyncctrl "telebrain/controllers/todosync"
 	todotypectrl "telebrain/controllers/todotype"
@@ -198,6 +199,7 @@ var (
 		scheduler.NewExecutor,
 		wire.Bind(new(mcp.ScheduleExecutor), new(*scheduler.Executor)),
 		provideSchedulerDependencies,
+		scheduler.NewActivity,
 		scheduler.NewService,
 		wire.Bind(new(conversation.SchedulerStarter), new(*scheduler.Service)),
 	)
@@ -483,9 +485,18 @@ var (
 		provideConsoleExtras,
 	)
 
+	// UpdateSet provides the update of the tray build and its API.
+	UpdateSet = wire.NewSet(
+		repository.NewUpdatePreferencesRepository,
+		wire.Bind(new(settingsdomain.UpdatePreferences), new(*repository.UpdatePreferencesRepository)),
+		provideUpdates,
+		wire.Bind(new(selfupdatectrl.Updates), new(*selfupdate.Manager)),
+		selfupdatectrl.NewController,
+	)
+
 	// RouteSet provides the HTTP routes.
 	RouteSet = wire.NewSet(
-		statusctrl.NewController,
+		provideStatusController,
 		provideViews,
 		provideLogs,
 		routers.NewConsole,
@@ -494,6 +505,6 @@ var (
 
 // InitializeApp assembles the server for the given startup options.
 func InitializeApp(ctx context.Context, options environment.Options, telegramBaseURL TelegramBaseURL, inboxFeed InboxFeedURL, tickTriggers TestTickTriggers) (*App, func(), error) {
-	wire.Build(DatabaseSet, EventSet, TodoSet, MemorySet, ProjectSet, ScheduleSet, FollowupSet, ConsoleSet, TodoSyncSet, AttachmentSet, ConversationSet, MCPSet, SettingsSet, UserClientSet, InboxSet, RuntimeSet, RouteSet, NewApp)
+	wire.Build(DatabaseSet, EventSet, TodoSet, MemorySet, ProjectSet, ScheduleSet, FollowupSet, ConsoleSet, TodoSyncSet, AttachmentSet, ConversationSet, MCPSet, SettingsSet, UserClientSet, InboxSet, RuntimeSet, UpdateSet, RouteSet, NewApp)
 	return nil, nil, nil
 }

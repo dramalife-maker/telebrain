@@ -9,6 +9,7 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
+	"github.com/wailsapp/wails/v3/pkg/updater"
 )
 
 const (
@@ -96,6 +97,9 @@ func NewShell(options ShellOptions) (*Shell, error) {
 
 // Windows is the manager of the one window.
 func (shell *Shell) Windows() *Manager { return shell.windows }
+
+// Updater is the updater of the application.
+func (shell *Shell) Updater() *updater.Updater { return shell.app.Updater }
 
 // Started is closed once Run can show windows; a window shown before that stays hidden.
 func (shell *Shell) Started() <-chan struct{} { return shell.started }

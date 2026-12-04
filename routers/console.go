@@ -21,6 +21,7 @@ import (
 	projectctrl "telebrain/controllers/project"
 	schedulectrl "telebrain/controllers/schedule"
 	scheduledraftctrl "telebrain/controllers/scheduledraft"
+	selfupdatectrl "telebrain/controllers/selfupdate"
 	sessionctrl "telebrain/controllers/session"
 	settingsctrl "telebrain/controllers/settings"
 	setupctrl "telebrain/controllers/setup"
@@ -67,6 +68,7 @@ type Extras struct {
 	Onboarding    *onboardingctrl.Controller
 	HomeTopics    *hometopicsctrl.Controller
 	Agents        *agenthomectrl.Controller
+	Updates       *selfupdatectrl.Controller
 }
 
 // Console registers the console, settings and MCP routes.
@@ -263,6 +265,15 @@ func (console *Console) Register(app *fiber.App) {
 		settings.Post("/setup/detect", handler.BodyHandler(console.extras.Setup.Detect, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 		settings.Post("/setup/use-free-port", handler.EmptyHandler(console.extras.Setup.UseFreePort))
 		settings.Put("/setup/inbox", handler.BodyHandler(console.extras.Setup.SaveInbox, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+
+		if updates := console.extras.Updates; updates != nil {
+			settings.Get("/update", handler.ResponseHandler(updates.Get))
+			settings.Post("/update/check", handler.EmptyHandler(updates.Check))
+			settings.Post("/update/download", handler.EmptyHandler(updates.Download))
+			settings.Post("/update/restart", handler.EmptyHandler(updates.Restart))
+			settings.Post("/update/skip", handler.BodyHandler(updates.Skip, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+			settings.Put("/update/auto-check", handler.BodyHandler(updates.AutoCheck, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+		}
 
 		settings.Get("/user-client/status", handler.ResponseHandler(console.userClient.Status))
 		settings.Post("/user-client/start", handler.BodyHandler(console.userClient.Start, handler.WithUnmarshalMessage(requestUnparsableMessage)))

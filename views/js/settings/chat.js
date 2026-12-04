@@ -31,6 +31,7 @@ function showSection(name) {
     loadModelCatalogCard(providerState.selected);
   }
   if (name === 'ai-overview') openAiOverview();
+  if (name === 'updates') refreshUpdate();
   if (name === 'todo-types') {
     if (typeof refreshTodoTypes === 'function') refreshTodoTypes().catch(() => {});
   }

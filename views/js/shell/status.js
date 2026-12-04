@@ -148,7 +148,7 @@ async function refreshStatus() {
     updateSettingsState();
   }
   updatePortConflict(res);
-  setText('runtime-info', 'v' + res.version + ' · 已運行 ' + formatUptime(res.uptime_seconds));
+  setText('runtime-info', 'v' + res.version + ' · 已運行 ' + formatUptime(res.uptime_seconds) + (res.updateAvailable ? ' · 有新版' : ''));
   el('runtime-info').hidden = false;
   if (typeof syncChangelogIndicator === 'function') syncChangelogIndicator(res.version);
   const banner = el('status-reason-banner');

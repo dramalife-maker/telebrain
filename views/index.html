@@ -298,11 +298,12 @@
     <button type="button" data-section="inbox">收件匣</button>
     <div class="settings-group-heading" data-groups="todo-types">待辦</div>
     <button type="button" data-section="todo-types" data-advanced>待辦類型</button>
-    <div class="settings-group-heading" data-groups="system scheduler logs features">系統</div>
+    <div class="settings-group-heading" data-groups="system scheduler logs features updates">系統</div>
     <button type="button" data-section="system">連線與連接埠</button>
     <button type="button" data-section="scheduler">排程器</button>
     <button type="button" data-section="logs" data-advanced>日誌</button>
     <button type="button" data-section="features" data-advanced>實驗功能</button>
+    <button type="button" data-section="updates" data-advanced>更新</button>
   </nav>
     <div class="main-body list-detail-body">
       <button type="button" class="drill-back">← 設定</button>
@@ -670,6 +671,26 @@
             <input id="f-features.todo_sync" type="checkbox">
           </div>
           <p class="hint">讓待辦同步到外部 MCP 服務。設定流程仍在改進，預設關閉；關閉時保留既有設定</p>
+        </section>
+        <section data-section-panel="updates" data-advanced hidden>
+          <div id="update-section">
+            <div class="row"><span class="update-label">目前版本</span><span id="update-current"></span></div>
+            <div class="row"><span class="update-label">最新版本</span><span id="update-latest"></span></div>
+            <div class="row"><span class="update-label">上次檢查</span><span id="update-checked"></span></div>
+            <div class="row"><span class="update-label">狀態</span><span id="update-state" role="status"></span></div>
+            <p id="update-message" class="field-error" role="alert" hidden></p>
+            <div class="row">
+              <label for="update-auto">自動檢查更新</label>
+              <input id="update-auto" type="checkbox" disabled>
+            </div>
+            <div class="row update-actions">
+              <button type="button" id="update-check" class="secondary small" disabled>檢查更新</button>
+              <button type="button" id="update-download" class="secondary small" disabled>下載</button>
+              <button type="button" id="update-restart" class="secondary small" disabled>重新啟動並更新</button>
+              <button type="button" id="update-skip" class="secondary small" disabled>略過這一版</button>
+            </div>
+            <div class="row" id="update-notes-row" hidden><span class="update-label">更新說明</span><pre id="update-notes"></pre></div>
+          </div>
         </section>
         <section data-section-panel="todo-types" data-advanced hidden>
           <p class="page-description">待辦可以歸到這裡的類型。新增、改名、調整順序與刪除都會立即生效，不需要儲存或套用。</p>
@@ -1138,6 +1159,7 @@
 <script src="/static/js/settings/brain-setup.js"></script>
 <script src="/static/js/settings/providers.js"></script>
 <script src="/static/js/settings/ai-overview.js"></script>
+<script src="/static/js/settings/updates.js"></script>
   <script src="/static/js/settings/setup.js"></script>
   <script src="/static/js/settings/port-conflict.js"></script>
   <script src="/static/js/settings/inbox-setup.js"></script>

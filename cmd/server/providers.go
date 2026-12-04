@@ -37,7 +37,9 @@ import (
 	onboardingctrl "telebrain/controllers/onboarding"
 	portcheckctrl "telebrain/controllers/portcheck"
 	scheduledraftctrl "telebrain/controllers/scheduledraft"
+	selfupdatectrl "telebrain/controllers/selfupdate"
 	setupctrl "telebrain/controllers/setup"
+	statusctrl "telebrain/controllers/status"
 	testticksctrl "telebrain/controllers/testticks"
 	viewsctrl "telebrain/controllers/views"
 	"telebrain/database/repository"
@@ -56,6 +58,7 @@ import (
 	agentservice "telebrain/services/agent"
 	"telebrain/services/brain"
 	"telebrain/services/conversation"
+	"telebrain/services/desktop/selfupdate"
 	"telebrain/services/events"
 	"telebrain/services/heartbeat"
 	inboxservice "telebrain/services/inbox"
@@ -182,8 +185,23 @@ func provideChangelogController() *changelogctrl.Controller {
 }
 
 // provideConsoleExtras gathers the controllers of the console routes that stand alone.
-func provideConsoleExtras(followups *followupctrl.Controller, calendar *calendarctrl.Controller, changelog *changelogctrl.Controller, models *modelsctrl.Controller, brain *brainctrl.Controller, ports *portcheckctrl.Controller, draft *scheduledraftctrl.Controller, setup *setupctrl.Controller, onboarding *onboardingctrl.Controller, feature todosyncdomain.FeatureSwitch, topics *hometopicsctrl.Controller, agents *agenthomectrl.Controller) routers.Extras {
-	return routers.Extras{Followups: followups, Calendar: calendar, Changelog: changelog, Models: models, Brain: brain, PortCheck: ports, ScheduleDraft: draft, Setup: setup, Onboarding: onboarding, SyncSwitch: feature, HomeTopics: topics, Agents: agents}
+func provideConsoleExtras(followups *followupctrl.Controller, calendar *calendarctrl.Controller, changelog *changelogctrl.Controller, models *modelsctrl.Controller, brain *brainctrl.Controller, ports *portcheckctrl.Controller, draft *scheduledraftctrl.Controller, setup *setupctrl.Controller, onboarding *onboardingctrl.Controller, feature todosyncdomain.FeatureSwitch, topics *hometopicsctrl.Controller, agents *agenthomectrl.Controller, updates *selfupdatectrl.Controller) routers.Extras {
+	return routers.Extras{Followups: followups, Calendar: calendar, Changelog: changelog, Models: models, Brain: brain, PortCheck: ports, ScheduleDraft: draft, Setup: setup, Onboarding: onboarding, SyncSwitch: feature, HomeTopics: topics, Agents: agents, Updates: updates}
+}
+
+// provideUpdates is the update of this build, disabled until the tray enables it; running work holds a restart back.
+func provideUpdates(preferences settingsdomain.UpdatePreferences, conversations *conversation.Service, activity *scheduler.Activity, sync *todosyncservice.Runner) *selfupdate.Manager {
+	return selfupdate.New(environment.Version(), preferences, func() string {
+		running := selfupdate.Running{Sync: sync.IsRunning()}
+		running.Conversation, running.Advice = conversations.Working()
+		running.Schedule, running.Followup = activity.Running()
+		return running.Name()
+	})
+}
+
+// provideStatusController is the status API, which also tells about newer versions.
+func provideStatusController(state *supervisor.State, updates *selfupdate.Manager) *statusctrl.Controller {
+	return statusctrl.NewController(state).WithUpdates(updates)
 }
 
 // provideChatDetector detects the chats of a bot token for the first-run setup.
@@ -350,11 +368,11 @@ func provideEventHub(db *gorm.DB) (*events.Hub, func(), error) {
 // provideEventWatcher compares the runtime status, the brain information, the next-steps checklist and the newest
 // log file once per second while an event stream is open and publishes status, brain, onboarding and logs when they
 // changed.
-func provideEventWatcher(hub *events.Hub, status runtimedomain.StatusProvider, brain *brainctrl.Controller, onboarding *onboardingctrl.Controller, options environment.Options) *events.Watcher {
+func provideEventWatcher(hub *events.Hub, status runtimedomain.StatusProvider, brain *brainctrl.Controller, onboarding *onboardingctrl.Controller, updates *selfupdate.Manager, options environment.Options) *events.Watcher {
 	currentBrain := func(ctx context.Context) (any, error) { return brain.Current(ctx) }
 	currentChecklist := func(ctx context.Context) (any, error) { return onboarding.Current(ctx) }
 	return events.NewWatcher(hub, hub.HasSubscribers,
-		events.StatusSource(status), events.BrainSource(currentBrain), events.OnboardingSource(currentChecklist),
+		events.StatusSource(status), events.UpdateSource(updates.Available), events.BrainSource(currentBrain), events.OnboardingSource(currentChecklist),
 		events.LogsSource(environment.LogsDirectory(options.DBPath)))
 }
 
@@ -402,9 +420,10 @@ func provideSchedulerDependencies(
 	followupGet *followupquery.GetFollowup,
 	followupClaim *followupcommand.ClaimFollowup,
 	followupAbandon *followupcommand.AbandonFollowup,
+	activity *scheduler.Activity,
 ) scheduler.Dependencies {
 	return scheduler.Dependencies{
-		Due: due, Get: get, Claim: claim, Record: record, Audit: addAudit, Trim: trimAudit, Resolver: resolver, Replies: replies, Runs: runs,
+		Due: due, Get: get, Claim: claim, Record: record, Audit: addAudit, Trim: trimAudit, Resolver: resolver, Replies: replies, Runs: runs, Activity: activity,
 		Followups: scheduler.FollowupDependencies{Due: followupDue, Get: followupGet, Claim: followupClaim, Abandon: followupAbandon},
 	}
 }

@@ -168,6 +168,7 @@ type fixture struct {
 	homeErr    error
 	projects   *projectfake.Projects
 	accessible []int64
+	activity   *scheduler.Activity
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -175,7 +176,7 @@ func newFixture(t *testing.T) *fixture {
 	backend := &fakeBackend{}
 	return &fixture{
 		repository: schedulefake.NewSchedules(), followups: followupfake.NewFollowups(), runs: &fakeRuns{}, messenger: &fakeMessenger{}, files: &fakeFiles{}, backend: backend, replies: relay.New(), audit: auditfake.NewLog(),
-		now: utc("2026-08-01 01:10"), home: t.TempDir(), projects: projectfake.NewProjects(), resolver: resolver{backend: backend, err: map[string]error{}},
+		now: utc("2026-08-01 01:10"), home: t.TempDir(), projects: projectfake.NewProjects(), activity: scheduler.NewActivity(), resolver: resolver{backend: backend, err: map[string]error{}},
 	}
 }
 
@@ -189,7 +190,7 @@ func (f *fixture) build(files chat.FileSender) *scheduler.Scheduler {
 		Due: schedulequery.NewListDue(f.repository), Get: schedulequery.NewGetSchedule(f.repository),
 		Claim: schedulecommand.NewClaimSchedule(f.repository, publisher), Record: schedulecommand.NewRecordScheduleRun(f.repository, publisher),
 		Audit: auditcommand.NewAddAuditLog(f.audit, func() time.Time { return f.now }), Trim: auditcommand.NewTrimAuditLog(f.audit),
-		Resolver: f.resolver, Replies: f.replies, Runs: f.runTokens(),
+		Resolver: f.resolver, Replies: f.replies, Runs: f.runTokens(), Activity: f.activity,
 		Followups: scheduler.FollowupDependencies{
 			Due: followupquery.NewListDueFollowups(f.followups), Get: followupquery.NewGetFollowup(f.followups),
 			Claim: followupcommand.NewClaimFollowup(f.followups), Abandon: followupcommand.NewAbandonFollowup(f.followups),
@@ -621,7 +622,7 @@ func Test_Service_StartsTicksAndStops(t *testing.T) {
 		Due: schedulequery.NewListDue(f.repository), Get: schedulequery.NewGetSchedule(f.repository),
 		Claim: schedulecommand.NewClaimSchedule(f.repository, publisher), Record: schedulecommand.NewRecordScheduleRun(f.repository, publisher),
 		Audit: auditcommand.NewAddAuditLog(f.audit, time.Now), Trim: auditcommand.NewTrimAuditLog(f.audit),
-		Resolver: f.resolver, Replies: f.replies, Runs: f.runTokens(),
+		Resolver: f.resolver, Replies: f.replies, Runs: f.runTokens(), Activity: f.activity,
 	}, executor)
 	before := executor.ExecuteNow(t.Context(), 1)
 

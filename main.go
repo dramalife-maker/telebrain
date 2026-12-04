@@ -13,6 +13,7 @@ import (
 	"telebrain/environment"
 
 	"github.com/spf13/cobra"
+	"github.com/wailsapp/wails/v3/pkg/updater"
 )
 
 // compileVersion is injected with -ldflags "-X main.compileVersion=...".
@@ -57,6 +58,9 @@ func execute(arguments []string, report func(arguments []string, err error)) err
 }
 
 func main() {
+	// The updater starts this executable again as the helper that replaces it; the helper never returns from here. It
+	// must come before the command line, the logs, the database, the port and the single instance.
+	updater.HandleHelperMode()
 	if err := execute(os.Args[1:], servercmd.ReportExit); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)

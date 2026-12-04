@@ -24,6 +24,12 @@ const (
 // BriefingMaxBytes is the longest brain briefing a key holds.
 const BriefingMaxBytes = 64 * 1024
 
+// Keys of the preferences about new versions; being state keys, a settings save never writes them.
+const (
+	KeyUpdateAutoCheck      = StatePrefix + "update_auto_check"
+	KeyUpdateSkippedVersion = StatePrefix + "update_skipped_version"
+)
+
 // StatePrefix starts the key of every state flag.
 const StatePrefix = "state."
 
@@ -337,6 +343,16 @@ func flagOutsideConfig(key string) Setting {
 	}
 }
 
+// preference is a state key with a value of its own that Config does not hold; check refuses a stored value of the
+// wrong type. Its row is read and written only by its own port.
+func preference(key, standard string, check func(json.RawMessage) error) Setting {
+	return Setting{
+		Key: key, State: true, Default: standard,
+		apply:  func(_ *Config, value json.RawMessage) error { return check(value) },
+		encode: func(Config) (string, bool, error) { return "", false, nil },
+	}
+}
+
 func noCheck(string) error { return nil }
 
 func checkBriefing(text string) error {
@@ -436,4 +452,12 @@ var registry = []Setting{
 	boolSetting("features.todo_sync", false, func(config *Config) *bool { return &config.Features.TodoSync }),
 	boolSetting(KeyUserClientConfigured, true, func(config *Config) *bool { return &config.Inbox.UserClientConfigured }),
 	flagOutsideConfig(KeyOnboardingDismissed),
+	preference(KeyUpdateAutoCheck, "true", func(value json.RawMessage) error {
+		_, err := decodeBool(KeyUpdateAutoCheck, value)
+		return err
+	}),
+	preference(KeyUpdateSkippedVersion, `""`, func(value json.RawMessage) error {
+		_, err := decodeString(KeyUpdateSkippedVersion, value)
+		return err
+	}),
 }

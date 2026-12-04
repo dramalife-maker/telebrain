@@ -1,6 +1,6 @@
-const settingsGroupNames = { 'ai-overview': 'AI 總覽', models: 'AI Provider', agents: 'Agent', brain: '助理', chat: '聊天', inbox: '收件匣', whitelist: '收件匣白名單', 'todo-types': '待辦類型', system: '連線與連接埠', scheduler: '排程器', logs: '日誌', features: '實驗功能', heartbeat: '心跳' };
+const settingsGroupNames = { 'ai-overview': 'AI 總覽', models: 'AI Provider', agents: 'Agent', brain: '助理', chat: '聊天', inbox: '收件匣', whitelist: '收件匣白名單', 'todo-types': '待辦類型', system: '連線與連接埠', scheduler: '排程器', logs: '日誌', features: '實驗功能', heartbeat: '心跳', updates: '更新' };
 // 各區變更的生效時機：now 為立即生效，restart 為套用（重啟）後生效。
-const settingsEffects = { 'ai-overview': 'now', models: 'restart', agents: 'restart', brain: 'restart', chat: 'restart', inbox: 'restart', whitelist: 'restart', 'todo-types': 'now', system: 'restart', scheduler: 'restart', logs: 'now', features: 'now' };
+const settingsEffects = { 'ai-overview': 'now', models: 'restart', agents: 'restart', brain: 'restart', chat: 'restart', inbox: 'restart', whitelist: 'restart', 'todo-types': 'now', system: 'restart', scheduler: 'restart', logs: 'now', features: 'now', updates: 'now' };
 const settingsEffectNotes = { models: '模型勾選即時生效；啟動設定要儲存並套用', agents: '套用後，下次開啟工作階段才用新設定' };
 const SETTINGS_EFFECT_TEXT = { now: '立即生效', restart: '重啟後生效' };
 let settingsSecretHints = {};
@@ -199,6 +199,7 @@ function renderSettingsGroups() {
     'todo-types': typeof todoTypeSummary === 'function' ? todoTypeSummary() : '',
     logs: '每 3 秒更新',
     features: config.features?.todo_sync ? '已開啟 1 項' : '全部關閉',
+    updates: '新版檢查與套用',
   } : {};
   for (const name of Object.keys(settingsGroupNames)) {
     if (document.getElementById('settings-summary-' + name)) setText('settings-summary-' + name, summaries[name] || '');

@@ -3010,8 +3010,8 @@ async function check(name, body) {
         }
       });
       assert.deepEqual(await page.locator('.settings-group-heading').allTextContents(), ['AI', 'Telegram', '待辦', '系統']);
-      assert.deepEqual(await page.locator('#view-settings nav.side [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['ai-overview', 'models', 'agents', 'brain', 'chat', 'inbox', 'todo-types', 'system', 'scheduler', 'logs', 'features']);
-      assert.deepEqual(await page.locator('#view-settings nav.side [data-section]').allInnerTexts().then(texts => texts.map(text => text.split('\n')[0].replace(/\s*未套用\s*$/, ''))), ['AI 總覽', 'AI Provider', 'Agent', '助理', '聊天', '收件匣', '待辦類型', '連線與連接埠', '排程器', '日誌', '實驗功能']);
+      assert.deepEqual(await page.locator('#view-settings nav.side [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['ai-overview', 'models', 'agents', 'brain', 'chat', 'inbox', 'todo-types', 'system', 'scheduler', 'logs', 'features', 'updates']);
+      assert.deepEqual(await page.locator('#view-settings nav.side [data-section]').allInnerTexts().then(texts => texts.map(text => text.split('\n')[0].replace(/\s*未套用\s*$/, ''))), ['AI 總覽', 'AI Provider', 'Agent', '助理', '聊天', '收件匣', '待辦類型', '連線與連接埠', '排程器', '日誌', '實驗功能', '更新']);
       assert.match(await page.locator('[data-section="chat"] .settings-summary').textContent(), /主場 -456/);
       assert.match(await page.locator('[data-section="system"] .settings-summary').textContent(), /127\.0\.0\.1:8765/);
       assert.match(await page.locator('[data-section="scheduler"] .settings-summary').textContent(), /秒輪詢 · 台灣時間/);
@@ -3035,7 +3035,7 @@ async function check(name, body) {
       assert.deepEqual(await page.locator('#view-settings nav.side [data-section]:visible').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['agents']);
 
       await page.locator('#settings-search').fill('');
-      assert.equal(await page.locator('#view-settings nav.side [data-section]:visible').count(), 11);
+      assert.equal(await page.locator('#view-settings nav.side [data-section]:visible').count(), 12);
       await page.locator('[data-section="models"]').click();
       assert.equal(await page.locator('#settings-effect').textContent(), '重啟後生效');
       assert.equal(await page.locator('#settings-effect-note').textContent(), '模型勾選即時生效；啟動設定要儲存並套用');
@@ -6659,8 +6659,8 @@ async function check(name, body) {
       }
       await page.setViewportSize({ width: 1280, height: 800 });
       assert.deepEqual(await page.locator('nav.tools [data-tool]').evaluateAll(nodes => nodes.map(e => e.dataset.tool)), ['overview', 'calendar', 'inbox', 'schedule', 'data', 'settings']);
-      assert.deepEqual(await page.locator('#view-settings [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['ai-overview', 'models', 'agents', 'brain', 'chat', 'inbox', 'todo-types', 'system', 'scheduler', 'logs', 'features']);
-      for (const section of ['ai-overview', 'models', 'agents', 'brain', 'chat', 'inbox', 'todo-types', 'system', 'scheduler', 'logs', 'features']) {
+      assert.deepEqual(await page.locator('#view-settings [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['ai-overview', 'models', 'agents', 'brain', 'chat', 'inbox', 'todo-types', 'system', 'scheduler', 'logs', 'features', 'updates']);
+      for (const section of ['ai-overview', 'models', 'agents', 'brain', 'chat', 'inbox', 'todo-types', 'system', 'scheduler', 'logs', 'features', 'updates']) {
         await page.locator(`[data-section="${section}"]`).click();
         await page.waitForTimeout(100);
         const missing = await page.locator('input:visible,textarea:visible,select:visible').evaluateAll(nodes => nodes.filter(e => !e.labels?.length && !e.getAttribute('aria-label') && !e.getAttribute('aria-labelledby')).map(e => e.id));
@@ -12699,6 +12699,67 @@ async function check(name, body) {
     });
 
     // spectra-scenario: todo-connector-params / Choose a project from cached options
+    // spectra-scenario: desktop-self-update / Marker shown
+    // spectra-scenario: desktop-self-update / Notes rendered as text
+    // spectra-scenario: desktop-self-update / Skip hides the marker
+    await check('update section shows the release as text, enables buttons by state and skipping hides the marker', async () => {
+      let available = true;
+      const asked = [];
+      const status = (state, extra = {}) => ({ current: '0.16.0', latest: '0.16.1', notes: '<b>x</b>', state, progress: 0, checkedAt: '2026-12-04T09:00:00+08:00', error: null, skipped: '', autoCheck: true, ...extra });
+      let current = status('available');
+      const { context, page } = await fixture(browser);
+      await context.route('**/api/status', route => route.fulfill({ json: { ok: true, mode: 'running', startup_complete: true, version: '0.16.0', uptime_seconds: 60, settings_pending_apply: false, updateAvailable: available } }));
+      await context.route('**/settings/api/update**', route => {
+        const request = route.request();
+        const path = new URL(request.url()).pathname.replace('/settings/api/update', '');
+        if (request.method() !== 'GET') asked.push([request.method(), path, request.postData() ? request.postDataJSON() : null]);
+        if (path === '/skip') { available = false; current = status('idle', { skipped: '0.16.1' }); }
+        if (path === '/auto-check') current = { ...current, autoCheck: request.postDataJSON().enabled };
+        return route.fulfill({ json: current });
+      });
+      await page.reload();
+      await page.waitForFunction(() => document.getElementById('runtime-info').textContent.includes('有新版'));
+      await page.locator('#view-settings [data-section="updates"]').click();
+      await page.waitForFunction(() => document.getElementById('update-latest').textContent === '0.16.1');
+      assert.equal(await page.locator('#update-notes').textContent(), '<b>x</b>');
+      assert.equal(await page.locator('#update-notes b').count(), 0);
+      assert.equal(await page.locator('#update-current').textContent(), '0.16.0');
+      const enabled = async () => Promise.all(['check', 'download', 'restart', 'skip'].map(name => page.locator('#update-' + name).isEnabled()));
+      assert.deepEqual(await enabled(), [true, true, false, true]);
+
+      await page.locator('#update-auto').uncheck();
+      await page.locator('#update-skip').click();
+      await page.waitForFunction(() => !document.getElementById('runtime-info').textContent.includes('有新版'));
+      assert.deepEqual(asked, [['PUT', '/auto-check', { enabled: false }], ['POST', '/skip', { version: '0.16.1' }]]);
+      assert.deepEqual(await enabled(), [true, false, false, false]);
+
+      for (const [state, want] of [['downloading', [false, false, false, false]], ['ready', [false, false, true, false]], ['disabled', [false, false, false, false]], ['error', [true, false, false, false]]]) {
+        current = status(state, state === 'error' ? { latest: '', error: { code: 'network', message: '無法連到 GitHub' } } : { progress: 42 });
+        await page.locator('#view-settings [data-section="system"]').click();
+        await page.locator('#view-settings [data-section="updates"]').click();
+        await page.waitForFunction(expected => document.getElementById('update-section').dataset.state === expected, state);
+        assert.deepEqual(await enabled(), want, state);
+        if (state === 'downloading') assert.match(await page.locator('#update-state').textContent(), /42%/);
+        if (state === 'error') assert.equal(await page.locator('#update-message').textContent(), '無法連到 GitHub');
+        if (state === 'disabled') assert.equal(await page.locator('#update-auto').isEnabled(), false);
+      }
+      await context.close();
+    });
+
+    // spectra-scenario: desktop-self-update / Conversation turn running
+    await check('a refused restart shows why and keeps the download', async () => {
+      const ready = { current: '0.16.0', latest: '0.16.1', notes: '', state: 'ready', progress: 100, checkedAt: null, error: null, skipped: '', autoCheck: true };
+      const { context, page } = await fixture(browser);
+      await context.route('**/settings/api/update**', route => route.request().url().endsWith('/restart')
+        ? route.fulfill({ status: 409, json: { ok: false, code: 'update_busy', detail: '對話', error: '有對話正在進行，完成後再重新啟動。' } })
+        : route.fulfill({ json: ready }));
+      await page.locator('#view-settings [data-section="updates"]').click();
+      await page.locator('#update-restart:not([disabled])').click();
+      await page.waitForFunction(() => document.getElementById('update-message').textContent.includes('有對話正在進行'));
+      assert.equal(await page.locator('#update-restart').isEnabled(), true);
+      await context.close();
+    });
+
     await check('todo dialog chooses a connector parameter from cached options and keeps a stored value outside them', async () => {
       const patches = [];
       const types = [{ id: 1, name: '工作', connector_id: 3, ai_instruction: '' }];

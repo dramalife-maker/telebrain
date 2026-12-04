@@ -81,6 +81,8 @@ type Dependencies struct {
 	Runs RunTokens
 	// Followups are the use cases the due followups run on; without them no followup runs.
 	Followups FollowupDependencies
+	// Activity, when set, is told of the agent runs in progress.
+	Activity *Activity
 }
 
 // Options are what a running scheduler is configured with.
@@ -128,6 +130,9 @@ func (scheduler *Scheduler) reservedTitles() titleSet {
 func New(deps Dependencies, options Options) *Scheduler {
 	if options.Now == nil {
 		options.Now = time.Now
+	}
+	if deps.Activity == nil {
+		deps.Activity = NewActivity()
 	}
 	return &Scheduler{deps: deps, options: options, titles: newTitleSet(options.AllowedTitles), followupTitles: newTitleSet(options.FollowupTitles)}
 }

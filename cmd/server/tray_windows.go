@@ -18,6 +18,7 @@ import (
 	"telebrain/entity"
 	"telebrain/environment"
 	"telebrain/services/desktop"
+	"telebrain/services/desktop/selfupdate"
 	"telebrain/services/supervisor"
 )
 
@@ -49,6 +50,7 @@ func runTray(parent context.Context, selected startup) error {
 		return failTray(err)
 	}
 	defer instance.Release()
+	cleanOldExecutables()
 
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -64,8 +66,36 @@ func runTray(parent context.Context, selected startup) error {
 	}
 	tray.openWindowOnStart(ctx, app.State(), tray.shell.Started())
 	tray.start(ctx, app, cleanup)
+	startUpdates(ctx, app.Updates(), tray.shell)
 	go tray.showWhenAsked(tray.shell.Started(), instance.Shown())
 	return tray.finish(tray.shell.Run())
+}
+
+// startUpdates lets this build update itself from the releases on GitHub and looks for them once the shell runs; a
+// failure only leaves the build without updates.
+func startUpdates(ctx context.Context, updates *selfupdate.Manager, shell *desktop.Shell) {
+	if err := updates.Enable(shell.Updater(), selfupdate.DefaultSource()); err != nil {
+		slog.Error("the build cannot update itself", "error", err)
+		return
+	}
+	go func() {
+		select {
+		case <-shell.Started():
+			updates.Run(ctx, selfupdate.FirstCheckDelay, selfupdate.CheckInterval)
+		case <-ctx.Done():
+		}
+	}()
+}
+
+// cleanOldExecutables removes what an update left beside the executable; a failure is only logged.
+func cleanOldExecutables() {
+	executable, err := os.Executable()
+	if err == nil {
+		err = selfupdate.CleanOldExecutables(executable)
+	}
+	if err != nil {
+		slog.Warn("could not remove the executables of an earlier update", "error", err)
+	}
 }
 
 // finish stops the server once the shell has ended with runErr and returns why tray mode failed, or nil. The result
