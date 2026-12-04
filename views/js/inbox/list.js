@@ -3,13 +3,17 @@ const inboxBusyItems = new Set();
 let inboxDismissAllBusy = false;
 let inboxKeepExpiredOpen = false;
 
-function formatInboxDigestLine(lastUtc, nextUtc, tz) {
-  const lastText = lastUtc ? scheduleTimeText(lastUtc, tz) : '';
-  const nextText = nextUtc ? scheduleTimeText(nextUtc, tz) : '';
-  if (lastText && nextText) return '上次摘要 ' + lastText + ' · 下一次 ' + nextText;
-  if (lastText) return '上次摘要 ' + lastText;
-  if (nextText) return '下一次 ' + nextText;
-  return '';
+// inboxDigestLines 是摘要時間的各行；沒有時間的那項不佔行。
+function inboxDigestLines(lastUtc, nextUtc, tz) {
+  const lines = [];
+  for (const [title, utc] of [['上次摘要 ', lastUtc], ['下一次 ', nextUtc]]) {
+    const text = utc ? scheduleTimeText(utc, tz) : '';
+    if (!text) continue;
+    const line = document.createElement('div');
+    line.textContent = title + text;
+    lines.push(line);
+  }
+  return lines;
 }
 
 function formatInboxSource(chatTitle, topicTitle, dateUtc, tz) {
@@ -48,7 +52,7 @@ async function refreshInbox() {
 
   const tz = TAIWAN_TIMEZONE;
   const digestEl = el('inbox-digest-line');
-  if (digestEl) digestEl.textContent = formatInboxDigestLine(res.last_digest_at, res.next_digest_at, tz);
+  if (digestEl) digestEl.replaceChildren(...inboxDigestLines(res.last_digest_at, res.next_digest_at, tz));
 
   const candidates = res.candidates || [];
   const advice = res.advice || [];

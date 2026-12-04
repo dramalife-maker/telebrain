@@ -193,7 +193,7 @@
       <nav id="inbox-nav" class="list-detail-list inbox-list-nav" aria-label="收件匣清單">
         <div class="inbox-list-head">
           <h1 class="inbox-list-title">收件匣</h1>
-          <span id="inbox-digest-line" class="inbox-digest-line"></span>
+          <div id="inbox-digest-line" class="inbox-digest-line"></div>
         </div>
         <div id="inbox-list-items" class="inbox-list-items"></div>
       </nav>
@@ -204,10 +204,10 @@
     <section id="view-data" class="list-detail" data-tool-panel="data" hidden>
       <div id="tool-state-data" class="tool-state-container"></div>
       <nav id="context-nav" class="list-detail-list" aria-label="情境">
-        <div class="context-head">
+        <div class="list-head">
           <h1>情境</h1>
           <label for="context-search" class="visually-hidden">搜尋專案或聊天</label>
-          <input id="context-search" type="search" placeholder="搜尋專案或聊天" autocomplete="off">
+          <input id="context-search" class="list-search" type="search" placeholder="搜尋專案或聊天" autocomplete="off">
         </div>
         <div id="context-groups"></div>
       </nav>
@@ -314,7 +314,11 @@
       <div id="tool-state-settings" class="tool-state-container"></div>
   <div class="main list-detail">
   <nav class="side list-detail-list" aria-label="設定分類">
-    <div class="settings-list-heading"><h1>設定</h1><label for="settings-search">搜尋設定</label><input id="settings-search" type="search" placeholder="搜尋設定，例如「摘要時間」"></div>
+    <div class="list-head">
+      <h1>設定</h1>
+      <label for="settings-search" class="visually-hidden">搜尋設定</label>
+      <input id="settings-search" class="list-search" type="search" placeholder="搜尋設定" autocomplete="off">
+    </div>
     <div class="settings-group-heading" data-groups="ai-overview models agents brain">AI</div>
     <button type="button" data-section="ai-overview">AI 總覽</button>
     <button type="button" data-section="models">AI Provider</button>

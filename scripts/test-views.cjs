@@ -2049,6 +2049,47 @@ async function check(name, body) {
       await context.close();
     });
 
+    await check('list search: settings and context use the same search box', async () => {
+      const { context, page } = await openContext(browser, '');
+      const describe = id => page.locator(id).evaluate(node => {
+        const style = getComputedStyle(node);
+        const label = document.querySelector(`label[for="${node.id}"]`);
+        return {
+          className: node.className, head: node.parentElement.className, labelClass: label.className,
+          look: [style.fontSize, style.paddingTop, style.paddingLeft, style.borderTopColor, style.borderRadius, style.backgroundColor, node.offsetHeight],
+        };
+      });
+      const data = await describe('#context-search');
+      await page.locator('nav.tools [data-tool="settings"]').click();
+      const settings = await describe('#settings-search');
+      assert.deepEqual(settings, data);
+      assert.deepEqual([settings.className, settings.head, settings.labelClass], ['list-search', 'list-head', 'visually-hidden']);
+      assert.equal(await page.locator('#settings-search').getAttribute('placeholder'), '搜尋設定');
+      assert.equal(await page.getByRole('searchbox', { name: '搜尋設定' }).count(), 1);
+      await page.screenshot({ path: path.join(output, 'list-search-settings.png') });
+      await page.locator('nav.tools [data-tool="data"]').click();
+      await page.screenshot({ path: path.join(output, 'list-search-context.png') });
+      await context.close();
+    });
+
+    await check('inbox digest times are two lines, or one when only one is known', async () => {
+      for (const [last, next, want] of [
+        ['2026-11-13T13:00:00Z', '2026-11-14T13:00:00Z', ['上次摘要 ', '下一次 ']],
+        ['2026-11-13T13:00:00Z', null, ['上次摘要 ']],
+        [null, '2026-11-14T13:00:00Z', ['下一次 ']],
+        [null, null, []],
+      ]) {
+        const { context, page } = await fixture(browser, { inbox: { ok: true, enabled: true, last_digest_at: last, next_digest_at: next, pending_count: 0, candidates: [], advice: [] } });
+        await page.goto('http://telebrain.test/?view=inbox');
+        await page.waitForFunction(() => document.querySelector('#inbox-list-items').childElementCount > 0);
+        const lines = await page.locator('#inbox-digest-line > div').evaluateAll(nodes => nodes.map(node => [node.textContent, Math.round(node.getBoundingClientRect().top)]));
+        assert.equal(lines.length, want.length, JSON.stringify(lines));
+        lines.forEach(([text], index) => assert(text.startsWith(want[index]) && !text.includes('·'), text));
+        if (lines.length === 2) assert(lines[1][1] > lines[0][1], 'the second line sits below the first');
+        await context.close();
+      }
+    });
+
     // spectra-scenario: settings-web-ui / Save without restart
     // spectra-scenario: settings-web-ui / Apply pending changes later
     await check('save bar: 儲存 only saves, and 套用 later only applies', async () => {

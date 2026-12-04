@@ -2262,10 +2262,6 @@
     }
   }
   #view-settings nav.side { padding: 0; gap: 0; background: var(--nav); }
-  .settings-list-heading { padding: 18px 20px 12px; border-bottom: 1px solid var(--border); }
-  .settings-list-heading h1 { font-size: var(--font-column); margin: 0 0 10px; }
-  .settings-list-heading label { display: block; font-size: var(--font-small); color: var(--subtle); margin-bottom: 4px; }
-  #settings-search { width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--input-border); border-radius: var(--radius-button); font: inherit; }
   .settings-group-heading { font-size: var(--font-small); font-weight: 600; color: var(--subtle); letter-spacing: .04em; padding: 14px 16px 4px; }
   #view-settings nav.side [data-section] { display: flex; flex-direction: column; align-items: stretch; gap: 3px; margin: 0 8px; padding: 8px 10px; border-left: 0; border-radius: 6px; background: transparent; color: var(--text); }
   #view-settings nav.side [data-section]:hover { background: var(--nav-hover); color: var(--text); }
@@ -2536,10 +2532,10 @@
   }
   /* 情境（view=data） */
   #context-nav { flex: 1 1 260px; max-width: 300px; min-width: 0; padding: 0; gap: 0; background: var(--nav); overflow: hidden; }
-  .context-head { flex: 0 0 auto; display: flex; flex-direction: column; gap: 10px; padding: 18px 16px 10px; }
-  .context-head h1 { margin: 0; font-size: var(--font-column); font-weight: 600; }
-  #context-search { width: 100%; font: inherit; font-size: var(--font-secondary); padding: 7px 10px; border: 1px solid var(--input-border); border-radius: var(--radius-button); background: var(--input); color: var(--text); }
-  #context-search:focus { border-color: var(--text); }
+  .list-head { flex: 0 0 auto; display: flex; flex-direction: column; gap: 10px; padding: 18px 16px 10px; }
+  .list-head h1 { margin: 0; font-size: var(--font-column); font-weight: 600; }
+  .list-search { width: 100%; font: inherit; font-size: var(--font-secondary); padding: 7px 10px; border: 1px solid var(--input-border); border-radius: var(--radius-button); background: var(--input); color: var(--text); }
+  .list-search:focus { border-color: var(--text); }
   #context-groups { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 8px 16px; }
   .context-group-title { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 14px 8px 4px; font-size: var(--font-small); font-weight: 600; color: var(--subtle); }
   #context-nav .context-item { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 8px 10px; border-radius: 6px; background: transparent; color: var(--text); text-align: left; font-size: var(--font-body); font-weight: 400; white-space: normal; }
