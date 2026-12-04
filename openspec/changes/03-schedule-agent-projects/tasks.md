@@ -18,6 +18,8 @@
 
 - [x] 3.4 [after: 3.3] 無人值守閘門擴大為拒絕改 agent 家裡整個 `.claude\`、`.agents\` 資料夾（含 skills、hooks 腳本、agents 檔）與 `.mcp.json`，並記稽核；`.brain\` 記憶仍可改；主對話與 Agent 頁的 skill 編輯不受影響（擁有者 2026-12-04 選 A）。驗證：閘門單元測試涵蓋 `.claude\skills\x\SKILL.md`、`.claude\hooks\x.js`、`.claude\agents\y.md`、`.agents\skills\x\SKILL.md` 被拒，經連結指入也被拒，`.brain\MEMORY.md` 放行，主對話改 `.claude\skills\x\SKILL.md` 放行。
 
+- [x] 3.5 [after: 3.4] 鎖定範圍延伸：家裡任何深度的 `.claude`、`.agents`、`.cursor` 資料夾都比照 3.4 拒改並記稽核。其餘殘留（有可寫專案時指令可改任何檔、既有連結指到可寫專案、hook 呼叫放在可寫專案的腳本）屬規則 B 已接受範圍，留待之後的 sandbox。驗證：閘門單元測試涵蓋 `<家>\sub\.claude\skills\x\SKILL.md` 與 `<家>\.cursor\hooks.json` 被拒、`<家>\sub\notes.md` 放行。
+
 ## 4. 擁有者驗收
 
 - [ ] 4.1 [after: 3.1] 升級重啟後，原本指定專案的 agent 排程仍能處理該專案（在 Agent 頁看到該專案已在對應 agent 的清單）；排程詳情不再有「專案」；建一個會呼叫擁有者自己 MCP 工具的 agent 排程，觸發後該工具確實被執行（Claude）。
