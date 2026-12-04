@@ -3,7 +3,6 @@ package fake
 
 import (
 	"context"
-	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -16,8 +15,6 @@ type Schedules struct {
 	mutex  sync.Mutex
 	rows   map[int64]schedule.Schedule
 	lastID int64
-	// ProjectNames names the projects List fills in.
-	ProjectNames map[int64]string
 	// FailWith makes every call fail with this error when set.
 	FailWith error
 	// Hook runs, when set, between the read and the write of Resume and Pause so a test can change the row.
@@ -28,7 +25,7 @@ var _ schedule.Repository = (*Schedules)(nil)
 
 // NewSchedules creates an empty repository.
 func NewSchedules() *Schedules {
-	return &Schedules{rows: map[int64]schedule.Schedule{}, ProjectNames: map[int64]string{}}
+	return &Schedules{rows: map[int64]schedule.Schedule{}}
 }
 
 // Add implements schedule.Repository.
@@ -43,7 +40,7 @@ func (repository *Schedules) Add(_ context.Context, draft schedule.Draft, _ time
 	repository.rows[repository.lastID] = schedule.Schedule{
 		ID: repository.lastID, Title: draft.Title, Kind: draft.Kind, Prompt: draft.Prompt, Cron: draft.Cron, IsRecurring: draft.IsRecurring,
 		NextRun: &next, Status: schedule.StatusActive, ChatID: draft.ChatID, ThreadID: draft.ThreadID, Sphere: draft.Sphere,
-		ProjectID: draft.ProjectID, AgentType: draft.AgentType, AgentModel: draft.AgentModel,
+		AgentType: draft.AgentType, AgentModel: draft.AgentModel,
 	}
 	return repository.lastID, nil
 }
@@ -71,11 +68,6 @@ func (repository *Schedules) List(context.Context) ([]schedule.Schedule, error) 
 	defer repository.mutex.Unlock()
 	rows := make([]schedule.Schedule, 0, len(repository.rows))
 	for _, row := range repository.rows {
-		if row.ProjectID != nil {
-			if name, isNamed := repository.ProjectNames[*row.ProjectID]; isNamed {
-				row.ProjectName = &name
-			}
-		}
 		rows = append(rows, row)
 	}
 	sort.Slice(rows, func(left, right int) bool { return listsBefore(rows[left], rows[right]) })
@@ -164,9 +156,6 @@ func (repository *Schedules) Update(_ context.Context, id int64, update schedule
 		if update.Sphere != nil {
 			row.Sphere = *update.Sphere
 		}
-		if update.ProjectID.Set {
-			row.ProjectID = update.ProjectID.Value
-		}
 		if update.AgentType.Set {
 			row.AgentType = update.AgentType.Value
 		}
@@ -253,41 +242,6 @@ func (repository *Schedules) Put(row schedule.Schedule) {
 	defer repository.mutex.Unlock()
 	repository.rows[row.ID] = row
 	repository.lastID = max(repository.lastID, row.ID)
-}
-
-// Projects is a fixed schedule.ProjectLookup.
-type Projects struct {
-	// Enabled maps the enabled project names to their ids; Disabled lists ids of projects that exist but are off.
-	Enabled  map[string]int64
-	Disabled []int64
-}
-
-var _ schedule.ProjectLookup = Projects{}
-
-// Find implements schedule.ProjectLookup.
-func (projects Projects) Find(_ context.Context, name string) (int64, bool, error) {
-	id, found := projects.Enabled[name]
-	return id, found, nil
-}
-
-// Names implements schedule.ProjectLookup.
-func (projects Projects) Names(context.Context) ([]string, error) {
-	names := make([]string, 0, len(projects.Enabled))
-	for name := range projects.Enabled {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	return names, nil
-}
-
-// Exists implements schedule.ProjectLookup.
-func (projects Projects) Exists(_ context.Context, id int64) (bool, error) {
-	for _, known := range projects.Enabled {
-		if known == id {
-			return true, nil
-		}
-	}
-	return slices.Contains(projects.Disabled, id), nil
 }
 
 // Settings is a fixed settings source.

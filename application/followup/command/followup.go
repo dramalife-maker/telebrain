@@ -3,7 +3,6 @@ package command
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -25,7 +24,6 @@ type NewInput struct {
 	ThreadID        *string
 	AgentType       string
 	AgentModel      *string
-	Project         *string
 	IntervalSeconds *int64
 }
 
@@ -33,13 +31,12 @@ type NewInput struct {
 type CreateFollowup struct {
 	repository followup.Repository
 	settings   scheduling.SettingsSource
-	projects   schedule.ProjectLookup
 	now        func() time.Time
 }
 
 // NewCreateFollowup creates the command; now is time.Now in production.
-func NewCreateFollowup(repository followup.Repository, settings scheduling.SettingsSource, projects schedule.ProjectLookup, now func() time.Time) *CreateFollowup {
-	return &CreateFollowup{repository: repository, settings: settings, projects: projects, now: now}
+func NewCreateFollowup(repository followup.Repository, settings scheduling.SettingsSource, now func() time.Time) *CreateFollowup {
+	return &CreateFollowup{repository: repository, settings: settings, now: now}
 }
 
 // Handle validates the input and returns the followup as stored; a rejected input is a *followup.RuleError.
@@ -83,22 +80,10 @@ func (command *CreateFollowup) Handle(ctx context.Context, input NewInput) (foll
 	if input.AgentModel != nil && !agentdomain.ValidModelValue(*input.AgentModel) {
 		return followup.Followup{}, rejected("agent_model " + agentdomain.ModelValueRule + "。")
 	}
-	var projectID *int64
-	if input.Project != nil {
-		resolved, err := schedule.ResolveProject(ctx, command.projects, *input.Project)
-		if err != nil {
-			var rule *schedule.RuleError
-			if errors.As(err, &rule) {
-				return followup.Followup{}, rejected(strings.TrimPrefix(rule.Message, "錯誤："))
-			}
-			return followup.Followup{}, err
-		}
-		projectID = &resolved
-	}
 	now := command.now()
 	id, err := command.repository.Add(ctx, followup.Draft{
 		Title: title, Prompt: prompt, ChatID: chatID, ThreadID: threadID, AgentType: agent, AgentModel: input.AgentModel,
-		ProjectID: projectID, NextRun: now.Add(time.Duration(interval) * time.Second), IntervalSeconds: interval,
+		NextRun: now.Add(time.Duration(interval) * time.Second), IntervalSeconds: interval,
 	}, now)
 	if err != nil {
 		return followup.Followup{}, fmt.Errorf("create followup: %w", err)

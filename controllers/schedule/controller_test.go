@@ -35,14 +35,12 @@ type harness struct {
 func newHarness(t *testing.T) *harness {
 	t.Helper()
 	repository, publisher := fake.NewSchedules(), &todofake.Publisher{}
-	repository.ProjectNames[7] = "alpha"
 	settings := &fake.Settings{Value: schedule.Settings{Agents: []string{"fake"}, ConfiguredAgents: []string{"fake"}, AllowedChats: []int64{1001}}}
-	projects := fake.Projects{Enabled: map[string]int64{"alpha": 7}}
 	clock := func() time.Time { return now }
 	var source scheduling.SettingsSource = settings
 	controller := schedulectrl.NewController(
 		query.NewListSchedules(repository), query.NewGetSchedule(repository), query.NewPreviewRule(clock),
-		command.NewCreateSchedule(repository, source, projects, publisher, clock), command.NewReplaceSchedule(repository, source, projects, publisher, clock),
+		command.NewCreateSchedule(repository, source, publisher, clock), command.NewReplaceSchedule(repository, source, publisher, clock),
 		command.NewDeleteSchedule(repository, publisher), command.NewPauseSchedule(repository, publisher, clock), command.NewResumeSchedule(repository, publisher, clock),
 	)
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
@@ -83,10 +81,12 @@ func decode(t *testing.T, body string) map[string]any {
 
 // Feature: 控制台排程 API
 //
-//	Scenario: 建立回 201 與完整排程（next_run 為 UTC 文字），取得單筆，列表含專案名稱與 template_id 為 null、不含 prompt（go-schedules: Schedule data and tool parity）
+//	Scenario: 建立回 201 與完整排程（next_run 為 UTC 文字），取得單筆，列表含 template_id 為 null、不含 prompt（go-schedules: Schedule data and tool parity）
 //	  Given 允許的聊天 1001
-//	  When 建立 static 排程與帶專案的 agent 排程，取得與列出
-//	  Then 建立回 201、ok、schedule 含 id、prompt、chat_id 字串、next_run「2026-08-01 01:00:00」；取得回同一筆；列表每筆有 project_name 與 template_id:null 而沒有 prompt
+//	  When 建立 static 排程與帶多餘 project 欄位的 agent 排程，取得與列出
+//	  Then 建立回 201、ok、schedule 含 id、prompt、chat_id 字串、next_run「2026-08-01 01:00:00」；取得回同一筆；列表每筆有 template_id:null 而沒有 prompt；單筆與列表都沒有任何專案欄位
+//
+// spectra-scenario: schedule-management / Schedules carry no project
 func Test_Controller_CreateGetList(t *testing.T) {
 	h := newHarness(t)
 
@@ -105,8 +105,11 @@ func Test_Controller_CreateGetList(t *testing.T) {
 	}
 	rows := decode(t, listBody)["schedules"].([]any)
 	second := rows[1].(map[string]any)
-	if listStatus != http.StatusOK || len(rows) != 2 || second["project_name"] != "alpha" || rows[0].(map[string]any)["template_id"] != nil || second["prompt"] != nil {
+	if listStatus != http.StatusOK || len(rows) != 2 || rows[0].(map[string]any)["template_id"] != nil || second["prompt"] != nil {
 		t.Fatalf("list: %d %s", listStatus, listBody)
+	}
+	if strings.Contains(listBody, "project") || strings.Contains(getBody, "project") {
+		t.Fatalf("a schedule carries a project: %s %s", listBody, getBody)
 	}
 	if _, has := rows[0].(map[string]any)["template_id"]; !has || len(h.publisher.Topics()) != 2 {
 		t.Fatalf("template_id missing or published %v", h.publisher.Topics())
@@ -126,7 +129,7 @@ func Test_Controller_Create_Rejections_Table(t *testing.T) {
 		settings error
 		want     string
 	}{
-		{name: "static with an agent", body: strings.Replace(staticBody, `"chat_id":"1001"`, `"chat_id":"1001","agent_type":"fake"`, 1), want: "錯誤：kind=static 時不能設定 agent_type、agent_model 或 project。"},
+		{name: "static with an agent", body: strings.Replace(staticBody, `"chat_id":"1001"`, `"chat_id":"1001","agent_type":"fake"`, 1), want: "錯誤：kind=static 時不能設定 agent_type 或 agent_model。"},
 		{name: "unknown agent", body: `{"title":"x","kind":"agent","prompt":"p","cron":"0 9 * * *","is_recurring":true,"sphere":"personal","chat_id":"1001","agent_type":"nope"}`, want: `錯誤：沒有 "nope" 這個 agent。可用的是：["fake"]`},
 		{name: "outside the allowlist", body: strings.Replace(staticBody, `"1001"`, `"999999"`, 1), want: "chat_id 不在允許清單內"},
 		{name: "expired one-time rule", body: `{"title":"x","kind":"static","prompt":"p","cron":"2026-07-01 09:00","is_recurring":false,"sphere":"personal","chat_id":"1001"}`, want: `錯誤："2026-07-01 09:00" 已經過去了，排這個時間永遠不會觸發。`},

@@ -170,8 +170,6 @@ var (
 		projectcommand.NewProposeProject,
 		wire.Bind(new(mcp.ProjectLister), new(*projectquery.ListProjects)),
 		wire.Bind(new(mcp.ProjectProposer), new(*projectcommand.ProposeProject)),
-		projectquery.NewFindProject,
-		projectquery.NewGetProject,
 		projectctrl.NewController,
 		provideProjectCommands,
 	)
@@ -180,8 +178,6 @@ var (
 	ScheduleSet = wire.NewSet(
 		scheduling.NewSettingsReader,
 		wire.Bind(new(scheduling.SettingsSource), new(*scheduling.SettingsReader)),
-		scheduling.NewProjectLookup,
-		wire.Bind(new(scheduledomain.ProjectLookup), new(*scheduling.ProjectLookup)),
 		schedulecommand.NewCreateSchedule,
 		schedulecommand.NewEditSchedule,
 		schedulecommand.NewReplaceSchedule,

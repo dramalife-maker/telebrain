@@ -21,7 +21,7 @@ var _ followup.Repository = (*FollowupRepository)(nil)
 // NewFollowupRepository creates the repository.
 func NewFollowupRepository(db *gorm.DB) *FollowupRepository { return &FollowupRepository{db: db} }
 
-const followupColumns = "id, title, prompt, chat_id, message_thread_id, agent_type, agent_model, project_id, next_run, interval_seconds, " +
+const followupColumns = "id, title, prompt, chat_id, message_thread_id, agent_type, agent_model, next_run, interval_seconds, " +
 	"attempt_count, status, result_summary, brain_notified"
 
 // followupRow is a followups row as it is read.
@@ -33,8 +33,6 @@ type followupRow struct {
 	MessageThreadID *int64
 	AgentType       string
 	AgentModel      *string
-	ProjectID       *int64
-	ProjectName     *string // only the ListByStatus query selects it
 	NextRun         models.Time
 	IntervalSeconds int64
 	AttemptCount    int64
@@ -46,7 +44,7 @@ type followupRow struct {
 func (row followupRow) toFollowup() followup.Followup {
 	return followup.Followup{
 		ID: row.ID, Title: row.Title, Prompt: row.Prompt, ChatID: row.ChatID, ThreadID: row.MessageThreadID, AgentType: row.AgentType,
-		AgentModel: row.AgentModel, ProjectID: row.ProjectID, ProjectName: row.ProjectName, NextRun: row.NextRun.Time, IntervalSeconds: row.IntervalSeconds,
+		AgentModel: row.AgentModel, NextRun: row.NextRun.Time, IntervalSeconds: row.IntervalSeconds,
 		AttemptCount: row.AttemptCount, Status: row.Status, ResultSummary: row.ResultSummary, BrainNotified: row.BrainNotified,
 	}
 }
@@ -67,7 +65,7 @@ func (repository *FollowupRepository) query(ctx context.Context, suffix string, 
 func (repository *FollowupRepository) Add(ctx context.Context, draft followup.Draft, at time.Time) (int64, error) {
 	row := models.Followup{
 		Title: draft.Title, Prompt: draft.Prompt, ChatID: draft.ChatID, MessageThreadID: draft.ThreadID, AgentType: draft.AgentType,
-		AgentModel: draft.AgentModel, ProjectID: draft.ProjectID, NextRun: stampOf(draft.NextRun), IntervalSeconds: draft.IntervalSeconds,
+		AgentModel: draft.AgentModel, NextRun: stampOf(draft.NextRun), IntervalSeconds: draft.IntervalSeconds,
 		Status: followup.StatusActive, CreatedAt: stampOf(at),
 	}
 	if err := repository.db.WithContext(ctx).Create(&row).Error; err != nil {
@@ -92,22 +90,11 @@ func (repository *FollowupRepository) List(ctx context.Context, limit int) ([]fo
 
 // ListByStatus implements followup.Repository.
 func (repository *FollowupRepository) ListByStatus(ctx context.Context, status string, limit int) ([]followup.Followup, error) {
-	order := "f.id DESC"
+	order := "id DESC"
 	if status == followup.StatusActive {
-		order = "f.next_run, f.id"
+		order = "next_run, id"
 	}
-	var rows []followupRow
-	statement := "SELECT f.id, f.title, f.prompt, f.chat_id, f.message_thread_id, f.agent_type, f.agent_model, f.project_id, f.next_run, " +
-		"f.interval_seconds, f.attempt_count, f.status, f.result_summary, f.brain_notified, p.name AS project_name " +
-		"FROM followups f LEFT JOIN projects p ON p.id = f.project_id WHERE f.status = ? ORDER BY " + order + " LIMIT ?"
-	if err := repository.db.WithContext(ctx).Raw(statement, status, limit).Scan(&rows).Error; err != nil {
-		return nil, fmt.Errorf("read followups by status: %w", err)
-	}
-	followups := make([]followup.Followup, 0, len(rows))
-	for _, row := range rows {
-		followups = append(followups, row.toFollowup())
-	}
-	return followups, nil
+	return repository.query(ctx, "WHERE status = ? ORDER BY "+order+" LIMIT ?", status, limit)
 }
 
 // Due implements followup.Repository.

@@ -39,7 +39,7 @@ const (
 	Failed
 	// TimedOut is an agent that did not answer in time.
 	TimedOut
-	// Unreadable is the settings or the projects that could not be read.
+	// Unreadable is the settings that could not be read.
 	Unreadable
 )
 
@@ -74,15 +74,12 @@ type Drafter interface {
 // Result is a draft that passed the schedule rules, as it would be stored.
 type Result struct {
 	Draft schedule.Draft
-	// Project is the project the agent named; the draft carries only its id.
-	Project *string
 }
 
 // DraftSchedule makes a draft of a schedule from a sentence of the operator. One draft is made at a time.
 type DraftSchedule struct {
 	settings  settingsdomain.Repository
 	source    scheduling.SettingsSource
-	projects  schedule.ProjectLookup
 	drafter   Drafter
 	now       func() time.Time
 	timeout   time.Duration
@@ -90,8 +87,8 @@ type DraftSchedule struct {
 }
 
 // NewDraftSchedule creates the use case; now is time.Now in production.
-func NewDraftSchedule(settings settingsdomain.Repository, source scheduling.SettingsSource, projects schedule.ProjectLookup, drafter Drafter, now func() time.Time) *DraftSchedule {
-	return &DraftSchedule{settings: settings, source: source, projects: projects, drafter: drafter, now: now, timeout: DefaultTimeout}
+func NewDraftSchedule(settings settingsdomain.Repository, source scheduling.SettingsSource, drafter Drafter, now func() time.Time) *DraftSchedule {
+	return &DraftSchedule{settings: settings, source: source, drafter: drafter, now: now, timeout: DefaultTimeout}
 }
 
 // WithTimeout sets how long a draft may take and returns the use case.
@@ -127,11 +124,7 @@ func (command *DraftSchedule) Handle(ctx context.Context, sentence string) (Resu
 	if err != nil {
 		return Result{}, fail(Unreadable, "讀取設定失敗", err)
 	}
-	names, err := command.projects.Names(ctx)
-	if err != nil {
-		return Result{}, fail(Unreadable, "讀取專案失敗", err)
-	}
-	prompt := scheduledraft.BuildPrompt(sentence, command.contextOf(config, settings, names))
+	prompt := scheduledraft.BuildPrompt(sentence, command.contextOf(config, settings))
 
 	draftCtx, cancel := context.WithTimeout(ctx, command.timeout)
 	defer cancel()
@@ -146,7 +139,7 @@ func (command *DraftSchedule) Handle(ctx context.Context, sentence string) (Resu
 	if err != nil {
 		return Result{}, declined(config, err.Error())
 	}
-	return command.validate(ctx, config, settings, proposed)
+	return command.validate(config, settings, proposed)
 }
 
 // AssistantName is the display name of the assistant, the default one when the settings cannot be read.
@@ -163,7 +156,7 @@ func declined(config settingsdomain.Config, reason string) error {
 }
 
 // contextOf describes the installation to the agent; the allowed chats are listed by id.
-func (command *DraftSchedule) contextOf(config settingsdomain.Config, settings schedule.Settings, projects []string) scheduledraft.Context {
+func (command *DraftSchedule) contextOf(config settingsdomain.Config, settings schedule.Settings) scheduledraft.Context {
 	ids := make([]int64, 0, len(config.Chat.Allowed))
 	for id := range config.Chat.Allowed {
 		ids = append(ids, id)
@@ -185,13 +178,13 @@ func (command *DraftSchedule) contextOf(config settingsdomain.Config, settings s
 	return scheduledraft.Context{
 		LocalNow: taipei.In(command.now()).Format("2006-01-02 15:04"), Timezone: taipei.Name, AllowedChats: chats,
 		HomeChatID: strconv.FormatInt(config.Chat.GroupID, 10), HomeThreadID: homeThread,
-		Agents: settings.Agents, BrainAgent: config.Brain.Agent, Projects: projects,
+		Agents: settings.Agents, BrainAgent: config.Brain.Agent,
 	}
 }
 
 // validate holds the proposal to the rules of a new schedule: an allowed chat, the topic of the home chat for the home
 // chat only, the brain agent for an agent schedule that names none.
-func (command *DraftSchedule) validate(ctx context.Context, config settingsdomain.Config, settings schedule.Settings, proposed scheduledraft.Draft) (Result, error) {
+func (command *DraftSchedule) validate(config settingsdomain.Config, settings schedule.Settings, proposed scheduledraft.Draft) (Result, error) {
 	if !settings.AllowsChat(proposed.ChatID) {
 		return Result{}, declined(config, schedule.OutsideAllowlist)
 	}
@@ -205,10 +198,10 @@ func (command *DraftSchedule) validate(ctx context.Context, config settingsdomai
 		brain := config.Brain.Agent
 		agentType = &brain
 	}
-	stored, err := schedule.ValidateNew(ctx, schedule.NewInput{
+	stored, err := schedule.ValidateNew(schedule.NewInput{
 		Title: proposed.Title, Kind: proposed.Kind, Prompt: proposed.Prompt, Cron: proposed.Cron, IsRecurring: proposed.IsRecurring,
-		Sphere: proposed.Sphere, ChatID: proposed.ChatID, ThreadID: thread, Project: proposed.Project, AgentType: agentType,
-	}, settings, command.projects, command.now())
+		Sphere: proposed.Sphere, ChatID: proposed.ChatID, ThreadID: thread, AgentType: agentType,
+	}, settings, command.now())
 	var rule *schedule.RuleError
 	if errors.As(err, &rule) {
 		return Result{}, declined(config, strings.TrimPrefix(rule.Message, "錯誤："))
@@ -216,5 +209,5 @@ func (command *DraftSchedule) validate(ctx context.Context, config settingsdomai
 	if err != nil {
 		return Result{}, fail(Failed, config.Brain.AssistantName()+"執行失敗", err)
 	}
-	return Result{Draft: stored, Project: proposed.Project}, nil
+	return Result{Draft: stored}, nil
 }

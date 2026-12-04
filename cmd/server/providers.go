@@ -393,7 +393,6 @@ func provideSchedulerDependencies(
 	get *schedulequery.GetSchedule,
 	claim *schedulecommand.ClaimSchedule,
 	record *schedulecommand.RecordScheduleRun,
-	projects *projectquery.GetProject,
 	addAudit *auditcommand.AddAuditLog,
 	trimAudit *auditcommand.TrimAuditLog,
 	resolver domainagent.Resolver,
@@ -405,7 +404,7 @@ func provideSchedulerDependencies(
 	followupAbandon *followupcommand.AbandonFollowup,
 ) scheduler.Dependencies {
 	return scheduler.Dependencies{
-		Due: due, Get: get, Claim: claim, Record: record, Projects: projects, Audit: addAudit, Trim: trimAudit, Resolver: resolver, Replies: replies, Runs: runs,
+		Due: due, Get: get, Claim: claim, Record: record, Audit: addAudit, Trim: trimAudit, Resolver: resolver, Replies: replies, Runs: runs,
 		Followups: scheduler.FollowupDependencies{Due: followupDue, Get: followupGet, Claim: followupClaim, Abandon: followupAbandon},
 	}
 }

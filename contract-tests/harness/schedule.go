@@ -24,7 +24,6 @@ type ScheduleSpec struct {
 	MessageThreadID string
 	AgentType       string
 	AgentModel      string
-	Project         string
 }
 
 // Schedule is a schedules row as returned by GET /api/schedules/{id}.
@@ -40,7 +39,6 @@ type Schedule struct {
 	ChatID          string  `json:"chat_id"`
 	MessageThreadID *string `json:"message_thread_id"`
 	Sphere          string  `json:"sphere"`
-	ProjectID       *int64  `json:"project_id"`
 	AgentType       *string `json:"agent_type"`
 	AgentModel      *string `json:"agent_model"`
 	TemplateID      *int64  `json:"template_id"`
@@ -62,7 +60,6 @@ type ScheduleSummary struct {
 	ChatID          string  `json:"chat_id"`
 	MessageThreadID *string `json:"message_thread_id"`
 	Sphere          string  `json:"sphere"`
-	ProjectName     *string `json:"project_name"`
 	AgentType       *string `json:"agent_type"`
 	AgentModel      *string `json:"agent_model"`
 	TemplateID      *int64  `json:"template_id"`
@@ -103,9 +100,6 @@ func (spec ScheduleSpec) asMap() map[string]any {
 	}
 	if spec.AgentModel != "" {
 		body["agent_model"] = spec.AgentModel
-	}
-	if spec.Project != "" {
-		body["project"] = spec.Project
 	}
 	return body
 }

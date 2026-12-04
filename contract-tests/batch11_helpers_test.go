@@ -60,7 +60,7 @@ func draftStaticJSON(title, prompt, cron, chatID string) string {
 	payload, _ := json.Marshal(map[string]any{
 		"title": title, "kind": "static", "prompt": prompt,
 		"is_recurring": true, "cron": cron, "sphere": "work",
-		"chat_id": chatID, "agent_type": nil, "project": nil,
+		"chat_id": chatID, "agent_type": nil,
 	})
 	return string(payload)
 }

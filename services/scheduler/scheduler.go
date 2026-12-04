@@ -13,7 +13,6 @@ import (
 
 	domain "telebrain/domain/agent"
 	"telebrain/domain/chat"
-	"telebrain/domain/project"
 	"telebrain/domain/relay"
 	"telebrain/domain/schedule"
 	"telebrain/services/brain"
@@ -45,11 +44,6 @@ type RunRecorder interface {
 	Handle(ctx context.Context, id int64, at time.Time, result string, detail *string) error
 }
 
-// ProjectReader reads a project by id.
-type ProjectReader interface {
-	Handle(ctx context.Context, id int64) (project.Project, error)
-}
-
 // AuditWriter appends a line to the audit log.
 type AuditWriter interface {
 	Handle(ctx context.Context, content string) error
@@ -79,7 +73,6 @@ type Dependencies struct {
 	Get      ScheduleReader
 	Claim    Claimer
 	Record   RunRecorder
-	Projects ProjectReader
 	Audit    AuditWriter
 	Trim     AuditTrimmer
 	Resolver domain.Resolver
@@ -97,8 +90,12 @@ type Options struct {
 	Messenger    chat.Messenger
 	// Files sends the files an agent schedule replies with; without it every such file is reported as not sent.
 	Files chat.FileSender
-	// Workdir is the directory an agent schedule without a project runs in.
-	Workdir string
+	// Home is the folder the run of an agent works in; a run whose agent has none that can be used fails.
+	Home func(agentName string) (string, error)
+	// AccessNote tells a run what its agent may use in home; nil tells nothing.
+	AccessNote func(ctx context.Context, agentName, home string) string
+	// Rules are the rules of an agent in its home.
+	Rules func(agentName, home string) RunRules
 	// MCPServer is the server the agent sessions call; each run connects with the token of its own run, and the tools the
 	// server offers it are the ones of its gate: AllowedTitles for a schedule, FollowupTitles for a followup.
 	MCPServer      domain.MCPServer
@@ -112,9 +109,8 @@ type Options struct {
 type Scheduler struct {
 	deps    Dependencies
 	options Options
-	gate    func(writable bool) domain.PermissionGate
-	// followupGate is the gate of a followup run.
-	followupGate func(writable bool) domain.PermissionGate
+	// titles and followupTitles are the tools the gate of a schedule and of a followup allows by name.
+	titles, followupTitles titleSet
 }
 
 // New creates a scheduler.
@@ -122,11 +118,26 @@ func New(deps Dependencies, options Options) *Scheduler {
 	if options.Now == nil {
 		options.Now = time.Now
 	}
-	titles, followupTitles := newTitleSet(options.AllowedTitles), newTitleSet(options.FollowupTitles)
-	return &Scheduler{deps: deps, options: options,
-		gate:         func(writable bool) domain.PermissionGate { return newGate(titles, writable) },
-		followupGate: func(writable bool) domain.PermissionGate { return newGate(followupTitles, writable) },
+	return &Scheduler{deps: deps, options: options, titles: newTitleSet(options.AllowedTitles), followupTitles: newTitleSet(options.FollowupTitles)}
+}
+
+// workplace is what the session of a run is opened with and told: the home of its agent, the gate of the run, and what
+// the agent may use as a paragraph that ends with a blank line, or nothing.
+type workplace struct {
+	home, note string
+	gate       domain.PermissionGate
+}
+
+func (scheduler *Scheduler) workplace(ctx context.Context, agentName string, allowed titleSet) (workplace, error) {
+	home, err := scheduler.options.Home(agentName)
+	if err != nil {
+		return workplace{}, err
 	}
+	result := workplace{home: home, gate: &gate{allowed: allowed, rules: scheduler.options.Rules(agentName, home), audit: scheduler.deps.Audit}}
+	if scheduler.options.AccessNote != nil {
+		result.note = scheduler.options.AccessNote(ctx, agentName, home) + "\n\n"
+	}
+	return result, nil
 }
 
 // Run ticks until ctx ends: one tick, then a wait of the poll interval, again and again.

@@ -55,7 +55,7 @@ func Test_FollowupRepository_AddAndGet(t *testing.T) {
 	if err != nil || getErr != nil || missingErr != nil || missing != nil || got == nil {
 		t.Fatalf("add %v, get %v %v, missing %v %v", err, got, getErr, missing, missingErr)
 	}
-	if got.Title != "CI" || got.Prompt != "查 CI" || got.ChatID != -1002346896729 || *got.ThreadID != 1348 || *got.AgentModel != "opus" || got.ProjectID != nil ||
+	if got.Title != "CI" || got.Prompt != "查 CI" || got.ChatID != -1002346896729 || *got.ThreadID != 1348 || *got.AgentModel != "opus" ||
 		got.IntervalSeconds != 60 || got.AttemptCount != 0 || got.Status != "active" || got.BrainNotified || got.ResultSummary != nil || !got.NextRun.Equal(at("2026-08-03 01:00")) {
 		t.Fatalf("followup = %+v", got)
 	}
@@ -66,19 +66,13 @@ func Test_FollowupRepository_AddAndGet(t *testing.T) {
 
 // Feature: daily-planning（Active agent work API）
 //
-//	Scenario: 依狀態列出，一次查詢帶出專案名稱；active 依 next_run、其餘由新到舊
-//	  Given 專案 alpha；兩筆 active（一筆有專案）、兩筆 done、一筆 abandoned
+//	Scenario: 依狀態列出；active 依 next_run、其餘由新到舊
+//	  Given 兩筆 active、兩筆 done、一筆 abandoned
 //	  When 依 done、active、abandoned 列出
-//	  Then done 只含兩筆 done 且新的在前；active 只含 active 且 next_run 早的在前、有專案那筆帶 alpha、沒專案的 ProjectName 為 nil；abandoned 只含一筆；limit 生效
+//	  Then done 只含兩筆 done 且新的在前；active 只含 active 且 next_run 早的在前、abandoned 只含一筆；limit 生效
 func Test_FollowupRepository_ListByStatus(t *testing.T) {
 	ctx, repository := newFollowupFixture(t)
-	if err := repository.db.WithContext(ctx).Exec(`INSERT INTO projects (id, name, path) VALUES (1, 'alpha', '/a')`).Error; err != nil {
-		t.Fatal(err)
-	}
-	projectID := int64(1)
-	later := followupDraft("later", "2026-08-02 01:00")
-	later.ProjectID = &projectID
-	laterID, _ := repository.Add(ctx, later, at("2026-08-01 00:00"))
+	laterID, _ := repository.Add(ctx, followupDraft("later", "2026-08-02 01:00"), at("2026-08-01 00:00"))
 	soonID, _ := repository.Add(ctx, followupDraft("soon", "2026-08-01 01:00"), at("2026-08-01 00:00"))
 	firstDone, _ := repository.Add(ctx, followupDraft("first-done", "2026-08-01 01:00"), at("2026-08-01 00:00"))
 	secondDone, _ := repository.Add(ctx, followupDraft("second-done", "2026-08-01 01:00"), at("2026-08-01 00:00"))
@@ -104,7 +98,7 @@ func Test_FollowupRepository_ListByStatus(t *testing.T) {
 	if len(done) != 2 || done[0].ID != secondDone || done[1].ID != firstDone || done[1].ResultSummary == nil || *done[1].ResultSummary != "ok" {
 		t.Fatalf("done %+v", done)
 	}
-	if len(active) != 2 || active[0].ID != soonID || active[0].ProjectName != nil || active[1].ID != laterID || active[1].ProjectName == nil || *active[1].ProjectName != "alpha" {
+	if len(active) != 2 || active[0].ID != soonID || active[1].ID != laterID {
 		t.Fatalf("active %+v", active)
 	}
 	if len(abandoned) != 1 || abandoned[0].ID != gone || len(limited) != 1 || limited[0].ID != secondDone {

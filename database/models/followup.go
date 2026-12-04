@@ -9,7 +9,6 @@ type Followup struct {
 	MessageThreadID *int64  // 目標話題
 	AgentType       string  // agent 名稱
 	AgentModel      *string // model 覆寫
-	ProjectID       *int64  // 專案
 	NextRun         Time    // 下次檢查
 	IntervalSeconds int64   // 檢查間隔
 	AttemptCount    int64   // 已檢查次數

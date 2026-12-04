@@ -4,7 +4,6 @@ let unsavedFields = new Set();
 let promptExpanded = false;
 let editingField = null;
 let configCache = null;
-let projectsCache = null;
 let modelResetHintVisible = false;
 
 // agent 所用 Provider 的 kind；模型清單以 kind 為 key。
@@ -90,13 +89,6 @@ async function loadDetailAuxData() {
       configCache = b.config || {};
     } catch (_) { configCache = {}; }
   }
-  if (!projectsCache) {
-    try {
-      const res = await fetch('/api/projects');
-      const b = await res.json();
-      projectsCache = b.projects || [];
-    } catch (_) { projectsCache = []; }
-  }
 }
 
 function updateSaveBar() {
@@ -132,11 +124,6 @@ function getChatOptions(currentChatId) {
 function getAgentOptions() {
   const agents = (configCache && configCache.agents) || {};
   return Object.keys(agents);
-}
-
-function getProjectOptions() {
-  const list = projectsCache || [];
-  return [{ value: '', label: '（無）' }, ...list.map(p => ({ value: String(p.id), label: p.name }))];
 }
 
 async function renderScheduleDetail(id, options = {}) {
@@ -188,9 +175,9 @@ async function renderScheduleDetail(id, options = {}) {
   currentDetailSchedule = body.schedule;
 
   if (shouldPreserve) {
-    for (const key of ['title', 'sphere', 'kind', 'chat_id', 'message_thread_id', 'prompt', 'agent_type', 'agent_model', 'project_id']) {
+    for (const key of ['title', 'sphere', 'kind', 'chat_id', 'message_thread_id', 'prompt', 'agent_type', 'agent_model']) {
       if (!unsavedFields.has(key)) {
-        if (key === 'chat_id' || key === 'message_thread_id' || key === 'project_id') {
+        if (key === 'chat_id' || key === 'message_thread_id') {
           currentDraft[key] = currentDetailSchedule[key] != null ? String(currentDetailSchedule[key]) : '';
         } else if (key === 'agent_model') {
           currentDraft[key] = currentDetailSchedule[key] || null;
@@ -217,7 +204,6 @@ async function renderScheduleDetail(id, options = {}) {
       prompt: currentDetailSchedule.prompt || '',
       agent_type: currentDetailSchedule.agent_type || '',
       agent_model: currentDetailSchedule.agent_model || null,
-      project_id: currentDetailSchedule.project_id != null ? String(currentDetailSchedule.project_id) : '',
     };
     unsavedFields.clear();
     editingField = null;
@@ -290,7 +276,6 @@ function renderDetailDOM() {
       ${currentDraft.kind === 'agent' ? `
         <div class="schedule-card-row" id="schedule-field-agent"></div>
         <div class="schedule-card-row" id="schedule-field-model"></div>
-        <div class="schedule-card-row" id="schedule-field-project"></div>
       ` : ''}
     </div>
 
@@ -329,7 +314,6 @@ function renderFieldRows() {
   if (currentDraft.kind === 'agent') {
     renderAgentRow();
     renderModelRow();
-    renderProjectRow();
   }
 }
 
@@ -488,9 +472,6 @@ function renderKindRow() {
         }
         if (currentDraft.agent_model === undefined) {
           currentDraft.agent_model = null;
-        }
-        if (currentDraft.project_id === undefined) {
-          currentDraft.project_id = '';
         }
       }
       const orig = currentDetailSchedule.kind || 'static';
@@ -757,33 +738,6 @@ function renderModelRow() {
   });
 }
 
-function renderProjectRow() {
-  const val = currentDraft.project_id || '';
-  const options = getProjectOptions();
-  const found = options.find(o => o.value === val);
-  const displayVal = found ? found.label : (val ? val : '（無）');
-
-  renderCardRow({
-    field: 'project_id',
-    rowId: 'schedule-field-project',
-    label: '專案',
-    displayHtml: escapeHtml(displayVal),
-    editorHtml: `
-      <select class="schedule-select" id="select-schedule-project">
-        ${options.map(o => `<option value="${escapeHtml(o.value)}" ${o.value === val ? 'selected' : ''}>${escapeHtml(o.label)}</option>`).join('')}
-      </select>
-    `,
-    onConfirm: (row) => {
-      const sel = row.querySelector('#select-schedule-project');
-      const selectedProject = sel.value;
-      currentDraft.project_id = selectedProject;
-      const orig = currentDetailSchedule.project_id != null ? String(currentDetailSchedule.project_id) : '';
-      if (selectedProject !== orig) unsavedFields.add('project_id');
-      else unsavedFields.delete('project_id');
-    },
-  });
-}
-
 function clearFieldErrors() {
   const errs = document.querySelectorAll('#schedule-fields-card .field-error');
   errs.forEach(e => {
@@ -817,7 +771,6 @@ function discardEdits() {
     prompt: currentDetailSchedule.prompt || '',
     agent_type: currentDetailSchedule.agent_type || '',
     agent_model: currentDetailSchedule.agent_model || null,
-    project_id: currentDetailSchedule.project_id != null ? String(currentDetailSchedule.project_id) : '',
   };
   unsavedFields.clear();
   editingField = null;
@@ -898,7 +851,6 @@ async function saveEdits() {
     payload.agent = {
       agent_type: currentDraft.agent_type,
       agent_model: currentDraft.agent_model ? currentDraft.agent_model.trim() : null,
-      project_id: currentDraft.project_id ? currentDraft.project_id.trim() : null,
     };
   }
 
@@ -945,11 +897,9 @@ async function saveEdits() {
   if (payload.agent) {
     currentDetailSchedule.agent_type = payload.agent.agent_type;
     currentDetailSchedule.agent_model = payload.agent.agent_model;
-    currentDetailSchedule.project_id = payload.agent.project_id;
   } else {
     currentDetailSchedule.agent_type = null;
     currentDetailSchedule.agent_model = null;
-    currentDetailSchedule.project_id = null;
   }
   if (payload.cron !== undefined) {
     currentDetailSchedule.cron = payload.cron;
@@ -970,11 +920,9 @@ async function saveEdits() {
     if (payload.agent) {
       found.agent_type = payload.agent.agent_type;
       found.agent_model = payload.agent.agent_model;
-      found.project_id = payload.agent.project_id;
     } else {
       found.agent_type = null;
       found.agent_model = null;
-      found.project_id = null;
     }
     if (payload.cron !== undefined) {
       found.cron = payload.cron;

@@ -1,4 +1,4 @@
-// Package scheduling holds what the schedule use cases share: the settings they read and the projects they look up.
+// Package scheduling holds what the schedule use cases share: the settings they read.
 package scheduling
 
 import (
@@ -8,8 +8,6 @@ import (
 	"slices"
 	"time"
 
-	projectquery "telebrain/application/project/query"
-	projectdomain "telebrain/domain/project"
 	"telebrain/domain/schedule"
 	settingsdomain "telebrain/domain/settings"
 )
@@ -63,56 +61,6 @@ func (reader *SettingsReader) Handle(ctx context.Context) (schedule.Settings, er
 		settings.AllowedChats = append(settings.AllowedChats, chatID)
 	}
 	return settings, nil
-}
-
-// ProjectLookup answers schedule.ProjectLookup from the project use cases.
-type ProjectLookup struct {
-	find *projectquery.FindProject
-	list *projectquery.ListProjects
-	get  *projectquery.GetProject
-}
-
-var _ schedule.ProjectLookup = (*ProjectLookup)(nil)
-
-// NewProjectLookup creates the lookup.
-func NewProjectLookup(find *projectquery.FindProject, list *projectquery.ListProjects, get *projectquery.GetProject) *ProjectLookup {
-	return &ProjectLookup{find: find, list: list, get: get}
-}
-
-// Find implements schedule.ProjectLookup.
-func (lookup *ProjectLookup) Find(ctx context.Context, name string) (int64, bool, error) {
-	found, err := lookup.find.Handle(ctx, name)
-	if projectdomain.IsNotFound(err) {
-		return 0, false, nil
-	}
-	if err != nil {
-		return 0, false, err
-	}
-	return found.ID, true, nil
-}
-
-// Names implements schedule.ProjectLookup.
-func (lookup *ProjectLookup) Names(ctx context.Context) ([]string, error) {
-	listed, err := lookup.list.Handle(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var names []string
-	for _, entry := range listed {
-		if entry.Enabled {
-			names = append(names, entry.Name)
-		}
-	}
-	return names, nil
-}
-
-// Exists implements schedule.ProjectLookup.
-func (lookup *ProjectLookup) Exists(ctx context.Context, id int64) (bool, error) {
-	_, err := lookup.get.Handle(ctx, id)
-	if projectdomain.IsNotFound(err) {
-		return false, nil
-	}
-	return err == nil, err
 }
 
 // SettingsSource is what the use cases need from SettingsReader; a test supplies its own.

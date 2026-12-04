@@ -36,7 +36,7 @@ var (
 const ExpiredMessage = "這個一次性排程的時間已過，請先修改時間"
 
 // Schedule is a stored schedule. A recurring schedule's Cron is a cron expression and a one-time schedule's a
-// local time. ProjectName is filled by List only.
+// local time.
 type Schedule struct {
 	ID          int64
 	Title       string
@@ -49,8 +49,6 @@ type Schedule struct {
 	ChatID      int64
 	ThreadID    *int64
 	Sphere      string
-	ProjectID   *int64
-	ProjectName *string
 	AgentType   *string
 	AgentModel  *string
 	PausedAt    *time.Time
@@ -73,7 +71,6 @@ type Draft struct {
 	Sphere      string
 	ChatID      int64
 	ThreadID    *int64
-	ProjectID   *int64
 	AgentType   *string
 	AgentModel  *string
 }
@@ -101,7 +98,6 @@ type Update struct {
 	ChatID      *int64
 	ThreadID    Optional[int64]
 	Sphere      *string
-	ProjectID   Optional[int64]
 	AgentType   Optional[string]
 	AgentModel  Optional[string]
 }
@@ -109,7 +105,7 @@ type Update struct {
 // IsEmpty reports whether the update changes nothing.
 func (update Update) IsEmpty() bool {
 	return update.Title == nil && update.Kind == nil && update.Prompt == nil && update.Cron == nil && update.IsRecurring == nil &&
-		update.NextRun == nil && update.ChatID == nil && !update.ThreadID.Set && update.Sphere == nil && !update.ProjectID.Set &&
+		update.NextRun == nil && update.ChatID == nil && !update.ThreadID.Set && update.Sphere == nil &&
 		!update.AgentType.Set && !update.AgentModel.Set
 }
 
@@ -125,7 +121,7 @@ type Repository interface {
 	Add(ctx context.Context, draft Draft, at time.Time) (int64, error)
 	// Get returns the schedule, or nil.
 	Get(ctx context.Context, id int64) (*Schedule, error)
-	// List returns every schedule with its project name: active before done, next run ascending with unset last.
+	// List returns every schedule: active before done, next run ascending with unset last.
 	List(ctx context.Context) ([]Schedule, error)
 	// Update applies the set fields to an active schedule and reports whether a row changed.
 	Update(ctx context.Context, id int64, update Update) (bool, error)
@@ -169,16 +165,6 @@ func (settings Settings) AllowsChat(chatID string) bool {
 	return false
 }
 
-// ProjectLookup finds the projects a schedule can run in.
-type ProjectLookup interface {
-	// Find returns the id of the enabled project called name.
-	Find(ctx context.Context, name string) (id int64, found bool, err error)
-	// Names lists the enabled projects.
-	Names(ctx context.Context) ([]string, error)
-	// Exists reports whether a project with the id is registered, enabled or not.
-	Exists(ctx context.Context, id int64) (bool, error)
-}
-
 // NewInput is a schedule as a user or the brain typed it.
 type NewInput struct {
 	Title       string
@@ -189,14 +175,13 @@ type NewInput struct {
 	Sphere      string
 	ChatID      string
 	ThreadID    *string
-	Project     *string
 	AgentType   *string
 	AgentModel  *string
 }
 
 // ValidateNew checks a new schedule as the Rust implementation does and returns the draft to store; a rejected
 // input is a *RuleError whose text is shown to the user as it is.
-func ValidateNew(ctx context.Context, input NewInput, settings Settings, projects ProjectLookup, now time.Time) (Draft, error) {
+func ValidateNew(input NewInput, settings Settings, now time.Time) (Draft, error) {
 	title, prompt, chat := strings.TrimSpace(input.Title), strings.TrimSpace(input.Prompt), strings.TrimSpace(input.ChatID)
 	switch {
 	case chat == "":
@@ -226,8 +211,8 @@ func ValidateNew(ctx context.Context, input NewInput, settings Settings, project
 	}
 	draft := Draft{Title: title, Kind: input.Kind, Prompt: prompt, Cron: cron, IsRecurring: input.IsRecurring, NextRun: next, Sphere: input.Sphere, ChatID: chatID, ThreadID: threadID}
 	if input.Kind == KindStatic {
-		if input.AgentType != nil || input.AgentModel != nil || input.Project != nil {
-			return Draft{}, rejected("kind=static 時不能設定 agent_type、agent_model 或 project。")
+		if input.AgentType != nil || input.AgentModel != nil {
+			return Draft{}, rejected("kind=static 時不能設定 agent_type 或 agent_model。")
 		}
 		return draft, nil
 	}
@@ -241,34 +226,7 @@ func ValidateNew(ctx context.Context, input NewInput, settings Settings, project
 		return Draft{}, rejected("agent_model %s。", agent.ModelValueRule)
 	}
 	draft.AgentType, draft.AgentModel = input.AgentType, input.AgentModel
-	if input.Project != nil {
-		projectID, err := ResolveProject(ctx, projects, *input.Project)
-		if err != nil {
-			return Draft{}, err
-		}
-		draft.ProjectID = &projectID
-	}
 	return draft, nil
-}
-
-// ResolveProject finds an enabled project by name; a blank or unknown name is a *RuleError.
-func ResolveProject(ctx context.Context, projects ProjectLookup, name string) (int64, error) {
-	if name == "" {
-		return 0, rejected("要指定 project。先用 project_list 看有哪些。")
-	}
-	id, found, err := projects.Find(ctx, name)
-	if err != nil {
-		return 0, rejected("%s", err)
-	}
-	if found {
-		return id, nil
-	}
-	names, _ := projects.Names(ctx)
-	shown := "（一個都沒有）"
-	if len(names) > 0 {
-		shown = debugList(names)
-	}
-	return 0, rejected("沒有註冊過的專案叫 %q。有的是：%s", name, shown)
 }
 
 // optionalIdentifier reads a TEXT identifier that may be absent or blank.
@@ -346,9 +304,6 @@ func Line(row Schedule, truncate bool) string {
 		}
 		if row.AgentModel != nil {
 			agent += " model=" + *row.AgentModel
-		}
-		if row.ProjectID != nil {
-			agent += fmt.Sprintf(" project_id=%d", *row.ProjectID)
 		}
 	}
 	prompt := row.Prompt

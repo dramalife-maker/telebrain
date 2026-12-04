@@ -66,19 +66,18 @@ func Test_Controller_List(t *testing.T) {
 // Feature: daily-planning（Active agent work API）
 //
 //	Scenario: Done followups
-//	  Given 一筆 active、一筆 done（有 result_summary、agent codex、專案 alpha）、一筆 abandoned
+//	  Given 一筆 active、一筆 done（有 result_summary、agent codex）、一筆 abandoned
 //	  When status=done
-//	  Then 只有 done 那筆，含 status、agent_type、project、result_summary
+//	  Then 只有 done 那筆，含 status、agent_type、result_summary，沒有 project
 //
 // spectra-scenario: daily-planning / Done followups
-func Test_Controller_List_ByStatusCarriesAgentProjectAndResult(t *testing.T) {
+// spectra-scenario: daily-planning / No project field
+func Test_Controller_List_ByStatusCarriesAgentAndResult(t *testing.T) {
 	repository := followupfake.NewFollowups()
 	next := time.Date(2026, 8, 1, 1, 0, 0, 0, time.UTC)
-	projectID := int64(7)
 	summary := "部署完成"
-	repository.ProjectNames[projectID] = "alpha"
 	repository.Put(domain.Followup{Title: "進行中", NextRun: next, AgentType: "codex"})
-	repository.Put(domain.Followup{Title: "已完成", NextRun: next, Status: domain.StatusDone, AgentType: "claude", ProjectID: &projectID, ResultSummary: &summary})
+	repository.Put(domain.Followup{Title: "已完成", NextRun: next, Status: domain.StatusDone, AgentType: "claude", ResultSummary: &summary})
 	repository.Put(domain.Followup{Title: "放棄的", NextRun: next, Status: domain.StatusAbandoned})
 
 	status, body := get(t, repository, "?status=done")
@@ -88,19 +87,22 @@ func Test_Controller_List_ByStatusCarriesAgentProjectAndResult(t *testing.T) {
 		t.Fatalf("status %d, body %v", status, body)
 	}
 	item := items[0].(map[string]any)
-	if item["title"] != "已完成" || item["status"] != "done" || item["agent_type"] != "claude" || item["project"] != "alpha" || item["result_summary"] != "部署完成" {
+	if item["title"] != "已完成" || item["status"] != "done" || item["agent_type"] != "claude" || item["result_summary"] != "部署完成" {
 		t.Fatalf("item = %v", item)
+	}
+	if _, hasProject := item["project"]; hasProject {
+		t.Fatalf("item carries a project: %v", item)
 	}
 }
 
-func Test_Controller_List_ActiveHasNullProjectAndResult(t *testing.T) {
+func Test_Controller_List_ActiveHasNullResult(t *testing.T) {
 	repository := followupfake.NewFollowups()
 	repository.Put(domain.Followup{Title: "進行中", NextRun: time.Date(2026, 8, 1, 1, 0, 0, 0, time.UTC), AgentType: "codex"})
 
 	_, body := get(t, repository, "?status=active")
 
 	item := body["followups"].([]any)[0].(map[string]any)
-	if item["status"] != "active" || item["agent_type"] != "codex" || item["project"] != nil || item["result_summary"] != nil {
+	if item["status"] != "active" || item["agent_type"] != "codex" || item["result_summary"] != nil {
 		t.Fatalf("item = %v", item)
 	}
 }

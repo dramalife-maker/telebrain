@@ -38,7 +38,6 @@ type Draft struct {
 	ChatID          string  `json:"chat_id"`
 	MessageThreadID *string `json:"message_thread_id"`
 	AgentType       *string `json:"agent_type"`
-	Project         *string `json:"project"`
 	AgentModel      *string `json:"agent_model"`
 	NextRun         string  `json:"next_run"`
 }
@@ -61,7 +60,7 @@ func (controller *Controller) Post(req *handler.BodyRequest[Request]) error {
 	stored := result.Draft
 	draft := Draft{
 		Title: stored.Title, Kind: stored.Kind, Prompt: stored.Prompt, IsRecurring: stored.IsRecurring, Cron: stored.Cron,
-		Sphere: stored.Sphere, ChatID: strconv.FormatInt(stored.ChatID, 10), AgentType: stored.AgentType, Project: result.Project,
+		Sphere: stored.Sphere, ChatID: strconv.FormatInt(stored.ChatID, 10), AgentType: stored.AgentType,
 		NextRun: schedule.UTCText(stored.NextRun),
 	}
 	if stored.ThreadID != nil {

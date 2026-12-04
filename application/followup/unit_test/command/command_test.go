@@ -19,8 +19,7 @@ var now = time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
 
 func create(repository *fake.Followups) *followupcommand.CreateFollowup {
 	settings := schedulefake.Settings{Value: schedule.Settings{Agents: []string{"a2", "fake"}, AllowedChats: []int64{-100}}}
-	projects := schedulefake.Projects{Enabled: map[string]int64{"alpha": 7}}
-	return followupcommand.NewCreateFollowup(repository, settings, projects, func() time.Time { return now })
+	return followupcommand.NewCreateFollowup(repository, settings, func() time.Time { return now })
 }
 
 func valid() followupcommand.NewInput {
@@ -30,23 +29,23 @@ func valid() followupcommand.NewInput {
 // Feature: 交辦追蹤
 //
 //	Scenario: 建立追蹤的輸入檢查與預設值（go-heartbeat-followups: Followup parity）
-//	  Given 可用的 agent 是 a2 與 fake、專案 alpha 是 7，現在 2026-08-01 00:00 UTC
-//	  When 以合法輸入、指定間隔與專案建立，以及空標題、空 prompt、空 chat、空 agent、未知 agent、間隔 59、chat 非整數、thread 非整數、未知專案各一次
-//	  Then 合法的間隔預設 300 秒、第一次檢查在 5 分鐘後、標題去空白、attempt 0；指定的間隔與專案被採用；其餘都是 RuleError 並帶與 Rust 版相同的訊息，也沒有寫入
+//	  Given 可用的 agent 是 a2 與 fake，現在 2026-08-01 00:00 UTC
+//	  When 以合法輸入、指定間隔建立，以及空標題、空 prompt、空 chat、空 agent、未知 agent、間隔 59、chat 非整數、thread 非整數各一次
+//	  Then 合法的間隔預設 300 秒、第一次檢查在 5 分鐘後、標題去空白、attempt 0；指定的間隔被採用；其餘都是 RuleError 並帶與 Rust 版相同的訊息，也沒有寫入
 func Test_CreateFollowup(t *testing.T) {
 	repository := fake.NewFollowups()
 	command := create(repository)
 
 	row, err := command.Handle(t.Context(), valid())
 	custom := valid()
-	interval, project, thread := int64(120), "alpha", "55"
-	custom.IntervalSeconds, custom.Project, custom.ThreadID = &interval, &project, &thread
+	interval, thread := int64(120), "55"
+	custom.IntervalSeconds, custom.ThreadID = &interval, &thread
 	second, secondErr := command.Handle(t.Context(), custom)
 
 	if err != nil || row.Title != "查 CI" || row.IntervalSeconds != 300 || !row.NextRun.Equal(now.Add(5*time.Minute)) || row.AttemptCount != 0 || row.ChatID != -100 || row.ThreadID != nil {
 		t.Fatalf("default %+v, %v", row, err)
 	}
-	if secondErr != nil || second.IntervalSeconds != 120 || !second.NextRun.Equal(now.Add(2*time.Minute)) || *second.ProjectID != 7 || *second.ThreadID != 55 {
+	if secondErr != nil || second.IntervalSeconds != 120 || !second.NextRun.Equal(now.Add(2*time.Minute)) || *second.ThreadID != 55 {
 		t.Fatalf("custom %+v, %v", second, secondErr)
 	}
 
@@ -72,12 +71,6 @@ func Test_CreateFollowup(t *testing.T) {
 		if !errors.As(err, &rule) || rule.Message != testCase.want {
 			t.Errorf("%s: %v, want %q", testCase.name, err, testCase.want)
 		}
-	}
-	missing := valid()
-	ghost := "ghost"
-	missing.Project = &ghost
-	if _, err := command.Handle(t.Context(), missing); err == nil || !strings.Contains(err.Error(), "ghost") {
-		t.Errorf("unknown project: %v", err)
 	}
 	if rows, _ := repository.List(t.Context(), 10); len(rows) != 2 {
 		t.Fatalf("stored %d followups", len(rows))

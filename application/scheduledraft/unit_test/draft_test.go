@@ -45,7 +45,7 @@ func (drafter *scripted) Draft(ctx context.Context, prompt, agent string, model 
 	return drafter.answer, drafter.failure
 }
 
-const static = `{"title":"寫週報","kind":"static","prompt":"記得寫週報","is_recurring":true,"cron":"0 9 * * 1","sphere":"personal","chat_id":"1001","agent_type":null,"project":null}`
+const static = `{"title":"寫週報","kind":"static","prompt":"記得寫週報","is_recurring":true,"cron":"0 9 * * 1","sphere":"personal","chat_id":"1001","agent_type":null}`
 
 var now = time.Date(2026, 11, 23, 1, 0, 0, 0, time.UTC)
 
@@ -66,7 +66,7 @@ func newFixture(answer string) *fixture {
 	settings := &userclientfake.Settings{Result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: config}}
 	source := schedulefake.Settings{Value: schedule.Settings{Agents: []string{"fake", "other"}, AllowedChats: []int64{1001, -2002}}}
 	drafter := &scripted{answer: answer}
-	command := scheduledraft.NewDraftSchedule(settings, source, schedulefake.Projects{Enabled: map[string]int64{"alpha": 7}}, drafter, func() time.Time { return now })
+	command := scheduledraft.NewDraftSchedule(settings, source, drafter, func() time.Time { return now })
 	return &fixture{settings: settings, drafter: drafter, command: command}
 }
 
@@ -84,19 +84,22 @@ func failureOf(t *testing.T, err error) *scheduledraft.Failure {
 //	Scenario: 一句話整理成排程草稿：提示帶上句子、允許聊天（依編號、帶標籤）、主場與大腦 agent；以大腦 agent 與大腦 model 問；回傳的草稿通過排程規則，帶下次執行的時間（go-draft-suggest-kiro: Schedule draft and connector suggestion parity）
 //	  Given 允許聊天 -2002 與 1001（標籤「主場」）、主場 1001、大腦 agent fake 與 model opus、現在 2026-11-23 09:00（Asia/Taipei）；agent 回答每週一 09:00 的 static 排程
 //	  When 草稿
-//	  Then 以 fake／opus 問一次；提示依序列出 -2002 與 1001: 主場；結果是標題「寫週報」、cron「0 9 * * 1」、聊天 1001、下次執行 2026-11-30 01:00 UTC、沒有專案
+//	  Then 以 fake／opus 問一次；提示依序列出 -2002 與 1001: 主場；結果是標題「寫週報」、cron「0 9 * * 1」、聊天 1001、下次執行 2026-11-30 01:00 UTC；提示不提專案
 func Test_DraftSchedule_ReturnsAValidatedDraft(t *testing.T) {
 	f := newFixture("整理如下 " + static)
 
 	result, err := f.command.Handle(t.Context(), " 每週一早上 9 點提醒我寫週報 ")
 
-	if err != nil || result.Draft.Title != "寫週報" || result.Draft.Cron != "0 9 * * 1" || result.Draft.ChatID != 1001 || result.Draft.Kind != "static" || result.Project != nil {
+	if err != nil || result.Draft.Title != "寫週報" || result.Draft.Cron != "0 9 * * 1" || result.Draft.ChatID != 1001 || result.Draft.Kind != "static" {
 		t.Fatalf("result %+v, err %v", result, err)
 	}
 	if want := time.Date(2026, 11, 30, 1, 0, 0, 0, time.UTC); !result.Draft.NextRun.Equal(want) {
 		t.Fatalf("next run = %v, want %v", result.Draft.NextRun, want)
 	}
 	prompt := f.drafter.prompts[0]
+	if strings.Contains(prompt, "專案") || strings.Contains(prompt, "project") {
+		t.Fatalf("question names a project: %q", prompt)
+	}
 	if len(f.drafter.prompts) != 1 || f.drafter.agents[0] != "fake" || f.drafter.models[0] == nil || *f.drafter.models[0] != "opus" ||
 		!strings.Contains(prompt, "-2002: \n1001: 主場") || !strings.Contains(prompt, "目前本地時間：2026-11-23 09:00") || !strings.HasSuffix(prompt, "每週一早上 9 點提醒我寫週報") {
 		t.Fatalf("question %q to %v", prompt, f.drafter.agents)
@@ -105,26 +108,26 @@ func Test_DraftSchedule_ReturnsAValidatedDraft(t *testing.T) {
 
 // Feature: 排程草稿
 //
-//	Scenario: agent 排程沒指名 agent 時用大腦 agent；主場聊天帶主場話題，其他聊天不帶；專案名稱原樣帶回（go-draft-suggest-kiro: Schedule draft and connector suggestion parity）
-//	  Given 主場 1001 的主場話題 55；agent 回答 agent 排程（沒有 agent_type）指向主場，另一個回答指向 -2002 並指定專案 alpha
+//	Scenario: agent 排程沒指名 agent 時用大腦 agent；主場聊天帶主場話題，其他聊天不帶（go-draft-suggest-kiro: Schedule draft and connector suggestion parity）
+//	  Given 主場 1001 的主場話題 55；agent 回答 agent 排程（沒有 agent_type）指向主場，另一個回答指向 -2002
 //	  When 草稿兩次
-//	  Then 第一份的 agent_type 為 fake、話題 55；第二份話題為 nil、專案 id 為 7、Project 為 alpha
+//	  Then 第一份的 agent_type 為 fake、話題 55；第二份話題為 nil
 func Test_DraftSchedule_FillsTheDefaults(t *testing.T) {
 	thread := int64(55)
-	agentDraft := func(chat, project string) string {
-		return `{"title":"整理","kind":"agent","prompt":"整理待辦","is_recurring":true,"cron":"0 9 * * *","sphere":"work","chat_id":"` + chat + `","agent_type":null,"project":` + project + `}`
+	agentDraft := func(chat string) string {
+		return `{"title":"整理","kind":"agent","prompt":"整理待辦","is_recurring":true,"cron":"0 9 * * *","sphere":"work","chat_id":"` + chat + `","agent_type":null}`
 	}
-	f := newFixture(agentDraft("1001", "null"))
+	f := newFixture(agentDraft("1001"))
 	f.settings.Result.Config.Chat.HomeThreadID = &thread
 
 	first, firstErr := f.command.Handle(t.Context(), "每天整理")
-	f.drafter.answer = agentDraft("-2002", `"alpha"`)
+	f.drafter.answer = agentDraft("-2002")
 	second, secondErr := f.command.Handle(t.Context(), "每天整理")
 
 	if firstErr != nil || first.Draft.AgentType == nil || *first.Draft.AgentType != "fake" || first.Draft.ThreadID == nil || *first.Draft.ThreadID != 55 {
 		t.Fatalf("first %+v, err %v", first, firstErr)
 	}
-	if secondErr != nil || second.Draft.ThreadID != nil || second.Draft.ProjectID == nil || *second.Draft.ProjectID != 7 || second.Project == nil || *second.Project != "alpha" {
+	if secondErr != nil || second.Draft.ThreadID != nil {
 		t.Fatalf("second %+v, err %v", second, secondErr)
 	}
 }

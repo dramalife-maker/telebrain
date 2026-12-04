@@ -167,14 +167,14 @@ func (service *Service) adviceDiscussion() brain.AdviceDiscussion {
 	return service.discussion.Advice
 }
 
-// homeGate is the gate of a session in the home of an agent: its accessible projects count when the service has the
-// project use cases.
-func (service *Service) homeGate(agents map[string]settingsdomain.AgentConfig) func(string, string) domain.PermissionGate {
+// homeRules makes the gate of a session in the home of an agent: its accessible projects count when the service has
+// the project use cases.
+func (service *Service) homeRules(agents map[string]settingsdomain.AgentConfig) func(string, string) *brain.HomeGate {
 	var lister brain.ProjectLister
 	if service.projects.List != nil {
 		lister = service.projects.List
 	}
-	return func(agentName, home string) domain.PermissionGate {
+	return func(agentName, home string) *brain.HomeGate {
 		var accessible []int64
 		if ids := agents[agentName].Projects; ids != nil {
 			accessible = *ids
@@ -213,6 +213,7 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 	for _, tool := range mcp.ToolNames() {
 		tools = append(tools, mcp.PermissionTitles(tool)...)
 	}
+	rules := service.homeRules(config.Agents)
 	conversationBrain := brain.New(brain.Options{
 		Messenger: messenger, Resolver: service.resolver,
 		SessionReader: service.sessionReader, SessionWriter: service.sessionWriter, Replies: service.replies,
@@ -225,14 +226,16 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 			Name: mcp.ServerName, URL: fmt.Sprintf("http://%s:%d/mcp", mcpHost, config.MCP.Port), Token: config.MCP.Token,
 		}},
 		Advice: service.adviceDiscussion(), Followups: service.followups.Notices,
-		Gate: brain.NewToolGate(tools).WithAudit(service.audit), HomeGate: service.homeGate(config.Agents),
+		Gate: brain.NewToolGate(tools).WithAudit(service.audit), HomeGate: func(agentName, home string) domain.PermissionGate { return rules(agentName, home) },
 	})
 
 	stopScheduler := func() {}
 	if service.scheduler != nil {
 		stopScheduler = service.scheduler.Start(ctx, scheduler.Options{
 			PollInterval: time.Duration(config.Scheduler.PollIntervalSeconds) * time.Second,
-			MaxLateness:  time.Duration(config.Scheduler.MaxLatenessMinutes) * time.Minute, Messenger: messenger, Files: messenger, Workdir: string(service.workdir),
+			MaxLateness:  time.Duration(config.Scheduler.MaxLatenessMinutes) * time.Minute, Messenger: messenger, Files: messenger,
+			Home: brain.AgentHomes(service.homes, config.Agents), AccessNote: service.accessNote(config.Agents),
+			Rules:          func(agentName, home string) scheduler.RunRules { return rules(agentName, home) },
 			MCPServer:      domain.MCPServer{Name: mcp.ServerName, URL: fmt.Sprintf("http://%s:%d/mcp", mcpHost, config.MCP.Port), Token: config.MCP.Token},
 			AllowedTitles:  permissionTitles(mcp.ShortLivedTools(false)),
 			FollowupTitles: permissionTitles(mcp.ShortLivedTools(true)),

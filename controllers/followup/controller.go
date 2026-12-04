@@ -25,13 +25,12 @@ func NewController(list *followupquery.ListFollowups) *Controller {
 	return &Controller{list: list}
 }
 
-// Item is a followup as the console lists it; Project is null without a project and ResultSummary until a result exists.
+// Item is a followup as the console lists it; ResultSummary is null until a result exists.
 type Item struct {
 	ID            int64   `json:"id"`
 	Title         string  `json:"title"`
 	Status        string  `json:"status"`
 	AgentType     string  `json:"agent_type"`
-	Project       *string `json:"project"`
 	NextRun       string  `json:"next_run"`
 	AttemptCount  int64   `json:"attempt_count"`
 	ResultSummary *string `json:"result_summary"`
@@ -64,7 +63,7 @@ func (controller *Controller) List(req *handler.QueryRequest[ListQuery]) (ListRe
 	items := make([]Item, 0, len(rows))
 	for _, row := range rows {
 		items = append(items, Item{
-			ID: row.ID, Title: row.Title, Status: row.Status, AgentType: row.AgentType, Project: row.ProjectName,
+			ID: row.ID, Title: row.Title, Status: row.Status, AgentType: row.AgentType,
 			NextRun: taipei.In(row.NextRun).Format(timeLayout), AttemptCount: row.AttemptCount, ResultSummary: row.ResultSummary,
 		})
 	}

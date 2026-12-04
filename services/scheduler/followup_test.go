@@ -9,7 +9,6 @@ import (
 
 	"telebrain/domain/agent"
 	"telebrain/domain/followup"
-	"telebrain/domain/project"
 	"telebrain/services/scheduler"
 )
 
@@ -57,14 +56,15 @@ func (f *fixture) complete(t *testing.T, id int64, summary string) {
 // Feature: 交辦追蹤執行
 //
 //	Scenario: 到期的追蹤在全新 session 跑短命 agent，沒完成就累計次數並排下一次（go-heartbeat-followups: Followup parity）
-//	  Given 現在 2026-08-01 01:10 UTC；一筆到期的追蹤（專案 3、model opus、間隔 300 秒）、一筆未到期、一筆已完成；agent 這一輪什麼都沒做
+//	  Given 現在 2026-08-01 01:10 UTC；一筆到期的追蹤（model opus、間隔 300 秒）、一筆未到期、一筆已完成；agent 這一輪什麼都沒做
 //	  When tick 兩次
-//	  Then 只開一個新 session（不 resume、已關閉）；cwd 是專案路徑、model 是追蹤指定的、MCP 伺服器帶入；prompt 含「這是 followup 自動追蹤（id=1）」、followup_complete 與 followup_id=1、原 prompt；到期那筆 attempt_count 為 1、next_run 是現在加 300 秒、仍是 active；聊天沒有收到任何訊息；第二次 tick 不再跑
+//	  Then 只開一個新 session（不 resume、已關閉）；cwd 是 agent 的家、model 是追蹤指定的、MCP 伺服器帶入；prompt 含「這是 followup 自動追蹤（id=1）」、followup_complete 與 followup_id=1、原 prompt；到期那筆 attempt_count 為 1、next_run 是現在加 300 秒、仍是 active；聊天沒有收到任何訊息；第二次 tick 不再跑
+//
+// spectra-scenario: async-mcp-followup / A due followup opens a fresh agent with telebrain MCP attached
 func Test_Followup_DueRunsAFreshAgentAndWaitsForTheNextRun(t *testing.T) {
 	f := newFixture(t)
-	f.projects[3] = project.Project{ID: 3, Name: "alpha", Path: "/srv/alpha", Writable: true}
-	projectID, model := int64(3), "opus"
-	due := f.putFollowup(followup.Followup{ProjectID: &projectID, AgentModel: &model})
+	model := "opus"
+	due := f.putFollowup(followup.Followup{AgentModel: &model})
 	later := f.putFollowup(followup.Followup{NextRun: utc("2026-08-01 02:00")})
 	finished := f.putFollowup(followup.Followup{Status: followup.StatusDone})
 	runner := f.scheduler()
@@ -76,7 +76,7 @@ func Test_Followup_DueRunsAFreshAgentAndWaitsForTheNextRun(t *testing.T) {
 		t.Fatalf("sessions %d, resumed %d", len(f.backend.sessions), f.backend.resumed)
 	}
 	options := f.backend.sessions[0].options
-	if options.Cwd != "/srv/alpha" || *options.Model != "opus" || len(options.MCPServers) != 1 || options.MCPServers[0].Name != "telebrain" || options.Gate == nil {
+	if options.Cwd != f.home || *options.Model != "opus" || len(options.MCPServers) != 1 || options.MCPServers[0].Name != "telebrain" || options.Gate == nil {
 		t.Fatalf("options = %+v", options)
 	}
 	prompt := f.backend.prompts[0]

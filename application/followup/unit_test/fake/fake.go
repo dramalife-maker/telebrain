@@ -15,8 +15,6 @@ type Followups struct {
 	mutex  sync.Mutex
 	rows   map[int64]followup.Followup
 	lastID int64
-	// ProjectNames names the projects ListByStatus fills in.
-	ProjectNames map[int64]string
 	// FailWith makes every call fail with this error when set.
 	FailWith error
 	// AfterDue runs, when set, after Due has read the rows and before it returns, so a test can hold two callers
@@ -28,7 +26,7 @@ var _ followup.Repository = (*Followups)(nil)
 
 // NewFollowups creates an empty repository.
 func NewFollowups() *Followups {
-	return &Followups{rows: map[int64]followup.Followup{}, ProjectNames: map[int64]string{}}
+	return &Followups{rows: map[int64]followup.Followup{}}
 }
 
 // Put stores a row as it is, giving it the next id when it has none.
@@ -55,7 +53,7 @@ func (repository *Followups) Add(_ context.Context, draft followup.Draft, _ time
 	}
 	return repository.Put(followup.Followup{
 		Title: draft.Title, Prompt: draft.Prompt, ChatID: draft.ChatID, ThreadID: draft.ThreadID, AgentType: draft.AgentType,
-		AgentModel: draft.AgentModel, ProjectID: draft.ProjectID, NextRun: draft.NextRun, IntervalSeconds: draft.IntervalSeconds,
+		AgentModel: draft.AgentModel, NextRun: draft.NextRun, IntervalSeconds: draft.IntervalSeconds,
 	}), nil
 }
 
@@ -126,13 +124,6 @@ func (repository *Followups) ListByStatus(_ context.Context, status string, limi
 	}
 	if len(rows) > limit {
 		rows = rows[:limit]
-	}
-	for index := range rows {
-		if rows[index].ProjectID != nil {
-			if name, isNamed := repository.ProjectNames[*rows[index].ProjectID]; isNamed {
-				rows[index].ProjectName = &name
-			}
-		}
 	}
 	return rows, nil
 }

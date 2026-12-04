@@ -21,7 +21,6 @@ type Schedule struct {
 	ChatID      string  `json:"chat_id"`
 	ThreadID    *string `json:"message_thread_id"`
 	Sphere      string  `json:"sphere"`
-	ProjectID   *int64  `json:"project_id"`
 	AgentType   *string `json:"agent_type"`
 	AgentModel  *string `json:"agent_model"`
 	PausedAt    *string `json:"paused_at"`
@@ -30,7 +29,7 @@ type Schedule struct {
 	LastError   *string `json:"last_error"`
 }
 
-// Summary is a schedule as the list shows it: no prompt, the project name instead of its id, and template_id kept as
+// Summary is a schedule as the list shows it: no prompt, and template_id kept as
 // null for the console.
 type Summary struct {
 	ID          int64   `json:"id"`
@@ -43,7 +42,6 @@ type Summary struct {
 	ChatID      string  `json:"chat_id"`
 	ThreadID    *string `json:"message_thread_id"`
 	Sphere      string  `json:"sphere"`
-	ProjectName *string `json:"project_name"`
 	AgentType   *string `json:"agent_type"`
 	AgentModel  *string `json:"agent_model"`
 	TemplateID  *int64  `json:"template_id"`
@@ -73,7 +71,7 @@ func threadText(thread *int64) *string {
 func NewSchedule(row schedule.Schedule) Schedule {
 	return Schedule{
 		ID: row.ID, Title: row.Title, Kind: row.Kind, Prompt: row.Prompt, Cron: row.Cron, IsRecurring: row.IsRecurring, NextRun: utcText(row.NextRun),
-		Status: row.Status, ChatID: strconv.FormatInt(row.ChatID, 10), ThreadID: threadText(row.ThreadID), Sphere: row.Sphere, ProjectID: row.ProjectID,
+		Status: row.Status, ChatID: strconv.FormatInt(row.ChatID, 10), ThreadID: threadText(row.ThreadID), Sphere: row.Sphere,
 		AgentType: row.AgentType, AgentModel: row.AgentModel, PausedAt: utcText(row.PausedAt), LastRunAt: utcText(row.LastRunAt),
 		LastResult: row.LastResult, LastError: row.LastError,
 	}
@@ -83,7 +81,7 @@ func NewSchedule(row schedule.Schedule) Schedule {
 func NewSummary(row schedule.Schedule) Summary {
 	return Summary{
 		ID: row.ID, Title: row.Title, Kind: row.Kind, Cron: row.Cron, IsRecurring: row.IsRecurring, NextRun: utcText(row.NextRun), Status: row.Status,
-		ChatID: strconv.FormatInt(row.ChatID, 10), ThreadID: threadText(row.ThreadID), Sphere: row.Sphere, ProjectName: row.ProjectName,
+		ChatID: strconv.FormatInt(row.ChatID, 10), ThreadID: threadText(row.ThreadID), Sphere: row.Sphere,
 		AgentType: row.AgentType, AgentModel: row.AgentModel, PausedAt: utcText(row.PausedAt), LastRunAt: utcText(row.LastRunAt),
 		LastResult: row.LastResult, LastError: row.LastError,
 	}
@@ -118,14 +116,13 @@ type CreateRequest struct {
 	ThreadID    *string `json:"message_thread_id"`
 	AgentType   *string `json:"agent_type"`
 	AgentModel  *string `json:"agent_model"`
-	Project     *string `json:"project"`
 }
 
 // NewInput converts the request.
 func (request CreateRequest) NewInput() schedule.NewInput {
 	return schedule.NewInput{
 		Title: request.Title, Kind: request.Kind, Prompt: request.Prompt, Cron: request.Cron, IsRecurring: request.IsRecurring, Sphere: request.Sphere,
-		ChatID: request.ChatID, ThreadID: request.ThreadID, Project: request.Project, AgentType: request.AgentType, AgentModel: request.AgentModel,
+		ChatID: request.ChatID, ThreadID: request.ThreadID, AgentType: request.AgentType, AgentModel: request.AgentModel,
 	}
 }
 
@@ -145,7 +142,6 @@ type PreviewResponse struct {
 type UpdateAgent struct {
 	AgentType  string  `json:"agent_type"`
 	AgentModel *string `json:"agent_model"`
-	ProjectID  *int64  `json:"project_id"`
 }
 
 // UpdateRequest is the body of PUT /api/schedules/{id}: an agent part makes the schedule an agent schedule.

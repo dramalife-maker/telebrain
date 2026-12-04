@@ -63,7 +63,6 @@ type ScheduleAddArguments struct {
 	IsRecurring bool        `json:"is_recurring"`
 	Sphere      string      `json:"sphere"`
 	ChatID      FlexibleID  `json:"chat_id"`
-	Project     *string     `json:"project"`
 	AgentType   *string     `json:"agent_type"`
 	AgentModel  *string     `json:"agent_model"`
 	ThreadID    *FlexibleID `json:"message_thread_id"`
@@ -84,7 +83,6 @@ type ScheduleEditArguments struct {
 	IsRecurring *bool       `json:"is_recurring"`
 	Sphere      *string     `json:"sphere"`
 	ChatID      *FlexibleID `json:"chat_id"`
-	Project     *string     `json:"project"`
 	AgentType   *string     `json:"agent_type"`
 	AgentModel  *string     `json:"agent_model"`
 	ThreadID    *FlexibleID `json:"message_thread_id"`
@@ -104,7 +102,7 @@ func (tools *ScheduleTools) Add(ctx context.Context, arguments ScheduleAddArgume
 	input := schedule.NewInput{
 		Title: arguments.Title, Kind: arguments.Kind, Prompt: arguments.Prompt, Cron: arguments.Cron, IsRecurring: arguments.IsRecurring,
 		Sphere: arguments.Sphere, ChatID: string(arguments.ChatID), ThreadID: identifierText(arguments.ThreadID),
-		Project: arguments.Project, AgentType: arguments.AgentType, AgentModel: arguments.AgentModel,
+		AgentType: arguments.AgentType, AgentModel: arguments.AgentModel,
 	}
 	if input.ThreadID == nil && tools.threads != nil {
 		if thread, found := tools.threads.SoleThread(ctx, strings.TrimSpace(input.ChatID)); found {
@@ -152,7 +150,7 @@ func (tools *ScheduleTools) Edit(ctx context.Context, arguments ScheduleEditArgu
 	updated, err := tools.edit.Handle(ctx, schedulecommand.EditInput{
 		ID: arguments.ScheduleID, Title: arguments.Title, Kind: arguments.Kind, Prompt: arguments.Prompt, Cron: arguments.Cron,
 		IsRecurring: arguments.IsRecurring, Sphere: arguments.Sphere, ChatID: identifierText(arguments.ChatID), ThreadID: identifierText(arguments.ThreadID),
-		Project: arguments.Project, AgentType: arguments.AgentType, AgentModel: arguments.AgentModel,
+		AgentType: arguments.AgentType, AgentModel: arguments.AgentModel,
 	})
 	if err != nil {
 		if errors.Is(err, schedule.ErrNothingToChange) {

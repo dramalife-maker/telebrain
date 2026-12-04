@@ -13,7 +13,6 @@ type Schedule struct {
 	ChatID          int64   // 目標聊天
 	MessageThreadID *int64  // 目標話題
 	Sphere          string  // personal／work
-	ProjectID       *int64  // 專案
 	AgentType       *string // agent 名稱
 	AgentModel      *string // model 覆寫
 	PausedAt        *Time   // 暫停時間

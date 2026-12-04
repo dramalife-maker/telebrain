@@ -38,7 +38,7 @@ func ValidStatus(status string) bool {
 	return status == StatusActive || status == StatusDone || status == StatusAbandoned
 }
 
-// Followup is one row of the followups table. ProjectName is filled by ListByStatus only.
+// Followup is one row of the followups table.
 type Followup struct {
 	ID              int64
 	Title           string
@@ -47,8 +47,6 @@ type Followup struct {
 	ThreadID        *int64
 	AgentType       string
 	AgentModel      *string
-	ProjectID       *int64
-	ProjectName     *string
 	NextRun         time.Time
 	IntervalSeconds int64
 	AttemptCount    int64
@@ -66,7 +64,6 @@ type Draft struct {
 	ThreadID        *int64
 	AgentType       string
 	AgentModel      *string
-	ProjectID       *int64
 	NextRun         time.Time
 	IntervalSeconds int64
 }
@@ -79,8 +76,7 @@ type Repository interface {
 	Get(ctx context.Context, id int64) (*Followup, error)
 	// List returns up to limit followups: active before abandoned before done, next run ascending.
 	List(ctx context.Context, limit int) ([]Followup, error)
-	// ListByStatus returns up to limit followups of one status with their project names: active by next run, the others
-	// newest first.
+	// ListByStatus returns up to limit followups of one status: active by next run, the others newest first.
 	ListByStatus(ctx context.Context, status string, limit int) ([]Followup, error)
 	// Due returns the active followups whose next run is not after now, by id.
 	Due(ctx context.Context, now time.Time) ([]Followup, error)

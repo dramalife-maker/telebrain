@@ -95,7 +95,7 @@
     const kind = draft.kind;
     const is_recurring = ruleEditor ? ruleEditor.isRecurring() : (el('sc-repeat')?.value !== 'once');
     const body = {title:el('sc-title').value.trim(),kind,prompt:el('sc-prompt').value,cron,is_recurring,sphere:draft.sphere,chat_id:draft.chat_id,message_thread_id:draft.message_thread_id||null,agent_model:null};
-    if (kind === 'agent') { body.agent_type=el('sc-agent').value; body.project=draft.project; }
+    if (kind === 'agent') { body.agent_type=el('sc-agent').value; }
     const button=el('sc-create'); button.disabled=true;
     try { const response=await fetch('/api/schedules',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}); const data=await response.json(); if(!response.ok||!data.ok) throw new Error(data.error||'建立失敗'); card.hidden=true; if(typeof openScheduleDetail==='function') openScheduleDetail(data.schedule.id); el('schedule-create-toast').hidden=false; setTimeout(()=>el('schedule-create-toast').hidden=true,1800); }
     catch(error) { showError(error.message||'建立失敗'); button.disabled=false; }

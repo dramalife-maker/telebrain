@@ -11,7 +11,6 @@ import (
 
 	domain "telebrain/domain/agent"
 	"telebrain/domain/chat"
-	"telebrain/domain/project"
 	"telebrain/domain/relay"
 	"telebrain/domain/schedule"
 	"telebrain/services/brain"
@@ -28,17 +27,9 @@ func (scheduler *Scheduler) runAgent(ctx context.Context, row schedule.Schedule)
 	if err != nil {
 		return outcome{}, err
 	}
-	var target *project.Project
-	if row.ProjectID != nil {
-		found, err := scheduler.deps.Projects.Handle(ctx, *row.ProjectID)
-		if err != nil {
-			return outcome{}, fmt.Errorf("排程 #%d 指向的專案不見了或被停用了", row.ID)
-		}
-		target = &found
-	}
-	cwd, writable := scheduler.options.Workdir, false
-	if target != nil {
-		cwd, writable = target.Path, target.Writable
+	place, err := scheduler.workplace(ctx, *row.AgentType, scheduler.titles)
+	if err != nil {
+		return outcome{}, err
 	}
 	model := resolved.Model
 	if row.AgentModel != nil {
@@ -56,7 +47,7 @@ func (scheduler *Scheduler) runAgent(ctx context.Context, row schedule.Schedule)
 	var mutex sync.Mutex
 	var transcript []string
 	session, err := resolved.Backend.Open(ctx, domain.OpenOptions{
-		Cwd: cwd, Mode: domain.ModeAuto, Gate: scheduler.gate(writable), Model: model, Effort: resolved.Effort,
+		Cwd: place.home, Mode: domain.ModeAuto, Gate: place.gate, AskBeforeEveryTool: domain.AsksBeforeEveryTool(resolved), Model: model, Effort: resolved.Effort,
 		MCPServers: []domain.MCPServer{server},
 		OnEvent: func(event domain.Event) {
 			if event.Kind == domain.EventText {
@@ -69,7 +60,7 @@ func (scheduler *Scheduler) runAgent(ctx context.Context, row schedule.Schedule)
 	if err != nil {
 		return outcome{}, err
 	}
-	finished, promptErr := session.Prompt(ctx, schedulePrompt(row, scheduler.options.MCPServer.Name))
+	finished, promptErr := session.Prompt(ctx, schedulePrompt(row, scheduler.options.MCPServer.Name, place.note))
 	if closeErr := session.Close(ctx); closeErr != nil {
 		slog.WarnContext(ctx, "could not close the schedule session", "id", row.ID, "error", closeErr)
 	}
@@ -167,8 +158,8 @@ func (scheduler *Scheduler) sendFile(ctx context.Context, row schedule.Schedule,
 	return err
 }
 
-// schedulePrompt is the briefing put before the prompt of an agent schedule each time it fires.
-func schedulePrompt(row schedule.Schedule, serverName string) string {
+// schedulePrompt is the briefing and the access note put before the prompt of an agent schedule each time it fires.
+func schedulePrompt(row schedule.Schedule, serverName, note string) string {
 	thread := "，不要帶 thread"
 	if row.ThreadID != nil {
 		thread = fmt.Sprintf("，thread=%d", *row.ThreadID)
@@ -181,5 +172,5 @@ func schedulePrompt(row schedule.Schedule, serverName string) string {
 		"只把成品放進 send_message：過程說明不要送，也不要用 ```markdown 之類的\n"+
 		"code fence 包住內容——format 參數已經表明格式了。\n"+
 		"權限詢問一律視為拒絕，不要等人回答。\n\n"+
-		"---\n\n%s", serverName, row.ChatID, thread, row.Prompt)
+		"%s---\n\n%s", serverName, row.ChatID, thread, note, row.Prompt)
 }

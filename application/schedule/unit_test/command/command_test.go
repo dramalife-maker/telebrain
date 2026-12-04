@@ -31,21 +31,20 @@ type fixture struct {
 	repository *fake.Schedules
 	publisher  *todofake.Publisher
 	source     fake.Settings
-	projects   fake.Projects
 	now        time.Time
 }
 
 func newFixture() *fixture {
 	return &fixture{
 		repository: fake.NewSchedules(), publisher: &todofake.Publisher{}, source: fake.Settings{Value: settings},
-		projects: fake.Projects{Enabled: map[string]int64{"alpha": 7}, Disabled: []int64{9}}, now: utc("2026-08-01 00:00"),
+		now: utc("2026-08-01 00:00"),
 	}
 }
 
 func (f *fixture) clock() time.Time { return f.now }
 
 func (f *fixture) create() *command.CreateSchedule {
-	return command.NewCreateSchedule(f.repository, f.source, f.projects, f.publisher, f.clock)
+	return command.NewCreateSchedule(f.repository, f.source, f.publisher, f.clock)
 }
 
 func (f *fixture) seed(t *testing.T) int64 {
@@ -101,7 +100,7 @@ func Test_CreateSchedule_Handle(t *testing.T) {
 //
 //	Scenario: 只改帶值的欄位，規則重算下一次，kind 切換時清掉不相干欄位，錯誤文字比照 Rust 版（go-schedules: Schedule summaries include the prompt content）
 //	  Given 一筆 static 排程、一筆已結束的排程
-//	  When 改 prompt、改規則、改成 agent（缺 agent_type、未知 agent、未知專案、合法）、static 帶 agent 欄位、清掉 thread、改已結束與不存在的排程、什麼都不帶
+//	  When 改 prompt、改規則、改成 agent（缺 agent_type、未知 agent、合法）、static 帶 agent 欄位、清掉 thread、改已結束與不存在的排程、什麼都不帶
 //	  Then 各自回對應的結果或錯誤；合法的修改被存下並發布，失敗的不寫入
 func Test_EditSchedule_Handle_Table(t *testing.T) {
 	tests := []struct {
@@ -121,15 +120,14 @@ func Test_EditSchedule_Handle_Table(t *testing.T) {
 			}
 		}},
 		{name: "once becomes recurring only with the flag", input: command.EditInput{IsRecurring: ptr(false)}, wantErr: "錯誤：once 的時間要像"},
-		{name: "to agent", input: command.EditInput{Kind: text("agent"), AgentType: text("fake"), AgentModel: text("opus"), Project: text("alpha")}, check: func(t *testing.T, row schedule.Schedule) {
-			if row.Kind != "agent" || *row.AgentType != "fake" || *row.AgentModel != "opus" || *row.ProjectID != 7 {
+		{name: "to agent", input: command.EditInput{Kind: text("agent"), AgentType: text("fake"), AgentModel: text("opus")}, check: func(t *testing.T, row schedule.Schedule) {
+			if row.Kind != "agent" || *row.AgentType != "fake" || *row.AgentModel != "opus" {
 				t.Fatalf("row = %+v", row)
 			}
 		}},
 		{name: "to agent without a type", input: command.EditInput{Kind: text("agent")}, wantErr: "錯誤：kind=agent 時必須指定 agent_type。"},
 		{name: "to an unknown agent", input: command.EditInput{Kind: text("agent"), AgentType: text("nope")}, wantErr: `錯誤：沒有 "nope" 這個 agent。可用的是：["a2", "fake"]`},
-		{name: "to an unknown project", input: command.EditInput{Kind: text("agent"), AgentType: text("fake"), Project: text("ghost")}, wantErr: `錯誤：沒有註冊過的專案叫 "ghost"。有的是：["alpha"]`},
-		{name: "static with an agent field", input: command.EditInput{AgentType: text("fake")}, wantErr: "錯誤：kind=static 時不能設定 agent_type、agent_model 或 project。"},
+		{name: "static with an agent field", input: command.EditInput{AgentType: text("fake")}, wantErr: "錯誤：kind=static 時不能設定 agent_type 或 agent_model。"},
 		{name: "blank title", input: command.EditInput{Title: text(" ")}, wantErr: "錯誤：title 不能是空的。"},
 		{name: "blank prompt", input: command.EditInput{Prompt: text("")}, wantErr: "錯誤：prompt 不能是空的。"},
 		{name: "bad sphere", input: command.EditInput{Sphere: text("family")}, wantErr: `錯誤：sphere 只能是 ["personal", "work"]。`},
@@ -155,7 +153,7 @@ func Test_EditSchedule_Handle_Table(t *testing.T) {
 			}
 			testCase.input.ID = id
 
-			row, err := command.NewEditSchedule(f.repository, f.source, f.projects, f.publisher, f.clock).Handle(t.Context(), testCase.input)
+			row, err := command.NewEditSchedule(f.repository, f.source, f.publisher, f.clock).Handle(t.Context(), testCase.input)
 
 			if testCase.wantErr != "" {
 				if err == nil || !strings.HasPrefix(err.Error(), testCase.wantErr) || len(f.publisher.Topics()) != 0 {
@@ -175,15 +173,15 @@ func ptr[T any](value T) *T { return &value }
 
 // Feature: 編輯排程（大腦工具）
 //
-//	Scenario: 改成 static 時清掉 agent、model 與專案；已結束與不存在的排程各回對應錯誤（go-schedules: Schedule lifecycle status transitions）
-//	  Given 一筆綁專案的 agent 排程與一筆已取消的排程
+//	Scenario: 改成 static 時清掉 agent 與 model；已結束與不存在的排程各回對應錯誤（go-schedules: Schedule lifecycle status transitions）
+//	  Given 一筆 agent 排程與一筆已取消的排程
 //	  When 改 kind 為 static、改已取消的排程、改不存在的 id
-//	  Then agent、model、專案都被清掉；已取消的回 FinishedError 帶狀態 done；不存在的回 NotFoundError
+//	  Then agent、model 都被清掉；已取消的回 FinishedError 帶狀態 done；不存在的回 NotFoundError
 func Test_EditSchedule_StaticClearsAgentFields_AndRejectsFinishedAndMissing(t *testing.T) {
 	f := newFixture()
 	id := f.seed(t)
-	edit := command.NewEditSchedule(f.repository, f.source, f.projects, f.publisher, f.clock)
-	_, err := edit.Handle(t.Context(), command.EditInput{ID: id, Kind: text("agent"), AgentType: text("fake"), AgentModel: text("opus"), Project: text("alpha")})
+	edit := command.NewEditSchedule(f.repository, f.source, f.publisher, f.clock)
+	_, err := edit.Handle(t.Context(), command.EditInput{ID: id, Kind: text("agent"), AgentType: text("fake"), AgentModel: text("opus")})
 	row, staticErr := edit.Handle(t.Context(), command.EditInput{ID: id, Kind: text("static")})
 	doneID := f.seed(t)
 	_, _ = command.NewCancelSchedule(f.repository, f.publisher).Handle(t.Context(), doneID)
@@ -193,7 +191,7 @@ func Test_EditSchedule_StaticClearsAgentFields_AndRejectsFinishedAndMissing(t *t
 
 	var finishedErr *schedule.FinishedError
 	var missingErr *schedule.NotFoundError
-	if err != nil || staticErr != nil || row.Kind != "static" || row.AgentType != nil || row.AgentModel != nil || row.ProjectID != nil {
+	if err != nil || staticErr != nil || row.Kind != "static" || row.AgentType != nil || row.AgentModel != nil {
 		t.Fatalf("err %v %v, row %+v", err, staticErr, row)
 	}
 	if !errors.As(finished, &finishedErr) || finishedErr.Status != "done" || !errors.As(missing, &missingErr) || missingErr.ID != 999 {
@@ -204,16 +202,16 @@ func Test_EditSchedule_StaticClearsAgentFields_AndRejectsFinishedAndMissing(t *t
 // Feature: 編輯排程（主控台）
 //
 //	Scenario: 主控台以整份欄位取代，agent 區塊決定 kind，文字比照 Rust 版（go-schedules: Schedule data and tool parity）
-//	  Given 一筆 static 排程，agent 與專案存在
-//	  When 取代成 agent 排程、取代回 static、缺 cron 或 is_recurring 其一、空白標題、未知 agent、未知專案、已結束與不存在的排程
+//	  Given 一筆 static 排程，agent 存在
+//	  When 取代成 agent 排程、取代回 static、缺 cron 或 is_recurring 其一、空白標題、未知 agent、已結束與不存在的排程
 //	  Then 合法的存下並發布；其餘回沒有「錯誤：」前綴的 400 文字，或 NotFound／Finished
 func Test_ReplaceSchedule_Handle(t *testing.T) {
 	f := newFixture()
 	id := f.seed(t)
-	replace := command.NewReplaceSchedule(f.repository, f.source, f.projects, f.publisher, f.clock)
+	replace := command.NewReplaceSchedule(f.repository, f.source, f.publisher, f.clock)
 	base := command.ReplaceInput{ID: id, Title: " 新標題 ", Prompt: " 新內容 ", Sphere: "work", ChatID: "1001", ThreadID: text("1348")}
 	withAgent := base
-	withAgent.Agent = &command.ReplaceAgent{AgentType: "fake", AgentModel: text(" opus "), ProjectID: ptr(int64(7))}
+	withAgent.Agent = &command.ReplaceAgent{AgentType: "fake", AgentModel: text(" opus ")}
 	withAgent.Cron, withAgent.IsRecurring = text("30 10 * * 1"), ptr(true)
 
 	agentErr := replace.Handle(t.Context(), withAgent)
@@ -234,9 +232,6 @@ func Test_ReplaceSchedule_Handle(t *testing.T) {
 		{name: "blank chat", mutate: func(input *command.ReplaceInput) { input.ChatID = "" }, wantErr: "chat_id 不可為空"},
 		{name: "blank agent type", mutate: func(input *command.ReplaceInput) { input.Agent = &command.ReplaceAgent{AgentType: " "} }, wantErr: "agent_type 不可為空"},
 		{name: "unknown agent", mutate: func(input *command.ReplaceInput) { input.Agent = &command.ReplaceAgent{AgentType: "nope"} }, wantErr: `沒有 "nope" 這個 agent`},
-		{name: "unknown project", mutate: func(input *command.ReplaceInput) {
-			input.Agent = &command.ReplaceAgent{AgentType: "fake", ProjectID: ptr(int64(99))}
-		}, wantErr: "找不到專案"},
 		{name: "bad rule", mutate: func(input *command.ReplaceInput) { input.Cron, input.IsRecurring = text("61 9 * * *"), ptr(true) }, wantErr: "錯誤：cron 規格看不懂："},
 	}
 	for _, testCase := range tests {
@@ -247,9 +242,9 @@ func Test_ReplaceSchedule_Handle(t *testing.T) {
 			t.Errorf("%s: err = %v, want %q", testCase.name, err, testCase.wantErr)
 		}
 	}
-	disabledProject := withAgent
-	disabledProject.Agent = &command.ReplaceAgent{AgentType: "off", ProjectID: ptr(int64(9))}
-	disabledErr := replace.Handle(t.Context(), disabledProject)
+	disabledAgent := withAgent
+	disabledAgent.Agent = &command.ReplaceAgent{AgentType: "off"}
+	disabledErr := replace.Handle(t.Context(), disabledAgent)
 	doneID := f.seed(t)
 	_, _ = command.NewCancelSchedule(f.repository, f.publisher).Handle(t.Context(), doneID)
 	finished := base
@@ -260,14 +255,14 @@ func Test_ReplaceSchedule_Handle(t *testing.T) {
 	var finishedErr *schedule.FinishedError
 	var missingErr *schedule.NotFoundError
 	if agentErr != nil || asAgent.Kind != "agent" || asAgent.Title != "新標題" || asAgent.Prompt != "新內容" || asAgent.Sphere != "work" || *asAgent.ThreadID != 1348 ||
-		*asAgent.AgentType != "fake" || *asAgent.AgentModel != "opus" || *asAgent.ProjectID != 7 || asAgent.Cron != "30 10 * * 1" || !asAgent.NextRun.Equal(utc("2026-08-03 02:30")) {
+		*asAgent.AgentType != "fake" || *asAgent.AgentModel != "opus" || asAgent.Cron != "30 10 * * 1" || !asAgent.NextRun.Equal(utc("2026-08-03 02:30")) {
 		t.Fatalf("agent replace: %v %+v", agentErr, asAgent)
 	}
-	if staticErr != nil || asStatic.Kind != "static" || asStatic.AgentType != nil || asStatic.AgentModel != nil || asStatic.ProjectID != nil || published != 2 {
+	if staticErr != nil || asStatic.Kind != "static" || asStatic.AgentType != nil || asStatic.AgentModel != nil || published != 2 {
 		t.Fatalf("static replace: %v %+v published %d", staticErr, asStatic, published)
 	}
 	if disabledErr != nil {
-		t.Fatalf("a configured but disabled agent with a disabled project was refused: %v", disabledErr)
+		t.Fatalf("a configured but disabled agent was refused: %v", disabledErr)
 	}
 	if !errors.As(replace.Handle(t.Context(), finished), &finishedErr) || !errors.As(replace.Handle(t.Context(), missing), &missingErr) {
 		t.Fatal("finished and missing schedules were not reported")
@@ -432,8 +427,8 @@ func Test_Schedules_RefuseAnUnsafeAgentModel(t *testing.T) {
 	before, _ := f.repository.Get(t.Context(), id)
 
 	_, createErr := f.create().Handle(t.Context(), schedule.NewInput{Title: "t", Kind: "agent", Prompt: "p", Cron: "0 9 * * *", IsRecurring: true, Sphere: "work", ChatID: "1001", AgentType: text("fake"), AgentModel: text("x&calc")})
-	_, editErr := command.NewEditSchedule(f.repository, f.source, f.projects, f.publisher, f.clock).Handle(t.Context(), command.EditInput{ID: id, Kind: text("agent"), AgentType: text("fake"), AgentModel: text("x&calc")})
-	replaceErr := command.NewReplaceSchedule(f.repository, f.source, f.projects, f.publisher, f.clock).Handle(t.Context(), command.ReplaceInput{
+	_, editErr := command.NewEditSchedule(f.repository, f.source, f.publisher, f.clock).Handle(t.Context(), command.EditInput{ID: id, Kind: text("agent"), AgentType: text("fake"), AgentModel: text("x&calc")})
+	replaceErr := command.NewReplaceSchedule(f.repository, f.source, f.publisher, f.clock).Handle(t.Context(), command.ReplaceInput{
 		ID: id, Title: "t", Prompt: "p", Sphere: "work", ChatID: "1001", Agent: &command.ReplaceAgent{AgentType: "fake", AgentModel: text("x&calc")}})
 
 	for name, err := range map[string]error{"create": createErr, "edit": editErr, "replace": replaceErr} {

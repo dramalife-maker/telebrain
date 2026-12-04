@@ -14,15 +14,18 @@ import (
 	followupcommand "telebrain/application/followup/command"
 	followupquery "telebrain/application/followup/query"
 	followupfake "telebrain/application/followup/unit_test/fake"
+	projectquery "telebrain/application/project/query"
+	projectfake "telebrain/application/project/unit_test/fake"
 	schedulecommand "telebrain/application/schedule/command"
 	schedulequery "telebrain/application/schedule/query"
 	schedulefake "telebrain/application/schedule/unit_test/fake"
 	todofake "telebrain/application/todo/unit_test/fake"
 	"telebrain/domain/agent"
 	"telebrain/domain/chat"
-	"telebrain/domain/project"
 	"telebrain/domain/relay"
 	"telebrain/domain/schedule"
+	settingsdomain "telebrain/domain/settings"
+	"telebrain/services/brain"
 	"telebrain/services/mcp"
 	"telebrain/services/scheduler"
 )
@@ -130,13 +133,22 @@ func (backend *fakeBackend) Resume(context.Context, string, agent.OpenOptions) (
 type resolver struct {
 	backend *fakeBackend
 	err     map[string]error
+	// asks makes the resolved backend one that can ask before every tool.
+	asks bool
 }
+
+type askingBackend struct{ *fakeBackend }
+
+func (askingBackend) AsksBeforeEveryTool() bool { return true }
 
 func (resolver resolver) Resolve(_ context.Context, name string) (agent.Resolved, error) {
 	if err := resolver.err[name]; err != nil {
 		return agent.Resolved{}, err
 	}
 	model := "default-model"
+	if resolver.asks {
+		return agent.Resolved{Backend: askingBackend{resolver.backend}, Model: &model}, nil
+	}
 	return agent.Resolved{Backend: resolver.backend, Model: &model}, nil
 }
 
@@ -150,19 +162,12 @@ type fixture struct {
 	replies    *relay.Relay
 	audit      *auditfake.Log
 	now        time.Time
-	workdir    string
-	projects   map[int64]project.Project
 	resolver   resolver
-}
-
-type projectReader struct{ fixture *fixture }
-
-func (reader projectReader) Handle(_ context.Context, id int64) (project.Project, error) {
-	found, isKnown := reader.fixture.projects[id]
-	if !isKnown {
-		return project.Project{}, project.NotFoundID(id)
-	}
-	return found, nil
+	// home is the folder of the agent fake, homeErr why it cannot be used, accessible the ids of the projects it may use.
+	home       string
+	homeErr    error
+	projects   *projectfake.Projects
+	accessible []int64
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -170,7 +175,7 @@ func newFixture(t *testing.T) *fixture {
 	backend := &fakeBackend{}
 	return &fixture{
 		repository: schedulefake.NewSchedules(), followups: followupfake.NewFollowups(), runs: &fakeRuns{}, messenger: &fakeMessenger{}, files: &fakeFiles{}, backend: backend, replies: relay.New(), audit: auditfake.NewLog(),
-		now: utc("2026-08-01 01:10"), workdir: t.TempDir(), projects: map[int64]project.Project{}, resolver: resolver{backend: backend, err: map[string]error{}},
+		now: utc("2026-08-01 01:10"), home: t.TempDir(), projects: projectfake.NewProjects(), resolver: resolver{backend: backend, err: map[string]error{}},
 	}
 }
 
@@ -183,17 +188,42 @@ func (f *fixture) build(files chat.FileSender) *scheduler.Scheduler {
 	return scheduler.New(scheduler.Dependencies{
 		Due: schedulequery.NewListDue(f.repository), Get: schedulequery.NewGetSchedule(f.repository),
 		Claim: schedulecommand.NewClaimSchedule(f.repository, publisher), Record: schedulecommand.NewRecordScheduleRun(f.repository, publisher),
-		Projects: projectReader{fixture: f}, Audit: auditcommand.NewAddAuditLog(f.audit, func() time.Time { return f.now }), Trim: auditcommand.NewTrimAuditLog(f.audit),
+		Audit: auditcommand.NewAddAuditLog(f.audit, func() time.Time { return f.now }), Trim: auditcommand.NewTrimAuditLog(f.audit),
 		Resolver: f.resolver, Replies: f.replies, Runs: f.runTokens(),
 		Followups: scheduler.FollowupDependencies{
 			Due: followupquery.NewListDueFollowups(f.followups), Get: followupquery.NewGetFollowup(f.followups),
 			Claim: followupcommand.NewClaimFollowup(f.followups), Abandon: followupcommand.NewAbandonFollowup(f.followups),
 		},
 	}, scheduler.Options{
-		PollInterval: time.Second, MaxLateness: 30 * time.Minute, Messenger: f.messenger, Files: files, Workdir: f.workdir,
+		PollInterval: time.Second, MaxLateness: 30 * time.Minute, Messenger: f.messenger, Files: files,
+		Home: func(string) (string, error) { return f.home, f.homeErr },
+		AccessNote: func(ctx context.Context, name, home string) string {
+			return brain.AccessNote(f.listProjects(), f.agents())(ctx, name, home)
+		},
+		Rules: func(_, home string) scheduler.RunRules {
+			return brain.NewHomeGate(home, f.accessible, f.listProjects(), auditcommand.NewAddAuditLog(f.audit, func() time.Time { return f.now }))
+		},
 		MCPServer: agent.MCPServer{Name: "telebrain", URL: "http://127.0.0.1:1/mcp", Token: "t"}, AllowedTitles: permissionTitles(mcp.ShortLivedTools(false)), FollowupTitles: permissionTitles(mcp.ShortLivedTools(true)),
 		Now: func() time.Time { return f.now },
 	})
+}
+
+func (f *fixture) listProjects() *projectquery.ListProjects {
+	return projectquery.NewListProjects(f.projects)
+}
+
+// agents are the settings of the agent fake.
+func (f *fixture) agents() map[string]settingsdomain.AgentConfig {
+	return map[string]settingsdomain.AgentConfig{"fake": {Projects: &f.accessible}}
+}
+
+func (f *fixture) auditLines(t *testing.T) int {
+	t.Helper()
+	lines, err := f.audit.Recent(t.Context(), 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(lines)
 }
 
 // permissionTitles are the titles of the tools, as the conversation service lists them for the gates.
@@ -335,19 +365,20 @@ func Test_Tick_CancelsAScheduleWithABrokenRule(t *testing.T) {
 
 // Feature: agent 排程觸發
 //
-//	Scenario: agent 排程開全新 session（不 resume）、帶專案路徑與 MCP、依 Rust 版的 briefing 送出 prompt，agent 以 send_message 排入的回覆原樣送出，session 被關閉（go-schedules: Scheduler execution parity）
-//	  Given 綁專案 alpha（可寫）的 agent 排程，agent 在回合中排入「待辦已整理」（richMessage）
+//	Scenario: agent 排程開全新 session（不 resume）、帶 agent 的家與 MCP、依 Rust 版的 briefing 送出 prompt，agent 以 send_message 排入的回覆原樣送出，session 被關閉（go-schedules: Scheduler execution parity）
+//	  Given 一個 agent 排程，agent 在回合中排入「待辦已整理」（richMessage）
 //	  When tick 兩次（第二次把排程再設成到期）
-//	  Then 兩次各開一個新 session（共 2 個、沒有 resume）；cwd 是專案路徑、模型是排程指定的、MCP 伺服器帶入；prompt 以「這是排程自動觸發」開頭、含 chat_id 與原 prompt；聊天收到「待辦已整理」（richMessage）；兩個 session 都已關閉；結果記 ok
+//	  Then 兩次各開一個新 session（共 2 個、沒有 resume）；cwd 是 agent 的家、模型是排程指定的、MCP 伺服器帶入；prompt 以「這是排程自動觸發」開頭、含 chat_id 與原 prompt；聊天收到「待辦已整理」（richMessage）；兩個 session 都已關閉；結果記 ok
+//
+// spectra-scenario: schedule-management / An agent schedule fires with an explicit model override
+// spectra-scenario: schedule-management / Agent schedule session receives telebrain MCP
 func Test_Tick_RunsAnAgentScheduleInAFreshSession(t *testing.T) {
 	f := newFixture(t)
-	f.projects[3] = project.Project{ID: 3, Name: "alpha", Path: "/srv/alpha", Writable: true}
 	f.backend.script = func(_ *fakeSession, _ string) (agent.Finished, error) {
 		f.replies.Put("1001", nil, "待辦已整理", "richMessage")
 		return agent.Finished{StopReason: "end_turn"}, nil
 	}
-	project := int64(3)
-	f.put(schedule.Schedule{ID: 1, Title: "晨會", Kind: "agent", Prompt: "整理待辦", Cron: "0 9 * * *", IsRecurring: true, NextRun: at("2026-08-01 01:00"), AgentType: text("fake"), AgentModel: text("opus"), ProjectID: &project})
+	f.put(schedule.Schedule{ID: 1, Title: "晨會", Kind: "agent", Prompt: "整理待辦", Cron: "0 9 * * *", IsRecurring: true, NextRun: at("2026-08-01 01:00"), AgentType: text("fake"), AgentModel: text("opus")})
 	runner := f.scheduler()
 
 	runner.Tick(t.Context())
@@ -360,7 +391,7 @@ func Test_Tick_RunsAnAgentScheduleInAFreshSession(t *testing.T) {
 		t.Fatalf("sessions %d, resumed %d", len(f.backend.sessions), f.backend.resumed)
 	}
 	options := f.backend.sessions[0].options
-	if options.Cwd != "/srv/alpha" || options.Model == nil || *options.Model != "opus" || len(options.MCPServers) != 1 || options.MCPServers[0].Name != "telebrain" || options.Gate == nil {
+	if options.Cwd != f.home || options.Model == nil || *options.Model != "opus" || len(options.MCPServers) != 1 || options.MCPServers[0].Name != "telebrain" || options.Gate == nil {
 		t.Fatalf("options = %+v", options)
 	}
 	prompt := f.backend.prompts[0]
@@ -377,11 +408,13 @@ func Test_Tick_RunsAnAgentScheduleInAFreshSession(t *testing.T) {
 
 // Feature: agent 排程觸發
 //
-//	Scenario: 沒有專案時用大腦工作目錄；帶 thread 時 briefing 與送出都指向該話題（go-schedules: Scheduler execution parity）
-//	  Given 沒有專案、thread 為 1348 的 agent 排程
+//	Scenario: 沒指定模型時用 agent 的預設；帶 thread 時 briefing 與送出都指向該話題（go-schedules: Scheduler execution parity）
+//	  Given thread 為 1348 的 agent 排程
 //	  When tick
-//	  Then session 的 cwd 是工作目錄、使用解析出的預設 model；briefing 含「thread=1348」；回覆送到 thread「1348」
-func Test_Tick_AgentScheduleWithoutAProject_UsesTheWorkdirAndThread(t *testing.T) {
+//	  Then session 的 cwd 是 agent 的家、使用解析出的預設 model；briefing 含「thread=1348」；回覆送到 thread「1348」
+//
+// spectra-scenario: schedule-management / An agent schedule fires with no model override
+func Test_Tick_AgentSchedule_UsesTheDefaultModelAndThread(t *testing.T) {
 	f := newFixture(t)
 	thread := int64(1348)
 	f.backend.script = func(_ *fakeSession, _ string) (agent.Finished, error) {
@@ -394,7 +427,7 @@ func Test_Tick_AgentScheduleWithoutAProject_UsesTheWorkdirAndThread(t *testing.T
 	f.scheduler().Tick(t.Context())
 
 	options := f.backend.sessions[0].options
-	if options.Cwd != f.workdir || *options.Model != "default-model" || !strings.Contains(f.backend.prompts[0], "帶 chat_id=1001，thread=1348；") {
+	if options.Cwd != f.home || *options.Model != "default-model" || !strings.Contains(f.backend.prompts[0], "帶 chat_id=1001，thread=1348；") {
 		t.Fatalf("options %+v, prompt %q", options, f.backend.prompts[0])
 	}
 	if len(f.messenger.sent) != 1 || f.messenger.sent[0].thread == nil || *f.messenger.sent[0].thread != "1348" {
@@ -404,16 +437,15 @@ func Test_Tick_AgentScheduleWithoutAProject_UsesTheWorkdirAndThread(t *testing.T
 
 // Feature: agent 排程失敗回報
 //
-//	Scenario: 回合出錯、agent 沒呼叫 send_message、stop reason 不是 end_turn、agent 解析失敗、專案不見了，都通知聊天並記 failed 與原因（go-schedules: Schedule trigger failures are reported via chat）
-//	  Given 五種失敗的 agent 排程
+//	Scenario: 回合出錯、agent 沒呼叫 send_message、stop reason 不是 end_turn、agent 解析失敗，都通知聊天並記 failed 與原因（go-schedules: Schedule trigger failures are reported via chat）
+//	  Given 四種失敗的 agent 排程
 //	  When 各 tick 一次
-//	  Then 出錯／解析失敗／專案不見的送「排程 #N（標題）觸發失敗：…」並記錯誤文字；沒呼叫 send_message 與 stop reason 不對的送「⏰ 排程 #N（標題）failed：…」加 agent 輸出；全部記 failed 且 last_error 非空
+//	  Then 出錯／解析失敗的送「排程 #N（標題）觸發失敗：…」並記錯誤文字；沒呼叫 send_message 與 stop reason 不對的送「⏰ 排程 #N（標題）failed：…」加 agent 輸出；全部記 failed 且 last_error 非空
 func Test_Tick_ReportsAgentFailures_Table(t *testing.T) {
 	tests := []struct {
 		name       string
 		script     func(*fakeSession, string) (agent.Finished, error)
 		resolveErr error
-		projectID  *int64
 		wantNotice string
 		wantDetail string
 	}{
@@ -426,14 +458,13 @@ func Test_Tick_ReportsAgentFailures_Table(t *testing.T) {
 			return agent.Finished{StopReason: "max_tokens"}, nil
 		}, wantNotice: "⏰ 排程 #1（t）failed：stop_reason=max_tokens\n（agent 沒有輸出文字）", wantDetail: "failed：stop_reason=max_tokens"},
 		{name: "unknown agent", resolveErr: errors.New(`agent "fake" 已停用`), wantNotice: "排程 #1（t）觸發失敗：\nagent \"fake\" 已停用", wantDetail: `agent "fake" 已停用`},
-		{name: "project gone", projectID: ptr(int64(99)), wantNotice: "排程 #1（t）觸發失敗：\n排程 #1 指向的專案不見了或被停用了", wantDetail: "排程 #1 指向的專案不見了或被停用了"},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			f := newFixture(t)
 			f.backend.script = testCase.script
 			f.resolver.err["fake"] = testCase.resolveErr
-			f.put(schedule.Schedule{ID: 1, Title: "t", Kind: "agent", Prompt: "做", Cron: "0 9 * * *", IsRecurring: true, NextRun: at("2026-08-01 01:00"), AgentType: text("fake"), ProjectID: testCase.projectID})
+			f.put(schedule.Schedule{ID: 1, Title: "t", Kind: "agent", Prompt: "做", Cron: "0 9 * * *", IsRecurring: true, NextRun: at("2026-08-01 01:00"), AgentType: text("fake")})
 
 			f.scheduler().Tick(t.Context())
 
@@ -555,65 +586,6 @@ func Test_ExecuteNow_ReportsAFailureAndClearsItAfterASuccess(t *testing.T) {
 	}
 }
 
-// Feature: agent 排程觸發的權限
-//
-//	Scenario: 排程沒有人在線上：白名單工具放行，未知的 MCP 工具拒絕，其餘依排程觸發的規則判斷（go-schedules: Scheduler execution parity）
-//	  Given 唯讀專案、可寫專案與沒有專案的 agent 排程，白名單含 mcp__telebrain__send_message
-//	  When 各 session 的閘門收到白名單工具、未列出的 MCP 工具（kind other 與空 kind）、read、edit、execute、unknown kind 的請求
-//	  Then 白名單與網頁讀取放行；kind other 與空 kind 拒絕；唯讀（或沒有專案）時 read 放行、edit 與 execute 拒絕；可寫專案時 read／edit／execute 都放行
-func Test_Gate_ScheduleTriggerTable(t *testing.T) {
-	asks := map[string]agent.PermissionAsk{
-		"whitelisted":   {Kind: "other", Title: "mcp__telebrain__send_message"},
-		"server colon":  {Kind: "other", Title: "telebrain: send_message"},
-		"other server":  {Kind: "other", Title: "other: send_message"},
-		"web":           {Kind: "fetch", Title: "Fetching web content"},
-		"unlisted mcp":  {Kind: "other", Title: "mcp__other__tool"},
-		"empty kind":    {Kind: "", Title: "mystery"},
-		"read":          {Kind: "read", Title: "cat a"},
-		"edit":          {Kind: "edit", Title: "a.go"},
-		"execute":       {Kind: "execute", Title: "ls"},
-		"unknown kind":  {Kind: "switch_mode", Title: "x"},
-		"delete":        {Kind: "delete", Title: "a.go"},
-		"search":        {Kind: "search", Title: "grep"},
-		"think":         {Kind: "think", Title: "plan"},
-		"move":          {Kind: "move", Title: "a b"},
-		"web not named": {Kind: "fetch", Title: "https://example.com"},
-	}
-	readOnly := map[string]bool{"whitelisted": true, "server colon": true, "other server": false, "web": true, "unlisted mcp": false, "empty kind": false, "read": true, "edit": false, "execute": false, "unknown kind": false, "delete": false, "search": true, "think": true, "move": false, "web not named": true}
-	writable := map[string]bool{"whitelisted": true, "server colon": true, "other server": false, "web": true, "unlisted mcp": false, "empty kind": false, "read": true, "edit": true, "execute": true, "unknown kind": true, "delete": true, "search": true, "think": true, "move": true, "web not named": true}
-	for _, mode := range []struct {
-		name     string
-		project  *project.Project
-		expected map[string]bool
-	}{
-		{name: "read-only project", project: &project.Project{ID: 3, Path: "/a"}, expected: readOnly},
-		{name: "no project", expected: readOnly},
-		{name: "writable project", project: &project.Project{ID: 3, Path: "/a", Writable: true}, expected: writable},
-	} {
-		t.Run(mode.name, func(t *testing.T) {
-			f := newFixture(t)
-			row := schedule.Schedule{ID: 1, Title: "t", Kind: "agent", Prompt: "做", Cron: "0 9 * * *", IsRecurring: true, NextRun: at("2026-08-01 01:00"), AgentType: text("fake")}
-			if mode.project != nil {
-				f.projects[3] = *mode.project
-				row.ProjectID = ptr(int64(3))
-			}
-			f.backend.script = func(*fakeSession, string) (agent.Finished, error) {
-				f.replies.Put("1001", nil, "好了", "plain")
-				return agent.Finished{StopReason: "end_turn"}, nil
-			}
-			f.put(row)
-			f.scheduler().Tick(t.Context())
-			gate := f.backend.sessions[0].options.Gate
-
-			for name, ask := range asks {
-				if got := gate.Allow(t.Context(), ask); got != mode.expected[name] {
-					t.Errorf("%s: Allow = %v, want %v", name, got, mode.expected[name])
-				}
-			}
-		})
-	}
-}
-
 // Feature: 排程器維護
 //
 //	Scenario: 每次 tick 修剪稽核紀錄到最近 10000 筆（go-schedules: Audit log is bounded）
@@ -648,12 +620,12 @@ func Test_Service_StartsTicksAndStops(t *testing.T) {
 	service := scheduler.NewService(scheduler.Dependencies{
 		Due: schedulequery.NewListDue(f.repository), Get: schedulequery.NewGetSchedule(f.repository),
 		Claim: schedulecommand.NewClaimSchedule(f.repository, publisher), Record: schedulecommand.NewRecordScheduleRun(f.repository, publisher),
-		Projects: projectReader{fixture: f}, Audit: auditcommand.NewAddAuditLog(f.audit, time.Now), Trim: auditcommand.NewTrimAuditLog(f.audit),
+		Audit: auditcommand.NewAddAuditLog(f.audit, time.Now), Trim: auditcommand.NewTrimAuditLog(f.audit),
 		Resolver: f.resolver, Replies: f.replies, Runs: f.runTokens(),
 	}, executor)
 	before := executor.ExecuteNow(t.Context(), 1)
 
-	stop := service.Start(t.Context(), scheduler.Options{PollInterval: time.Hour, MaxLateness: time.Hour, Messenger: f.messenger, Workdir: f.workdir, Now: func() time.Time { return f.now }})
+	stop := service.Start(t.Context(), scheduler.Options{PollInterval: time.Hour, MaxLateness: time.Hour, Messenger: f.messenger, Now: func() time.Time { return f.now }})
 	deadline := time.Now().Add(5 * time.Second)
 	for len(f.messenger.texts()) == 0 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)

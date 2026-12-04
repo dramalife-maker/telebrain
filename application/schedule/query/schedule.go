@@ -20,7 +20,7 @@ func NewListSchedules(repository schedule.Repository) *ListSchedules {
 	return &ListSchedules{repository: repository}
 }
 
-// Handle returns every schedule with its project name, or those matching a status filter (active, paused, failed or
+// Handle returns every schedule, or those matching a status filter (active, paused, failed or
 // done); an empty filter or "all" keeps everything and any other filter matches nothing.
 func (query *ListSchedules) Handle(ctx context.Context, status string) ([]schedule.Schedule, error) {
 	rows, err := query.repository.List(ctx)

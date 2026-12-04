@@ -150,9 +150,7 @@ function followupFilterTabs() {
 }
 
 function followupMeta(row) {
-  const parts = [row.agent_type || '—'];
-  if (row.project) parts.push('專案 ' + row.project);
-  return parts.join(' · ');
+  return row.agent_type || '—';
 }
 
 function followupProgress(row) {

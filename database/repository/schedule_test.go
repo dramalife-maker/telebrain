@@ -52,8 +52,8 @@ func draftAt(title, next string) schedule.Draft {
 //	  Then 欄位相同、狀態 active、沒有暫停與執行紀錄；資料庫裡的 next_run 是帶 +08:00 的台灣時間文字；不存在的 id 回 nil
 func Test_ScheduleRepository_AddAndGet(t *testing.T) {
 	ctx, repository := newScheduleFixture(t)
-	thread, project, agent, model := int64(1348), int64(1), "fake", "opus"
-	draft := schedule.Draft{Title: "晨會", Kind: "agent", Prompt: "整理待辦", Cron: "2026-08-03 09:00", NextRun: at("2026-08-03 01:00"), Sphere: "work", ChatID: -1002346896729, ThreadID: &thread, ProjectID: &project, AgentType: &agent, AgentModel: &model}
+	thread, agent, model := int64(1348), "fake", "opus"
+	draft := schedule.Draft{Title: "晨會", Kind: "agent", Prompt: "整理待辦", Cron: "2026-08-03 09:00", NextRun: at("2026-08-03 01:00"), Sphere: "work", ChatID: -1002346896729, ThreadID: &thread, AgentType: &agent, AgentModel: &model}
 
 	id, err := repository.Add(ctx, draft, at("2026-08-01 00:00"))
 	got, getErr := repository.Get(ctx, id)
@@ -67,7 +67,7 @@ func Test_ScheduleRepository_AddAndGet(t *testing.T) {
 		t.Fatalf("add %v, get %v %v, missing %v %v", err, got, getErr, missing, missingErr)
 	}
 	if got.Title != "晨會" || got.Kind != "agent" || got.IsRecurring || got.Status != "active" || got.ChatID != -1002346896729 || *got.ThreadID != 1348 ||
-		*got.ProjectID != 1 || *got.AgentType != "fake" || *got.AgentModel != "opus" || got.PausedAt != nil || got.LastRunAt != nil || got.LastResult != nil || !got.NextRun.Equal(at("2026-08-03 01:00")) {
+		*got.AgentType != "fake" || *got.AgentModel != "opus" || got.PausedAt != nil || got.LastRunAt != nil || got.LastResult != nil || !got.NextRun.Equal(at("2026-08-03 01:00")) {
 		t.Fatalf("schedule = %+v", got)
 	}
 	if stored != "2026-08-03 09:00:00+08:00" {
@@ -77,16 +77,16 @@ func Test_ScheduleRepository_AddAndGet(t *testing.T) {
 
 // Feature: 排程儲存
 //
-//	Scenario: 列表含專案名稱，進行中在前、已結束在後，下次執行由早到晚、未排定的最後（go-schedules: Schedule deletion and status filters）
-//	  Given 下次執行為 3 日、1 日的進行中排程、一筆已結束與一筆未排定的進行中排程，其一綁專案 alpha
+//	Scenario: 列表進行中在前、已結束在後，下次執行由早到晚、未排定的最後（go-schedules: Schedule deletion and status filters）
+//	  Given 下次執行為 3 日、1 日的進行中排程、一筆已結束與一筆未排定的進行中排程
 //	  When 列出
-//	  Then 順序是 1 日、3 日、未排定、已結束；專案名稱帶出
-func Test_ScheduleRepository_ListOrdersAndNamesTheProject(t *testing.T) {
+//	  Then 順序是 1 日、3 日、未排定、已結束
+func Test_ScheduleRepository_ListOrders(t *testing.T) {
 	ctx, repository := newScheduleFixture(t)
-	project, agent := int64(1), "fake"
+	agent := "fake"
 	third := draftAt("third", "2026-08-03 01:00")
-	third.Kind, third.ProjectID, third.AgentType = "agent", &project, &agent
-	idThird, _ := repository.Add(ctx, third, at("2026-08-01 00:00"))
+	third.Kind, third.AgentType = "agent", &agent
+	_, _ = repository.Add(ctx, third, at("2026-08-01 00:00"))
 	_, _ = repository.Add(ctx, draftAt("first", "2026-08-01 01:00"), at("2026-08-01 00:00"))
 	idDone, _ := repository.Add(ctx, draftAt("done", "2026-08-02 01:00"), at("2026-08-01 00:00"))
 	_, _ = repository.Cancel(ctx, idDone)
@@ -104,36 +104,31 @@ func Test_ScheduleRepository_ListOrdersAndNamesTheProject(t *testing.T) {
 	if err != nil || len(titles) != 4 || titles[0] != "first" || titles[1] != "third" || titles[2] != "unset" || titles[3] != "done" {
 		t.Fatalf("titles %v, err %v", titles, err)
 	}
-	for _, row := range listed {
-		if row.ID == idThird && (row.ProjectName == nil || *row.ProjectName != "alpha") {
-			t.Fatalf("project name = %v", row.ProjectName)
-		}
-	}
 }
 
 // Feature: 排程儲存
 //
 //	Scenario: 部分更新只改帶值的欄位、可清掉選填欄位，只對進行中的排程生效（go-schedules: Schedule data and tool parity）
-//	  Given 一筆 agent 排程（model、專案）與一筆已結束的排程
-//	  When 改標題與規則、清掉 model 與專案、改已結束的排程、送出空更新
+//	  Given 一筆 agent 排程（有 model）與一筆已結束的排程
+//	  When 改標題與規則、清掉 model、改已結束的排程、送出空更新
 //	  Then 改到的欄位變了、其他不變；清掉的欄位為 NULL；已結束的不變且回 false；空更新回 false
 func Test_ScheduleRepository_PartialUpdate(t *testing.T) {
 	ctx, repository := newScheduleFixture(t)
-	project, agent, model := int64(1), "fake", "opus"
+	agent, model := "fake", "opus"
 	draft := draftAt("舊", "2026-08-03 01:00")
-	draft.Kind, draft.ProjectID, draft.AgentType, draft.AgentModel = "agent", &project, &agent, &model
+	draft.Kind, draft.AgentType, draft.AgentModel = "agent", &agent, &model
 	id, _ := repository.Add(ctx, draft, at("2026-08-01 00:00"))
 	doneID, _ := repository.Add(ctx, draftAt("結束", "2026-08-03 01:00"), at("2026-08-01 00:00"))
 	_, _ = repository.Cancel(ctx, doneID)
 	title, cron, recurring, next := "新", "30 9 * * 1", true, at("2026-08-03 01:30")
 
-	changed, err := repository.Update(ctx, id, schedule.Update{Title: &title, Cron: &cron, IsRecurring: &recurring, NextRun: &next, AgentModel: schedule.Clear[string](), ProjectID: schedule.Clear[int64]()})
+	changed, err := repository.Update(ctx, id, schedule.Update{Title: &title, Cron: &cron, IsRecurring: &recurring, NextRun: &next, AgentModel: schedule.Clear[string]()})
 	got, _ := repository.Get(ctx, id)
 	doneChanged, doneErr := repository.Update(ctx, doneID, schedule.Update{Title: &title})
 	doneRow, _ := repository.Get(ctx, doneID)
 	emptyChanged, emptyErr := repository.Update(ctx, id, schedule.Update{})
 
-	if err != nil || !changed || got.Title != "新" || got.Cron != "30 9 * * 1" || !got.NextRun.Equal(next) || got.AgentModel != nil || got.ProjectID != nil || *got.AgentType != "fake" || got.Prompt != draft.Prompt {
+	if err != nil || !changed || got.Title != "新" || got.Cron != "30 9 * * 1" || !got.NextRun.Equal(next) || got.AgentModel != nil || *got.AgentType != "fake" || got.Prompt != draft.Prompt {
 		t.Fatalf("changed %v err %v, row %+v", changed, err, got)
 	}
 	if doneErr != nil || doneChanged || doneRow.Title != "結束" || emptyErr != nil || emptyChanged {

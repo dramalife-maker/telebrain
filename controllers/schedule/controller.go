@@ -110,7 +110,7 @@ func (controller *Controller) Update(req *handler.BodyRequest[dto.UpdateRequest]
 		Cron: body.Cron, IsRecurring: body.IsRecurring,
 	}
 	if body.Agent != nil {
-		input.Agent = &command.ReplaceAgent{AgentType: body.Agent.AgentType, AgentModel: body.Agent.AgentModel, ProjectID: body.Agent.ProjectID}
+		input.Agent = &command.ReplaceAgent{AgentType: body.Agent.AgentType, AgentModel: body.Agent.AgentModel}
 	}
 	if err := controller.replace.Handle(req.Ctx.Context(), input); err != nil {
 		return failure(err, "更新排程失敗", "排程已結束，無法編輯")

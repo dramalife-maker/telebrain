@@ -132,7 +132,7 @@ func registerGeneralTools(server *toolServer, tools *GeneralTools) {
 			property{"months", integerSchema("要加減的月數，可為負數；用日曆加法。")},
 			property{"years", integerSchema("要加減的年數，可為負數。")}),
 		tools.DatetimeAdd)
-	register(server, "project_list", "列出可以派工的專案。只有列在這裡的專案 agent 碰得到。要加新專案用 project_propose。",
+	register(server, "project_list", "列出已啟用的專案與是否可寫。各 agent 能改哪些專案看它自己的可存取清單（設定 → Agent）。要加新專案用 project_propose。",
 		objectSchema(nil), func(ctx context.Context, _ struct{}) string { return tools.ProjectList(ctx) })
 	register(server, "project_propose", "提議註冊一個新專案，等使用者在聊天軟體上按確認。只能註冊成唯讀；不會直接生效。",
 		objectSchema([]string{"name", "path", "reason"},
@@ -174,7 +174,6 @@ func registerFollowupTools(server *toolServer, tools *FollowupTools) {
 			property{"agent_type", stringSchema("catalog 內的 agent 名稱。")},
 			property{"message_thread_id", stringSchema("回報目標 topic；一般對話省略或傳 null。")},
 			property{"interval_seconds", integerSchema("再查間隔秒數；省略為 300，下限 60。")},
-			property{"project", stringSchema("可選專案名稱。")},
 			property{"agent_model", stringSchema("可選，覆蓋該 agent 的預設 model。")},
 		),
 		tools.Add)
@@ -258,7 +257,6 @@ func registerScheduleTools(server *toolServer, tools *ScheduleTools) {
 			property{"is_recurring", &jsonschema.Schema{Type: "boolean", Description: "true 是週期（cron），false 是一次性。"}},
 			property{"sphere", stringSchema("'personal' 或 'work'。")},
 			property{"chat_id", stringSchema("排程觸發時要回報到哪個 chat；原樣帶入前綴裡的 chat_id，不要自己編。")},
-			property{"project", stringSchema("kind='agent' 時可選；static 時不可填。")},
 			property{"agent_type", stringSchema("kind='agent' 時必填；static 時不可填。")},
 			property{"agent_model", stringSchema("可選，覆蓋該 agent 的預設 model；static 時不可填。")},
 			property{"message_thread_id", stringSchema("結果送到哪個 topic；預設原樣帶入前綴裡的 thread。")},
@@ -268,7 +266,7 @@ func registerScheduleTools(server *toolServer, tools *ScheduleTools) {
 		func(ctx context.Context, _ struct{}) string { return tools.List(ctx) })
 	register(server, "schedule_get", "查一筆排程的完整內容，含 schedule_list 會截斷掉的完整 prompt。", scheduleID, tools.Get)
 	register(server, "schedule_edit",
-		"修改一個既有排程。只有帶值的參數會被改動，省略的維持原樣。可改 agent_type、agent_model（空字串清掉 model）、project、prompt、cron 等。改完會回報完整的排程內容。",
+		"修改一個既有排程。只有帶值的參數會被改動，省略的維持原樣。可改 agent_type、agent_model（空字串清掉 model）、prompt、cron 等。改完會回報完整的排程內容。",
 		objectSchema([]string{"schedule_id"},
 			property{"schedule_id", integerSchema("schedule_list 裡看到的編號。")},
 			property{"title", stringSchema("新標題。")},
@@ -278,7 +276,6 @@ func registerScheduleTools(server *toolServer, tools *ScheduleTools) {
 			property{"is_recurring", &jsonschema.Schema{Type: "boolean", Description: "true 是週期（cron），false 是一次性。"}},
 			property{"sphere", stringSchema("'personal' 或 'work'；省略代表不變。")},
 			property{"chat_id", stringSchema("新的回報 chat。")},
-			property{"project", stringSchema("傳空字串清掉目前綁定的專案；省略代表不變。static 時不可填非空值。")},
 			property{"agent_type", stringSchema("kind='agent' 時可改；必須是 catalog 裡有的 agent。省略代表不變。")},
 			property{"agent_model", stringSchema("覆蓋該 agent 的預設 model；傳空字串清掉（改回 catalog 預設）；省略代表不變。static 時不可填非空值。")},
 			property{"message_thread_id", stringSchema("傳空字串清掉（改送主對話）；省略代表不變。")},

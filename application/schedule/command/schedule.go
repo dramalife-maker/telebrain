@@ -24,14 +24,13 @@ func rejected(message string) error { return &schedule.RuleError{Message: messag
 type CreateSchedule struct {
 	repository schedule.Repository
 	settings   scheduling.SettingsSource
-	projects   schedule.ProjectLookup
 	publisher  event.Publisher
 	now        func() time.Time
 }
 
 // NewCreateSchedule creates the command; now is time.Now in production.
-func NewCreateSchedule(repository schedule.Repository, settings scheduling.SettingsSource, projects schedule.ProjectLookup, publisher event.Publisher, now func() time.Time) *CreateSchedule {
-	return &CreateSchedule{repository: repository, settings: settings, projects: projects, publisher: publisher, now: now}
+func NewCreateSchedule(repository schedule.Repository, settings scheduling.SettingsSource, publisher event.Publisher, now func() time.Time) *CreateSchedule {
+	return &CreateSchedule{repository: repository, settings: settings, publisher: publisher, now: now}
 }
 
 // Handle validates the input as the Rust implementation does and stores it. The chat must be one of the allowed
@@ -45,7 +44,7 @@ func (command *CreateSchedule) Handle(ctx context.Context, input schedule.NewInp
 	if !settings.AllowsChat(input.ChatID) {
 		return 0, rejected(schedule.OutsideAllowlist)
 	}
-	draft, err := schedule.ValidateNew(ctx, input, settings, command.projects, command.now())
+	draft, err := schedule.ValidateNew(input, settings, command.now())
 	if err != nil {
 		return 0, err
 	}
@@ -83,8 +82,8 @@ func sameThread(left, right *int64) bool {
 	return *left == *right
 }
 
-// EditInput is the brain's schedule_edit: only the fields that are set change; an empty project, agent model or
-// thread clears it.
+// EditInput is the brain's schedule_edit: only the fields that are set change; an empty agent model or thread clears
+// it.
 type EditInput struct {
 	ID          int64
 	Title       *string
@@ -95,7 +94,6 @@ type EditInput struct {
 	Sphere      *string
 	ChatID      *string
 	ThreadID    *string
-	Project     *string
 	AgentType   *string
 	AgentModel  *string
 }
@@ -104,14 +102,13 @@ type EditInput struct {
 type EditSchedule struct {
 	repository schedule.Repository
 	settings   scheduling.SettingsSource
-	projects   schedule.ProjectLookup
 	publisher  event.Publisher
 	now        func() time.Time
 }
 
 // NewEditSchedule creates the command.
-func NewEditSchedule(repository schedule.Repository, settings scheduling.SettingsSource, projects schedule.ProjectLookup, publisher event.Publisher, now func() time.Time) *EditSchedule {
-	return &EditSchedule{repository: repository, settings: settings, projects: projects, publisher: publisher, now: now}
+func NewEditSchedule(repository schedule.Repository, settings scheduling.SettingsSource, publisher event.Publisher, now func() time.Time) *EditSchedule {
+	return &EditSchedule{repository: repository, settings: settings, publisher: publisher, now: now}
 }
 
 // Handle applies the edit and returns the schedule as stored; failures are *schedule.NotFoundError,
@@ -131,7 +128,7 @@ func (command *EditSchedule) Handle(ctx context.Context, input EditInput) (sched
 	if err != nil {
 		return schedule.Schedule{}, err
 	}
-	update, err := command.build(ctx, input, *row, settings)
+	update, err := command.build(input, *row, settings)
 	if err != nil {
 		return schedule.Schedule{}, err
 	}
@@ -153,7 +150,7 @@ func (command *EditSchedule) Handle(ctx context.Context, input EditInput) (sched
 	return *updated, nil
 }
 
-func (command *EditSchedule) build(ctx context.Context, input EditInput, row schedule.Schedule, settings schedule.Settings) (schedule.Update, error) {
+func (command *EditSchedule) build(input EditInput, row schedule.Schedule, settings schedule.Settings) (schedule.Update, error) {
 	var update schedule.Update
 	if input.Title != nil {
 		title := strings.TrimSpace(*input.Title)
@@ -205,7 +202,7 @@ func (command *EditSchedule) build(ctx context.Context, input EditInput, row sch
 		if err != nil {
 			return update, err
 		}
-	} else if err := command.buildAgent(ctx, input, row, settings, &update); err != nil {
+	} else if err := command.buildAgent(input, row, settings, &update); err != nil {
 		return update, err
 	}
 	if input.Cron != nil || input.IsRecurring != nil {
@@ -226,17 +223,17 @@ func (command *EditSchedule) build(ctx context.Context, input EditInput, row sch
 }
 
 func (command *EditSchedule) buildStatic(input EditInput, update *schedule.Update) error {
-	if nonEmpty(input.AgentType) || nonEmpty(input.AgentModel) || nonEmpty(input.Project) {
-		return rejected("錯誤：kind=static 時不能設定 agent_type、agent_model 或 project。")
+	if nonEmpty(input.AgentType) || nonEmpty(input.AgentModel) {
+		return rejected("錯誤：kind=static 時不能設定 agent_type 或 agent_model。")
 	}
 	if input.Kind != nil {
 		update.Kind = input.Kind
-		update.AgentType, update.AgentModel, update.ProjectID = schedule.Clear[string](), schedule.Clear[string](), schedule.Clear[int64]()
+		update.AgentType, update.AgentModel = schedule.Clear[string](), schedule.Clear[string]()
 	}
 	return nil
 }
 
-func (command *EditSchedule) buildAgent(ctx context.Context, input EditInput, row schedule.Schedule, settings schedule.Settings, update *schedule.Update) error {
+func (command *EditSchedule) buildAgent(input EditInput, row schedule.Schedule, settings schedule.Settings, update *schedule.Update) error {
 	effective := row.AgentType
 	if input.AgentType != nil {
 		effective = input.AgentType
@@ -257,16 +254,6 @@ func (command *EditSchedule) buildAgent(ctx context.Context, input EditInput, ro
 		update.AgentModel = schedule.Clear[string]()
 		if *input.AgentModel != "" {
 			update.AgentModel = schedule.Some(*input.AgentModel)
-		}
-	}
-	if input.Project != nil {
-		update.ProjectID = schedule.Clear[int64]()
-		if *input.Project != "" {
-			id, err := schedule.ResolveProject(ctx, command.projects, *input.Project)
-			if err != nil {
-				return err
-			}
-			update.ProjectID = schedule.Some(id)
 		}
 	}
 	if input.Kind != nil {
@@ -317,21 +304,19 @@ type ReplaceInput struct {
 type ReplaceAgent struct {
 	AgentType  string
 	AgentModel *string
-	ProjectID  *int64
 }
 
 // ReplaceSchedule rewrites an active schedule as the console does.
 type ReplaceSchedule struct {
 	repository schedule.Repository
 	settings   scheduling.SettingsSource
-	projects   schedule.ProjectLookup
 	publisher  event.Publisher
 	now        func() time.Time
 }
 
 // NewReplaceSchedule creates the command.
-func NewReplaceSchedule(repository schedule.Repository, settings scheduling.SettingsSource, projects schedule.ProjectLookup, publisher event.Publisher, now func() time.Time) *ReplaceSchedule {
-	return &ReplaceSchedule{repository: repository, settings: settings, projects: projects, publisher: publisher, now: now}
+func NewReplaceSchedule(repository schedule.Repository, settings scheduling.SettingsSource, publisher event.Publisher, now func() time.Time) *ReplaceSchedule {
+	return &ReplaceSchedule{repository: repository, settings: settings, publisher: publisher, now: now}
 }
 
 // Handle applies the replacement; failures are a *schedule.RuleError, *schedule.NotFoundError,
@@ -381,7 +366,7 @@ func (command *ReplaceSchedule) Handle(ctx context.Context, input ReplaceInput) 
 		}
 		update.Cron, update.IsRecurring, update.NextRun = &cron, input.IsRecurring, &next
 	}
-	if err := command.replaceAgent(ctx, input.Agent, settings, &update); err != nil {
+	if err := command.replaceAgent(input.Agent, settings, &update); err != nil {
 		return err
 	}
 	if err := guardTarget(settings, *row, update); err != nil {
@@ -398,11 +383,11 @@ func (command *ReplaceSchedule) Handle(ctx context.Context, input ReplaceInput) 
 	return nil
 }
 
-func (command *ReplaceSchedule) replaceAgent(ctx context.Context, agent *ReplaceAgent, settings schedule.Settings, update *schedule.Update) error {
+func (command *ReplaceSchedule) replaceAgent(agent *ReplaceAgent, settings schedule.Settings, update *schedule.Update) error {
 	if agent == nil {
 		static := schedule.KindStatic
 		update.Kind = &static
-		update.AgentType, update.AgentModel, update.ProjectID = schedule.Clear[string](), schedule.Clear[string](), schedule.Clear[int64]()
+		update.AgentType, update.AgentModel = schedule.Clear[string](), schedule.Clear[string]()
 		return nil
 	}
 	agentType := strings.TrimSpace(agent.AgentType)
@@ -411,15 +396,6 @@ func (command *ReplaceSchedule) replaceAgent(ctx context.Context, agent *Replace
 	}
 	if !contains(settings.ConfiguredAgents, agentType) {
 		return rejected(fmt.Sprintf("沒有 %q 這個 agent", agentType))
-	}
-	if agent.ProjectID != nil {
-		exists, err := command.projects.Exists(ctx, *agent.ProjectID)
-		if err != nil {
-			return fmt.Errorf("verify project: %w", err)
-		}
-		if !exists {
-			return rejected("找不到專案")
-		}
 	}
 	kind := schedule.KindAgent
 	update.Kind = &kind
@@ -432,7 +408,6 @@ func (command *ReplaceSchedule) replaceAgent(ctx context.Context, agent *Replace
 		}
 		update.AgentModel = schedule.Some(model)
 	}
-	update.ProjectID = schedule.Optional[int64]{Set: true, Value: agent.ProjectID}
 	return nil
 }
 

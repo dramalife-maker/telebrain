@@ -71,7 +71,7 @@ func Test_EditSchedule_TargetChange_RespectsTheAllowlist_Table(t *testing.T) {
 			f := newFixture()
 			id := f.seed(t)
 			f.source = fake.Settings{Value: allowing(testCase.allowed...)}
-			edit := command.NewEditSchedule(f.repository, f.source, f.projects, f.publisher, f.clock)
+			edit := command.NewEditSchedule(f.repository, f.source, f.publisher, f.clock)
 
 			_, err := edit.Handle(t.Context(), command.EditInput{ID: id, Title: text("改過"), ChatID: testCase.chat, ThreadID: testCase.thread})
 
@@ -95,7 +95,7 @@ func Test_ReplaceSchedule_TargetChange_RespectsTheAllowlist_Table(t *testing.T) 
 			f := newFixture()
 			id := f.seed(t)
 			f.source = fake.Settings{Value: allowing(testCase.allowed...)}
-			replace := command.NewReplaceSchedule(f.repository, f.source, f.projects, f.publisher, f.clock)
+			replace := command.NewReplaceSchedule(f.repository, f.source, f.publisher, f.clock)
 			chat := "1001"
 			if testCase.chat != nil {
 				chat = *testCase.chat

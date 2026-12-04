@@ -41,7 +41,6 @@ type FollowupAddArguments struct {
 	AgentType       string      `json:"agent_type"`
 	ThreadID        *FlexibleID `json:"message_thread_id"`
 	IntervalSeconds *int64      `json:"interval_seconds"`
-	Project         *string     `json:"project"`
 	AgentModel      *string     `json:"agent_model"`
 }
 
@@ -70,7 +69,7 @@ func followupFailure(err error) string {
 func (tools *FollowupTools) Add(ctx context.Context, arguments FollowupAddArguments) string {
 	input := followupcommand.NewInput{
 		Title: arguments.Title, Prompt: arguments.Prompt, ChatID: string(arguments.ChatID), ThreadID: identifierText(arguments.ThreadID),
-		AgentType: arguments.AgentType, AgentModel: arguments.AgentModel, Project: arguments.Project, IntervalSeconds: arguments.IntervalSeconds,
+		AgentType: arguments.AgentType, AgentModel: arguments.AgentModel, IntervalSeconds: arguments.IntervalSeconds,
 	}
 	if input.ThreadID == nil && tools.threads != nil {
 		if thread, found := tools.threads.SoleThread(ctx, strings.TrimSpace(input.ChatID)); found {

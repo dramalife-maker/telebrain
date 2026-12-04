@@ -50,12 +50,12 @@ func (gate *ToolGate) Allow(ctx context.Context, ask domain.PermissionAsk) bool 
 		return true
 	}
 	slog.WarnContext(ctx, "brain refused beyond its permission", "kind", ask.Kind, "title", ask.Title)
-	recordRefusal(ctx, gate.audit, ask)
+	RecordRefusal(ctx, gate.audit, ask)
 	return false
 }
 
-// recordRefusal writes the audit log line of a refused request; a failed write is only logged.
-func recordRefusal(ctx context.Context, audit AuditWriter, ask domain.PermissionAsk) {
+// RecordRefusal writes the audit log line of a refused request; a failed write is only logged.
+func RecordRefusal(ctx context.Context, audit AuditWriter, ask domain.PermissionAsk) {
 	if audit == nil {
 		return
 	}
@@ -95,24 +95,55 @@ const notebookTool = "NotebookEdit"
 // switchModeKind is the kind of ExitPlanMode and EnterPlanMode.
 const switchModeKind = "switchmode"
 
+// ChangesFiles tells whether ask edits, removes or moves files.
+func ChangesFiles(ask domain.PermissionAsk) bool {
+	return isEdit(ask) || ask.Kind == "delete" || ask.Kind == "move"
+}
+
+func isEdit(ask domain.PermissionAsk) bool {
+	return ask.Kind == "edit" || ask.Kind == otherKind && ask.Title == notebookTool
+}
+
+// MayRunCommands tells whether the agent may access an enabled, writable project; a list that cannot be read answers
+// no.
+func (gate *HomeGate) MayRunCommands(ctx context.Context) bool {
+	return len(gate.writableProjects(ctx)) > 0
+}
+
+// writableProjects are the folders of the accessible, enabled, writable projects, read at every call.
+func (gate *HomeGate) writableProjects(ctx context.Context) []string {
+	if gate.projects == nil {
+		return nil
+	}
+	listed, err := gate.projects.Handle(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "could not list the projects for a permission request", "error", err)
+	}
+	var folders []string
+	for _, candidate := range listed {
+		if candidate.Enabled && candidate.Writable && slices.Contains(gate.accessible, candidate.ID) {
+			folders = append(folders, candidate.Path)
+		}
+	}
+	return folders
+}
+
 // Allow implements domain.PermissionGate.
 func (gate *HomeGate) Allow(ctx context.Context, ask domain.PermissionAsk) bool {
 	if ask.AsksUser || ask.Kind == switchModeKind {
 		slog.WarnContext(ctx, "refused a request that needs an interactive prompt", "kind", ask.Kind, "title", ask.Title)
-		recordRefusal(ctx, gate.audit, ask)
+		RecordRefusal(ctx, gate.audit, ask)
 		return false
 	}
-	isEdit := ask.Kind == "edit" || ask.Kind == otherKind && ask.Title == notebookTool
-	isRemoval := ask.Kind == "delete" || ask.Kind == "move"
-	if !isEdit && !isRemoval {
+	if !ChangesFiles(ask) {
 		return true
 	}
 	// the content of an edit may look like a path; a removal or a move must have no field that could name another file
-	if len(ask.Paths) > 0 && !ask.TargetsMalformed && (isEdit || !ask.PathsUnsafe) && gate.holds(ctx, ask.Paths) {
+	if len(ask.Paths) > 0 && !ask.TargetsMalformed && (isEdit(ask) || !ask.PathsUnsafe) && gate.holds(ctx, ask.Paths) {
 		return true
 	}
 	slog.WarnContext(ctx, "refused a file edit outside the home and the writable projects", "kind", ask.Kind, "title", ask.Title)
-	recordRefusal(ctx, gate.audit, ask)
+	RecordRefusal(ctx, gate.audit, ask)
 	return false
 }
 
@@ -137,18 +168,7 @@ func (gate *HomeGate) holds(ctx context.Context, paths []string) bool {
 // writableRoots are the real paths of the home and of the writable projects, read at every ask so that a change of a
 // project counts at once. A list that cannot be read leaves the home.
 func (gate *HomeGate) writableRoots(ctx context.Context) []string {
-	folders := []string{gate.home}
-	if gate.projects != nil {
-		listed, err := gate.projects.Handle(ctx)
-		if err != nil {
-			slog.WarnContext(ctx, "could not list the projects for a permission request", "error", err)
-		}
-		for _, candidate := range listed {
-			if candidate.Enabled && candidate.Writable && slices.Contains(gate.accessible, candidate.ID) {
-				folders = append(folders, candidate.Path)
-			}
-		}
-	}
+	folders := append([]string{gate.home}, gate.writableProjects(ctx)...)
 	roots := make([]string, 0, len(folders))
 	for _, folder := range folders {
 		if root, ok := project.RealPath(folder); ok && root != "" {

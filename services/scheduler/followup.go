@@ -13,7 +13,6 @@ import (
 	domain "telebrain/domain/agent"
 	"telebrain/domain/chat"
 	"telebrain/domain/followup"
-	"telebrain/domain/project"
 	"telebrain/domain/relay"
 	"telebrain/services/brain"
 )
@@ -114,17 +113,9 @@ func (scheduler *Scheduler) runFollowupAgent(ctx context.Context, row followup.F
 	if err != nil {
 		return err
 	}
-	var target *project.Project
-	if row.ProjectID != nil {
-		found, err := scheduler.deps.Projects.Handle(ctx, *row.ProjectID)
-		if err != nil {
-			return fmt.Errorf("followup #%d 指向的專案不見了或被停用了", row.ID)
-		}
-		target = &found
-	}
-	cwd, writable := scheduler.options.Workdir, false
-	if target != nil {
-		cwd, writable = target.Path, target.Writable
+	place, err := scheduler.workplace(ctx, row.AgentType, scheduler.followupTitles)
+	if err != nil {
+		return err
 	}
 	model := resolved.Model
 	if row.AgentModel != nil {
@@ -142,7 +133,7 @@ func (scheduler *Scheduler) runFollowupAgent(ctx context.Context, row followup.F
 	var mutex sync.Mutex
 	var transcript []string
 	session, err := resolved.Backend.Open(ctx, domain.OpenOptions{
-		Cwd: cwd, Mode: domain.ModeAuto, Gate: scheduler.followupGate(writable), Model: model, Effort: resolved.Effort,
+		Cwd: place.home, Mode: domain.ModeAuto, Gate: place.gate, AskBeforeEveryTool: domain.AsksBeforeEveryTool(resolved), Model: model, Effort: resolved.Effort,
 		MCPServers: []domain.MCPServer{server},
 		OnEvent: func(event domain.Event) {
 			if event.Kind == domain.EventText {
@@ -155,7 +146,7 @@ func (scheduler *Scheduler) runFollowupAgent(ctx context.Context, row followup.F
 	if err != nil {
 		return err
 	}
-	finished, promptErr := session.Prompt(ctx, followupPrompt(row, scheduler.options.MCPServer.Name))
+	finished, promptErr := session.Prompt(ctx, followupPrompt(row, scheduler.options.MCPServer.Name, place.note))
 	if closeErr := session.Close(ctx); closeErr != nil {
 		slog.WarnContext(ctx, "could not close the followup session", "id", row.ID, "error", closeErr)
 	}
@@ -231,9 +222,9 @@ func (scheduler *Scheduler) reportFollowup(ctx context.Context, row followup.Fol
 	}
 }
 
-// followupPrompt is the briefing put before the prompt of a followup each time it runs; it carries the marker the
-// short-lived agent recognises.
-func followupPrompt(row followup.Followup, serverName string) string {
+// followupPrompt is the briefing and the access note put before the prompt of a followup each time it runs; it carries
+// the marker the short-lived agent recognises.
+func followupPrompt(row followup.Followup, serverName, note string) string {
 	thread := "，不要帶 thread"
 	if row.ThreadID != nil {
 		thread = fmt.Sprintf("，thread=%d", *row.ThreadID)
@@ -242,5 +233,5 @@ func followupPrompt(row followup.Followup, serverName string) string {
 		"用可用工具查進度；過程進度用 %s 的 send_message 回報（chat_id=%d%s）。\n"+
 		"判定完成時必須呼叫 %s 的 followup_complete，帶 followup_id=%d 與 result_summary。\n"+
 		"權限詢問一律視為拒絕，不要等人回答。\n\n"+
-		"---\n\n%s", row.ID, serverName, row.ChatID, thread, serverName, row.ID, row.Prompt)
+		"%s---\n\n%s", row.ID, serverName, row.ChatID, thread, serverName, row.ID, note, row.Prompt)
 }

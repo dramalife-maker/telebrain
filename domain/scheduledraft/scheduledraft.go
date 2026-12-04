@@ -24,7 +24,6 @@ type Context struct {
 	HomeThreadID *string
 	Agents       []string
 	BrainAgent   string
-	Projects     []string
 }
 
 // Draft is the schedule an agent proposed, as it wrote it.
@@ -37,7 +36,6 @@ type Draft struct {
 	Sphere      string
 	ChatID      string
 	AgentType   *string
-	Project     *string
 }
 
 // BuildPrompt is the prompt that asks the agent for one schedule.
@@ -51,13 +49,13 @@ func BuildPrompt(sentence string, context Context) string {
 		thread = *context.HomeThreadID
 	}
 	return fmt.Sprintf("請將使用者描述整理成一個排程，只輸出單一 JSON 物件。無法整理時只輸出 {\"error\":\"原因\"}。\n"+
-		"目前本地時間：%s\n時區：%s\n允許聊天（id: label）：\n%s\n主場 chat：%s\n主場 thread：%s\n啟用 agent：%s\n大腦 agent：%s\n啟用專案：%s\n"+
+		"目前本地時間：%s\n時區：%s\n允許聊天（id: label）：\n%s\n主場 chat：%s\n主場 thread：%s\n啟用 agent：%s\n大腦 agent：%s\n"+
 		"未指名聊天時用主場；agent 未指名時用大腦 agent；sphere 不明時用 personal。static 的 prompt 是要傳送的文字，agent 的 prompt 是交給 agent 的指令。"+
 		"使用 recurring cron 五欄式或一次性本地時間 YYYY-MM-DD HH:MM。\n"+
-		"輸出格式：{\"title\":\"…\",\"kind\":\"static|agent\",\"prompt\":\"…\",\"is_recurring\":true,\"cron\":\"0 9 * * 1\",\"sphere\":\"personal|work\",\"chat_id\":\"…\",\"agent_type\":null,\"project\":null}\n"+
+		"輸出格式：{\"title\":\"…\",\"kind\":\"static|agent\",\"prompt\":\"…\",\"is_recurring\":true,\"cron\":\"0 9 * * 1\",\"sphere\":\"personal|work\",\"chat_id\":\"…\",\"agent_type\":null}\n"+
 		"使用者描述：\n%s",
 		context.LocalNow, context.Timezone, strings.Join(chats, "\n"), context.HomeChatID, thread,
-		strings.Join(context.Agents, ", "), context.BrainAgent, strings.Join(context.Projects, ", "), sentence)
+		strings.Join(context.Agents, ", "), context.BrainAgent, sentence)
 }
 
 // DeclinedError is an answer that is no schedule: the agent said it could not make one, or its answer lacks a field.
@@ -94,22 +92,19 @@ func Parse(text string) (Draft, error) {
 		}
 		*field.target = got
 	}
-	for _, key := range []string{"agent_type", "project"} {
-		entry, present := value[key]
-		if !present {
-			return Draft{}, &DeclinedError{Reason: "缺少欄位 " + key}
-		}
-		if _, isText := entry.(string); entry != nil && !isText {
-			return Draft{}, &DeclinedError{Reason: "欄位 " + key + " 格式錯誤"}
-		}
+	agentType, present := value["agent_type"]
+	if !present {
+		return Draft{}, &DeclinedError{Reason: "缺少欄位 agent_type"}
+	}
+	if _, isText := agentType.(string); agentType != nil && !isText {
+		return Draft{}, &DeclinedError{Reason: "欄位 agent_type 格式錯誤"}
 	}
 	recurring, isFlag := value["is_recurring"].(bool)
 	if !isFlag {
 		return Draft{}, &DeclinedError{Reason: "缺少欄位 is_recurring"}
 	}
 	draft.IsRecurring = recurring
-	draft.AgentType = optionalText(value["agent_type"])
-	draft.Project = optionalText(value["project"])
+	draft.AgentType = optionalText(agentType)
 	return draft, nil
 }
 

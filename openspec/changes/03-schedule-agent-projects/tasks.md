@@ -1,0 +1,19 @@
+## 1. Migration
+
+- [x] 1.1 依 design.md「Migration（dev:dba 已審）」新增 migration（排在 `01-agent-home` 的 migration 之後）：守衛 `schedules.project_id` 已不存在時跳過；先以 design.md 的 SQL 把（agent、專案）組合 `INSERT OR IGNORE` 進 `agent_projects`，再以 `rebuildTable` 重建 `schedules`、`followups`（欄位清單取 `sqlite_master` 現況、只去掉 `project_id`）並重建 `idx_schedules_due`、`idx_followups_due`、`idx_followups_pending_notify`；新 DDL 不放進 schema.sql。驗證：`cmd/rdbms/migrate` 測試（暫存資料庫，以舊 migration 重播出升級前狀態）涵蓋組合搬移正確且無重複、`agent_type` 為 NULL 與未知 agent 略過、兩表無 `project_id`、三個索引存在、`foreign_key_check` 為空、列數不變、`Up` 跑兩次無變化。
+
+## 2. 執行與介面
+
+- [x] 2.1 [after: 1.1] 落實 Requirement「Agent schedule triggers execute via the catalog agent」與「Due followups run a fresh short-lived agent」：services/scheduler 的 agent 排程與追蹤事項依 design.md「重用 02 的機制」改以 agent 的家為工作目錄，開場附 `02-agent-session-home` 的可存取專案清單，權限用 design 的無人值守規則（選 B）；家無法使用時該次執行失敗並照現有規則回報。驗證：scheduler 單元測試涵蓋「Agent schedule runs in the agent home」「Followup runs in the agent home」、家無法使用時回報失敗；閘門單元測試涵蓋無可寫專案時指令被拒、有可寫專案時指令放行、家與可寫專案外改檔被拒、任意 MCP（含非內建）與 Skill、ToolSearch 放行、AskUserQuestion 被拒；Claude ACP 開啟參數帶 ask 設定。
+- [x] 2.2 [after: 1.1] 落實 Requirement「Schedule record fields and validation」「Shared schedule creation validation」「Panel edits the schedule rule and kind」「Schedule draft from a sentence」「Brain can create cancel and list followups via MCP」：依 design.md「拿掉的介面」，domain、repository、application、controllers 拿掉排程與追蹤事項的專案欄位；MCP `schedule_add`、`schedule_edit`、`followup_add` 移除 `project` 參數與說明；排程草稿 context 不列專案、草稿不含 `project`。驗證：單元與 controller 測試涵蓋「Schedules carry no project」、`PUT` 不帶 `agent` 清掉 agent 欄位、MCP 工具 schema 無 `project`、草稿 context 不含專案；契約測試（`GOWORK=off`）中涉及排程專案的斷言改為新行為後全綠。
+- [x] 2.3 [after: 2.2] 落實 Requirement「Read-first schedule fields」與「Create the confirmed schedule」：views/js/schedule 移除詳情的「專案」欄位與建立卡片的 `project`。驗證：`scripts/test-views.cjs` 既有排程詳情與建立情境改為無專案，新增斷言詳情不出現「專案」、建立請求不含 `project`，全部通過。
+
+## 3. 文件與整體驗證
+
+- [x] 3.1 [after: 2.1, 2.3] `AGENTS.md` 排程與追蹤事項段落改寫為在 agent 的家執行、使用可存取專案；`CHANGELOG.md` Unreleased 一句白話；README「權限模型」的排程段落與 MCP `project_list` 說明（不再寫「只有列在這裡的專案 agent 碰得到」）改為現行規則；`make build`、`make test`、`make linter`、`make wire` 通過，`gofmt -l`、`go vet` 乾淨，`scripts/test-views.cjs` 通過。
+
+- [ ] 3.2 [after: 3.1] README 架構段過時文字改為現行（一般對話 session 在 agent 的家執行、不再有任務 session）；刪除 `domain/permission` 中已無正式程式呼叫的 `Permits`／`Allows`／`Trigger`（先 grep 確認無呼叫者）。驗證：README 內容審查；`make build`、`make test`、`make linter` 通過。
+
+## 4. 擁有者驗收
+
+- [ ] 4.1 [after: 3.1] 升級重啟後，原本指定專案的 agent 排程仍能處理該專案（在 Agent 頁看到該專案已在對應 agent 的清單）；排程詳情不再有「專案」。

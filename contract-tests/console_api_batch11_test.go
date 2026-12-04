@@ -124,8 +124,11 @@ func Test_Followups_API_OnlyActive(t *testing.T) {
 	}
 	doneRow := doneList[0].(map[string]any)
 	if int64(readNumber(t, doneRow, "id")) != doneID || doneRow["status"] != "done" || doneRow["agent_type"] != "fake" ||
-		doneRow["result_summary"] != "部署完成" || doneRow["project"] != nil {
+		doneRow["result_summary"] != "部署完成" {
 		t.Fatalf("done row = %v", doneRow)
+	}
+	if _, hasProject := doneRow["project"]; hasProject {
+		t.Fatalf("a followup carries a project: %v", doneRow)
 	}
 	inst.Console.Expect(ctx, t, http.StatusBadRequest, http.MethodGet, "/api/followups?status=bogus", nil)
 

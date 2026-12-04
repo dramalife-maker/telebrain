@@ -40,10 +40,9 @@ func newScheduleFixture(threads ThreadResolver) *scheduleFixture {
 	now := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
 	var settings scheduling.SettingsSource = schedulefake.Settings{Value: schedule.Settings{Agents: []string{"a2", "fake"}, ConfiguredAgents: []string{"a2", "fake"}, AllowedChats: []int64{1001}}}
-	projects := schedulefake.Projects{Enabled: map[string]int64{"alpha": 7}}
 	executor := &recordingExecutor{}
 	tools := NewScheduleTools(
-		schedulecommand.NewCreateSchedule(repository, settings, projects, publisher, clock), schedulecommand.NewEditSchedule(repository, settings, projects, publisher, clock),
+		schedulecommand.NewCreateSchedule(repository, settings, publisher, clock), schedulecommand.NewEditSchedule(repository, settings, publisher, clock),
 		schedulecommand.NewCancelSchedule(repository, publisher), schedulecommand.NewPauseSchedule(repository, publisher, clock),
 		schedulecommand.NewResumeSchedule(repository, publisher, clock),
 		schedulequery.NewListForTool(repository), schedulequery.NewGetSchedule(repository), threads, executor,
@@ -83,7 +82,7 @@ func Test_ScheduleTools_Add(t *testing.T) {
 	if first != wantFirst || !strings.Contains(second, "chat=1001 thread=77") {
 		t.Fatalf("first %q\nsecond %q", first, second)
 	}
-	if staticErr != "錯誤：kind=static 時不能設定 agent_type、agent_model 或 project。" || agentErr != `錯誤：沒有 "nope" 這個 agent。可用的是：["a2", "fake"]` ||
+	if staticErr != "錯誤：kind=static 時不能設定 agent_type 或 agent_model。" || agentErr != `錯誤：沒有 "nope" 這個 agent。可用的是：["a2", "fake"]` ||
 		expiredErr != `錯誤："2026-07-01 09:00" 已經過去了，排這個時間永遠不會觸發。` || len(stored) != 2 {
 		t.Fatalf("static %q, agent %q, expired %q, stored %d", staticErr, agentErr, expiredErr, len(stored))
 	}

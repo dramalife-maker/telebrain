@@ -784,6 +784,7 @@ async function check(name, body) {
 (async () => {
   const browser = await chromium.launch({ headless: true, ...(process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {}) });
   try {
+    // spectra-scenario: schedule-console / Create
     await check('schedule sentence create supports preview, edit, create, and mobile width', async () => {
       const testConfig = { ...config, chat: { ...config.chat, group_id: 123, allowed: { 123: { label: '主場' } } }, agents: { 'claude-code': { enabled: true } } };
       const { context, page, calls } = await fixture(browser, { config: testConfig });
@@ -803,7 +804,7 @@ async function check(name, body) {
       await page.setViewportSize({ width: 1440, height: 1000 });
       await context.route('**/api/schedules/draft', async route => {
         await new Promise(resolve => setTimeout(resolve, 350));
-        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, draft: { title: '寫週報', kind: 'static', prompt: '記得寫週報', is_recurring: true, cron: '0 9 * * 1', sphere: 'work', chat_id: '123', message_thread_id: null, agent_type: null, project: null, agent_model: null, next_run: '2026-11-16 01:00:00' } }) });
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, draft: { title: '寫週報', kind: 'static', prompt: '記得寫週報', is_recurring: true, cron: '0 9 * * 1', sphere: 'work', chat_id: '123', message_thread_id: null, agent_type: null, agent_model: null, next_run: '2026-11-16 01:00:00' } }) });
       });
       await page.locator('#sc-submit').click();
       await page.getByText(/助理正在整理/).waitFor();
@@ -917,15 +918,20 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: schedule-console / Create fails
     await check('schedule advanced cron and create failure preserve edited fields', async () => {
       const testConfig = { ...config, chat: { ...config.chat, group_id: 123, allowed: { 123: { label: '主場' } } } };
       const { context, page } = await fixture(browser, { config: testConfig });
+      let failedBody;
       await context.route('**/api/schedules**', route => {
         const request = route.request();
         const pathname = new URL(request.url()).pathname;
-        if (pathname === '/api/schedules/draft') return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, draft: { title: '原標題', kind: 'static', prompt: '原內容', is_recurring: true, cron: '*/15 * * * *', sphere: 'personal', chat_id: '123', message_thread_id: null, agent_type: null, project: null, agent_model: null, next_run: '2026-11-16 01:00:00' } }) });
+        if (pathname === '/api/schedules/draft') return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, draft: { title: '原標題', kind: 'agent', prompt: '原內容', is_recurring: true, cron: '*/15 * * * *', sphere: 'personal', chat_id: '123', message_thread_id: null, agent_type: null, agent_model: null, next_run: '2026-11-16 01:00:00' } }) });
         if (pathname === '/api/schedules/preview') return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, next_run: '2026-11-16 01:00:00' }) });
-        if (request.method() === 'POST') return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ ok: false, error: '建立驗證失敗' }) });
+        if (request.method() === 'POST') {
+          failedBody = request.postDataJSON();
+          return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ ok: false, error: '建立驗證失敗' }) });
+        }
         return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, schedules: [] }) });
       });
       await page.locator('nav.tools [data-tool="schedule"]').click();
@@ -943,6 +949,8 @@ async function check(name, body) {
       assert.equal(await page.locator('#sc-title').inputValue(), '已修改標題');
       assert.equal(await page.locator('#sc-prompt').inputValue(), '已修改內容');
       assert.equal(await page.locator('#sc-cron').inputValue(), '0 10 * * *');
+      assert.equal(failedBody.kind, 'agent');
+      assert.equal(Object.hasOwn(failedBody, 'project'), false);
       await context.close();
     });
 
@@ -7971,6 +7979,12 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: schedule-console / Edit and save the title
+    // spectra-scenario: schedule-console / Save failure keeps edits
+    // spectra-scenario: schedule-console / Blank prompt
+    // spectra-scenario: schedule-console / Switching with unsaved edits
+    // spectra-scenario: schedule-console / Change the rule
+    // spectra-scenario: schedule-console / Switch to a reminder
     await check('schedule detail summary and read-first fields', async () => {
       const { context, page } = await fixture(browser);
       const longPrompt = '這是一段非常長的排程 Prompt 說明文字，長度需要超過八十個字元以觸發介面上的收合與展開全文功能。當文字超過八十個字時，詳情介面預設會將 Prompt 區塊高度限制在 5.1em 並隱藏溢出內容，並顯示「展開全文」按鈕供使用者點擊展開檢視完整內容。';
@@ -7979,19 +7993,19 @@ async function check(name, body) {
           id: 1, title: '晨報', kind: 'agent', is_recurring: true, cron: '0 7 * * 1-5',
           status: 'active', paused_at: null, last_run_at: null, last_result: null, last_error: null,
           chat_id: '123', message_thread_id: null, sphere: 'personal', prompt: longPrompt,
-          agent_type: 'claude-code', agent_model: null, project_id: null
+          agent_type: 'claude-code', agent_model: null
         },
         {
           id: 2, title: '失敗排程', kind: 'static', is_recurring: true, cron: '0 20 * * 0',
           status: 'active', paused_at: null, last_run_at: '2026-11-08 12:00:00', last_result: 'failed',
           last_error: 'agent timeout', chat_id: '123', message_thread_id: null, sphere: 'work',
-          prompt: '週日晚間備份檢查', agent_type: null, agent_model: null, project_id: null
+          prompt: '週日晚間備份檢查', agent_type: null, agent_model: null
         },
         {
           id: 3, title: '已結束排程', kind: 'static', is_recurring: true, cron: '0 9 * * 1',
           status: 'done', paused_at: null, last_run_at: null, last_result: null, last_error: null,
           chat_id: '123', message_thread_id: null, sphere: 'personal', prompt: '已完成',
-          agent_type: null, agent_model: null, project_id: null
+          agent_type: null, agent_model: null
         }
       ];
 
@@ -8061,6 +8075,9 @@ async function check(name, body) {
       await toggleBtn.click();
       assert.equal(await toggleBtn.innerText(), '展開全文');
       assert.notEqual(await promptVal.evaluate(el => window.getComputedStyle(el).maxHeight), 'none');
+
+      assert.equal(await page.locator('#schedule-field-model').count(), 1);
+      assert.doesNotMatch(await page.locator('#schedule-fields-card').innerText(), /專案/);
 
       // 1. Never run scenario
       const neverRunEl = page.locator('#schedule-detail-last-run');
@@ -8209,13 +8226,13 @@ async function check(name, body) {
           id: 1, title: '助理任務', kind: 'agent', is_recurring: true, cron: '0 7 * * *',
           status: 'active', paused_at: null, last_run_at: null, last_result: null, last_error: null,
           chat_id: '123', message_thread_id: null, sphere: 'personal', prompt: '每日問候',
-          agent_type: 'helper', agent_model: null, project_id: null
+          agent_type: 'helper', agent_model: null
         },
         {
           id: 2, title: '寫扣任務', kind: 'agent', is_recurring: true, cron: '0 9 * * *',
           status: 'active', paused_at: null, last_run_at: null, last_result: null, last_error: null,
           chat_id: '123', message_thread_id: null, sphere: 'work', prompt: '檢查 PR',
-          agent_type: 'coder', agent_model: 'gpt-5', project_id: null
+          agent_type: 'coder', agent_model: 'gpt-5'
         }
       ];
 
@@ -8290,6 +8307,7 @@ async function check(name, body) {
       await page.waitForFunction(() => document.getElementById('schedule-save-bar').hidden);
       assert.equal(savedPayload.agent.agent_type, 'helper');
       assert.equal(savedPayload.agent.agent_model, null);
+      assert.equal(Object.hasOwn(savedPayload.agent, 'project_id'), false);
 
       await context.close();
     });
@@ -11063,8 +11081,8 @@ async function check(name, body) {
     // spectra-scenario: schedule-console / Hidden on the other sections
     await check('automation tool: followups list by status, read-only', async () => {
       const rows = {
-        active: [{ id: 1, title: '整理 CHANGELOG', status: 'active', agent_type: 'codex', project: 'telebrain', next_run: '2026-12-02 14:40', attempt_count: 3, result_summary: null }],
-        done: [{ id: 2, title: '查報價單', status: 'done', agent_type: 'claude-code', project: null, next_run: '2026-12-01 09:00', attempt_count: 1, result_summary: '報價單已確認' }],
+        active: [{ id: 1, title: '整理 CHANGELOG', status: 'active', agent_type: 'codex', next_run: '2026-12-02 14:40', attempt_count: 3, result_summary: null }],
+        done: [{ id: 2, title: '查報價單', status: 'done', agent_type: 'claude-code', next_run: '2026-12-01 09:00', attempt_count: 1, result_summary: '報價單已確認' }],
         abandoned: [],
       };
       const asked = [];
@@ -11084,7 +11102,8 @@ async function check(name, body) {
       assert.equal(await page.locator('#schedule-create-container').isVisible(), false);
       const active = await page.locator('.followup-item').innerText();
       assert.match(active, /整理 CHANGELOG/);
-      assert.match(active, /codex · 專案 telebrain/);
+      assert.match(active, /codex/);
+      assert.doesNotMatch(active, /專案/);
       assert.match(active, /下次確認：2026-12-02 14:40 · 已確認 3 次/);
       assert.match(active, /進行中/);
       assert.equal(await page.locator('.followup-item button, .followup-item a').count(), 0);

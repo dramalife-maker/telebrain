@@ -30,7 +30,7 @@ func newFollowupFixture(threads ThreadResolver) *followupFixture {
 	now := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
 	settings := schedulefake.Settings{Value: schedule.Settings{Agents: []string{"fake"}, AllowedChats: []int64{1001}}}
 	tools := NewFollowupTools(
-		followupcommand.NewCreateFollowup(repository, settings, schedulefake.Projects{}, func() time.Time { return now }),
+		followupcommand.NewCreateFollowup(repository, settings, func() time.Time { return now }),
 		followupquery.NewListFollowups(repository), followupcommand.NewCancelFollowup(repository),
 		followupcommand.NewCompleteFollowup(repository, replies, notifier), threads,
 	)

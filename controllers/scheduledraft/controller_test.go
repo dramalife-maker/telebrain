@@ -32,7 +32,7 @@ func (fake drafter) Draft(context.Context, string, string, *string) (string, err
 	return fake.answer, fake.failure
 }
 
-const weekly = `{"title":"寫週報","kind":"static","prompt":"記得寫週報","is_recurring":true,"cron":"0 9 * * 1","sphere":"personal","chat_id":"1001","agent_type":null,"project":null}`
+const weekly = `{"title":"寫週報","kind":"static","prompt":"記得寫週報","is_recurring":true,"cron":"0 9 * * 1","sphere":"personal","chat_id":"1001","agent_type":null}`
 
 func post(t *testing.T, fake drafter, body string) (int, map[string]any) {
 	t.Helper()
@@ -41,7 +41,7 @@ func post(t *testing.T, fake drafter, body string) (int, map[string]any) {
 	config.Chat.Allowed = map[int64]settingsdomain.ChatAccess{1001: {}}
 	settings := &userclientfake.Settings{Result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: config}}
 	source := schedulefake.Settings{Value: schedule.Settings{Agents: []string{"fake"}, AllowedChats: []int64{1001}}}
-	command := appdraft.NewDraftSchedule(settings, source, schedulefake.Projects{}, fake, func() time.Time { return time.Date(2026, 11, 23, 1, 0, 0, 0, time.UTC) })
+	command := appdraft.NewDraftSchedule(settings, source, fake, func() time.Time { return time.Date(2026, 11, 23, 1, 0, 0, 0, time.UTC) })
 	controller := draftctrl.NewController(command)
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 	app.Post("/api/schedules/draft", handler.BodyHandler(controller.Post, handler.WithUnmarshalMessage("請提供 sentence")))
