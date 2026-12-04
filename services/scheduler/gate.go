@@ -24,16 +24,18 @@ func newTitleSet(titles []string) titleSet {
 	return set
 }
 
-// RunRules are the rules of an agent in its home: the permission gate of its conversation sessions, and whether it may
-// write any project. *brain.HomeGate implements it.
+// RunRules are the rules of an agent in its home: the permission gate of its conversation sessions, whether it may
+// write any project, and whether a request changes the configuration of its CLI. *brain.HomeGate implements it.
 type RunRules interface {
 	domain.PermissionGate
 	MayRunCommands(ctx context.Context) bool
+	ChangesConfiguration(ask domain.PermissionAsk) bool
 }
 
 // gate decides the permission requests of a run nobody is online to be asked in. The reserved titles are refused and the
 // listed ones allowed, unless the request carries a command. Every other request has to pass the rules of the home (a
-// file change stays in the home and the writable projects, a question and a switch of the mode are refused); after that
+// file change stays in the home and the writable projects, a question and a switch of the mode are refused) and may not
+// change the configuration files of the home, which a later session would act on; after that
 // a read is allowed and a command only for an agent that may write some project. Of the tools that report no kind, the
 // MCP tools, ToolSearch and Skill are allowed and any other built-in tool is refused.
 type gate struct {
@@ -64,6 +66,9 @@ func (restriction *gate) Allow(ctx context.Context, ask domain.PermissionAsk) bo
 		return false
 	}
 	if brain.ChangesFiles(ask) {
+		if restriction.rules.ChangesConfiguration(ask) {
+			return restriction.refuse(ctx, ask)
+		}
 		return true
 	}
 	var isAllowed bool
