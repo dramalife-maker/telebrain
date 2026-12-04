@@ -6,9 +6,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"telebrain/domain/followup"
 	"telebrain/domain/relay"
@@ -198,5 +201,32 @@ func Test_RunRegistry_IssuesAndRevokesTokens(t *testing.T) {
 	}
 	if runs.Known(first) || !runs.Known(second) || !runs.Known(third) || runs.Known("main-token") || runs.Known("") {
 		t.Fatal("Known does not follow the runs in progress")
+	}
+}
+
+// Feature: 短命 agent 的工具
+//
+//	Scenario: 排程執行的 token 直接呼叫心跳清單的寫入工具被拒（go-short-lived-agent-hardening: Short-lived agents get a minimal tool set）
+//	  Given 提供心跳清單工具的 handler 與一個排程執行 token
+//	  When 常駐大腦列工具，排程 token 直接呼叫 heartbeat_add
+//	  Then 大腦的清單有 heartbeat_add；排程的呼叫回錯誤，HEARTBEAT.md 沒有被建立
+//
+// spectra-scenario: go-short-lived-agent-hardening / Scheduled agent tries to edit the heartbeat checklist
+func Test_ShortLived_ScheduledRunCannotCallHeartbeatAdd(t *testing.T) {
+	directory, runs := t.TempDir(), NewRunRegistry()
+	general := NewGeneralTools(nil, nil, nil, time.Now)
+	general.WithHeartbeat(directory)
+	handler := NewHandler(newToolsFixture(t, todo.ConnectorCatalog{}).tools, NewMessageTools(relay.New()), newMemoryToolsOnly(), newScheduleFixture(nil).tools, nil, general, nil, runs)
+	token, end := runs.BeginScheduled()
+	defer end()
+
+	brain := toolNames(t, postAs(t, handler, "main-token", listRequest))
+	answer := postAs(t, handler, token, callRequest("heartbeat_add", `{"text":"x"}`))
+
+	if !slices.Contains(brain, "heartbeat_add") {
+		t.Fatalf("the handler does not offer heartbeat_add: %v", brain)
+	}
+	if _, err := os.Stat(filepath.Join(directory, "HEARTBEAT.md")); !strings.Contains(answer, `"error"`) || !os.IsNotExist(err) {
+		t.Fatalf("answer %s, checklist %v", answer, err)
 	}
 }
