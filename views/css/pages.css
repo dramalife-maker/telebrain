@@ -3423,7 +3423,9 @@
 /* 設定的「更新」區 */
 .update-label { flex: 0 0 auto; width: 140px; }
 .update-actions { flex-wrap: wrap; }
-#update-notes { flex: 1; min-width: 0; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; font-size: var(--font-body); }
+#update-notes { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: var(--font-body); line-height: 1.65; }
+#update-notes p { margin: 0 0 10px; }
+#update-notes-row { align-items: flex-start; }
 
 #update-previous { min-width: 0; overflow-wrap: anywhere; }
 

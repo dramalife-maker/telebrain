@@ -13010,6 +13010,28 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: desktop-self-update / Notes formatted like the changelog
+    await check('update notes are laid out like the changelog dialog and stay text', async () => {
+      const notes = '### Changed\r\n\r\n- 按鈕改成圖示\r\n- 搜尋框一致，看 `README`\r\n\r\n手動說明 <img src=x onerror="window.__injected=1">\r\n### Fixed\r\n- <b>x</b> 照字面';
+      const status = { current: '0.16.0', latest: '0.16.1', notes, state: 'available', progress: 0, checkedAt: null, error: null, skipped: '', autoCheck: true };
+      const { context, page } = await fixture(browser);
+      await context.route('**/settings/api/update**', route => route.fulfill({ json: status }));
+      await page.locator('#view-settings [data-section="updates"]').click();
+      const box = page.locator('#update-notes');
+      await box.locator('h3').first().waitFor();
+      const shape = await box.locator('.changelog-section').evaluateAll(sections => sections.map(section => [...section.children].map(node => [node.tagName, node.tagName === 'UL' ? [...node.children].map(item => item.textContent) : node.textContent])));
+      assert.deepEqual(shape, [
+        [['H3', 'Changed'], ['UL', ['按鈕改成圖示', '搜尋框一致，看 README']], ['P', '手動說明 <img src=x onerror="window.__injected=1">']],
+        [['H3', 'Fixed'], ['UL', ['<b>x</b> 照字面']]],
+      ]);
+      assert.equal(await box.locator('li code').textContent(), 'README');
+      assert.equal(await box.locator('img, b').count(), 0);
+      assert.equal(await page.evaluate(() => window.__injected), undefined);
+      assert.equal(await box.locator('h3').first().evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(238, 242, 255)', 'the heading is the tag of the changelog dialog');
+      await page.screenshot({ path: path.join(output, 'update-notes.png') });
+      await context.close();
+    });
+
     // spectra-scenario: desktop-self-update / Conversation turn running
     await check('a refused restart shows why and keeps the download', async () => {
       const ready = { current: '0.16.0', latest: '0.16.1', notes: '', state: 'ready', progress: 100, checkedAt: null, error: null, skipped: '', autoCheck: true };

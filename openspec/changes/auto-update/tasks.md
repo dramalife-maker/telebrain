@@ -17,6 +17,8 @@
 - [x] 3.1 [after: 1.3, 2.1, 2.2] 依 design「介面」新增 `/settings/api/update` 系列路由並沿用 `SameOrigin`，落實 Requirement「Update API is local-only」；`/api/status` 加 `updateAvailable`。驗證：controller 測試涵蓋各端點正常路徑、409 錯誤碼、「Cross-origin request refused」。
 - [x] 3.2 [after: 3.1] 落實 Requirement「Update notice in the console」：版本標籤的「有新版」標示、設定頁「系統」群組新增「更新」區（說明以 `textContent` 呈現、按鈕依狀態啟用、開關），樣式沿用設定頁既有元件。驗證：`scripts/test-views.cjs` 新增情境涵蓋「Marker shown」「Notes rendered as text」「Skip hides the marker」與按鈕啟用狀態；`docs/design/frontend.md` 若新增檔案則更新載入順序。
 
+- [x] 3.3 [after: 3.2] 擁有者 2026-12-04 回饋：更新區的說明改成像更新紀錄對話框的格式——`### 標題` 成為與對話框相同樣式的分類標籤、`- 項目` 成為條列、其餘行為段落、反引號包住的文字為行內程式碼；一律以 DOM 節點與 `textContent` 建構，不用 innerHTML，原文中的 HTML 照字面顯示；樣式沿用 `views/css/shell.css` 的更新紀錄 class。驗證：`scripts/test-views.cjs` 涵蓋「Notes formatted like the changelog」與既有「Notes rendered as text」。
+
 ## 4. 發版流程與文件
 
 - [x] 4.1 更新 `.claude/skills/package-release/SKILL.md`：建置後產出 `dist/telebrain-desktop-v<版號>-windows-amd64.exe` 與 `checksums.txt`（`sha256sum` 格式，產生後自我核對），`gh release create v<版號> --draft` 上傳兩檔、說明取自 CHANGELOG 該版段落；擁有者過目後才推 commit／tag 並轉正式；移除 zip 步驟。驗證：內容審查，步驟中所有對外動作都標明需擁有者同意。

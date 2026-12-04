@@ -1,4 +1,4 @@
-// 設定的「更新」區：目前版本、最新版本、更新說明（純文字）與四個動作（/settings/api/update…）。
+// 設定的「更新」區：目前版本、最新版本、更新說明（排版同更新紀錄對話框）與四個動作（/settings/api/update…）。
 const UPDATE_STATE_TEXT = {
   idle: '已是最新', available: '有新版可以下載', downloading: '下載中', ready: '下載完成，重新啟動後套用',
   error: '檢查失敗', disabled: '這個版本不支援自動更新'
@@ -38,13 +38,48 @@ function showUpdateMessage(text) {
   el('update-message').hidden = !text;
 }
 
+// updateNotesNodes 照更新紀錄對話框排版發布說明：「### 標題」開一個分類、「- 項目」成為條列、其他行是段落。
+// 原文只能以文字節點放入。
+function updateNotesNodes(notes) {
+  const sections = [];
+  let section = null;
+  let list = null;
+  const add = (parent, tag, text) => {
+    const node = document.createElement(tag);
+    appendChangelogItemText(node, text);
+    parent.appendChild(node);
+  };
+  const open = () => {
+    section = document.createElement('div');
+    section.className = 'changelog-section';
+    sections.push(section);
+    list = null;
+  };
+  for (const line of String(notes).split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const heading = /^###\s+(.*)$/.exec(line);
+    const item = /^\s*-\s+(.*)$/.exec(line);
+    if (heading || !section) open();
+    if (heading) {
+      add(section, 'h3', heading[1]);
+    } else if (item) {
+      if (!list) list = section.appendChild(document.createElement('ul'));
+      add(list, 'li', item[1]);
+    } else {
+      list = null;
+      add(section, 'p', line);
+    }
+  }
+  return sections;
+}
+
 function renderUpdate(status) {
   updateShown = status;
   setText('update-current', status.current || '');
   setText('update-latest', status.latest || '—');
   setText('update-checked', updateCheckedText(status.checkedAt));
   setText('update-state', (UPDATE_STATE_TEXT[status.state] || status.state) + (status.state === 'downloading' ? ` ${status.progress}%` : ''));
-  el('update-notes').textContent = status.notes || '';
+  el('update-notes').replaceChildren(...updateNotesNodes(status.notes || ''));
   el('update-notes-row').hidden = !status.notes;
   setText('update-previous', status.previous || '');
   el('update-previous-row').hidden = !status.previous;
