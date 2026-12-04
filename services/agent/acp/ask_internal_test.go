@@ -62,3 +62,22 @@ func Test_AccessOf(t *testing.T) {
 		})
 	}
 }
+
+// Feature: 權限詢問帶的 MCP 伺服器
+//
+//	Scenario: claude-agent-acp 在 _meta 指名 MCP 伺服器時取出名稱，其他情況是空字串（schedule-management: Agent schedule triggers execute via the catalog agent）
+//	  Given 帶伺服器、只帶工具名、沒有 _meta、形狀不符的 _meta
+//	  When 讀取伺服器名稱
+//	  Then 只有帶伺服器的得到名稱
+func Test_MCPServerOf(t *testing.T) {
+	for meta, want := range map[string]string{
+		`{"claudeCode":{"toolName":"mcp__notion__search","mcpServer":{"name":"notion","source":"user"}}}`: "notion",
+		`{"claudeCode":{"toolName":"ToolSearch"}}`:                                                        "",
+		``:                         "",
+		`{"claudeCode":"unknown"}`: "",
+	} {
+		if got := mcpServerOf(json.RawMessage(meta)); got != want {
+			t.Errorf("mcpServerOf(%s) = %q, want %q", meta, got, want)
+		}
+	}
+}

@@ -68,10 +68,12 @@ func askForColon(tool string) agent.PermissionAsk {
 
 // Feature: 短命 agent 的憑證
 //
-//	Scenario: 排程 agent 以自己這次執行的 token 連 MCP（不是設定的 token），執行結束就撤銷；它的權限閘只放行 send_message，不放行 followup_complete（go-short-lived-agent-hardening: Short-lived agents get a minimal tool set）
+// spectra-scenario: go-schedules / Followup-only tool is refused in a schedule
+//
+//	Scenario: 排程 agent 以自己這次執行的 token 連 MCP（不是設定的 token），執行結束就撤銷；它的權限閘放行 send_message 與其他 MCP，不放行追蹤事項專用的 followup_complete（go-short-lived-agent-hardening: Short-lived agents get a minimal tool set）
 //	  Given 一筆到期的 agent 排程，設定的 MCP token 為 t
 //	  When tick
-//	  Then 發出一個排程執行 token（followup 編號 0）；session 的 MCP 伺服器帶的是那個 token；執行後該 token 已撤銷；閘放行 mcp__telebrain__send_message、拒絕 mcp__telebrain__followup_complete
+//	  Then 發出一個排程執行 token（followup 編號 0）；session 的 MCP 伺服器帶的是那個 token；執行後該 token 已撤銷；閘放行 mcp__telebrain__send_message、拒絕 followup_complete 的各種標題形式
 func Test_Tick_ScheduledAgentConnectsWithItsRunToken(t *testing.T) {
 	f := newFixture(t)
 	f.backend.script = func(*fakeSession, string) (agent.Finished, error) {
@@ -90,20 +92,20 @@ func Test_Tick_ScheduledAgentConnectsWithItsRunToken(t *testing.T) {
 	if len(options.MCPServers) != 1 || options.MCPServers[0].Token != issued[0].token || options.MCPServers[0].Token == "t" || options.MCPServers[0].Name != "telebrain" {
 		t.Fatalf("mcp servers = %+v", options.MCPServers)
 	}
-	if !options.Gate.Allow(t.Context(), askFor("send_message")) || options.Gate.Allow(t.Context(), askFor("followup_complete")) || options.Gate.Allow(t.Context(), askFor("heartbeat_add")) {
-		t.Fatal("the gate of a scheduled run must allow send_message only")
+	if !options.Gate.Allow(t.Context(), askFor("send_message")) || options.Gate.Allow(t.Context(), askFor("followup_complete")) {
+		t.Fatal("the gate of a scheduled run must allow send_message and refuse followup_complete")
 	}
-	if !options.Gate.Allow(t.Context(), askForColon("send_message")) || options.Gate.Allow(t.Context(), askForColon("followup_complete")) || options.Gate.Allow(t.Context(), askForColon("heartbeat_add")) {
-		t.Fatal("the gate of a scheduled run must allow send_message only, also in the server colon title form")
+	if !options.Gate.Allow(t.Context(), askForColon("send_message")) || options.Gate.Allow(t.Context(), askForColon("followup_complete")) {
+		t.Fatal("the gate of a scheduled run must allow send_message and refuse followup_complete, also in the server colon title form")
 	}
 }
 
 // Feature: 短命 agent 的憑證
 //
-//	Scenario: followup 的 agent 以綁定該筆編號的 token 連 MCP，結束就撤銷；它的權限閘另外放行 followup_complete，仍不放行 followup_add（go-short-lived-agent-hardening: Followup completion is bound to the running followup）
+//	Scenario: followup 的 agent 以綁定該筆編號的 token 連 MCP，結束就撤銷；它的權限閘另外放行 followup_complete（go-short-lived-agent-hardening: Followup completion is bound to the running followup）
 //	  Given 一筆到期的 followup（編號 1）
 //	  When tick
-//	  Then 發出一個 followup 編號 1 的執行 token；session 帶那個 token；執行後已撤銷；閘放行 send_message 與 followup_complete、拒絕 followup_add
+//	  Then 發出一個 followup 編號 1 的執行 token；session 帶那個 token；執行後已撤銷；閘放行 send_message 與 followup_complete
 func Test_Followup_AgentConnectsWithATokenBoundToItsFollowup(t *testing.T) {
 	f := newFixture(t)
 	id := f.putFollowup(followup.Followup{})
@@ -115,11 +117,11 @@ func Test_Followup_AgentConnectsWithATokenBoundToItsFollowup(t *testing.T) {
 	if len(issued) != 1 || issued[0].followupID != id || !issued[0].ended || options.MCPServers[0].Token != issued[0].token {
 		t.Fatalf("issued %+v, servers %+v", issued, options.MCPServers)
 	}
-	if !options.Gate.Allow(t.Context(), askFor("send_message")) || !options.Gate.Allow(t.Context(), askFor("followup_complete")) || options.Gate.Allow(t.Context(), askFor("followup_add")) {
-		t.Fatal("the gate of a followup run must allow send_message and followup_complete only")
+	if !options.Gate.Allow(t.Context(), askFor("send_message")) || !options.Gate.Allow(t.Context(), askFor("followup_complete")) {
+		t.Fatal("the gate of a followup run must allow send_message and followup_complete")
 	}
-	if !options.Gate.Allow(t.Context(), askForColon("send_message")) || !options.Gate.Allow(t.Context(), askForColon("followup_complete")) || options.Gate.Allow(t.Context(), askForColon("followup_add")) {
-		t.Fatal("the gate of a followup run must allow send_message and followup_complete only, also in the server colon title form")
+	if !options.Gate.Allow(t.Context(), askForColon("send_message")) || !options.Gate.Allow(t.Context(), askForColon("followup_complete")) {
+		t.Fatal("the gate of a followup run must allow send_message and followup_complete, also in the server colon title form")
 	}
 }
 

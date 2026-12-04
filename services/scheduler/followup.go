@@ -113,7 +113,7 @@ func (scheduler *Scheduler) runFollowupAgent(ctx context.Context, row followup.F
 	if err != nil {
 		return err
 	}
-	place, err := scheduler.workplace(ctx, row.AgentType, scheduler.followupTitles)
+	place, err := scheduler.workplace(ctx, row.AgentType, scheduler.followupTitles, nil)
 	if err != nil {
 		return err
 	}

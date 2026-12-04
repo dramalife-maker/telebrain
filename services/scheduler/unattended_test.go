@@ -98,10 +98,12 @@ func Test_Unattended_UnusableHomeIsReported(t *testing.T) {
 
 // Feature: 無人值守的權限
 //
-//	Scenario: 讀取放行；改檔限家與可寫的可存取專案；有可寫專案才能跑指令；MCP 只放行白名單；提問與切換模式拒絕；拒絕都記稽核（schedule-management: Agent schedule triggers execute via the catalog agent）
+// spectra-scenario: go-schedules / Other server is allowed in a schedule
+//
+//	Scenario: 讀取放行；改檔限家與可寫的可存取專案；有可寫專案才能跑指令；MCP 全部放行；提問、切換模式與其他沒有種類的內建工具拒絕；拒絕都記稽核（schedule-management: Agent schedule triggers execute via the catalog agent）
 //	  Given 沒有專案、只有唯讀專案（另有不在清單的可寫專案）、有可寫專案三種 agent
 //	  When 排程與追蹤事項的閘門收到各種請求
-//	  Then 指令只在有可寫的可存取專案時放行；改檔只在家與該專案放行；白名單 MCP、讀取、ToolSearch、Skill 放行；其他 MCP、其他沒有種類的工具、AskUserQuestion、EnterPlanMode、ExitPlanMode 拒絕
+//	  Then 指令只在有可寫的可存取專案時放行；改檔只在家與該專案放行；telebrain 與擁有者自己的 MCP、讀取、ToolSearch、Skill 放行；其他沒有種類的內建工具、AskUserQuestion、EnterPlanMode、ExitPlanMode 拒絕
 func Test_Unattended_PermissionTable(t *testing.T) {
 	for name, mode := range map[string]struct{ writable, readOnly bool }{
 		"no project":        {},
@@ -135,7 +137,13 @@ func Test_Unattended_PermissionTable(t *testing.T) {
 				want bool
 			}{
 				{"listed mcp", agent.PermissionAsk{Kind: "other", Title: "telebrain: send_message"}, true},
-				{"other mcp", agent.PermissionAsk{Kind: "other", Title: "notion: search"}, false},
+				{"owner mcp", agent.PermissionAsk{Kind: "other", Title: "notion: search", MCPServer: "notion"}, true},
+				{"owner mcp in the prefix form", agent.PermissionAsk{Kind: "other", Title: "mcp__notion__search"}, true},
+				{"attached server in the colon form", agent.PermissionAsk{Kind: "other", Title: "telebrain: project_propose"}, true},
+				{"attached server in the cursor form", agent.PermissionAsk{Kind: "other", Title: "telebrain-project_propose: project_propose"}, true},
+				{"colon title of no attached server", agent.PermissionAsk{Kind: "other", Title: "notion: search"}, false},
+				{"owner mcp with a command input", agent.PermissionAsk{Kind: "other", Title: "ssh: execute", MCPServer: "ssh", Command: "ls"}, true},
+				{"built-in tool with a command input", agent.PermissionAsk{Kind: "other", Title: "Monitor", Command: "ls"}, false},
 				{"unknown tool", agent.PermissionAsk{Kind: "other", Title: "CronCreate"}, false},
 				{"no kind", agent.PermissionAsk{Title: "mystery"}, false},
 				{"tool search", agent.PermissionAsk{Kind: "other", Title: "ToolSearch"}, true},

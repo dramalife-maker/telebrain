@@ -113,6 +113,17 @@ type Scheduler struct {
 	titles, followupTitles titleSet
 }
 
+// reservedTitles are the followup titles a schedule is not given.
+func (scheduler *Scheduler) reservedTitles() titleSet {
+	reserved := titleSet{}
+	for title := range scheduler.followupTitles {
+		if _, isShared := scheduler.titles[title]; !isShared {
+			reserved[title] = struct{}{}
+		}
+	}
+	return reserved
+}
+
 // New creates a scheduler.
 func New(deps Dependencies, options Options) *Scheduler {
 	if options.Now == nil {
@@ -128,12 +139,12 @@ type workplace struct {
 	gate       domain.PermissionGate
 }
 
-func (scheduler *Scheduler) workplace(ctx context.Context, agentName string, allowed titleSet) (workplace, error) {
+func (scheduler *Scheduler) workplace(ctx context.Context, agentName string, allowed, reserved titleSet) (workplace, error) {
 	home, err := scheduler.options.Home(agentName)
 	if err != nil {
 		return workplace{}, err
 	}
-	result := workplace{home: home, gate: &gate{allowed: allowed, rules: scheduler.options.Rules(agentName, home), audit: scheduler.deps.Audit}}
+	result := workplace{home: home, gate: &gate{allowed: allowed, reserved: reserved, attached: []string{scheduler.options.MCPServer.Name}, rules: scheduler.options.Rules(agentName, home), audit: scheduler.deps.Audit}}
 	if scheduler.options.AccessNote != nil {
 		result.note = scheduler.options.AccessNote(ctx, agentName, home) + "\n\n"
 	}

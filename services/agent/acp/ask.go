@@ -93,6 +93,21 @@ func accessOf(locations, rawInput json.RawMessage) toolAccess {
 	return access
 }
 
+// mcpServerOf is the MCP server claude-agent-acp names in the _meta of a tool call; blank when there is none.
+func mcpServerOf(meta json.RawMessage) string {
+	var decoded struct {
+		ClaudeCode struct {
+			MCPServer struct {
+				Name string `json:"name"`
+			} `json:"mcpServer"`
+		} `json:"claudeCode"`
+	}
+	if json.Unmarshal(meta, &decoded) != nil {
+		return ""
+	}
+	return decoded.ClaudeCode.MCPServer.Name
+}
+
 // holdsQuestions reports whether a JSON value is a non-empty list of questions, each with its text and options.
 func holdsQuestions(raw json.RawMessage) bool {
 	var questions []struct {

@@ -54,7 +54,10 @@ type PermissionAsk struct {
 	TargetsMalformed bool
 	// AsksUser is true for a request that carries questions for the user, as AskUserQuestion does.
 	AsksUser bool
-	Command  string
+	// MCPServer is the MCP server of the tool as the agent names it; blank when it names none, as for a tool that is not
+	// an MCP tool and for agents that do not report it.
+	MCPServer string
+	Command   string
 	// Glob is the file name filter of a search; blank when the request names none.
 	Glob string
 }

@@ -109,10 +109,10 @@ func Test_Schedule_ExecuteStaticAndAgent(t *testing.T) {
 
 // Feature: agent 排程的權限標題
 //
-//	Scenario: claude-agent-acp 0.112 的「<server>: <tool>」標題放行 telebrain 的工具，別的 server 的同格式標題拒絕
-//	  Given 一筆 agent 排程，假 agent 先以 "telebrain: send_message" 徵詢權限，允許後才呼叫 send_message
-//	  When 執行排程；再把標題換成 "other: send_message" 執行一次
-//	  Then 第一次權限被允許且訊息送達；第二次權限被拒絕且訊息沒有再送出
+//	Scenario: claude-agent-acp 0.112 的「<server>: <tool>」標題放行 telebrain 的工具，session 沒掛的 server 與追蹤事項專用的工具拒絕
+//	  Given 一筆 agent 排程，假 agent 先徵詢權限，允許後才呼叫 send_message
+//	  When 依序以 "telebrain: send_message"、沒有指名 MCP 伺服器的 "other: send_message"、"telebrain: followup_complete" 各執行一次
+//	  Then 第一次權限被允許且訊息送達；後兩次權限被拒絕且訊息沒有再送出
 //
 //	對應 openspec go-schedules: Permission titles of current claude-agent-acp are recognized
 func Test_Schedule_AgentPermissionTitleServerColon(t *testing.T) {
@@ -121,23 +121,23 @@ func Test_Schedule_AgentPermissionTitleServerColon(t *testing.T) {
 	client := inst.NewMCPClient(ctx, t)
 	row := inst.CreateSchedule(ctx, t, inst.DefaultAgentSchedule("晨報", agentSchedulePrompt, "0 9 * * *", "fake", true))
 
-	inst.Agent.SetScript(t, harness.Script{Rules: []harness.Rule{
-		harness.AgentScheduleAskedReplyRule(agentSchedulePrompt, "other", "telebrain: send_message", itoa(inst.ChatID), agentScheduleReply),
-	}})
-	inst.Agent.ClearLog(t)
-	inst.MCPScheduleExecute(ctx, t, client, row.ID)
-	inst.Bot.WaitExactDelivered(t, inst.ChatID, agentScheduleReply, scheduleExecTimeout)
-	if allowed := inst.Agent.WaitPermission(t, "other", "telebrain: send_message", scheduleExecTimeout); !allowed.Allowed {
-		t.Fatalf("telebrain: send_message was refused: %+v", allowed)
+	run := func(title string) bool {
+		inst.Agent.SetScript(t, harness.Script{Rules: []harness.Rule{
+			harness.AgentScheduleAskedReplyRule(agentSchedulePrompt, "other", title, itoa(inst.ChatID), agentScheduleReply),
+		}})
+		inst.Agent.ClearLog(t)
+		inst.MCPScheduleExecute(ctx, t, client, row.ID)
+		return inst.Agent.WaitPermission(t, "other", title, scheduleExecTimeout).Allowed
 	}
 
-	inst.Agent.SetScript(t, harness.Script{Rules: []harness.Rule{
-		harness.AgentScheduleAskedReplyRule(agentSchedulePrompt, "other", "other: send_message", itoa(inst.ChatID), agentScheduleReply),
-	}})
-	inst.Agent.ClearLog(t)
-	inst.MCPScheduleExecute(ctx, t, client, row.ID)
-	if refused := inst.Agent.WaitPermission(t, "other", "other: send_message", scheduleExecTimeout); refused.Allowed {
-		t.Fatalf("other: send_message was allowed: %+v", refused)
+	if !run("telebrain: send_message") {
+		t.Fatal("telebrain: send_message was refused")
+	}
+	inst.Bot.WaitExactDelivered(t, inst.ChatID, agentScheduleReply, scheduleExecTimeout)
+	for _, title := range []string{"other: send_message", "telebrain: followup_complete"} {
+		if run(title) {
+			t.Fatalf("%s was allowed in a schedule", title)
+		}
 	}
 	if count := inst.Bot.CountExactDelivered(inst.ChatID, agentScheduleReply); count != 1 {
 		t.Fatalf("the reply was delivered %d times, want only the first run", count)

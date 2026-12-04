@@ -27,7 +27,7 @@ func (scheduler *Scheduler) runAgent(ctx context.Context, row schedule.Schedule)
 	if err != nil {
 		return outcome{}, err
 	}
-	place, err := scheduler.workplace(ctx, *row.AgentType, scheduler.titles)
+	place, err := scheduler.workplace(ctx, *row.AgentType, scheduler.titles, scheduler.reservedTitles())
 	if err != nil {
 		return outcome{}, err
 	}

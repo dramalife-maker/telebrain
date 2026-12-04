@@ -413,6 +413,7 @@ type permissionParams struct {
 		Kind       string          `json:"kind"`
 		Locations  json.RawMessage `json:"locations"`
 		RawInput   json.RawMessage `json:"rawInput"`
+		Meta       json.RawMessage `json:"_meta"`
 	} `json:"toolCall"`
 	Options []permissionOption `json:"options"`
 }
@@ -443,7 +444,7 @@ func (active *session) handleRequest(ctx context.Context, method string, params 
 		access := accessOf(decoded.ToolCall.Locations, decoded.ToolCall.RawInput)
 		allowed = active.options.Gate.Allow(ctx, domain.PermissionAsk{
 			Kind: permissionKind(decoded.ToolCall.Kind), Title: title, Paths: access.paths, PathsUnsafe: access.unsafe, TargetsMalformed: access.malformed,
-			Command: access.command, Glob: access.glob, AsksUser: access.asksUser,
+			Command: access.command, Glob: access.glob, AsksUser: access.asksUser, MCPServer: mcpServerOf(decoded.ToolCall.Meta),
 		})
 	}
 	return permissionResult{Outcome: pickOutcome(decoded.Options, allowed)}, nil

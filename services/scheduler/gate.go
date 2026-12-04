@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"strings"
 
 	domain "telebrain/domain/agent"
@@ -30,26 +31,34 @@ type RunRules interface {
 	MayRunCommands(ctx context.Context) bool
 }
 
-// gate decides the permission requests of a run nobody is online to be asked in. The listed tools are allowed by title,
-// unless the request carries a command. Every
-// other request has to pass the rules of the home (a file change stays in the home and the writable projects, a question
-// and a switch of the mode are refused); after that a read is allowed, a command only for an agent that may write some
-// project, and of the tools that report no kind only the ones claude-agent-acp needs to reach the listed tools and the
-// skills of the home. Anything else, an MCP tool that is not listed included, is refused.
+// gate decides the permission requests of a run nobody is online to be asked in. The reserved titles are refused and the
+// listed ones allowed, unless the request carries a command. Every other request has to pass the rules of the home (a
+// file change stays in the home and the writable projects, a question and a switch of the mode are refused); after that
+// a read is allowed and a command only for an agent that may write some project. Of the tools that report no kind, the
+// MCP tools, ToolSearch and Skill are allowed and any other built-in tool is refused.
 type gate struct {
-	allowed titleSet
-	rules   RunRules
-	audit   AuditWriter
+	// allowed are the titles of the tools of the run, reserved the titles of the telebrain tools only another kind of run
+	// may call.
+	allowed, reserved titleSet
+	// attached are the names of the MCP servers the session was given.
+	attached []string
+	rules    RunRules
+	audit    AuditWriter
 }
 
 var _ domain.PermissionGate = (*gate)(nil)
 
 // Allow implements domain.PermissionGate.
 func (restriction *gate) Allow(ctx context.Context, ask domain.PermissionAsk) bool {
-	// the title of a shell request is the command itself, so a request that carries a command is never one of the tools
-	if _, isAllowed := restriction.allowed[ask.Title]; isAllowed && ask.Command == "" {
-		slog.InfoContext(ctx, "a schedule calls an allowed tool", "title", ask.Title)
-		return true
+	// the title of a shell request is the command itself, so a request that carries a command is matched to no tool title
+	if ask.Command == "" {
+		if _, isReserved := restriction.reserved[ask.Title]; isReserved {
+			return restriction.refuse(ctx, ask)
+		}
+		if _, isAllowed := restriction.allowed[ask.Title]; isAllowed {
+			slog.InfoContext(ctx, "a schedule calls an allowed tool", "title", ask.Title)
+			return true
+		}
 	}
 	if !restriction.rules.Allow(ctx, ask) {
 		return false
@@ -62,15 +71,37 @@ func (restriction *gate) Allow(ctx context.Context, ask domain.PermissionAsk) bo
 	case "execute":
 		isAllowed = restriction.rules.MayRunCommands(ctx)
 	case "", "other":
-		isAllowed = isHarnessTool(ask.Title)
+		// an MCP tool may take a command input, so the title is matched whatever the request carries
+		if _, isReserved := restriction.reserved[ask.Title]; !isReserved {
+			isAllowed = restriction.isMCPTool(ask) || isHarnessTool(ask.Title)
+		}
 	default:
 		isAllowed = permission.ActionOf(ask.Kind) == permission.Read
 	}
 	if !isAllowed {
-		slog.WarnContext(ctx, "a schedule asked beyond its permission, refused", "kind", ask.Kind, "title", ask.Title)
-		brain.RecordRefusal(ctx, restriction.audit, ask)
+		return restriction.refuse(ctx, ask)
 	}
-	return isAllowed
+	return true
+}
+
+// refuse records the refused request and answers false.
+func (restriction *gate) refuse(ctx context.Context, ask domain.PermissionAsk) bool {
+	slog.WarnContext(ctx, "a schedule asked beyond its permission, refused", "kind", ask.Kind, "title", ask.Title)
+	brain.RecordRefusal(ctx, restriction.audit, ask)
+	return false
+}
+
+// isMCPTool tells whether ask is for a tool of an MCP server: the agent names the server, the title is
+// "mcp__<server>__<tool>", or the title is "<server>: <tool>" or "<server>-<tool>: <tool>" of a server the session was
+// given. A title of that form alone does not tell: built-in tools may have it.
+func (restriction *gate) isMCPTool(ask domain.PermissionAsk) bool {
+	if ask.MCPServer != "" || strings.HasPrefix(ask.Title, "mcp__") {
+		return true
+	}
+	prefix, tool, isPair := strings.Cut(ask.Title, ": ")
+	return isPair && slices.ContainsFunc(restriction.attached, func(server string) bool {
+		return prefix == server || prefix == server+"-"+tool
+	})
 }
 
 // isHarnessTool tells whether title is ToolSearch or Skill of claude-agent-acp.
