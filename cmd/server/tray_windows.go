@@ -74,7 +74,11 @@ func runTray(parent context.Context, selected startup) error {
 // startUpdates lets this build update itself from the releases on GitHub and looks for them once the shell runs; a
 // failure only leaves the build without updates.
 func startUpdates(ctx context.Context, updates *selfupdate.Manager, shell *desktop.Shell) {
-	if err := updates.Enable(shell.Updater(), selfupdate.DefaultSource()); err != nil {
+	executable, err := os.Executable()
+	if err == nil {
+		err = updates.Enable(shell.Updater(), selfupdate.DefaultSource(), executable)
+	}
+	if err != nil {
 		slog.Error("the build cannot update itself", "error", err)
 		return
 	}

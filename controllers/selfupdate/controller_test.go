@@ -113,6 +113,7 @@ func Test_Controller_Refusals(t *testing.T) {
 		"state":         {selfupdate.ErrState, "/settings/api/update/download", 409, []string{`"code":"update_state"`}},
 		"disabled":      {selfupdate.ErrDisabled, "/settings/api/update/check", 409, []string{`"code":"update_disabled"`}},
 		"helper":        {errors.New("spawn"), "/settings/api/update/restart", 500, []string{`"code":"helper_failed"`}},
+		"backup":        {selfupdate.ErrBackup, "/settings/api/update/restart", 409, []string{`"code":"update_backup_failed"`}},
 		"check offline": {errors.New("offline"), "/settings/api/update/check", 200, []string{`"state":"available"`}},
 	} {
 		status, body := serve(t, &updates{failure: test.failure}, http.MethodPost, test.path, "", "")

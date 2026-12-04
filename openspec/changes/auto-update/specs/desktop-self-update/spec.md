@@ -98,3 +98,16 @@ The skipped version and the automatic-check toggle SHALL be stored as app settin
 - **WHEN** the user turns automatic checking off and restarts the app
 - **THEN** automatic checking is still off
 
+### Requirement: Previous version kept for manual rollback
+
+Before 重新啟動並更新 hands over to the updater helper, the running executable SHALL be copied beside itself as `<name>.prev.exe` (for `telebrain-desktop.exe`, `telebrain-desktop.prev.exe`), replacing any earlier copy. A failed copy SHALL refuse the restart with code `update_backup_failed` and keep the state `ready`. The 更新 section SHALL show the path of this copy after an update.
+
+#### Scenario: Copy made before restart
+
+- **WHEN** the user clicks 重新啟動並更新 for 0.16.1 while running 0.16.0
+- **THEN** `telebrain-desktop.prev.exe` beside the executable is the 0.16.0 executable before the helper starts
+
+#### Scenario: Copy fails
+
+- **WHEN** the copy cannot be written
+- **THEN** the restart is refused with `update_backup_failed` and the app keeps running

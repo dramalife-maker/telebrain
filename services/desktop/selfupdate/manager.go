@@ -39,6 +39,7 @@ const (
 	CodeChecksumMismatch = "checksum_mismatch"
 	CodeDownloadFailed   = "download_failed"
 	CodeHelperFailed     = "helper_failed"
+	CodeBackupFailed     = "update_backup_failed"
 )
 
 var failureMessages = map[string]string{
@@ -47,6 +48,7 @@ var failureMessages = map[string]string{
 	CodeChecksumMismatch: "下載的檔案和發布的 SHA256 不符",
 	CodeDownloadFailed:   "下載失敗",
 	CodeHelperFailed:     "無法啟動更新程式",
+	CodeBackupFailed:     "無法備份目前的執行檔，沒有重新啟動",
 }
 
 var (
@@ -81,13 +83,14 @@ type Status struct {
 	Error     *Failure   `json:"error"`
 	Skipped   string     `json:"skipped"`
 	AutoCheck bool       `json:"autoCheck"`
+	// Previous is the path of the copy of an earlier version, blank when there is none.
+	Previous string `json:"previous"`
 }
 
-// engine is what the manager needs of the Wails updater.
+// engine is what the manager needs of the Wails updater besides its restart.
 type engine interface {
 	Check(ctx context.Context) (*updater.Release, error)
 	DownloadAndInstall(ctx context.Context) error
-	Restart(ctx context.Context) error
 }
 
 // Manager runs one update action at a time. It does nothing until Enable.
@@ -101,14 +104,17 @@ type Manager struct {
 	actions sync.Mutex
 
 	// mutex guards the fields below.
-	mutex     sync.Mutex
-	engine    engine
-	state     State
-	latest    string
-	notes     string
-	progress  int
-	checkedAt *time.Time
-	failure   *Failure
+	mutex  sync.Mutex
+	engine engine
+	// restart hands over to the helper of the updater; executable is the running one.
+	restart    func(ctx context.Context) error
+	executable string
+	state      State
+	latest     string
+	notes      string
+	progress   int
+	checkedAt  *time.Time
+	failure    *Failure
 	// isBroken is true once the running download has not received the whole file.
 	isBroken bool
 }
@@ -118,8 +124,9 @@ func New(current string, preferences settingsdomain.UpdatePreferences, busy func
 	return &Manager{current: current, preferences: preferences, busy: busy, state: StateDisabled}
 }
 
-// Enable connects the manager to the Wails updater and the releases of source. A "dev" build stays disabled.
-func (manager *Manager) Enable(wails *updater.Updater, source Source) error {
+// Enable connects the manager to the Wails updater and the releases of source; executable is the running one. A "dev"
+// build stays disabled.
+func (manager *Manager) Enable(wails *updater.Updater, source Source, executable string) error {
 	if manager.current == "" || manager.current == "dev" {
 		return nil
 	}
@@ -132,7 +139,7 @@ func (manager *Manager) Enable(wails *updater.Updater, source Source) error {
 	}
 	manager.mutex.Lock()
 	defer manager.mutex.Unlock()
-	manager.engine, manager.state = wails, StateIdle
+	manager.engine, manager.restart, manager.executable, manager.state = wails, wails.Restart, executable, StateIdle
 	return nil
 }
 
@@ -143,7 +150,7 @@ func (manager *Manager) Status(ctx context.Context) Status {
 	defer manager.mutex.Unlock()
 	return Status{
 		Current: manager.current, Latest: manager.latest, Notes: manager.notes, State: manager.state, Progress: manager.progress,
-		CheckedAt: manager.checkedAt, Error: manager.failure, Skipped: skipped, AutoCheck: autoCheck,
+		CheckedAt: manager.checkedAt, Error: manager.failure, Skipped: skipped, AutoCheck: autoCheck, Previous: previousOf(manager.executable),
 	}
 }
 
@@ -270,7 +277,8 @@ func (manager *Manager) breakDownload() {
 	manager.isBroken = true
 }
 
-// Restart quits into the downloaded version. Running work refuses it with a *BusyError and the download stays ready.
+// Restart keeps a copy of the running executable and quits into the downloaded version. Running work refuses it with a
+// *BusyError and a copy that cannot be written with ErrBackup; the download stays ready.
 func (manager *Manager) Restart(ctx context.Context) error {
 	manager.actions.Lock()
 	defer manager.actions.Unlock()
@@ -284,14 +292,27 @@ func (manager *Manager) Restart(ctx context.Context) error {
 	if work := manager.busy(); work != "" {
 		return &BusyError{Work: work}
 	}
-	if err := engine.Restart(context.WithoutCancel(ctx)); err != nil {
+	manager.mutex.Lock()
+	restart, executable := manager.restart, manager.executable
+	manager.mutex.Unlock()
+	if err := keepPrevious(executable); err != nil {
+		slog.ErrorContext(ctx, "could not keep a copy of the running executable", "error", err)
+		manager.fail(CodeBackupFailed)
+		return errors.Join(ErrBackup, err)
+	}
+	if err := restart(context.WithoutCancel(ctx)); err != nil {
 		slog.ErrorContext(ctx, "could not restart into the new version", "error", err)
-		manager.mutex.Lock()
-		defer manager.mutex.Unlock()
-		manager.failure = failureOf(CodeHelperFailed)
+		manager.fail(CodeHelperFailed)
 		return fmt.Errorf("restart into the new version: %w", err)
 	}
 	return nil
+}
+
+// fail records why the latest action failed without changing the state.
+func (manager *Manager) fail(code string) {
+	manager.mutex.Lock()
+	defer manager.mutex.Unlock()
+	manager.failure = failureOf(code)
 }
 
 // Skip stops telling the operator about version. A download that runs or is ready cannot be skipped.

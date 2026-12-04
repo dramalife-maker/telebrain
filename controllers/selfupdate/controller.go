@@ -109,6 +109,8 @@ func refuse(req *handler.EmptyRequest, err error) error {
 	switch {
 	case errors.As(err, &busy):
 		refusal.Code, refusal.Detail, refusal.Error = "update_busy", busy.Work, "有"+busy.Work+"正在進行，完成後再重新啟動。"
+	case errors.Is(err, selfupdate.ErrBackup):
+		refusal.Code, refusal.Error = selfupdate.CodeBackupFailed, "無法備份目前的執行檔，沒有重新啟動。詳情請看日誌。"
 	case errors.Is(err, selfupdate.ErrState):
 		refusal.Code, refusal.Error = "update_state", "目前的更新狀態不能做這個動作。"
 	case errors.Is(err, selfupdate.ErrDisabled):

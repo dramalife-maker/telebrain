@@ -10,6 +10,8 @@
   - spectra-exclude: desktop-self-update / Replacement fails | 替換與 `.bak` 還原是 Wails updater helper 內部行為（`runHelperSwap` 未匯出，由 Wails 自己的測試涵蓋），本專案只呼叫它
 - [x] 2.2 [after: 1.1] 落實 Requirement「Restart refused while work is running」：新增彙整忙碌判斷（Brain turn、建議討論、外部同步、agent 排程、追蹤事項），重新啟動並更新時忙碌回 `update_busy` 並寫出哪類工作，狀態維持 `ready`。驗證：單元測試涵蓋「Conversation turn running」與三類工作各自觸發。
 
+- [x] 2.3 [after: 2.2] 落實 Requirement「Previous version kept for manual rollback」：重新啟動並更新交給 helper 前，把目前執行檔複製成旁邊的 `<名稱>.prev.exe`（覆蓋舊的），複製失敗回 `update_backup_failed` 並維持 `ready`；更新區顯示這個檔案的路徑。擁有者 2026-12-04 選 A。驗證：單元測試涵蓋「Copy made before restart」「Copy fails」；`scripts/test-views.cjs` 斷言更新區顯示路徑。
+
 ## 3. API 與控制台
 
 - [x] 3.1 [after: 1.3, 2.1, 2.2] 依 design「介面」新增 `/settings/api/update` 系列路由並沿用 `SameOrigin`，落實 Requirement「Update API is local-only」；`/api/status` 加 `updateAvailable`。驗證：controller 測試涵蓋各端點正常路徑、409 錯誤碼、「Cross-origin request refused」。

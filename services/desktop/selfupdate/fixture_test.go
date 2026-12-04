@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -17,6 +19,9 @@ import (
 )
 
 const executable = "the new telebrain executable"
+
+// runningExecutable is the content of the executable the manager under test runs as.
+const runningExecutable = "the running telebrain executable"
 
 // release is what the fake GitHub answers as the latest release.
 type release struct {
@@ -147,14 +152,22 @@ type fixture struct {
 	preferences *preferences
 	// busy is what the manager is told is running; blank is nothing.
 	busy string
+	// previous is where the copy of the running executable goes.
+	previous string
 }
 
 // newFixture is a manager of the version current that updates from a fake GitHub with the latest release.
 func newFixture(t *testing.T, current string, latest *release) *fixture {
 	t.Helper()
-	result := &fixture{github: newGitHub(t, latest), preferences: &preferences{}}
+	folder := t.TempDir()
+	running := filepath.Join(folder, "app.exe")
+	if err := os.WriteFile(running, []byte(runningExecutable), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result := &fixture{github: newGitHub(t, latest), preferences: &preferences{}, previous: filepath.Join(folder, "app.prev.exe")}
 	result.manager = selfupdate.New(current, result.preferences, func() string { return result.busy })
-	if err := result.manager.Enable(updater.New(host{}), selfupdate.Source{Repository: "owner/app", BaseURL: result.github.server.URL}); err != nil {
+	source := selfupdate.Source{Repository: "owner/app", BaseURL: result.github.server.URL}
+	if err := result.manager.Enable(updater.New(host{}), source, running); err != nil {
 		t.Fatal(err)
 	}
 	return result

@@ -12726,6 +12726,13 @@ async function check(name, body) {
       assert.equal(await page.locator('#update-current').textContent(), '0.16.0');
       const enabled = async () => Promise.all(['check', 'download', 'restart', 'skip'].map(name => page.locator('#update-' + name).isEnabled()));
       assert.deepEqual(await enabled(), [true, true, false, true]);
+      // spectra-scenario: desktop-self-update / Copy made before restart
+      assert.equal(await page.locator('#update-previous-row').isVisible(), false);
+      current = status('available', { previous: 'C:\\app\\telebrain-desktop.prev.exe' });
+      await page.locator('#view-settings [data-section="system"]').click();
+      await page.locator('#view-settings [data-section="updates"]').click();
+      await page.locator('#update-previous-row').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#update-previous').textContent(), 'C:\\app\\telebrain-desktop.prev.exe');
 
       await page.locator('#update-auto').uncheck();
       await page.locator('#update-skip').click();

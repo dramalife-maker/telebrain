@@ -46,6 +46,8 @@ function renderUpdate(status) {
   setText('update-state', (UPDATE_STATE_TEXT[status.state] || status.state) + (status.state === 'downloading' ? ` ${status.progress}%` : ''));
   el('update-notes').textContent = status.notes || '';
   el('update-notes-row').hidden = !status.notes;
+  setText('update-previous', status.previous || '');
+  el('update-previous-row').hidden = !status.previous;
   el('update-auto').checked = !!status.autoCheck;
   el('update-section').dataset.state = status.state;
   showUpdateMessage(status.error ? status.error.message : '');
