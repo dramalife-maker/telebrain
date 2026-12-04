@@ -41,10 +41,17 @@ function updateSettingsState() {
   statusAction.hidden = !dirty && !pendingApply;
   setText('shell-settings', dirty ? '有未儲存變更' : pendingApply ? '已儲存待套用' : '');
   statusAction.dataset.state = state.dataset.state;
-  const applyLabel = settingsBusy === '套用中…' ? '套用中…' : '儲存並套用';
+  // 只剩已儲存未套用的變更：沒有「儲存」，主按鈕是「套用」
+  const onlyPending = !dirty && pendingApply;
+  const applyLabel = settingsBusy === '套用中…' ? '套用中…' : onlyPending ? '套用' : '儲存並套用';
   for (const id of ['save', 'heartbeat-save']) {
     el(id).disabled = !!settingsBusy || savedBaseline === null;
     el(id).textContent = applyLabel;
+  }
+  for (const id of ['save-only', 'heartbeat-save-only']) {
+    el(id).hidden = onlyPending;
+    el(id).disabled = !!settingsBusy || savedBaseline === null;
+    el(id).textContent = settingsBusy === '儲存中…' ? '儲存中…' : '儲存';
   }
   if (typeof renderSettingsGroups === 'function') renderSettingsGroups();
   const unapplied = !simpleMode && (changes.length > 0 || pendingApply);

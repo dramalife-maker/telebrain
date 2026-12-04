@@ -1007,7 +1007,7 @@ async function check(name, body) {
       await modifyField(page, '[id="f-chat.admin_id"]', '456');
       await page.locator('#settings-save-bar').waitFor();
       assert.match(await page.locator('#settings-change-count').textContent(), /有 1 項變更尚未套用/);
-      assert.equal((await page.locator('#settings-save-bar button').allTextContents()).join('|'), '放棄|儲存並套用');
+      assert.equal((await page.locator('#settings-save-bar button').allTextContents()).join('|'), '放棄|儲存|儲存並套用');
       assert.equal(await page.locator('#settings-badge-chat').getAttribute('hidden'), null, 'menu marks the section');
       await page.locator('#save').click();
       const dialog = page.locator('#settings-apply-dialog');
@@ -1035,6 +1035,7 @@ async function check(name, body) {
       const { context, page } = await fixture(browser, { pendingApply: true });
       await page.locator('#settings-save-bar').waitFor();
       assert.match(await page.locator('#settings-change-count').textContent(), /已儲存的變更尚未套用/);
+      assert.equal((await page.locator('#settings-save-bar button:visible').allTextContents()).join('|'), '放棄|套用');
       await context.close();
     });
     await check('shared confirmation dialog supports custom title, escape restores focus, and alternative callback', async () => {
@@ -1876,6 +1877,40 @@ async function check(name, body) {
     });
 
     // spectra-scenario: agent-home / Select projects
+    // spectra-scenario: settings-web-ui / Save without restart
+    // spectra-scenario: settings-web-ui / Apply pending changes later
+    await check('save bar: 儲存 only saves, and 套用 later only applies', async () => {
+      const agents = { 'crm-devops': { id: 7, provider_id: 1, model: null, effort: null, enabled: true, good_at: '', home_dir: '', projects: [] } };
+      const { context, page, calls, detail } = await openAgentHomes(browser, { agents });
+      const sent = () => calls.map(c => c.path).filter(p => p === '/settings/api/config' || p === '/settings/api/apply');
+      const labels = async () => (await page.locator('#settings-save-bar button:visible').allTextContents()).join('|');
+      await editAgentField(detail, '擅長');
+      await detail.locator('[data-f="good_at"]').fill('整理筆記');
+      assert.equal(await labels(), '放棄|儲存|儲存並套用');
+      await page.locator('#save-only').click();
+      await page.waitForFunction(() => document.getElementById('save-only').hidden);
+      assert.equal(await page.locator('#settings-apply-overlay').isVisible(), false, 'no dialog');
+      assert.deepEqual(sent(), ['/settings/api/config']);
+      assert.equal(lastConfigCall(calls).body.agents['crm-devops'].good_at, '整理筆記');
+      assert.equal(await labels(), '放棄|套用');
+      assert.match(await page.locator('#settings-change-count').textContent(), /已儲存的變更尚未套用：Agent/);
+      assert.match(await page.locator('#banner').textContent(), /按「套用」使用新設定/);
+      assert.equal(await page.locator('#heartbeat-save').textContent(), '套用');
+      assert.equal(await page.locator('#heartbeat-save-only').getAttribute('hidden'), '');
+
+      await detail.locator('[data-f="good_at"]').fill('整理筆記與週報');
+      assert.equal(await labels(), '放棄|儲存|儲存並套用', 'an unsaved edit brings 儲存 back');
+      await page.locator('#save-only').click();
+      await page.waitForFunction(() => document.getElementById('save-only').hidden);
+
+      await page.locator('#save').click();
+      assert.equal(await page.locator('#settings-apply-title').textContent(), '套用並重啟 bot？');
+      await page.locator('#confirm-settings-apply').click();
+      await page.waitForFunction(() => document.getElementById('settings-save-bar').hidden);
+      assert.deepEqual(sent(), ['/settings/api/config', '/settings/api/config', '/settings/api/apply']);
+      await context.close();
+    });
+
     await check('agent home: projects and home are saved with the settings, disabled projects stay', async () => {
       const agents = { 'crm-devops': { id: 7, provider_id: 1, model: null, effort: null, enabled: true, good_at: '', home_dir: '', projects: [2] } };
       const { context, page, calls, detail } = await openAgentHomes(browser, { agents });
@@ -3097,7 +3132,7 @@ async function check(name, body) {
       assert.equal(await page.locator('#settings-badge-brain').isHidden(), true);
       await modifyField(page, '[id="f-brain.operator_salutation"]', '老闆');
       assert.equal(await page.locator('#settings-badge-brain').isHidden(), false);
-      assert.equal((await page.locator('#settings-save-bar button').allTextContents()).join('|'), '放棄|儲存並套用');
+      assert.equal((await page.locator('#settings-save-bar button').allTextContents()).join('|'), '放棄|儲存|儲存並套用');
       assert.equal(await page.locator('#settings-effect').textContent(), '重啟後生效');
       await page.locator('#discard-settings').click();
       assert.equal(await page.locator('#settings-badge-brain').isHidden(), true);
