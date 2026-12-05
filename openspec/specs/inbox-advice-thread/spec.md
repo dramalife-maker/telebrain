@@ -88,7 +88,7 @@ tests:
 ---
 ### Requirement: Brain proposes drafts and answers
 
-MCP SHALL expose `inbox_advice_propose` with `advice_id`, optional `reply_draft` and optional `answers` of question indexes from 0 with answers, and `inbox_advice_adopt_draft` with `advice_id`. Propose SHALL require a `sent` advice, valid indexes and at least one of the two fields; a draft SHALL replace the pending proposal and answers SHALL merge into the answered questions. Adopt SHALL write the pending draft into the advice reply draft and clear the proposal, or fail when there is none. `POST /api/inbox/advice/{id}/proposal/adopt` SHALL behave as adopt and `/discard` SHALL clear the proposal, each returning HTTP 400 when there is no proposal.
+MCP SHALL expose `inbox_advice_propose` with `advice_id`, optional `reply_draft`, optional `summary`, optional `facts` (list), optional `next_step`, optional `questions` (list) and optional `answers` of question indexes from 0 with answers, and `inbox_advice_adopt_draft` with `advice_id`. Propose SHALL require a `sent` advice, valid indexes and at least one field; `questions` and `answers` SHALL NOT be given together and the call SHALL return an error when both are. The given content fields SHALL replace the pending proposal, which SHALL record a fingerprint of the advice content it was based on, and answers SHALL merge into the answered questions. Adopt SHALL write every field carried by the pending proposal into the advice content, leave the other fields as they currently are, clear the recorded answers when the proposal carried `questions`, edit the delivered Telegram advice notice in place to the new content without a new message, and clear the proposal, or fail when there is none. Adopted content SHALL be the current advice content that later re-evaluation builds on. `POST /api/inbox/advice/{id}/proposal/adopt` SHALL behave as adopt and `/discard` SHALL clear the proposal, each returning HTTP 400 when there is no proposal.
 
 #### Scenario: Propose then adopt
 
@@ -101,6 +101,31 @@ MCP SHALL expose `inbox_advice_propose` with `advice_id`, optional `reply_draft`
 - **GIVEN** advice 20 with 3 questions
 - **WHEN** the brain proposes an answer for index 3
 - **THEN** the tool returns an error and nothing changes
+
+#### Scenario: Propose several fields
+
+- **GIVEN** advice 20 with summary `A` and next step `N1`
+- **WHEN** the brain proposes summary `B` and facts `[已確認三款]` and the panel adopts it
+- **THEN** the summary is `B`, the facts are `[已確認三款]`, the next step stays `N1` and there is no pending proposal
+
+#### Scenario: Questions and answers together are refused
+
+- **WHEN** the brain proposes `questions` and `answers` in one call for advice 20
+- **THEN** the tool returns an error and nothing changes
+
+#### Scenario: New questions clear old answers
+
+- **GIVEN** advice 20 with question 0 answered
+- **WHEN** the brain proposes `questions` `[要加入哪個 Game list？]` and the panel adopts it
+- **THEN** the questions are the new list and no question is marked answered
+
+
+<!-- @trace
+source: advice-propose-fields
+updated: 2026-12-05
+code:
+  - CHANGELOG.md
+-->
 
 ---
 ### Requirement: Advice thread API
@@ -211,7 +236,7 @@ code:
 ---
 ### Requirement: Discussion note explains how to propose a draft
 
-The external reference note given to the brain for an advice discussion message SHALL state that when the operator asks to change or update the reply draft, or answers a pending question, the brain SHALL call `inbox_advice_propose` for that advice id with the new draft in `reply_draft` or the answers in `answers`, SHALL NOT claim the draft was updated unless the call succeeded, and after success SHALL tell the operator that the new draft is proposed and can be adopted in the console with `採用新草稿`.
+The external reference note given to the brain for an advice discussion message SHALL state that when the operator asks to change or update the reply draft, or answers a pending question, or when the discussion confirms new facts, changes the next step, resolves a question or raises a new one, the brain SHALL call `inbox_advice_propose` for that advice id with the new draft in `reply_draft`, the answers in `answers`, or the complete latest `summary`, `facts`, `next_step` and `questions`, recording answered points in `facts`, SHALL NOT claim the draft was updated unless the call succeeded, and after success SHALL tell the operator that the new draft is proposed and can be adopted in the console with `採用提議`.
 
 #### Scenario: Note names the propose tool
 
@@ -225,13 +250,66 @@ The external reference note given to the brain for an advice discussion message 
 - **THEN** `GET /api/inbox/advice/184/thread` returns a proposal with reply draft `B` and the reply draft stays `A` until adopted
 
 <!-- @trace
-source: advice-draft-propose-note
+source: advice-propose-fields
 updated: 2026-12-05
 code:
   - CHANGELOG.md
-  - domain/inbox/advice_discussion.go
+-->
+
+---
+### Requirement: Reset an advice discussion session from the panel
+
+`POST /api/inbox/advice/{id}/session/reset` SHALL delete the stored discussion session of that advice so the next discussion message starts a new agent session, and SHALL return HTTP 200 whether or not a session was stored. It SHALL return HTTP 409 and keep the session while that advice's session is answering, HTTP 404 for an unknown advice, and HTTP 503 when the runtime is unavailable. It SHALL NOT change the discussion messages, the advice content, the answered questions or the pending proposal. When the operator submits `/reset` in the advice discussion input of the panel, ignoring surrounding spaces and letter case, the panel SHALL call this API instead of sending a discussion message, SHALL NOT send anything to Telegram or the brain, and on success SHALL show the notice `已重開討論 session，下一則訊息會開新的對話；建議內容與已回答問題仍會帶給助理` without recording it in the discussion. When the discussion input starts with `/`, the panel SHALL show above the input a command menu titled `指令` listing the available commands, each with its name and a one-line description (`/reset` — `重開這則建議的討論 session`), filtered by the typed prefix; arrow keys SHALL move the highlight, Enter or Tab SHALL fill in the highlighted command, Escape or a non-matching input SHALL close the menu, and selecting with the mouse SHALL fill in the command.
+
+#### Scenario: Reset then talk
+
+- **GIVEN** advice 184 has a stored discussion session `S1`
+- **WHEN** the operator submits `/reset` in its discussion input and then sends `更新摘要`
+- **THEN** no message is sent to Telegram for `/reset`, the notice is shown, and `更新摘要` is answered in a new session other than `S1`
+
+#### Scenario: Reset while answering
+
+- **GIVEN** the session of advice 184 is answering
+- **WHEN** the panel requests `POST /api/inbox/advice/184/session/reset`
+- **THEN** the response is HTTP 409 and the stored session is kept
+
+#### Scenario: Reset keeps the thread
+
+- **GIVEN** advice 184 with two discussion messages and a pending proposal
+- **WHEN** its session is reset
+- **THEN** `GET /api/inbox/advice/184/thread` still lists both messages and the proposal
+
+#### Scenario: Command menu
+
+- **WHEN** the operator types `/` in the discussion input of advice 184
+- **THEN** a menu titled `指令` lists `/reset` with `重開這則建議的討論 session`
+- **AND** typing `/x` closes the menu and pressing Enter on the highlighted `/reset` fills it into the input
+
+<!-- @trace
+source: advice-discussion-reset
+updated: 2026-12-05
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - application/inbox/command/reset_advice_session.go
+  - cmd/server/wire.go
+  - cmd/server/wire_gen.go
+  - controllers/inbox/controller.go
+  - database/repository/inbox_advice_session.go
+  - domain/inbox/advice_discussion_errors.go
+  - domain/inbox/advice_session.go
+  - routers/console.go
+  - scripts/test-views.cjs
+  - services/brain/advice.go
+  - services/conversation/discussion.go
+  - views/css/pages.css
+  - views/js/inbox/thread.js
 tests:
   - contract-tests/inbox_advice_thread_test.go
-  - domain/inbox/advice_discussion_test.go
+  - controllers/inbox/controller_test.go
+  - database/repository/inbox_advice_session_reset_test.go
+  - database/repository/inbox_advice_thread_command_test.go
+  - services/brain/advice_concurrency_test.go
   - services/brain/advice_test.go
+  - services/inbox/advice_await_test.go
 -->
