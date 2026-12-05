@@ -8,7 +8,7 @@ The control panel Inbox tool: listing pending candidates and advice, showing the
 
 ### Requirement: Inbox list
 
-The Inbox tool SHALL use the list-detail layout. The list column SHALL show the heading `收件匣`, then the digest times in `scheduler.timezone` on two lines, `上次摘要 <time>` on the first and `下一次 <time>` on the second, omitting a line whose time is null, and the groups `待確認 <n>` with the candidates and `建議 <n>` with the advice that are not expired, then an `已過期` group built with a native `details` element that is closed by default and whose summary reads `已過期 <n> · 不計入待處理`. When the `已過期` group is open it SHALL show a `全部略過` button above its rows, outside the `summary` element. Each row SHALL be a button showing the title and the source on single lines, with `aria-current="true"` when selected. When there is no item at all the detail column SHALL show `都處理完了` and the next digest time. When `GET /api/inbox` returns `enabled: false` the detail column SHALL show `收件匣尚未啟用` with a link to Settings › Inbox Rules.
+The Inbox tool SHALL use the list-detail layout. The list column SHALL show the heading `收件匣`, then the digest times in `scheduler.timezone` on two lines, `上次摘要 <time>` on the first and `下一次 <time>` on the second, omitting a line whose time is null, and the groups `待確認 <n>` with the candidates and `建議 <n>` with the advice that are not expired and not added to todos, then `已轉待辦 <n>` with the open advice that were added to todos, each row showing `#<todo id>` and not counted as pending, then an `已過期` group built with a native `details` element that is closed by default and whose summary reads `已過期 <n> · 不計入待處理`. When the `已過期` group is open it SHALL show a `全部略過` button above its rows, outside the `summary` element. Each row SHALL be a button showing the title and the source on single lines, with `aria-current="true"` when selected. When there is no item at all the detail column SHALL show `都處理完了` and the next digest time. When `GET /api/inbox` returns `enabled: false` the detail column SHALL show `收件匣尚未啟用` with a link to Settings › Inbox Rules.
 
 #### Scenario: Expired items are collapsed
 
@@ -42,12 +42,48 @@ The Inbox tool SHALL use the list-detail layout. The list column SHALL show the 
 - **THEN** only the `下一次 <time>` line is shown
 
 
+
+
 <!-- @trace
-source: inbox-digest-two-lines-spec
-updated: 2026-12-04
+source: advice-follows-todo
+updated: 2026-12-05
 code:
-  - go.work.sum
+  - AGENTS.md
+  - CHANGELOG.md
+  - application/inbox/query/list.go
+  - application/todo/command/create_todo.go
+  - cmd/rdbms/migrate/files/1796450000_update_advice_resolved_by.go
+  - cmd/rdbms/migrate/version.go
+  - database/models/inbox_advice.go
+  - database/repository/inbox_advice.go
+  - database/repository/inbox_advice_todo.go
+  - database/repository/todo.go
+  - docs/design/frontend.md
+  - docs/design/go-inbox-db.md
+  - domain/inbox/advice_discussion.go
+  - domain/inbox/advice_repository.go
+  - domain/todo/repository.go
+  - domain/todo/todo.go
+  - scripts/test-views.cjs
+  - views/css/pages.css
+  - views/js/inbox/detail.js
+  - views/js/inbox/list.js
+  - views/js/planning/overview.js
+tests:
+  - contract-tests/inbox_advice_thread_test.go
+  - contract-tests/inbox_advice_todo_test.go
+  - database/repository/advice_follows_todo_test.go
+  - domain/inbox/advice_discussion_test.go
+  - services/brain/advice_test.go
 -->
+
+---
+
+#### Scenario: Advice added to todos moves to its own group
+
+- **GIVEN** open advice 197 with `todo_ref` `58` and open advice 198 without a todo
+- **WHEN** the Inbox tool opens
+- **THEN** advice 198 is under `建議 1` and advice 197 is under `已轉待辦 1` showing `#58`
 
 ---
 ### Requirement: Candidate detail and add to todos

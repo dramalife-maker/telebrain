@@ -109,7 +109,7 @@ tests:
 ---
 ### Requirement: Update notice in the console
 
-When an update is available and not skipped, the console version label SHALL show a "有新版" marker. The settings page SHALL have an 更新 section in the 系統 group showing the current version, latest version, last check time, state, the release notes formatted like the changelog dialog, the 自動檢查更新 toggle, and the buttons 檢查更新, 下載, 重新啟動並更新 and 略過這一版, each enabled only in the states where it applies.
+When an update is available and not skipped, the console version label SHALL show a "有新版" marker, and the top bar SHALL show a solid accent-colored pill button between the runtime status and the assistant button. The pill SHALL read `有新版 v<version>` with a download icon while the state is `available`, `下載中 <n>%` while `downloading`, and `重新啟動並更新` while `ready`; choosing it SHALL open Settings › 更新 and SHALL NOT start a download or restart by itself. The pill SHALL be hidden in every other state and when the latest version is skipped. The settings page SHALL have an 更新 section in the 系統 group showing the current version, latest version, last check time, state, the release notes formatted like the changelog dialog, the 自動檢查更新 toggle, and the buttons 檢查更新, 下載, 重新啟動並更新 and 略過這一版, each enabled only in the states where it applies.
 
 #### Scenario: Marker shown
 
@@ -131,70 +131,36 @@ When an update is available and not skipped, the console version label SHALL sho
 - **WHEN** the user clicks 略過這一版 for 0.16.1
 - **THEN** the marker disappears and stays hidden until a release newer than 0.16.1 is found
 
+#### Scenario: Top bar pill opens the update section
+
+- **GIVEN** version 0.18.0 is available and not skipped
+- **WHEN** the operator chooses the top bar pill reading `有新版 v0.18.0`
+- **THEN** Settings › 更新 opens and no download request is sent
+
+##### Example: pill text by state
+
+| State | Skipped | Pill |
+| ----- | ------- | ---- |
+| available | no | 有新版 v0.18.0 |
+| downloading (42%) | no | 下載中 42% |
+| ready | no | 重新啟動並更新 |
+| available | yes (0.18.0) | hidden |
+| idle | no | hidden |
+| error | no | hidden |
+
 
 <!-- @trace
-source: auto-update
-updated: 2026-12-04
+source: top-bar-update-pill
+updated: 2026-12-05
 code:
-  - AGENTS.md
   - CHANGELOG.md
-  - README.md
-  - cmd/server/app.go
-  - cmd/server/providers.go
-  - cmd/server/tray_windows.go
-  - cmd/server/wire.go
-  - cmd/server/wire_gen.go
-  - controllers/selfupdate/controller.go
-  - controllers/status/controller.go
-  - database/repository/onboarding.go
-  - database/repository/settings.go
-  - database/repository/update_preferences.go
   - docs/design/frontend.md
-  - domain/settings/registry.go
-  - domain/settings/update.go
-  - main.go
-  - routers/console.go
   - scripts/test-views.cjs
-  - services/brain/brain.go
-  - services/brain/config_files.go
-  - services/conversation/service.go
-  - services/desktop/selfupdate/busy.go
-  - services/desktop/selfupdate/cleanup.go
-  - services/desktop/selfupdate/endpoint.go
-  - services/desktop/selfupdate/endpoint_updatetest.go
-  - services/desktop/selfupdate/manager.go
-  - services/desktop/selfupdate/previous.go
-  - services/desktop/selfupdate/schedule.go
-  - services/desktop/selfupdate/source.go
-  - services/desktop/shell_windows.go
-  - services/events/sources.go
-  - services/scheduler/activity.go
-  - services/scheduler/agent.go
-  - services/scheduler/followup.go
-  - services/scheduler/gate.go
-  - services/scheduler/scheduler.go
-  - telebrain-desktop.exe~
-  - views/css/pages.css
+  - views/css/shell.css
   - views/index.html
-  - views/js/settings/chat.js
-  - views/js/settings/readfirst.js
   - views/js/settings/updates.js
+  - views/js/shell/nav.js
   - views/js/shell/status.js
-  - views/js/shell/url.js
-tests:
-  - controllers/selfupdate/controller_test.go
-  - database/repository/update_preferences_test.go
-  - domain/settings/registry_test.go
-  - services/brain/working_test.go
-  - services/desktop/selfupdate/busy_test.go
-  - services/desktop/selfupdate/cleanup_test.go
-  - services/desktop/selfupdate/fixture_test.go
-  - services/desktop/selfupdate/manager_test.go
-  - services/desktop/selfupdate/schedule_test.go
-  - services/events/sources_test.go
-  - services/scheduler/activity_test.go
-  - services/scheduler/config_files_test.go
-  - services/scheduler/scheduler_test.go
 -->
 
 ---
