@@ -14,6 +14,20 @@ import (
 // must start with UPDATE inbox_advice_batches, which the write observer reads the table from. All of them run inside
 // the transaction of the change they follow.
 
+// linkAdviceTodo records the todo of an open advice that has none, and resolves it when that todo is already closed;
+// linked is false when the advice takes no todo.
+func linkAdviceTodo(tx *gorm.DB, adviceID int64, todoRef string, now time.Time) (linked bool, err error) {
+	result := tx.Exec(`UPDATE inbox_advice_batches SET todo_ref = ?, updated_at = ?
+		WHERE id = ? AND `+openPredicate+` AND todo_ref IS NULL`, todoRef, stamp(now), adviceID)
+	if result.Error != nil {
+		return false, fmt.Errorf("record the todo of advice %d: %w", adviceID, result.Error)
+	}
+	if result.RowsAffected != 1 {
+		return false, nil
+	}
+	return true, resolveIfTodoClosed(tx, todoRef, now)
+}
+
 // resolveAdviceOfTodo ends the open advice of the todo reference as resolved by it.
 func resolveAdviceOfTodo(tx *gorm.DB, todoRef string, now time.Time) error {
 	at := stamp(now)

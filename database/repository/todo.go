@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -77,7 +78,7 @@ func NewTodoRepository(db *gorm.DB) *TodoRepository {
 	return &TodoRepository{db: db}
 }
 
-// Create inserts a todo and returns its id.
+// Create implements todo.Repository: the todo and the link of its advice are one transaction.
 func (repository *TodoRepository) Create(ctx context.Context, draft todo.Draft) (int64, error) {
 	row := models.Todo{
 		Title: draft.Title, Content: draft.Content, Status: todo.StatusOpen,
@@ -85,8 +86,18 @@ func (repository *TodoRepository) Create(ctx context.Context, draft todo.Draft) 
 		SourceType: draft.SourceType, Source: draft.Source, Params: draft.Params,
 		CreatedAt: models.Time{Time: draft.At}, UpdatedAt: models.Time{Time: draft.At},
 	}
-	if err := repository.db.WithContext(ctx).Create(&row).Error; err != nil {
-		return 0, fmt.Errorf("insert todo: %w", translateForeignKey(err, todo.ErrTypeNotFound))
+	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&row).Error; err != nil {
+			return fmt.Errorf("insert todo: %w", translateForeignKey(err, todo.ErrTypeNotFound))
+		}
+		if draft.AdviceID == nil {
+			return nil
+		}
+		_, err := linkAdviceTodo(tx, *draft.AdviceID, strconv.FormatInt(row.ID, 10), draft.At)
+		return err
+	})
+	if err != nil {
+		return 0, err
 	}
 	return row.ID, nil
 }

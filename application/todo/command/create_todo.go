@@ -67,10 +67,14 @@ func (command *CreateTodo) Handle(ctx context.Context, input dto.CreateTodoInput
 	}
 
 	// 4. 寫入並發布
-	id, err := command.repository.Create(ctx, todo.Draft{
+	draft := todo.Draft{
 		Title: title, Content: strings.TrimSpace(input.Content), TypeID: input.TypeID,
 		StartAt: startAt, DueAt: dueAt, SourceType: sourceType, Source: source, Params: encodedParams, At: command.now(),
-	})
+	}
+	if sourceType != nil && *sourceType == dto.SourceInboxAdvice {
+		draft.AdviceID = input.Source.AdviceID
+	}
+	id, err := command.repository.Create(ctx, draft)
 	if err != nil {
 		return 0, fmt.Errorf("create todo: %w", err)
 	}

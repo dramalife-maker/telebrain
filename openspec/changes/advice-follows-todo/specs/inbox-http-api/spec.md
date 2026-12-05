@@ -2,7 +2,7 @@
 
 ### Requirement: Advice follows its todo
 
-When a todo becomes `done` or `cancelled`, every open advice whose `todo_ref` is that todo id SHALL get `resolved_at` and `resolved_by` `todo` in the same transaction as the todo change. When that todo goes from `done` or `cancelled` back to `open` or `doing`, every advice with that `todo_ref` and `resolved_by` `todo` that is not dismissed SHALL have `resolved_at` and `resolved_by` cleared. An advice resolved by re-evaluation SHALL NOT be reopened by its todo. When an advice is linked to a todo that is already `done` or `cancelled`, the advice SHALL be resolved by the todo at link time. A resolved advice SHALL NOT be re-evaluated; later related messages in its source chat SHALL be handled as new inbound and MAY become a new advice.
+When a todo becomes `done` or `cancelled`, every open advice whose `todo_ref` is that todo id SHALL get `resolved_at` and `resolved_by` `todo` in the same transaction as the todo change. When that todo goes from `done` or `cancelled` back to `open` or `doing`, every advice with that `todo_ref` and `resolved_by` `todo` that is not dismissed SHALL have `resolved_at` and `resolved_by` cleared. An advice resolved by re-evaluation SHALL NOT be reopened by its todo. An advice SHALL be linked to a todo when the operator adds it to todos, and when MCP `mytodo_add` creates a todo with that `advice_id` while the advice is open and has no `todo_ref`; an existing `todo_ref` SHALL NOT be overwritten. Advice whose todo was already closed before this behavior existed SHALL NOT be resolved retroactively. When an advice is linked to a todo that is already `done` or `cancelled`, the advice SHALL be resolved by the todo at link time. A resolved advice SHALL NOT be re-evaluated; later related messages in its source chat SHALL be handled as new inbound and MAY become a new advice.
 
 #### Scenario: Todo done resolves the advice
 
@@ -15,6 +15,12 @@ When a todo becomes `done` or `cancelled`, every open advice whose `todo_ref` is
 - **GIVEN** advice 197 was resolved by todo 58
 - **WHEN** todo 58 goes back to `open`
 - **THEN** advice 197 is open again and listed under its todo
+
+#### Scenario: Todo created by the assistant links the advice
+
+- **GIVEN** open advice 201 without `todo_ref`
+- **WHEN** the assistant calls `mytodo_add` with `advice_id` 201 and the new todo is 60
+- **THEN** advice 201 has `todo_ref` `60` and is resolved when todo 60 is marked `done`
 
 #### Scenario: Re-evaluation resolution stays
 

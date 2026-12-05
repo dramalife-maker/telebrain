@@ -31,6 +31,8 @@ type Draft struct {
 	SourceType *string
 	Source     *string
 	Params     *string
+	// AdviceID is the inbox advice the todo is made for; an open one without a todo is linked to it.
+	AdviceID *int64
 	// At is the time of the write; it becomes created_at and updated_at.
 	At time.Time
 }
@@ -60,7 +62,7 @@ type Patch struct {
 
 // Repository stores todos.
 type Repository interface {
-	// Create inserts a todo and returns its id.
+	// Create inserts a todo, links the advice of the draft in the same write and returns the id.
 	Create(ctx context.Context, draft Draft) (int64, error)
 	// Get returns the todo, or ErrNotFound.
 	Get(ctx context.Context, id int64) (Todo, error)

@@ -595,21 +595,12 @@ func (repository *InboxAdviceRepository) SetSourceTitles(ctx context.Context, id
 
 // SetTodoRef implements inbox.AdviceRepository.
 func (repository *InboxAdviceRepository) SetTodoRef(ctx context.Context, id int64, todoRef string, now time.Time) (bool, error) {
-	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		result := tx.Exec(`UPDATE inbox_advice_batches SET todo_ref = ?, updated_at = ?
-			WHERE id = ? AND `+openPredicate+` AND todo_ref IS NULL`, todoRef, stamp(now), id)
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected != 1 {
-			return errNoRow
-		}
-		return resolveIfTodoClosed(tx, todoRef, now)
+	linked := false
+	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) (err error) {
+		linked, err = linkAdviceTodo(tx, id, todoRef, now)
+		return err
 	})
-	if errors.Is(err, errNoRow) {
-		return false, nil
-	}
-	return err == nil, err
+	return linked && err == nil, err
 }
 
 // SurfacedSources implements inbox.AdviceRepository.

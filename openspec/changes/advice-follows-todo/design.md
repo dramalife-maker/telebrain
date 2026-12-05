@@ -22,7 +22,7 @@ ALTER TABLE inbox_advice_batches
 UPDATE inbox_advice_batches SET resolved_by = 'reeval' WHERE resolved_at IS NOT NULL AND resolved_by IS NULL;
 ```
 
-`ADD COLUMN` 不需重建表。`resolved_at` 與 `resolved_by` 成對由寫入端保證。schema.sql、遷移的結構斷言與 `docs/design/go-inbox-db.md` 同步更新。`CommitReevalResolved` 與 `writeGroup` 的 Resolutions 改為同時寫 `resolved_by = 'reeval'`。替代方案：用時間戳推斷——放棄，無法可靠區分。
+`ADD COLUMN` 不需重建表。`resolved_at` 與 `resolved_by` 成對由寫入端保證。遷移的結構斷言與 `docs/design/go-inbox-db.md` 同步更新（schema.sql 為第一版結構，不改）。`CommitReevalResolved` 與 `writeGroup` 的 Resolutions 改為同時寫 `resolved_by = 'reeval'`。替代方案：用時間戳推斷——放棄，無法可靠區分。
 
 ### 在待辦命令的交易內同步建議（dev:dba 已審）
 
