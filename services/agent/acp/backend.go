@@ -242,8 +242,9 @@ func (active *session) handshake(ctx context.Context, resumeID string) (string, 
 		return "", fmt.Errorf("authenticate agent: %w", err)
 	}
 	params := SessionParams{Cwd: active.options.Cwd, MCPServers: mcpPayload(active.options.MCPServers)}
-	if asker, canAsk := profile.(everyToolAsker); canAsk && active.options.AskBeforeEveryTool {
-		params.Meta = asker.askEveryToolMeta()
+	asker, canAsk := profile.(everyToolAsker)
+	if canAsk {
+		params.Meta = asker.sessionMeta(active.options)
 	}
 	id := resumeID
 	if resumeID == "" {
@@ -255,7 +256,11 @@ func (active *session) handshake(ctx context.Context, resumeID string) (string, 
 	} else if err := profile.Resume(ctx, active.conn, resumeID, params); err != nil {
 		return "", err
 	}
-	if err := profile.ApplyMode(ctx, active.conn, id, active.options.Mode); err != nil {
+	if canAsk && active.options.IsolatedAnalysis {
+		if err := setSessionMode(ctx, active.conn, id, asker.analysisModeID()); err != nil {
+			return "", err
+		}
+	} else if err := profile.ApplyMode(ctx, active.conn, id, active.options.Mode); err != nil {
 		return "", err
 	}
 	if err := profile.ApplyModelEffort(ctx, active.conn, id, active.options.Model, active.options.Effort); err != nil {

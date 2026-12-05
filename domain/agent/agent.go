@@ -92,6 +92,9 @@ type OpenOptions struct {
 	// never resumed and has no MCP server. An IsolatedAnalyzer keeps such a turn away from the shell and from writing;
 	// other backends ignore the field.
 	IsolatedAnalysis bool
+	// ReadsImages says that an IsolatedAnalysis turn names image files its agent has to read; without it such a turn
+	// needs no tool at all.
+	ReadsImages bool
 }
 
 // Finished is how a prompt turn ended; StopReason is the ACP stop reason such as "end_turn".

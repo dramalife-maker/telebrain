@@ -196,3 +196,27 @@ func Test_IsolatedTurn_Images_AttachedAsCopies(t *testing.T) {
 		t.Fatalf("images %q, contents %q, cwd %q", attaching.images, attaching.contents, attaching.options.Cwd)
 	}
 }
+
+// Feature: 分析回合的工具限制
+//
+//	Scenario: 只有帶圖片的回合告訴後端它要讀圖
+//	  Given 分析回合，一次帶圖片、一次不帶
+//	  When 開 session
+//	  Then 帶圖片的 ReadsImages 為真，不帶的為假；兩者都是 IsolatedAnalysis
+//
+// spectra-scenario: inbox-proactive-advice / Tool restrictions reach the adapter session
+func Test_IsolatedTurn_TellsTheBackendWhetherImagesAreRead(t *testing.T) {
+	photo := writeFile(t, filepath.Join(t.TempDir(), "inbox-media", "30", "505.jpg"), "jpeg 505")
+	for name, images := range map[string][]string{"with images": {photo}, "text only": nil} {
+		probe := &turnProbe{}
+		var opened domain.OpenOptions
+		probe.inside = func(options domain.OpenOptions) { opened = options }
+
+		_, err := agentservice.IsolatedTurn{DirectoryPrefix: "t-", Timeout: testTimeout, Analysis: true, Images: images}.
+			Run(t.Context(), domain.Resolved{Backend: probe}, "x")
+
+		if err != nil || !opened.IsolatedAnalysis || opened.ReadsImages != (len(images) > 0) {
+			t.Fatalf("%s: %v, options %+v", name, err, opened)
+		}
+	}
+}

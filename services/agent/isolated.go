@@ -51,6 +51,7 @@ func (turn IsolatedTurn) Run(ctx context.Context, resolved domain.Resolved, prom
 		Cwd: directory, Mode: domain.ModeAuto, Gate: turn.gate(), Model: resolved.Model, Effort: resolved.Effort,
 		AskBeforeEveryTool: !turn.OwnPrompt || domain.AsksBeforeEveryTool(resolved),
 		IsolatedAnalysis:   turn.Analysis,
+		ReadsImages:        len(turn.Images) > 0,
 		OnEvent: func(event domain.Event) {
 			if event.Kind == domain.EventText {
 				mutex.Lock()

@@ -25,15 +25,19 @@ type Profile interface {
 }
 
 // everyToolAsker is implemented by a profile whose CLI can be told, by the request that opens or resumes a session, to
-// ask the permission gate before every tool call.
+// ask the permission gate before every tool call. The same request narrows the tools of an analysis session.
 type everyToolAsker interface {
-	askEveryToolMeta() map[string]any
+	// sessionMeta is the _meta of that request for a session with options; nil when it needs none.
+	sessionMeta(options domain.OpenOptions) map[string]any
+	// analysisModeID is the session mode of an analysis session, one that accepts nothing by itself.
+	analysisModeID() string
 }
 
 // ClaudeCodeProfile is the profile of the claude-agent-acp adapter.
 type ClaudeCodeProfile struct{}
 
 const (
+	claudeDefault          = "default"
 	claudeAcceptEdits      = "acceptEdits"
 	claudeBypassPermission = "bypassPermissions"
 	allowedToolsFlag       = "--allowedTools"
@@ -58,13 +62,37 @@ func (profile ClaudeCodeProfile) SpawnArgs(base []string, mode domain.Mode) []st
 	return args
 }
 
-// askEveryToolMeta gives the CLI of claude-agent-acp the rule to ask before every tool, which counts over the allow
-// rules of every settings file. Without it the CLI reads files in its working directory, and runs what a settings file
-// allows, without asking (.claude/docs/problems/untrusted-turn-gate-gaps.md).
-func (ClaudeCodeProfile) askEveryToolMeta() map[string]any {
-	permissions := map[string]any{"ask": []string{"*"}}
-	return map[string]any{"claudeCode": map[string]any{"options": map[string]any{"settings": map[string]any{"permissions": permissions}}}}
+// deniedBesideRead are the tools an analysis session that reads images is refused by name: those that write, run
+// commands, search files, start agents or reach the network, and every MCP tool. "*" cannot be used there, as it takes
+// Read away too.
+var deniedBesideRead = []string{"Write", "Edit", "NotebookEdit", "Bash", "PowerShell", "Monitor", "Task", "Agent", "Glob", "Grep", "WebFetch", "WebSearch", "mcp__*"}
+
+// sessionMeta implements everyToolAsker with _meta.claudeCode.options of claude-agent-acp.
+//
+// AskBeforeEveryTool sets the rule to ask before every tool, which counts over the allow rules of every settings file;
+// without it the CLI reads files in its working directory, and runs what a settings file allows, without asking
+// (.claude/docs/problems/untrusted-turn-gate-gaps.md). IsolatedAnalysis loads no settings file, and so none of the MCP
+// servers and plugins the user configured, and leaves no built-in tool, or only Read when the turn reads images.
+func (ClaudeCodeProfile) sessionMeta(options domain.OpenOptions) map[string]any {
+	claude := map[string]any{}
+	if options.AskBeforeEveryTool {
+		claude["settings"] = map[string]any{"permissions": map[string]any{"ask": []string{"*"}}}
+	}
+	if options.IsolatedAnalysis {
+		claude["settingSources"] = []string{}
+		claude["tools"], claude["disallowedTools"] = []string{}, []string{"*"}
+		if options.ReadsImages {
+			claude["tools"], claude["disallowedTools"] = []string{"Read"}, deniedBesideRead
+		}
+	}
+	if len(claude) == 0 {
+		return nil
+	}
+	return map[string]any{"claudeCode": map[string]any{"options": claude}}
 }
+
+// analysisModeID implements everyToolAsker.
+func (ClaudeCodeProfile) analysisModeID() string { return claudeDefault }
 
 // ModeID is the session mode id of mode.
 func (ClaudeCodeProfile) ModeID(mode domain.Mode) string {
