@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"time"
 
 	"telebrain/application/memory/command"
 	"telebrain/application/memory/query"
@@ -23,24 +24,40 @@ type LabelProvider interface {
 	Handle(ctx context.Context) (map[string]string, error)
 }
 
-// Controller handles /api/memories and /api/memories/{id}.
+// Controller handles /api/memories, /api/memories/tags and /api/memories/{id}.
 type Controller struct {
 	listAll      *query.ListAllMemories
 	labels       LabelProvider
 	addMemory    *command.AddMemory
 	updateMemory *command.UpdateMemory
 	removeMemory *command.RemoveMemory
+	listTags     *query.ListMemoryTags
+	now          func() time.Time
 }
 
-// NewController creates the controller.
+// NewController creates the controller; now is time.Now in production.
 func NewController(
 	listAll *query.ListAllMemories,
 	labels LabelProvider,
 	addMemory *command.AddMemory,
 	updateMemory *command.UpdateMemory,
 	removeMemory *command.RemoveMemory,
+	listTags *query.ListMemoryTags,
+	now func() time.Time,
 ) *Controller {
-	return &Controller{listAll: listAll, labels: labels, addMemory: addMemory, updateMemory: updateMemory, removeMemory: removeMemory}
+	return &Controller{
+		listAll: listAll, labels: labels, addMemory: addMemory, updateMemory: updateMemory, removeMemory: removeMemory,
+		listTags: listTags, now: now,
+	}
+}
+
+// Tags returns the tags in use.
+func (controller *Controller) Tags(req *handler.EmptyRequest) (dto.TagsResponse, error) {
+	tags, err := controller.listTags.Handle(req.Ctx.Context())
+	if err != nil {
+		return dto.TagsResponse{}, describe(err, "列出記憶標籤失敗")
+	}
+	return dto.TagsResponse{OK: true, Tags: tags}, nil
 }
 
 // List returns every memory with its chat label.
@@ -53,13 +70,14 @@ func (controller *Controller) List(req *handler.EmptyRequest) (dto.ListResponse,
 	if err != nil {
 		return dto.ListResponse{}, describe(err, "列出記憶失敗")
 	}
-	return dto.NewListResponse(memories, labels), nil
+	return dto.NewListResponse(memories, labels, memory.Today(controller.now())), nil
 }
 
 // Create stores a memory; an empty chat id makes it global.
 func (controller *Controller) Create(req *handler.BodyRequest[dto.CreateRequest]) error {
-	stored, err := controller.addMemory.Handle(req.Ctx.Context(), req.Body.Content, memory.Scope{
-		ChatID: nonEmpty(req.Body.ChatID), ThreadID: nonEmpty(req.Body.MessageThreadID),
+	stored, err := controller.addMemory.Handle(req.Ctx.Context(), command.AddInput{
+		Content: req.Body.Content, Title: req.Body.Title, Tag: req.Body.Tag, ExpiresAt: req.Body.ExpiresAt,
+		Scope: memory.Scope{ChatID: nonEmpty(req.Body.ChatID), ThreadID: nonEmpty(req.Body.MessageThreadID)},
 	})
 	if err != nil {
 		return describe(err, "新增記憶失敗")
@@ -67,13 +85,15 @@ func (controller *Controller) Create(req *handler.BodyRequest[dto.CreateRequest]
 	return req.Ctx.JSON(dto.CreateResponse{OK: true, ID: stored.ID})
 }
 
-// Update replaces the content of the memory of the id path parameter.
+// Update changes the given fields of the memory of the id path parameter.
 func (controller *Controller) Update(req *handler.BodyRequest[dto.UpdateRequest]) error {
 	id, err := idParameter(req.Ctx)
 	if err != nil {
 		return err
 	}
-	_, err = controller.updateMemory.Handle(req.Ctx.Context(), command.UpdateInput{ID: id, Content: req.Body.Content, Access: memory.AccessAny})
+	_, err = controller.updateMemory.Handle(req.Ctx.Context(), command.UpdateInput{ID: id, Access: memory.AccessAny, Changes: memory.Changes{
+		Content: req.Body.Content, Title: req.Body.Title, Tag: req.Body.Tag, ExpiresAt: req.Body.ExpiresAt,
+	}})
 	if err != nil {
 		return describe(err, "更新記憶失敗")
 	}
@@ -120,6 +140,14 @@ func describe(err error, failedMessage string) error {
 		return errorpkg.ErrInvalidParameter.Err().WithMessage("記憶內容超過字數上限")
 	case errors.Is(err, memory.ErrAtLimit):
 		return errorpkg.ErrInvalidParameter.Err().WithMessage("此範圍記憶筆數已達上限")
+	case errors.Is(err, memory.ErrTitleTooLong):
+		return errorpkg.ErrInvalidParameter.Err().WithMessage("標題最多 60 字")
+	case errors.Is(err, memory.ErrTagTooLong):
+		return errorpkg.ErrInvalidParameter.Err().WithMessage("標籤最多 30 字")
+	case errors.Is(err, memory.ErrExpiryFormat):
+		return errorpkg.ErrInvalidParameter.Err().WithMessage("有效期格式錯誤")
+	case errors.Is(err, memory.ErrNoChanges):
+		return errorpkg.ErrInvalidParameter.Err().WithMessage("沒有要更新的欄位")
 	case errors.Is(err, memory.ErrNotFound):
 		return errorpkg.ErrNotFound.Err().WithMessage("找不到該記憶")
 	default:

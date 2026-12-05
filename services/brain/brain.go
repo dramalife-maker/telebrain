@@ -30,7 +30,7 @@ const (
 	summaryPrompt = "[telebrain-session-summary]\n請用簡短繁體中文寫出目前對話的延續摘要，只保留進行中的約定、偏好與未完成事項。\n只輸出摘要本文，不要問候、不要條列標題、不要呼叫任何工具（含 send_message）。"
 	// summaryInjectPrefix and memoryInjectPrefix start the silent turns a new main-chat session receives.
 	summaryInjectPrefix = "以下是先前對話的延續摘要，請接續：\n"
-	memoryInjectPrefix  = "以下是使用者的長期記憶（偏好與約定），請遵守：\n"
+	memoryInjectPrefix  = "以下是使用者長期記憶的標題索引（全域與本聊天）。標題就是規則時直接遵守；需要細節時用 memory_get 讀內容、memory_search 搜尋。\n"
 	summaryMaxChars     = 4000
 	summaryTimeout      = 45 * time.Second
 	fileFailurePrefix   = "⚠️ 檔案送出失敗："
@@ -56,7 +56,7 @@ type SessionWriter interface {
 	Handle(ctx context.Context, record session.Record) error
 }
 
-// MemoryReader lists the memories a conversation sees.
+// MemoryReader lists the unexpired memories a conversation sees.
 type MemoryReader interface {
 	Handle(ctx context.Context, viewer memory.Scope) ([]memory.Memory, error)
 }
@@ -432,7 +432,8 @@ func (brain *Brain) introduce(ctx context.Context, active *slot, chatID string, 
 	}
 }
 
-// injectMemories gives the session the memories the conversation sees; nothing is sent when there are none.
+// injectMemories gives the session the title index of the memories the conversation sees; nothing is sent when there
+// are none.
 func (brain *Brain) injectMemories(ctx context.Context, active *slot, chatID string, threadID *string) {
 	if brain.options.Memories == nil {
 		return
@@ -445,7 +446,7 @@ func (brain *Brain) injectMemories(ctx context.Context, active *slot, chatID str
 	if len(memories) == 0 {
 		return
 	}
-	_, _ = active.session.Prompt(ctx, memoryInjectPrefix+memory.FormatList(memories))
+	_, _ = active.session.Prompt(ctx, memoryInjectPrefix+memory.FormatIndex(memories))
 }
 
 // Reload ends the session of a conversation and opens a new one with a fresh briefing, as /reset asks.

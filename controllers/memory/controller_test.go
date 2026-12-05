@@ -34,9 +34,12 @@ func newApp(t *testing.T) (*fiber.App, *fake.Memories, *todofake.Publisher) {
 		command.NewAddMemory(repository, publisher, time.Now),
 		command.NewUpdateMemory(repository, publisher, time.Now),
 		command.NewRemoveMemory(repository, publisher),
+		query.NewListMemoryTags(repository),
+		time.Now,
 	)
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 	app.Get("/api/memories", handler.ResponseHandler(controller.List))
+	app.Get("/api/memories/tags", handler.ResponseHandler(controller.Tags))
 	app.Post("/api/memories", handler.BodyHandler(controller.Create, handler.WithUnmarshalMessage("請求無法解析")))
 	app.Put("/api/memories/:id", handler.BodyHandler(controller.Update, handler.WithUnmarshalMessage("請求無法解析")))
 	app.Delete("/api/memories/:id", handler.ResponseHandler(controller.Delete))
@@ -75,8 +78,8 @@ func Test_Controller_MemoryLifecycle(t *testing.T) {
 		t.Fatalf("create bodies: %s %s", globalBody, scopedBody)
 	}
 	wantList := `{"ok":true,"memories":[` +
-		`{"id":1,"content":"全域規則","chat_id":null,"message_thread_id":null,"is_global":true,"chat_label":null},` +
-		`{"id":2,"content":"話題的事","chat_id":"1001","message_thread_id":"11","is_global":false,"chat_label":"工程群"}]}`
+		`{"id":1,"content":"全域規則","chat_id":null,"message_thread_id":null,"is_global":true,"chat_label":null,` + bareDetails("全域規則") + `},` +
+		`{"id":2,"content":"話題的事","chat_id":"1001","message_thread_id":"11","is_global":false,"chat_label":"工程群",` + bareDetails("話題的事") + `}]}`
 	if status != http.StatusOK || listBody != wantList {
 		t.Fatalf("list: %d %s", status, listBody)
 	}
@@ -116,13 +119,91 @@ func Test_Controller_MemoryWrites_Reject_Table(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			app, repository, _ := newApp(t)
 			for range memory.MaxCount {
-				_, _ = repository.Insert(context.Background(), "全域", memory.Scope{}, time.Now())
+				_, _ = repository.Insert(context.Background(), memory.Memory{Content: "全域", Scope: memory.Scope{}}, time.Now())
 			}
 
 			status, body := send(t, app, testCase.method, testCase.path, testCase.body)
 
 			if status != testCase.wantStatus || (testCase.wantBody != "" && body != testCase.wantBody) {
 				t.Fatalf("status = %d body = %s", status, body)
+			}
+		})
+	}
+}
+
+// bareDetails is the JSON of the detail fields of a memory that has none.
+func bareDetails(displayTitle string) string {
+	return `"title":null,"display_title":"` + displayTitle + `","tag":null,"expires_at":null,"expired":false,"source_advice_id":null`
+}
+
+// Feature: 控制台記憶 API
+//
+//	Scenario: 新增帶新欄位、列出含顯示標題與過期、省略不變與空字串清除、標籤清單
+//	  Given 空的記憶庫
+//	  When 新增帶標題、標籤、有效期的記憶與兩筆其他標籤（一筆已過期、帶來源建議），只清除標籤，再取標籤清單
+//	  Then 清單帶出六個欄位；清除後標籤是 null 而內容、標題、有效期不變；標籤清單去重依字典序
+//
+// spectra-scenario: explicit-long-term-memory / Clearing a tag through the API
+func Test_Controller_MemoryDetailsAndTags(t *testing.T) {
+	app, repository, _ := newApp(t)
+	advice := int64(212)
+
+	_, created := send(t, app, http.MethodPost, "/api/memories", `{"content":"週五部署","title":" 部署時間 ","tag":"部門","expires_at":"2999-01-01"}`)
+	_, _ = repository.Insert(context.Background(), memory.Memory{Content: "舊的", Tag: "ProjectX", ExpiresAt: "2000-01-01", SourceAdviceID: &advice}, time.Now())
+	_, _ = repository.Insert(context.Background(), memory.Memory{Content: "另一筆", Tag: "ProjectX"}, time.Now())
+	_, tagsBefore := send(t, app, http.MethodGet, "/api/memories/tags", "")
+	status, updated := send(t, app, http.MethodPut, "/api/memories/1", `{"tag":""}`)
+	_, list := send(t, app, http.MethodGet, "/api/memories", "")
+
+	if created != `{"ok":true,"id":1}` || status != http.StatusOK || updated != `{"ok":true}` {
+		t.Fatalf("created %s, update %d %s", created, status, updated)
+	}
+	if tagsBefore != `{"ok":true,"tags":["ProjectX","部門"]}` {
+		t.Fatalf("tags = %s", tagsBefore)
+	}
+	for _, want := range []string{
+		`"content":"週五部署","chat_id":null,"message_thread_id":null,"is_global":true,"chat_label":null,"title":"部署時間","display_title":"部署時間","tag":null,"expires_at":"2999-01-01","expired":false,"source_advice_id":null`,
+		`"title":null,"display_title":"舊的","tag":"ProjectX","expires_at":"2000-01-01","expired":true,"source_advice_id":212`,
+	} {
+		if !strings.Contains(list, want) {
+			t.Fatalf("list lacks %s:\n%s", want, list)
+		}
+	}
+}
+
+// Feature: 控制台記憶 API
+//
+//	Scenario: 新欄位的驗證訊息
+//	  Given 一筆記憶
+//	  When 新增與更新帶超長標題、超長標籤、非法有效期，或更新不帶任何欄位
+//	  Then 回 400 與固定訊息，記憶不變
+//
+// spectra-scenario: explicit-long-term-memory / Malformed expiry is rejected
+func Test_Controller_MemoryDetails_Reject_Table(t *testing.T) {
+	longTitle, longTag := strings.Repeat("字", memory.MaxTitleChars+1), strings.Repeat("字", memory.MaxTagChars+1)
+	tests := []struct {
+		name, method, path, body, wantError string
+	}{
+		{name: "title on create", method: http.MethodPost, path: "/api/memories", body: `{"content":"x","title":"` + longTitle + `"}`, wantError: "標題最多 60 字"},
+		{name: "tag on create", method: http.MethodPost, path: "/api/memories", body: `{"content":"x","tag":"` + longTag + `"}`, wantError: "標籤最多 30 字"},
+		{name: "expiry on create", method: http.MethodPost, path: "/api/memories", body: `{"content":"x","expires_at":"2026/12/12"}`, wantError: "有效期格式錯誤"},
+		{name: "title on update", method: http.MethodPut, path: "/api/memories/1", body: `{"title":"` + longTitle + `"}`, wantError: "標題最多 60 字"},
+		{name: "expiry on update", method: http.MethodPut, path: "/api/memories/1", body: `{"expires_at":"2026-02-30"}`, wantError: "有效期格式錯誤"},
+		{name: "update of nothing", method: http.MethodPut, path: "/api/memories/1", body: `{}`, wantError: "沒有要更新的欄位"},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			app, repository, publisher := newApp(t)
+			_, _ = repository.Insert(context.Background(), memory.Memory{Content: "原內容"}, time.Now())
+
+			status, body := send(t, app, testCase.method, testCase.path, testCase.body)
+
+			stored, _ := repository.ListAll(context.Background())
+			if status != http.StatusBadRequest || body != `{"ok":false,"error":"`+testCase.wantError+`"}` {
+				t.Fatalf("status = %d body = %s", status, body)
+			}
+			if len(stored) != 1 || stored[0] != (memory.Memory{ID: 1, Content: "原內容"}) || len(publisher.Topics()) != 0 {
+				t.Fatalf("a rejected write changed rows: %+v %v", stored, publisher.Topics())
 			}
 		})
 	}

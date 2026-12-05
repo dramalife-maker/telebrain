@@ -1,12 +1,15 @@
 const contextStore = {
   memories: [], projects: [], sessions: [],
-  errors: { memories: '', projects: '', sessions: '' },
+  // advice 是收件匣目前列得出的建議，供記憶的來源連結判斷
+  advice: [],
+  errors: { memories: '', projects: '', sessions: '', advice: '' },
   query: '',
 };
 const contextResources = {
   memories: { url: '/api/memories', list: 'memories', unavailable: () => MEMORY_UNAVAILABLE, failure: '無法載入記憶' },
   projects: { url: '/api/projects', list: 'projects', unavailable: () => PROJECT_UNAVAILABLE, failure: '無法載入專案' },
   sessions: { url: '/api/sessions', list: 'sessions', unavailable: () => '服務未就緒，無法瀏覽 session', failure: '無法載入 session' },
+  advice: { url: '/api/inbox', list: 'advice', unavailable: () => '收件匣未就緒', failure: '無法載入收件匣' },
 };
 let contextAddingProject = false;
 let contextLoadToken = 0;

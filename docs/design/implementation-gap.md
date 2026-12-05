@@ -67,7 +67,7 @@
 
 | 需求 | 現況 | 標記 | 備註 |
 |---|---|---|---|
-| 全域／聊天記憶 | `memories`：`chat_id` NULL＝全域，有值＝綁定聊天（＋thread） | ✅ | |
+| 全域／聊天記憶 | `memories`：`chat_id` NULL＝全域，有值＝綁定聊天（＋thread）；可為空的 `title`（≤60 字）、`tag`（≤30 字）、`expires_at`（台灣日期 `YYYY-MM-DD`，含當天）、`source_advice_id`（來源建議，無外鍵） | ✅ | |
 | 專案記憶 | memories 沒有 project_id | ✅ | 決定：暫不需要；專案頁只顯示設定＋對話紀錄，不顯示記憶區塊 |
 | 記憶 CRUD | `GET/POST /api/memories`、`PUT/DELETE /api/memories/{id}` | ✅ | |
 | 依情境篩選 | 前端可用 chat_id 分組 | ✅ | 聊天名稱取自設定 `chat.allowed` 的標籤，沒有標籤時顯示 Chat ID |

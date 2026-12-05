@@ -126,7 +126,7 @@ func Test_Commands_Remember_Lifecycle(t *testing.T) {
 func Test_Commands_Remember_ErrorsAndUsage(t *testing.T) {
 	runner, _, repository := newRunner(t)
 	for range memory.MaxCount {
-		_, _ = repository.Insert(t.Context(), "全域", memory.Scope{}, time.Now())
+		_, _ = repository.Insert(t.Context(), memory.Memory{Content: "全域", Scope: memory.Scope{}}, time.Now())
 	}
 	run := func(text string) string { return runner.Run(t.Context(), topicMessage(text, "")) }
 

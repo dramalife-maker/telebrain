@@ -204,7 +204,7 @@ func (commands *Commands) runRemember(ctx context.Context, message chat.Incoming
 		if remember.IsGlobal {
 			scope = memory.Scope{}
 		}
-		stored, err := commands.addMemory.Handle(ctx, remember.Content, scope)
+		stored, err := commands.addMemory.Handle(ctx, memorycommand.AddInput{Content: remember.Content, Scope: scope})
 		if err != nil {
 			return rememberFailure(err)
 		}
@@ -221,7 +221,7 @@ func (commands *Commands) runRemember(ctx context.Context, message chat.Incoming
 		return memory.FormatList(memories)
 	case command.ActionUpdate:
 		updated, err := commands.updateMemory.Handle(ctx, memorycommand.UpdateInput{
-			ID: remember.ID, Content: remember.Content, Viewer: viewer, Access: memory.AccessVisible,
+			ID: remember.ID, Changes: memory.Changes{Content: &remember.Content}, Viewer: viewer, Access: memory.AccessVisible,
 		})
 		if err != nil {
 			if errors.Is(err, memory.ErrNotFound) {

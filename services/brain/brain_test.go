@@ -227,7 +227,7 @@ func newFixture(t *testing.T, mutate func(*brain.Options)) *fixture {
 	options := brain.Options{
 		Messenger: result.messenger, Resolver: result.resolver,
 		SessionReader: sessionReader{result.sessions}, SessionWriter: sessionWriter{result.sessions},
-		Replies: result.relay, Memories: memoryquery.NewListVisibleMemories(result.memories), SummaryWriter: summaryWriter{result.sessions},
+		Replies: result.relay, Memories: memoryquery.NewListActiveMemories(result.memories, func() time.Time { return result.now }), SummaryWriter: summaryWriter{result.sessions},
 		Brain:   settingsdomain.BrainConfig{Agent: "fake", SessionResetAfterHours: 6},
 		Agents:  map[string]settingsdomain.AgentConfig{"fake": {Enabled: true, GoodAt: "測試"}},
 		GroupID: 1001, Home: fixedHome(t.TempDir()),

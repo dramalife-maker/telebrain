@@ -23,14 +23,22 @@ func NewAddMemory(repository memory.Repository, publisher event.Publisher, now f
 	return &AddMemory{repository: repository, publisher: publisher, now: now}
 }
 
-// Handle validates the content, refuses a scope that already holds memory.MaxCount memories and stores the memory.
-// A scope without a chat is global. Failures are memory.ErrEmpty, memory.ErrTooLong and memory.ErrAtLimit.
-func (command *AddMemory) Handle(ctx context.Context, content string, scope memory.Scope) (memory.Memory, error) {
-	cleaned, err := memory.CleanContent(content)
+// AddInput is a new memory; an empty Title, Tag or ExpiresAt is absent.
+type AddInput struct {
+	Content               string
+	Scope                 memory.Scope
+	Title, Tag, ExpiresAt string
+}
+
+// Handle validates the fields, refuses a scope that already holds memory.MaxCount memories, expired ones included,
+// and stores the memory. A scope without a chat is global. Failures are memory.ErrEmpty, memory.ErrTooLong,
+// memory.ErrTitleTooLong, memory.ErrTagTooLong, memory.ErrExpiryFormat and memory.ErrAtLimit.
+func (command *AddMemory) Handle(ctx context.Context, input AddInput) (memory.Memory, error) {
+	cleaned, err := memory.Changes{Content: &input.Content, Title: &input.Title, Tag: &input.Tag, ExpiresAt: &input.ExpiresAt}.Clean()
 	if err != nil {
 		return memory.Memory{}, err
 	}
-	scope = scope.Normalize()
+	scope := input.Scope.Normalize()
 	count, err := command.repository.Count(ctx, scope)
 	if err != nil {
 		return memory.Memory{}, fmt.Errorf("count memories: %w", err)
@@ -38,23 +46,24 @@ func (command *AddMemory) Handle(ctx context.Context, content string, scope memo
 	if count >= memory.MaxCount {
 		return memory.Memory{}, memory.ErrAtLimit
 	}
-	id, err := command.repository.Insert(ctx, cleaned, scope, command.now())
+	stored := cleaned.Apply(memory.Memory{Scope: scope})
+	stored.ID, err = command.repository.Insert(ctx, stored, command.now())
 	if err != nil {
 		return memory.Memory{}, fmt.Errorf("insert memory: %w", err)
 	}
 	command.publisher.Publish(event.TopicMemory)
-	return memory.Memory{ID: id, Content: cleaned, Scope: scope}, nil
+	return stored, nil
 }
 
-// UpdateInput is a content change; Viewer is the scope the caller works from.
+// UpdateInput is a change of some fields; Viewer is the scope the caller works from.
 type UpdateInput struct {
 	ID      int64
-	Content string
+	Changes memory.Changes
 	Viewer  memory.Scope
 	Access  memory.Access
 }
 
-// UpdateMemory replaces the content of a memory.
+// UpdateMemory changes the fields of a memory.
 type UpdateMemory struct {
 	repository memory.Repository
 	publisher  event.Publisher
@@ -66,10 +75,14 @@ func NewUpdateMemory(repository memory.Repository, publisher event.Publisher, no
 	return &UpdateMemory{repository: repository, publisher: publisher, now: now}
 }
 
-// Handle validates the content, then changes only the content of a memory the caller may change; the scope stays.
-// A missing memory and one the caller may not change are both memory.ErrNotFound.
+// Handle validates the changes, then makes them to a memory the caller may change; the scope stays.
+// A missing memory and one the caller may not change are both memory.ErrNotFound; changes that set no field are
+// memory.ErrNoChanges.
 func (command *UpdateMemory) Handle(ctx context.Context, input UpdateInput) (memory.Memory, error) {
-	cleaned, err := memory.CleanContent(input.Content)
+	if input.Changes.IsEmpty() {
+		return memory.Memory{}, memory.ErrNoChanges
+	}
+	cleaned, err := input.Changes.Clean()
 	if err != nil {
 		return memory.Memory{}, err
 	}
@@ -83,15 +96,14 @@ func (command *UpdateMemory) Handle(ctx context.Context, input UpdateInput) (mem
 	if !input.Access.Allows(stored, input.Viewer) {
 		return memory.Memory{}, memory.ErrNotFound
 	}
-	if err := command.repository.UpdateContent(ctx, input.ID, cleaned, command.now()); err != nil {
+	if err := command.repository.UpdateFields(ctx, input.ID, cleaned, command.now()); err != nil {
 		if errors.Is(err, memory.ErrNotFound) {
 			return memory.Memory{}, err
 		}
 		return memory.Memory{}, fmt.Errorf("update memory: %w", err)
 	}
-	stored.Content = cleaned
 	command.publisher.Publish(event.TopicMemory)
-	return stored, nil
+	return cleaned.Apply(stored), nil
 }
 
 // RemoveMemory deletes a memory.

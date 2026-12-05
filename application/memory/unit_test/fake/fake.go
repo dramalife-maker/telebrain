@@ -3,6 +3,7 @@ package fake
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -27,14 +28,15 @@ var _ memory.Repository = (*Memories)(nil)
 func NewMemories() *Memories { return &Memories{rows: map[int64]memory.Memory{}} }
 
 // Insert implements memory.Repository.
-func (repository *Memories) Insert(_ context.Context, content string, scope memory.Scope, _ time.Time) (int64, error) {
+func (repository *Memories) Insert(_ context.Context, stored memory.Memory, _ time.Time) (int64, error) {
 	if repository.FailWith != nil {
 		return 0, repository.FailWith
 	}
 	repository.mutex.Lock()
 	defer repository.mutex.Unlock()
 	repository.lastID++
-	repository.rows[repository.lastID] = memory.Memory{ID: repository.lastID, Content: content, Scope: scope}
+	stored.ID = repository.lastID
+	repository.rows[repository.lastID] = stored
 	return repository.lastID, nil
 }
 
@@ -62,8 +64,8 @@ func (repository *Memories) Get(_ context.Context, id int64) (memory.Memory, err
 	return row, nil
 }
 
-// UpdateContent implements memory.Repository.
-func (repository *Memories) UpdateContent(_ context.Context, id int64, content string, _ time.Time) error {
+// UpdateFields implements memory.Repository.
+func (repository *Memories) UpdateFields(_ context.Context, id int64, changes memory.Changes, _ time.Time) error {
 	if repository.FailWith != nil {
 		return repository.FailWith
 	}
@@ -73,8 +75,7 @@ func (repository *Memories) UpdateContent(_ context.Context, id int64, content s
 	if !isStored {
 		return memory.ErrNotFound
 	}
-	row.Content = content
-	repository.rows[id] = row
+	repository.rows[id] = changes.Apply(row)
 	return nil
 }
 
@@ -106,6 +107,21 @@ func (repository *Memories) sorted(keep func(memory.Memory) bool) []memory.Memor
 // ListVisible implements memory.Repository.
 func (repository *Memories) ListVisible(_ context.Context, scope memory.Scope) ([]memory.Memory, error) {
 	return repository.sorted(func(row memory.Memory) bool { return row.VisibleTo(scope) }), nil
+}
+
+// ListActive implements memory.Repository.
+func (repository *Memories) ListActive(_ context.Context, scope memory.Scope, today string) ([]memory.Memory, error) {
+	return repository.sorted(func(row memory.Memory) bool { return row.VisibleTo(scope) && !row.Expired(today) }), nil
+}
+
+// Tags implements memory.Repository.
+func (repository *Memories) Tags(context.Context) ([]string, error) {
+	var tags []string
+	for _, row := range repository.sorted(func(row memory.Memory) bool { return row.Tag != "" }) {
+		tags = append(tags, row.Tag)
+	}
+	slices.Sort(tags)
+	return append([]string{}, slices.Compact(tags)...), nil
 }
 
 // ListAll implements memory.Repository.

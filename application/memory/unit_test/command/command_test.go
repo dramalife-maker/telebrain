@@ -33,14 +33,14 @@ func scope(chatID string, threadID string) memory.Scope {
 func Test_AddMemory_Handle_Table(t *testing.T) {
 	repository, publisher := fake.NewMemories(), &todofake.Publisher{}
 	for range memory.MaxCount {
-		_, _ = repository.Insert(context.Background(), "全域", memory.Scope{}, time.Now())
+		_, _ = repository.Insert(context.Background(), memory.Memory{Content: "全域", Scope: memory.Scope{}}, time.Now())
 	}
 	handler := command.NewAddMemory(repository, publisher, time.Now)
 
-	_, emptyErr := handler.Handle(context.Background(), "  ", scope("1001", "11"))
-	_, longErr := handler.Handle(context.Background(), strings.Repeat("字", memory.MaxChars+1), scope("1001", "11"))
-	_, fullErr := handler.Handle(context.Background(), "又一筆全域", memory.Scope{ThreadID: text("ignored")})
-	added, addErr := handler.Handle(context.Background(), " 回覆要短 ", scope("1001", "11"))
+	_, emptyErr := handler.Handle(context.Background(), command.AddInput{Content: "  ", Scope: scope("1001", "11")})
+	_, longErr := handler.Handle(context.Background(), command.AddInput{Content: strings.Repeat("字", memory.MaxChars+1), Scope: scope("1001", "11")})
+	_, fullErr := handler.Handle(context.Background(), command.AddInput{Content: "又一筆全域", Scope: memory.Scope{ThreadID: text("ignored")}})
+	added, addErr := handler.Handle(context.Background(), command.AddInput{Content: " 回覆要短 ", Scope: scope("1001", "11")})
 
 	if !errors.Is(emptyErr, memory.ErrEmpty) || !errors.Is(longErr, memory.ErrTooLong) || !errors.Is(fullErr, memory.ErrAtLimit) {
 		t.Fatalf("errors: %v %v %v", emptyErr, longErr, fullErr)
@@ -63,7 +63,7 @@ func Test_AddMemory_Handle_FailureDoesNotPublish(t *testing.T) {
 	repository, publisher := fake.NewMemories(), &todofake.Publisher{}
 	repository.FailWith = errors.New("disk full")
 
-	_, err := command.NewAddMemory(repository, publisher, time.Now).Handle(context.Background(), "x", scope("1001", ""))
+	_, err := command.NewAddMemory(repository, publisher, time.Now).Handle(context.Background(), command.AddInput{Content: "x", Scope: scope("1001", "")})
 
 	if err == nil || len(publisher.Topics()) != 0 {
 		t.Fatalf("err=%v published=%v", err, publisher.Topics())
@@ -98,12 +98,12 @@ func Test_UpdateMemory_Handle_Table(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			repository, publisher := fake.NewMemories(), &todofake.Publisher{}
 			ids := map[string]int64{"unknown": 9999}
-			ids["global"], _ = repository.Insert(context.Background(), "全域", memory.Scope{}, time.Now())
-			ids["own"], _ = repository.Insert(context.Background(), "自己的", scope("1001", "11"), time.Now())
-			ids["other"], _ = repository.Insert(context.Background(), "別人的", scope("1001", "12"), time.Now())
+			ids["global"], _ = repository.Insert(context.Background(), memory.Memory{Content: "全域", Scope: memory.Scope{}}, time.Now())
+			ids["own"], _ = repository.Insert(context.Background(), memory.Memory{Content: "自己的", Scope: scope("1001", "11")}, time.Now())
+			ids["other"], _ = repository.Insert(context.Background(), memory.Memory{Content: "別人的", Scope: scope("1001", "12")}, time.Now())
 
 			updated, err := command.NewUpdateMemory(repository, publisher, time.Now).Handle(context.Background(), command.UpdateInput{
-				ID: ids[testCase.target], Content: testCase.content, Viewer: scope("1001", "11"), Access: testCase.access,
+				ID: ids[testCase.target], Changes: memory.Changes{Content: &testCase.content}, Viewer: scope("1001", "11"), Access: testCase.access,
 			})
 
 			if !errors.Is(err, testCase.wantErr) {
@@ -148,9 +148,9 @@ func Test_RemoveMemory_Handle_Table(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			repository, publisher := fake.NewMemories(), &todofake.Publisher{}
 			ids := map[string]int64{"unknown": 9999}
-			ids["global"], _ = repository.Insert(context.Background(), "全域", memory.Scope{}, time.Now())
-			ids["own"], _ = repository.Insert(context.Background(), "自己的", scope("1001", "11"), time.Now())
-			ids["other"], _ = repository.Insert(context.Background(), "別人的", scope("1001", "12"), time.Now())
+			ids["global"], _ = repository.Insert(context.Background(), memory.Memory{Content: "全域", Scope: memory.Scope{}}, time.Now())
+			ids["own"], _ = repository.Insert(context.Background(), memory.Memory{Content: "自己的", Scope: scope("1001", "11")}, time.Now())
+			ids["other"], _ = repository.Insert(context.Background(), memory.Memory{Content: "別人的", Scope: scope("1001", "12")}, time.Now())
 
 			removed, err := command.NewRemoveMemory(repository, publisher).Handle(context.Background(), ids[testCase.target], scope("1001", "11"), testCase.access)
 
@@ -167,5 +167,61 @@ func Test_RemoveMemory_Handle_Table(t *testing.T) {
 				t.Fatalf("published %v, want %d topic(s)", publisher.Topics(), wantPublished)
 			}
 		})
+	}
+}
+
+// Feature: 記憶的標題、標籤與有效期
+//
+//	Scenario: 寫入時清理欄位，不合法的有效期整筆拒絕
+//	  Given 空的記憶庫
+//	  When 以前後有空白的標題與標籤、合法有效期新增，再以 2026/12/12 新增
+//	  Then 第一筆存清理後的值；第二筆回 ErrExpiryFormat、沒有新列、不發布
+//
+// spectra-scenario: explicit-long-term-memory / Malformed expiry is rejected
+func Test_AddMemory_Handle_Details(t *testing.T) {
+	repository, publisher := fake.NewMemories(), &todofake.Publisher{}
+	handler := command.NewAddMemory(repository, publisher, time.Now)
+
+	added, addErr := handler.Handle(context.Background(), command.AddInput{
+		Content: "週五部署", Scope: scope("1001", ""), Title: " 部署時間 ", Tag: " ProjectX ", ExpiresAt: "2026-12-12",
+	})
+	_, badErr := handler.Handle(context.Background(), command.AddInput{Content: "另一件事", Scope: scope("1001", ""), ExpiresAt: "2026/12/12"})
+
+	stored, _ := repository.Get(context.Background(), added.ID)
+	all, _ := repository.ListAll(context.Background())
+	if addErr != nil || stored.Title != "部署時間" || stored.Tag != "ProjectX" || stored.ExpiresAt != "2026-12-12" || added.Title != stored.Title {
+		t.Fatalf("added = %+v stored = %+v err = %v", added, stored, addErr)
+	}
+	if !errors.Is(badErr, memory.ErrExpiryFormat) || len(all) != 1 || len(publisher.Topics()) != 1 {
+		t.Fatalf("err = %v, rows %d, published %v", badErr, len(all), publisher.Topics())
+	}
+}
+
+// Feature: 更新長期記憶
+//
+//	Scenario: 只改給了的欄位，空字串清除，沒給任何欄位被拒
+//	  Given 一筆有標題、標籤、有效期的記憶
+//	  When 只給新有效期與空標籤，再給空的變更
+//	  Then 有效期換新、標籤清掉、內容與標題不變；空的變更回 ErrNoChanges 且不發布
+//
+// spectra-scenario: explicit-long-term-memory / memory_update changes title, tag and expiry only
+func Test_UpdateMemory_Handle_ChangesOnlyGivenFields(t *testing.T) {
+	repository, publisher := fake.NewMemories(), &todofake.Publisher{}
+	id, _ := repository.Insert(context.Background(), memory.Memory{
+		Content: "週五部署", Scope: scope("1001", ""), Title: "部署時間", Tag: "ProjectX", ExpiresAt: "2026-12-12",
+	}, time.Now())
+	handler := command.NewUpdateMemory(repository, publisher, time.Now)
+
+	updated, err := handler.Handle(context.Background(), command.UpdateInput{
+		ID: id, Changes: memory.Changes{Tag: text(""), ExpiresAt: text("2026-12-20")}, Viewer: scope("1001", ""),
+	})
+	_, noChangeErr := handler.Handle(context.Background(), command.UpdateInput{ID: id, Viewer: scope("1001", "")})
+
+	stored, _ := repository.Get(context.Background(), id)
+	if err != nil || stored.Content != "週五部署" || stored.Title != "部署時間" || stored.Tag != "" || stored.ExpiresAt != "2026-12-20" || updated.ExpiresAt != "2026-12-20" || updated.Tag != "" {
+		t.Fatalf("stored = %+v updated = %+v err = %v", stored, updated, err)
+	}
+	if !errors.Is(noChangeErr, memory.ErrNoChanges) || len(publisher.Topics()) != 1 {
+		t.Fatalf("err = %v, published %v", noChangeErr, publisher.Topics())
 	}
 }

@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"telebrain/database/models"
@@ -26,22 +27,48 @@ type memoryRow struct {
 	Content         string
 	ChatID          *string
 	MessageThreadID *string
+	Title           *string
+	Tag             *string
+	ExpiresAt       *string
+	SourceAdviceID  *int64
 }
 
 func (row memoryRow) toMemory() memory.Memory {
-	return memory.Memory{ID: row.ID, Content: row.Content, Scope: memory.Scope{ChatID: row.ChatID, ThreadID: row.MessageThreadID}}
+	return memory.Memory{
+		ID: row.ID, Content: row.Content, Scope: memory.Scope{ChatID: row.ChatID, ThreadID: row.MessageThreadID},
+		Title: valueOrEmpty(row.Title), Tag: valueOrEmpty(row.Tag), ExpiresAt: valueOrEmpty(row.ExpiresAt), SourceAdviceID: row.SourceAdviceID,
+	}
 }
 
-const memoryColumns = "SELECT id, content, chat_id, message_thread_id FROM memories "
+func valueOrEmpty(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
+}
+
+// nullIfEmpty stores an absent field as NULL.
+func nullIfEmpty(value string) *string {
+	if value == "" {
+		return nil
+	}
+	return &value
+}
+
+const memoryColumns = "SELECT id, content, chat_id, message_thread_id, title, tag, expires_at, source_advice_id FROM memories "
+
+// activeMemory keeps the memories whose expiry day, bound as today, has not passed.
+const activeMemory = "(expires_at IS NULL OR expires_at >= ?)"
 
 // Insert implements memory.Repository.
-func (repository *MemoryRepository) Insert(ctx context.Context, content string, scope memory.Scope, at time.Time) (int64, error) {
+func (repository *MemoryRepository) Insert(ctx context.Context, stored memory.Memory, at time.Time) (int64, error) {
 	stamp := models.Time{Time: at}
-	scope = scope.Normalize()
+	scope := stored.Scope.Normalize()
 	var id int64
 	err := repository.db.WithContext(ctx).Raw(
-		"INSERT INTO memories (content, chat_id, message_thread_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?) RETURNING id",
-		content, scope.ChatID, scope.ThreadID, stamp, stamp,
+		"INSERT INTO memories (content, chat_id, message_thread_id, title, tag, expires_at, source_advice_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+		stored.Content, scope.ChatID, scope.ThreadID, nullIfEmpty(stored.Title), nullIfEmpty(stored.Tag), nullIfEmpty(stored.ExpiresAt),
+		stored.SourceAdviceID, stamp, stamp,
 	).Scan(&id).Error
 	if err != nil {
 		return 0, fmt.Errorf("insert memory: %w", err)
@@ -77,9 +104,21 @@ func (repository *MemoryRepository) Get(ctx context.Context, id int64) (memory.M
 	return rows[0].toMemory(), nil
 }
 
-// UpdateContent implements memory.Repository.
-func (repository *MemoryRepository) UpdateContent(ctx context.Context, id int64, content string, at time.Time) error {
-	result := repository.db.WithContext(ctx).Exec("UPDATE memories SET content = ?, updated_at = ? WHERE id = ?", content, models.Time{Time: at}, id)
+// UpdateFields implements memory.Repository.
+func (repository *MemoryRepository) UpdateFields(ctx context.Context, id int64, changes memory.Changes, at time.Time) error {
+	assignments, arguments := []string{"updated_at = ?"}, []any{models.Time{Time: at}}
+	if changes.Content != nil {
+		assignments, arguments = append(assignments, "content = ?"), append(arguments, *changes.Content)
+	}
+	for _, field := range []struct {
+		column string
+		value  *string
+	}{{"title", changes.Title}, {"tag", changes.Tag}, {"expires_at", changes.ExpiresAt}} {
+		if field.value != nil {
+			assignments, arguments = append(assignments, field.column+" = ?"), append(arguments, nullIfEmpty(*field.value))
+		}
+	}
+	result := repository.db.WithContext(ctx).Exec("UPDATE memories SET "+strings.Join(assignments, ", ")+" WHERE id = ?", append(arguments, id)...)
 	if result.Error != nil {
 		return fmt.Errorf("update memory: %w", result.Error)
 	}
@@ -100,14 +139,32 @@ func (repository *MemoryRepository) Delete(ctx context.Context, id int64) (bool,
 
 // ListVisible implements memory.Repository.
 func (repository *MemoryRepository) ListVisible(ctx context.Context, scope memory.Scope) ([]memory.Memory, error) {
+	condition, arguments := visibleCondition(scope)
+	return repository.list(ctx, memoryColumns+"WHERE "+condition+" ORDER BY id", arguments...)
+}
+
+// ListActive implements memory.Repository.
+func (repository *MemoryRepository) ListActive(ctx context.Context, scope memory.Scope, today string) ([]memory.Memory, error) {
+	condition, arguments := visibleCondition(scope)
+	return repository.list(ctx, memoryColumns+"WHERE "+condition+" AND "+activeMemory+" ORDER BY id", append(arguments, today)...)
+}
+
+// visibleCondition selects the global memories and those of exactly scope.
+func visibleCondition(scope memory.Scope) (string, []any) {
 	scope = scope.Normalize()
-	query := memoryColumns + "WHERE chat_id IS NULL ORDER BY id"
-	arguments := []any{}
-	if scope.ChatID != nil {
-		query = memoryColumns + "WHERE chat_id IS NULL OR (chat_id = ? AND message_thread_id IS ?) ORDER BY id"
-		arguments = []any{*scope.ChatID, scope.ThreadID}
+	if scope.ChatID == nil {
+		return "chat_id IS NULL", []any{}
 	}
-	return repository.list(ctx, query, arguments...)
+	return "(chat_id IS NULL OR (chat_id = ? AND message_thread_id IS ?))", []any{*scope.ChatID, scope.ThreadID}
+}
+
+// Tags implements memory.Repository.
+func (repository *MemoryRepository) Tags(ctx context.Context) ([]string, error) {
+	tags := []string{}
+	if err := repository.db.WithContext(ctx).Raw("SELECT DISTINCT tag FROM memories WHERE tag IS NOT NULL ORDER BY tag").Scan(&tags).Error; err != nil {
+		return nil, fmt.Errorf("list memory tags: %w", err)
+	}
+	return tags, nil
 }
 
 // ListAll implements memory.Repository.

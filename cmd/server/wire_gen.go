@@ -140,11 +140,12 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	upsertSession := command2.NewUpsertSession(sessionRepository, hub, v)
 	relayRelay := relay.New()
 	memoryRepository := repository.NewMemoryRepository(db)
-	listVisibleMemories := query3.NewListVisibleMemories(memoryRepository)
+	listActiveMemories := query3.NewListActiveMemories(memoryRepository, v)
 	setSessionSummary := command2.NewSetSessionSummary(sessionRepository, hub, v)
 	addMemory := command3.NewAddMemory(memoryRepository, hub, v)
 	updateMemory := command3.NewUpdateMemory(memoryRepository, hub, v)
 	removeMemory := command3.NewRemoveMemory(memoryRepository, hub)
+	listVisibleMemories := query3.NewListVisibleMemories(memoryRepository)
 	memoryCommands := provideMemoryCommands(addMemory, updateMemory, removeMemory, listVisibleMemories)
 	projectRepository := repository.NewProjectRepository(db)
 	listProjects := query4.NewListProjects(projectRepository)
@@ -213,7 +214,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 		cleanup()
 		return nil, nil, err
 	}
-	conversationService := conversation.NewService(resolver, getSession, upsertSession, relayRelay, listVisibleMemories, setSessionSummary, memoryCommands, projectCommands, deleteSession, addAuditLog, service, conversationDownloads, memoryNotifier, workdir, buttons, discussion, heartbeatSetup, followupSetup, homes)
+	conversationService := conversation.NewService(resolver, getSession, upsertSession, relayRelay, listActiveMemories, setSessionSummary, memoryCommands, projectCommands, deleteSession, addAuditLog, service, conversationDownloads, memoryNotifier, workdir, buttons, discussion, heartbeatSetup, followupSetup, homes)
 	runner := todosync.NewRunner()
 	manager := provideUpdates(updatePreferencesRepository, conversationService, activity, runner)
 	statusController := provideStatusController(state, manager)
@@ -251,7 +252,8 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	todosyncController := todosync2.NewController(listConnectors, createConnector, updateConnector, deleteConnector, probeTools, listConnectorTools, previewConnector, testPush, getSettings, saveSettings, getStatus, runner, suggestConnector, refreshParamOptions, previewOptions)
 	listAllMemories := query3.NewListAllMemories(memoryRepository)
 	getChatLabels := query11.NewGetChatLabels(settingsRepository)
-	memoryController := memory.NewController(listAllMemories, getChatLabels, addMemory, updateMemory, removeMemory)
+	listMemoryTags := query3.NewListMemoryTags(memoryRepository)
+	memoryController := memory.NewController(listAllMemories, getChatLabels, addMemory, updateMemory, removeMemory, listMemoryTags, v)
 	updateProject := command4.NewUpdateProject(projectRepository, hub)
 	deleteProject := command4.NewDeleteProject(projectRepository, hub)
 	projectController := project.NewController(listProjects, createProject, updateProject, deleteProject)
@@ -273,7 +275,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	featureSwitch := query10.NewFeatureSwitch(settingsRepository)
 	todoTools := mcp.NewTodoTools(createTodo, updateTodo, setTodoStatus, getTodo, listTodosByStatus, getTypeCatalog, featureSwitch)
 	messageTools := mcp.NewMessageTools(relayRelay)
-	memoryTools := mcp.NewMemoryTools(addMemory, updateMemory, removeMemory, listVisibleMemories, memoryNotifier)
+	memoryTools := mcp.NewMemoryTools(addMemory, updateMemory, removeMemory, listVisibleMemories, listActiveMemories, memoryNotifier, v)
 	editSchedule := command6.NewEditSchedule(scheduleRepository, settingsReader, hub, v)
 	cancelSchedule := command6.NewCancelSchedule(scheduleRepository, hub)
 	listForTool := query5.NewListForTool(scheduleRepository)
@@ -392,7 +394,7 @@ var (
 	)
 
 	// MemorySet provides the long-term memory use cases and their controller.
-	MemorySet = wire.NewSet(command3.NewAddMemory, command3.NewUpdateMemory, command3.NewRemoveMemory, query3.NewListVisibleMemories, wire.Bind(new(brain2.MemoryReader), new(*query3.ListVisibleMemories)), query3.NewListAllMemories, query11.NewGetChatLabels, wire.Bind(new(memory.LabelProvider), new(*query11.GetChatLabels)), memory.NewController, provideMemoryCommands)
+	MemorySet = wire.NewSet(command3.NewAddMemory, command3.NewUpdateMemory, command3.NewRemoveMemory, query3.NewListVisibleMemories, query3.NewListActiveMemories, wire.Bind(new(brain2.MemoryReader), new(*query3.ListActiveMemories)), query3.NewListAllMemories, query3.NewListMemoryTags, query11.NewGetChatLabels, wire.Bind(new(memory.LabelProvider), new(*query11.GetChatLabels)), memory.NewController, provideMemoryCommands)
 
 	// ProjectSet provides the project use cases and their controller.
 	ProjectSet = wire.NewSet(command4.NewCreateProject, command4.NewUpdateProject, command4.NewDeleteProject, command4.NewSetProjectWritable, command4.NewRemoveProject, query4.NewListProjects, wire.Bind(new(query16.ProjectLister), new(*query4.ListProjects)), repository.NewProjectProposalRepository, wire.Bind(new(project2.ProposalRepository), new(*repository.ProjectProposalRepository)), command4.NewProposeProject, wire.Bind(new(mcp.ProjectLister), new(*query4.ListProjects)), wire.Bind(new(mcp.ProjectProposer), new(*command4.ProposeProject)), project.NewController, provideProjectCommands)

@@ -33,7 +33,7 @@ func Test_Controller_StoreFailure_ShowsFixedMessage_Table(t *testing.T) {
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			app, repository, _ := newApp(t)
-			if _, err := repository.Insert(context.Background(), "舊的", memory.Scope{}, time.Now()); err != nil {
+			if _, err := repository.Insert(context.Background(), memory.Memory{Content: "舊的", Scope: memory.Scope{}}, time.Now()); err != nil {
 				t.Fatal(err)
 			}
 			repository.FailWith = errors.New("disk is gone")

@@ -60,6 +60,10 @@ type Memory struct {
 	ID      int64
 	Content string
 	Scope   Scope
+	// Title, Tag and ExpiresAt are empty when absent. ExpiresAt is the last day, in Taiwan, the memory holds.
+	Title, Tag, ExpiresAt string
+	// SourceAdviceID is the inbox advice the memory came from; nil is none. The advice may no longer exist.
+	SourceAdviceID *int64
 }
 
 // IsGlobal reports whether the memory applies everywhere.
@@ -114,20 +118,24 @@ func CleanContent(content string) (string, error) {
 
 // Repository stores memories.
 type Repository interface {
-	// Insert stores a memory created at the given time and returns its id.
-	Insert(ctx context.Context, content string, scope Scope, at time.Time) (int64, error)
+	// Insert stores a memory created at the given time and returns its id; the ID of stored is ignored.
+	Insert(ctx context.Context, stored Memory, at time.Time) (int64, error)
 	// Count returns how many memories hold exactly scope.
 	Count(ctx context.Context, scope Scope) (int64, error)
 	// Get returns the memory, or ErrNotFound.
 	Get(ctx context.Context, id int64) (Memory, error)
-	// UpdateContent replaces the content of a memory and stamps the update time, or returns ErrNotFound.
-	UpdateContent(ctx context.Context, id int64, content string, at time.Time) error
+	// UpdateFields makes the cleaned changes to a memory and stamps the update time, or returns ErrNotFound.
+	UpdateFields(ctx context.Context, id int64, changes Changes, at time.Time) error
 	// Delete removes a memory and reports whether it existed.
 	Delete(ctx context.Context, id int64) (bool, error)
 	// ListVisible returns the global memories and those of exactly scope, ordered by id.
 	ListVisible(ctx context.Context, scope Scope) ([]Memory, error)
+	// ListActive is ListVisible without the memories whose expiry day is before today (DayLayout).
+	ListActive(ctx context.Context, scope Scope, today string) ([]Memory, error)
 	// ListAll returns every memory ordered by id.
 	ListAll(ctx context.Context) ([]Memory, error)
+	// Tags returns the distinct tags in lexical order.
+	Tags(ctx context.Context) ([]string, error)
 }
 
 // FormatList writes one line per memory: "#id: content", with "[全域]" before the content of a global one.
@@ -153,6 +161,14 @@ func FailureText(err error, removeHint string) (text string, ok bool) {
 		return fmt.Sprintf("錯誤：單筆記憶最多 %d 字。", MaxChars), true
 	case errors.Is(err, ErrAtLimit):
 		return fmt.Sprintf("錯誤：長期記憶已達上限 %d 筆，請先 %s。", MaxCount, removeHint), true
+	case errors.Is(err, ErrTitleTooLong):
+		return fmt.Sprintf("錯誤：標題最多 %d 字。", MaxTitleChars), true
+	case errors.Is(err, ErrTagTooLong):
+		return fmt.Sprintf("錯誤：標籤最多 %d 字。", MaxTagChars), true
+	case errors.Is(err, ErrExpiryFormat):
+		return "錯誤：有效期格式錯誤，請用 YYYY-MM-DD。", true
+	case errors.Is(err, ErrNoChanges):
+		return "錯誤：至少要給一個要更新的欄位。", true
 	default:
 		return "", false
 	}

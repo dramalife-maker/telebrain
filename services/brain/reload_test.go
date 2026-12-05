@@ -14,7 +14,7 @@ import (
 
 const (
 	summaryRequestMarker = "[telebrain-session-summary]"
-	memoryListPrefix     = "以下是使用者的長期記憶（偏好與約定），請遵守：\n"
+	memoryListPrefix     = "以下是使用者長期記憶的標題索引（全域與本聊天）。標題就是規則時直接遵守；需要細節時用 memory_get 讀內容、memory_search 搜尋。\n"
 	summaryInjection     = "以下是先前對話的延續摘要，請接續：\n"
 )
 
@@ -58,14 +58,14 @@ func (fixture *fixture) storedSummary(t *testing.T, threadID *string) string {
 //	  Then agent 依序收到開場說明、含前兩筆（全域標示）而不含話題 12 的記憶清單、帶前綴的訊息
 func Test_Brain_Handle_InjectsVisibleMemoriesAfterBriefing(t *testing.T) {
 	fixture := newFixture(t, nil)
-	_, _ = fixture.memories.Insert(t.Context(), "全域規則", memory.Scope{}, time.Now())
-	_, _ = fixture.memories.Insert(t.Context(), "主聊天的事", chatScope(""), time.Now())
-	_, _ = fixture.memories.Insert(t.Context(), "話題 12 的事", chatScope("12"), time.Now())
+	_, _ = fixture.memories.Insert(t.Context(), memory.Memory{Content: "全域規則", Scope: memory.Scope{}}, time.Now())
+	_, _ = fixture.memories.Insert(t.Context(), memory.Memory{Content: "主聊天的事", Scope: chatScope("")}, time.Now())
+	_, _ = fixture.memories.Insert(t.Context(), memory.Memory{Content: "話題 12 的事", Scope: chatScope("12")}, time.Now())
 
 	_ = fixture.brain.Handle(t.Context(), message("ping"))
 
 	prompts := fixture.backend.snapshotPrompts()
-	wantList := memoryListPrefix + "#1: [全域] 全域規則\n#2: 主聊天的事"
+	wantList := memoryListPrefix + "[未分類]\n#1 [全域] 全域規則\n#2 主聊天的事"
 	if len(prompts) != 3 || !strings.Contains(prompts[0], "你是 telebrain 的協調者") || prompts[1] != wantList || prompts[2] != "[chat_id=1001 thread=]\nping" {
 		t.Fatalf("prompts = %q", prompts)
 	}
@@ -77,10 +77,14 @@ func Test_Brain_Handle_InjectsVisibleMemoriesAfterBriefing(t *testing.T) {
 //	  Given 只有話題 12 的記憶；另一個實例設定 home 為話題 42 並有 (1001, 42) 的記憶
 //	  When 使用者在主聊天、話題 11 送訊息；在有 home 的實例於 home 與 General 各送一則
 //	  Then 主聊天只收到開場說明；話題 11 只收到訊息；home 收到開場說明與記憶；General 什麼都沒收到
+//
+// spectra-scenario: explicit-long-term-memory / New main-chat session does not receive another thread's memory
+// spectra-scenario: explicit-long-term-memory / Task topics skip memory injection
+// spectra-scenario: explicit-long-term-memory / Configured home receives injection; General on group_id does not
 func Test_Brain_Handle_SkipsMemoryList_Table(t *testing.T) {
 	t.Run("nothing visible and a topic", func(t *testing.T) {
 		fixture := newFixture(t, nil)
-		_, _ = fixture.memories.Insert(t.Context(), "話題 12 的事", chatScope("12"), time.Now())
+		_, _ = fixture.memories.Insert(t.Context(), memory.Memory{Content: "話題 12 的事", Scope: chatScope("12")}, time.Now())
 		topic := "11"
 
 		_ = fixture.brain.Handle(t.Context(), message("ping"))
@@ -97,7 +101,7 @@ func Test_Brain_Handle_SkipsMemoryList_Table(t *testing.T) {
 			homeThread := int64(42)
 			options.HomeThreadID = &homeThread
 		})
-		_, _ = fixture.memories.Insert(t.Context(), "home 的事", chatScope(home), time.Now())
+		_, _ = fixture.memories.Insert(t.Context(), memory.Memory{Content: "home 的事", Scope: chatScope(home)}, time.Now())
 
 		_ = fixture.brain.Handle(t.Context(), chatMessage("ping", &home))
 		_ = fixture.brain.Handle(t.Context(), message("ping"))
@@ -105,7 +109,7 @@ func Test_Brain_Handle_SkipsMemoryList_Table(t *testing.T) {
 		sessions := fixture.backend.sessions
 		homePrompts := strings.Join(promptsOf(fixture, 0), "\n")
 		generalPrompts := strings.Join(promptsOf(fixture, 1), "\n")
-		if len(sessions) != 2 || !strings.Contains(homePrompts, memoryListPrefix+"#1: home 的事") || strings.Contains(generalPrompts, memoryListPrefix) {
+		if len(sessions) != 2 || !strings.Contains(homePrompts, memoryListPrefix+"[未分類]\n#1 home 的事") || strings.Contains(generalPrompts, memoryListPrefix) {
 			t.Fatalf("home %q, General %q", homePrompts, generalPrompts)
 		}
 	})
@@ -120,7 +124,7 @@ func Test_Brain_Handle_SkipsMemoryList_Table(t *testing.T) {
 func Test_Brain_Reload_SummarizesAndInjectsIntoNewSession(t *testing.T) {
 	fixture := newFixture(t, nil)
 	fixture.answerSummary("上次在談報價")
-	_, _ = fixture.memories.Insert(t.Context(), "全域規則", memory.Scope{}, time.Now())
+	_, _ = fixture.memories.Insert(t.Context(), memory.Memory{Content: "全域規則", Scope: memory.Scope{}}, time.Now())
 	_ = fixture.brain.Handle(t.Context(), message("ping"))
 	operationsBefore := len(fixture.messenger.operations())
 
@@ -336,5 +340,61 @@ func Test_Brain_Reload_UpdatesRecordKeepingSummary(t *testing.T) {
 	after, _ := fixture.sessions.Get(t.Context(), "1001", nil)
 	if after.AgentSessionID == before.AgentSessionID || after.Summary == nil || *after.Summary != "新摘要" {
 		t.Fatalf("before %+v after %+v", before, after)
+	}
+}
+
+// Feature: 新 session 的記憶標題索引
+//
+//	Scenario: 依標籤分組；有標題只送標題與有效期，沒標題送全文，過期不送
+//	  Given 兩筆 ProjectX（一筆有有效期與長內容）、一筆「部門」、一筆無標籤無標題、一筆全域無標籤有標題、一筆過期
+//	  When 使用者在主聊天送出第一則訊息
+//	  Then 注入內容依標籤字典序分組、[未分類] 最後、組內依編號；有標題的不含內容；沒標題的是全文；過期的不在其中
+//
+// spectra-scenario: explicit-long-term-memory / Titled memories are injected as titles only
+// spectra-scenario: explicit-long-term-memory / Untitled memories are injected in full
+// spectra-scenario: explicit-long-term-memory / New main-chat session is injected with global and own-scope memories
+func Test_Brain_Handle_InjectsTitleIndex(t *testing.T) {
+	fixture := newFixture(t, nil)
+	fixture.now = time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	untitled := "稱呼我老闆，回覆用繁體中文並保持簡短，必要時先問清楚再動手，不要自己猜測我的意思"
+	for _, stored := range []memory.Memory{
+		{Content: untitled, Scope: chatScope("")},
+		{Content: "週五 18:00 部署，部署前凍結 main", Scope: chatScope(""), Title: "ProjectX v2.3 部署時間", Tag: "ProjectX", ExpiresAt: "2026-12-12"},
+		{Content: "週報交給主管", Title: "週報每週五交"},
+		{Content: "例會在三樓", Scope: chatScope(""), Title: "部門例會地點", Tag: "部門"},
+		{Content: "https://test.invalid", Scope: chatScope(""), Title: "ProjectX 測試環境網址", Tag: "ProjectX"},
+		{Content: "過期的事", Scope: chatScope(""), Title: "舊的部署時間", Tag: "ProjectX", ExpiresAt: "2026-12-04"},
+	} {
+		_, _ = fixture.memories.Insert(t.Context(), stored, time.Now())
+	}
+
+	_ = fixture.brain.Handle(t.Context(), message("ping"))
+
+	prompts := fixture.backend.snapshotPrompts()
+	want := memoryListPrefix + "[ProjectX]\n#2 ProjectX v2.3 部署時間（到 2026-12-12）\n#5 ProjectX 測試環境網址\n" +
+		"[部門]\n#4 部門例會地點\n[未分類]\n#1 " + untitled + "\n#3 [全域] 週報每週五交"
+	if len(prompts) != 3 || prompts[1] != want {
+		t.Fatalf("injection = %q, want %q", prompts, want)
+	}
+}
+
+// Feature: 新 session 的記憶標題索引
+//
+//	Scenario: 可見的記憶全部過期時不送注入
+//	  Given 唯一可見的記憶昨天到期
+//	  When 開新的主聊天 session
+//	  Then 只收到開場說明與訊息
+//
+// spectra-scenario: explicit-long-term-memory / Expired memories are not injected
+func Test_Brain_Handle_SkipsIndex_AllExpired(t *testing.T) {
+	fixture := newFixture(t, nil)
+	fixture.now = time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	_, _ = fixture.memories.Insert(t.Context(), memory.Memory{Content: "過期的事", Scope: chatScope(""), ExpiresAt: "2026-12-04"}, time.Now())
+
+	_ = fixture.brain.Handle(t.Context(), message("ping"))
+
+	prompts := fixture.backend.snapshotPrompts()
+	if len(prompts) != 2 || strings.Contains(strings.Join(prompts, "\n"), "過期的事") {
+		t.Fatalf("prompts = %q", prompts)
 	}
 }

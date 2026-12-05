@@ -30,3 +30,19 @@ func Test_PermissionTitles_RecognizeEveryAgentCLIForm(t *testing.T) {
 		}
 	}
 }
+
+// Feature: 權限標題
+//
+//	Scenario: 大腦允許清單含記憶工具
+//	  Given server 提供的工具名稱
+//	  When 找記憶的寫入與讀取工具
+//	  Then 都在清單裡（允許的權限 title 由這份清單產生）
+//
+// spectra-scenario: explicit-long-term-memory / Allowlisted permission titles include memory tools
+func Test_ToolNames_HoldTheMemoryTools(t *testing.T) {
+	for _, want := range []string{"memory_add", "memory_get", "memory_search"} {
+		if !slices.Contains(mcp.ToolNames(), want) {
+			t.Errorf("tool names lack %q", want)
+		}
+	}
+}

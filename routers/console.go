@@ -194,6 +194,7 @@ func (console *Console) Register(app *fiber.App) {
 		memories := api.Group("/memories", middleware.RequireRunning(console.runtime, memoryUnavailableMessage))
 		{
 			memories.Get("", handler.ResponseHandler(console.memories.List))
+			memories.Get("/tags", handler.ResponseHandler(console.memories.Tags))
 			memories.Post("", handler.BodyHandler(console.memories.Create, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 			memories.Put("/:id", handler.BodyHandler(console.memories.Update, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 			memories.Delete("/:id", handler.ResponseHandler(console.memories.Delete))

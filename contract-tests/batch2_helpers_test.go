@@ -21,7 +21,7 @@ const (
 
 	briefingMarker      = "你是 telebrain 的協調者"
 	summaryMarker       = "[telebrain-session-summary]"
-	memoryInjectPrefix  = "以下是使用者的長期記憶"
+	memoryInjectPrefix  = "以下是使用者長期記憶的標題索引"
 	summaryInjectPrefix = "以下是先前對話的延續摘要，請接續：\n"
 	helpMarker          = "可用指令"
 	reloadedReply       = "助理 session 已重載。"

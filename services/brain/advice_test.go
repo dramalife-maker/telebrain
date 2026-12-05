@@ -312,7 +312,7 @@ func Test_Brain_Discussion_NewSessionStartsWithoutHomeContext(t *testing.T) {
 	fixture := discussionFixture(t, discussion)
 	prompt, summary := "主對話 system prompt", "主對話延續摘要"
 	_ = fixture.sessions.Upsert(t.Context(), session.Record{ChatID: "1001", SystemPrompt: &prompt, Summary: &summary}, time.Now())
-	_, _ = fixture.memories.Insert(t.Context(), "全域規則", memory.Scope{}, time.Now())
+	_, _ = fixture.memories.Insert(t.Context(), memory.Memory{Content: "全域規則", Scope: memory.Scope{}}, time.Now())
 	if err := fixture.brain.Handle(t.Context(), message("先開主對話")); err != nil {
 		t.Fatal(err)
 	}

@@ -584,7 +584,9 @@ function contextServer(extra = {}) {
       return reply({ id: state.nextId });
     }
     if (url.pathname.startsWith('/api/memories/') && method === 'PUT') {
-      data.memories.find(m => m.id === id).content = body.content;
+      const stored = data.memories.find(m => m.id === id);
+      Object.assign(stored, body);
+      if ('display_title' in stored) stored.display_title = stored.title || stored.content;
       return reply();
     }
     if (url.pathname.startsWith('/api/memories/') && method === 'DELETE') {
@@ -6681,6 +6683,108 @@ async function check(name, body) {
       await page.waitForFunction(() => !document.querySelector('#context-memories .ctx-memory[data-id="11"]'));
       assert.deepEqual(calls.filter(c => c.method === 'DELETE').map(c => c.path), ['/api/memories/11']);
       assert.deepEqual(dialogs, []);
+      await context.close();
+    });
+
+    const detailedMemory = (id, more) => {
+      const row = { id, content: '內容 ' + id, title: null, tag: null, expires_at: null, expired: false, source_advice_id: null, chat_id: null, message_thread_id: null, is_global: true, chat_label: null, ...more };
+      return { ...row, display_title: row.title || row.content };
+    };
+    const detailedMemories = () => [
+      detailedMemory(3, { content: '稱呼我老闆' }),
+      detailedMemory(17, { title: '舊版部署時間', tag: 'ProjectX', expires_at: '2000-12-04', expired: true }),
+      detailedMemory(40, { title: '例會地點', tag: '部門', content: '三樓會議室' }),
+      detailedMemory(198, { title: '測試環境網址', tag: 'ProjectX', source_advice_id: 999 }),
+      detailedMemory(231, { title: 'v2.3 部署時間', content: '週五 18:00 部署', tag: 'ProjectX', expires_at: '2999-12-12', source_advice_id: 212 }),
+    ];
+    const adviceListing = { ok: true, enabled: true, pending_count: 0, candidates: [], advice: [{ id: 212, status: 'sent', suggestion: { summary: '部署公告' } }] };
+    const memoryIds = locator => locator.locator('.ctx-memory').evaluateAll(nodes => nodes.map(node => node.dataset.id));
+
+    // spectra-scenario: explicit-long-term-memory / Memory list groups by tag with expired collapsed
+    await check('memory list groups by tag with expired collapsed, searches and links live advice', async () => {
+      const { context, page, errors } = await openContext(browser, 'memories', { data: { memories: detailedMemories() }, options: { inbox: adviceListing } });
+      assert(await contextReady(page), 'context page renders');
+      const section = page.locator('#context-memories');
+      const groups = () => section.locator('.ctx-memory-group').evaluateAll(nodes => nodes.map(node => [node.dataset.tag, [...node.querySelectorAll('.ctx-memory')].map(card => card.dataset.id)]));
+      assert.deepEqual(await groups(), [['ProjectX', ['198', '231']], ['部門', ['40']], ['', ['3']]]);
+      const expired = section.locator('details.ctx-memory-expired');
+      assert.equal(await expired.getAttribute('open'), null, 'expired memories start collapsed');
+      assert.match(await expired.locator('summary').innerText(), /已過期 · 1/);
+      assert.deepEqual(await memoryIds(expired), ['17']);
+      const card = id => section.locator(`.ctx-memory[data-id="${id}"]`);
+      assert.equal(await card(231).locator('.ctx-memory-body').innerText(), 'v2.3 部署時間');
+      assert.equal(await card(231).locator('.ctx-memory-expiry').innerText(), '到 2999/12/12');
+      assert.equal(await card(198).locator('.ctx-memory-expiry').innerText(), '永久');
+      assert.equal(await card(231).locator('.ctx-memory-source').innerText(), '建議 #212');
+      assert.equal(await card(198).locator('.ctx-memory-source').count(), 0, 'no link to an advice that is gone');
+
+      const search = page.locator('#context-memory-search');
+      await search.fill('18:00');
+      assert.deepEqual(await memoryIds(section), ['231'], 'the content is searched');
+      await search.fill('部署時間');
+      assert.deepEqual(await memoryIds(section), ['231', '17'], 'titles are searched, expired included');
+      await search.fill('projectx');
+      assert.deepEqual(await memoryIds(section), [], 'tags are not searched');
+      await search.fill('');
+      await page.locator('#context-memory-tag').selectOption({ label: '部門' });
+      assert.deepEqual(await memoryIds(section), ['40']);
+      await page.locator('#context-memory-tag').selectOption({ label: '（無標籤）' });
+      assert.deepEqual(await memoryIds(section), ['3']);
+      await page.locator('#context-memory-tag').selectOption({ label: '全部標籤' });
+
+      await card(231).locator('.ctx-memory-source').click();
+      await page.waitForFunction(() => new URL(location.href).searchParams.get('view') === 'inbox');
+      assert.equal(new URL(page.url()).searchParams.get('section'), 'advice-212');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: explicit-long-term-memory / Owner extends an expiry in place
+    await check('owner extends a memory expiry in place', async () => {
+      const { context, page, calls, errors } = await openContext(browser, 'memories', { data: { memories: detailedMemories() } });
+      assert(await contextReady(page), 'context page renders');
+      const card = page.locator('#context-memories .ctx-memory[data-id="231"]');
+      await card.locator('.ctx-memory-edit').click();
+      assert.equal(await card.locator('.ctx-memory-title').inputValue(), 'v2.3 部署時間');
+      assert.equal(await card.locator('.ctx-memory-tag').inputValue(), 'ProjectX');
+      assert.equal(await card.locator('.ctx-memory-input').inputValue(), '週五 18:00 部署');
+      assert.deepEqual(await card.locator('datalist option').evaluateAll(nodes => nodes.map(node => node.value)), ['ProjectX', '部門']);
+      const expires = card.locator('.ctx-memory-expires');
+      await card.getByRole('button', { name: '+1 週' }).click();
+      assert.equal(await expires.inputValue(), '2999-12-19');
+      await card.getByRole('button', { name: '+1 月' }).click();
+      assert.equal(await expires.inputValue(), '3000-01-19');
+      await card.getByRole('button', { name: '永久' }).click();
+      assert.equal(await expires.inputValue(), '');
+      await expires.fill('2999-01-31');
+      await card.getByRole('button', { name: '+1 月' }).click();
+      assert.equal(await expires.inputValue(), '2999-02-28', 'a month later stays inside that month');
+      await card.getByRole('button', { name: '+1 週' }).click();
+      await card.locator('.ctx-save').click();
+      await page.locator('#context-memories .ctx-memory[data-id="231"] .ctx-memory-expiry', { hasText: '到 2999/3/7' }).waitFor();
+      assert.deepEqual(calls.filter(c => c.method === 'PUT').map(c => c.body), [{ expires_at: '2999-03-07' }]);
+
+      const undated = page.locator('#context-memories .ctx-memory[data-id="198"]');
+      await undated.locator('.ctx-memory-edit').click();
+      await undated.getByRole('button', { name: '+1 週' }).click();
+      const inAWeek = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(Date.now() + 7 * 86400000));
+      assert.equal(await undated.locator('.ctx-memory-expires').inputValue(), inAWeek, 'without an expiry the week counts from today');
+      await undated.locator('.ctx-cancel').click();
+      await undated.locator('.ctx-memory-edit').click();
+      await undated.locator('.ctx-save').click();
+      assert.equal(await undated.locator('.ctx-memory-input').count(), 0, 'saving nothing just closes the editor');
+      assert.equal(calls.filter(c => c.method === 'PUT').length, 1);
+
+      await page.locator('#context-memory-add').click();
+      const draft = page.locator('#context-memories .ctx-memory-draft');
+      await draft.locator('.ctx-memory-title').fill('新標題');
+      await draft.locator('.ctx-memory-tag').fill('部門');
+      await draft.locator('.ctx-memory-input').fill('新內容');
+      await draft.locator('.ctx-memory-expires').fill('2999-05-05');
+      await draft.locator('.ctx-save').click();
+      await page.locator('#context-memories .ctx-memory', { hasText: '新內容' }).waitFor();
+      assert.deepEqual(calls.filter(c => c.method === 'POST').at(-1).body, { content: '新內容', title: '新標題', tag: '部門', expires_at: '2999-05-05' });
+      assert.deepEqual(errors, []);
       await context.close();
     });
 

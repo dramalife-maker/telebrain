@@ -32,7 +32,7 @@ const switchedReply = "已切換到 agent cursor 並重建 session。"
 func Test_Brain_SwitchAgent_TopicSummarizesThenInjectsSummaryOnly(t *testing.T) {
 	fixture := newFixture(t, withCursor)
 	fixture.answerSummary("上次在談報價")
-	_, _ = fixture.memories.Insert(t.Context(), "全域規則", memory.Scope{}, time.Now())
+	_, _ = fixture.memories.Insert(t.Context(), memory.Memory{Content: "全域規則", Scope: memory.Scope{}}, time.Now())
 	topic := "11"
 	_ = fixture.brain.Handle(t.Context(), chatMessage("ping", &topic))
 
@@ -66,14 +66,14 @@ func Test_Brain_SwitchAgent_TopicSummarizesThenInjectsSummaryOnly(t *testing.T) 
 func Test_Brain_SwitchAgent_MainChatInjectsInOrder(t *testing.T) {
 	fixture := newFixture(t, withCursor)
 	fixture.answerSummary("上次在談報價")
-	_, _ = fixture.memories.Insert(t.Context(), "全域規則", memory.Scope{}, time.Now())
+	_, _ = fixture.memories.Insert(t.Context(), memory.Memory{Content: "全域規則", Scope: memory.Scope{}}, time.Now())
 	_ = fixture.brain.Handle(t.Context(), message("ping"))
 
 	reply := fixture.brain.SwitchAgent(t.Context(), "1001", nil, "cursor")
 
 	fresh := promptsOf(fixture, 1)
 	if reply != switchedReply || len(fresh) != 3 || !strings.Contains(fresh[0], "你是 telebrain 的協調者") ||
-		fresh[1] != memoryListPrefix+"#1: [全域] 全域規則" || fresh[2] != summaryInjection+"上次在談報價" {
+		fresh[1] != memoryListPrefix+"[未分類]\n#1 [全域] 全域規則" || fresh[2] != summaryInjection+"上次在談報價" {
 		t.Fatalf("reply %q, new session prompts = %q", reply, fresh)
 	}
 	if !fixture.backend.sessions[0].closed {

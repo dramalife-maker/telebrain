@@ -71,7 +71,7 @@ func allowOnly(names []string) func(string) bool {
 func ShortLivedTools(followupRun bool) []string {
 	tools := []string{
 		"send_message", "send_file",
-		"mytodo_list", "mytodo_type_list", "memory_list", "schedule_list", "schedule_get", "followup_list",
+		"mytodo_list", "mytodo_type_list", "memory_list", "memory_get", "memory_search", "schedule_list", "schedule_get", "followup_list",
 		"inbox_schedule_get", "inbox_summary_get", "project_list", "datetime_now", "datetime_convert", "datetime_add",
 	}
 	if followupRun {
@@ -88,7 +88,7 @@ func ToolNames() []string {
 	return []string{
 		"send_message", "mytodo_add", "mytodo_list", "mytodo_update", "mytodo_type_list",
 		"mytodo_start", "mytodo_complete", "mytodo_cancel",
-		"memory_add", "memory_list", "memory_update", "memory_remove",
+		"memory_add", "memory_list", "memory_get", "memory_search", "memory_update", "memory_remove",
 		"schedule_add", "schedule_list", "schedule_get", "schedule_edit", "schedule_remove", "schedule_pause", "schedule_resume", "schedule_execute",
 		"inbox_schedule_get", "inbox_schedule_set", "inbox_summary_get", "inbox_digest_run",
 		"inbox_advice_propose", "inbox_advice_adopt_draft", "inbox_advice_dismiss",
@@ -238,15 +238,30 @@ func registerMemoryTools(server *toolServer, tools *MemoryTools) {
 	chatID := property{"chat_id", stringSchema("呼叫當下的 chat_id；原樣帶入使用者訊息前綴裡的 chat_id。")}
 	threadID := property{"thread_id", stringSchema("呼叫當下的 topic；一般對話省略或傳 null。")}
 	memoryID := property{"memory_id", integerSchema("記憶編號。")}
+	title := func(description string) property { return property{"title", stringSchema(description)} }
+	tag := func(description string) property { return property{"tag", stringSchema(description)} }
+	expiresAt := func(description string) property { return property{"expires_at", stringSchema(description)} }
 	register(server, "memory_add",
-		"新增一筆長期記憶（偏好、約束、約定），綁定呼叫當下的 chat/thread。不要用來記錄普通聊天內容；要改內容用 memory_update，要刪除用 memory_remove。全域記憶只能由使用者用 /remember add --global 寫入。",
-		objectSchema([]string{"content", "chat_id"}, property{"content", stringSchema("要長期記住的偏好、約束或約定（不是聊天逐則紀錄）。")}, chatID, threadID),
+		"新增一筆長期記憶（偏好、約束、約定、要記住的資訊），綁定呼叫當下的 chat/thread。不要用來記錄普通聊天內容；要改內容用 memory_update，要刪除用 memory_remove。全域記憶只能由使用者用 /remember add --global 寫入。新的對話只看得到標題，title 要用一句話把重點寫清楚。",
+		objectSchema([]string{"content", "chat_id"}, property{"content", stringSchema("要長期記住的內容（不是聊天逐則紀錄）。")},
+			title("一句話寫清楚重點的標題，最多 60 字；新的對話只帶標題。"),
+			tag("分組用的標籤（例如專案名），最多 30 字。"),
+			expiresAt("有效期限 YYYY-MM-DD（台灣時間，含當天）；省略代表永久。"), chatID, threadID),
 		tools.Add)
-	register(server, "memory_list", "列出可見的長期記憶（全域 + 呼叫當下 chat/thread）。",
+	register(server, "memory_list", "列出可見且未過期的長期記憶（全域 + 呼叫當下 chat/thread），每筆一行：編號、標籤、標題。內容用 memory_get 讀。",
 		objectSchema([]string{"chat_id"}, chatID, threadID), tools.List)
+	register(server, "memory_get", "依編號讀長期記憶的全文（含已過期的），並附相關記憶的標題。唯讀。",
+		objectSchema([]string{"ids", "chat_id"}, property{"ids", &jsonschema.Schema{Type: "array", Items: &jsonschema.Schema{Type: "integer"},
+			Description: "記憶編號，一次最多 10 筆。"}}, chatID, threadID),
+		tools.Get)
+	register(server, "memory_search", "用關鍵字找長期記憶：比對標題與內容（不分大小寫），只列未過期的，最多 20 筆（新的在前）。唯讀。",
+		objectSchema([]string{"keyword", "chat_id"}, property{"keyword", stringSchema("要找的文字。")}, tag("只找這個標籤。"), chatID, threadID),
+		tools.Search)
 	register(server, "memory_update",
-		"更新一筆長期記憶的內容；只能改呼叫當下 chat/thread 自己的列，不能改全域或其他 thread，也不改 scope。",
-		objectSchema([]string{"memory_id", "content", "chat_id"}, memoryID, property{"content", stringSchema("覆寫後的內容；不改 scope。")}, chatID, threadID),
+		"更新一筆長期記憶的內容、標題、標籤或有效期，只帶要改的欄位（至少一個）；只能改呼叫當下 chat/thread 自己的列，不能改全域或其他 thread，也不改 scope。",
+		objectSchema([]string{"memory_id", "chat_id"}, memoryID, property{"content", stringSchema("覆寫後的內容；省略代表不變，不能清空。")},
+			title("新標題；空字串清除，省略代表不變。"), tag("新標籤；空字串清除，省略代表不變。"),
+			expiresAt("新的有效期限 YYYY-MM-DD；空字串代表永久，省略代表不變。"), chatID, threadID),
 		tools.Update)
 	register(server, "memory_remove",
 		"刪除一筆長期記憶；只能刪呼叫當下 chat/thread 自己的列，不能刪全域或其他 thread。",
