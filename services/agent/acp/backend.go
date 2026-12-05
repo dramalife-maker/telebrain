@@ -378,11 +378,21 @@ type updateParams struct {
 		SessionUpdate string `json:"sessionUpdate"`
 		Title         string `json:"title"`
 		Kind          string `json:"kind"`
-		Content       struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
-		} `json:"content"`
+		// Content is an object in a message chunk and an array in a tool call.
+		Content json.RawMessage `json:"content"`
 	} `json:"update"`
+}
+
+// textOf is the text of the content of a message chunk; ok is false for any other content.
+func textOf(content json.RawMessage) (text string, ok bool) {
+	var block struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(content, &block) != nil || block.Type != "text" {
+		return "", false
+	}
+	return block.Text, true
 }
 
 func (active *session) handleNotification(method string, params json.RawMessage) {
@@ -396,8 +406,8 @@ func (active *session) handleNotification(method string, params json.RawMessage)
 	update := decoded.Update
 	switch update.SessionUpdate {
 	case "agent_message_chunk":
-		if update.Content.Type == "text" {
-			active.options.OnEvent(domain.Event{Kind: domain.EventText, Text: update.Content.Text})
+		if text, ok := textOf(update.Content); ok {
+			active.options.OnEvent(domain.Event{Kind: domain.EventText, Text: text})
 		}
 	case "agent_thought_chunk":
 		active.options.OnEvent(domain.Event{Kind: domain.EventThought})
