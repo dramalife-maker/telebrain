@@ -11,6 +11,7 @@ import (
 
 // Feature: inbox-advice-thread — thread API, propose/adopt, panel message, dismiss
 // spectra-scenario: go-inbox-advice-thread / Discussion contract tests
+// spectra-scenario: inbox-advice-thread / Update draft request leaves a proposal
 func Test_Inbox_Advice_ThreadAndPropose(t *testing.T) {
 	verifies(t, "inbox-advice-thread", "Advice thread API")
 	verifies(t, "inbox-advice-thread", "Brain proposes drafts and answers")
@@ -38,6 +39,7 @@ func Test_Inbox_Advice_ThreadAndPropose(t *testing.T) {
 		t.Fatalf("expected empty discussion before replies, got %v", messages)
 	}
 
+	draft := readString(t, thread, "reply_draft")
 	client := inst.NewMCPClient(ctx, t)
 	propose := inst.CallTool(ctx, t, client, "inbox_advice_propose", map[string]any{
 		"advice_id":   id,
@@ -47,8 +49,9 @@ func Test_Inbox_Advice_ThreadAndPropose(t *testing.T) {
 		t.Fatalf("propose = %q", propose)
 	}
 	thread = getAdviceThread(ctx, t, inst, id, http.StatusOK)
-	if thread["proposal"] == nil {
-		t.Fatalf("expected pending proposal: %v", thread)
+	proposal, ok := thread["proposal"].(map[string]any)
+	if !ok || proposal["reply_draft"] != "B" || draft == "B" || readString(t, thread, "reply_draft") != draft {
+		t.Fatalf("expected a pending proposal B beside the draft %q: %v", draft, thread)
 	}
 
 	inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost,

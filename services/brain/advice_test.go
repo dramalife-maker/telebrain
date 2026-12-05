@@ -174,7 +174,7 @@ func Test_Brain_Handle_DiscussesAnAdviceInItsOwnSession(t *testing.T) {
 	if len(prompts) != 1 {
 		t.Fatalf("the agent received %d prompts: %q", len(prompts), prompts)
 	}
-	for _, want := range []string{"[chat_id=1001 thread=advice-7]", "[外部參考：這則使用者訊息直接回覆了 Inbox 主動建議 #7]", "建議摘要：對方請確認交期", "inbox_advice_dismiss（advice_id 為 7）", "補一句：請讀專案"} {
+	for _, want := range []string{"[chat_id=1001 thread=advice-7]", "[外部參考：這則使用者訊息直接回覆了 Inbox 主動建議 #7]", "建議摘要：對方請確認交期", "inbox_advice_dismiss（advice_id 為 7）", "inbox_advice_propose（advice_id 為 7", "補一句：請讀專案"} {
 		if !strings.Contains(prompts[0], want) {
 			t.Fatalf("prompt lacks %q:\n%s", want, prompts[0])
 		}
