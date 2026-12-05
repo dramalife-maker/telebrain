@@ -13466,6 +13466,83 @@ async function check(name, body) {
       assert.equal(await stored.inputValue(), 'p-9');
       await context.close();
     });
+
+    // spectra-scenario: settings-web-ui / Default shows the tab
+    // spectra-scenario: settings-web-ui / Hide the tab
+    await check('inbox tab switch: saving it alone applies at once and asks for no restart', async () => {
+      const status = { ok: true, mode: 'running', startup_complete: true, version: 'fixture', uptime_seconds: 60, settings_pending_apply: false };
+      const { context, page, calls } = await fixture(browser, { status: () => status, write: route => route.fulfill({ contentType: 'application/json', body: '{"ok":true}' }) });
+      await page.goto('http://telebrain.test/?view=settings&section=inbox');
+      const tab = page.locator('nav.tools [data-tool="inbox"]');
+      const toggle = page.locator('#f-inbox\\.show_tab');
+      await page.waitForFunction(() => savedBaseline !== null);
+      assert.equal(await tab.isVisible(), true);
+      assert.equal(await toggle.isChecked(), true);
+      assert.equal(await page.locator('label[for="f-inbox.show_tab"]').textContent(), '在頂端顯示收件匣頁籤');
+      // 開關在分頁列之上，四個分頁都看得到
+      const [toggleBox, tabsBox] = [await toggle.boundingBox(), await page.locator('.inbox-tabs').boundingBox()];
+      assert.ok(toggleBox.y < tabsBox.y, 'the switch is above the inbox tabs');
+
+      for (const visible of [false, true]) {
+        await toggle.click();
+        assert.equal(await tab.isVisible(), !visible, 'nothing changes before the save');
+        assert.equal(await page.locator('#settings-change-count').textContent(), '有 1 項變更尚未儲存，儲存後立即生效。');
+        assert.equal(await page.locator('#save').isVisible(), false);
+        assert.equal(await page.locator('#settings-badge-inbox').isVisible(), false);
+        await page.locator('#save-only').click();
+        await page.locator('#settings-save-bar').waitFor({ state: 'hidden' });
+        assert.equal(calls.at(-1).body.inbox.show_tab, visible);
+        assert.equal(await tab.isVisible(), visible);
+        assert.equal(await page.locator('#banner').innerText(), '已儲存，立即生效。');
+        assert.equal(await page.locator('#settings-state').textContent(), '沒有未儲存的變更');
+        assert.equal(await page.locator('#shell-settings').isVisible(), false);
+      }
+      assert.deepEqual(calls.map(call => call.path), ['/settings/api/config', '/settings/api/config']);
+      await context.close();
+    });
+
+    // spectra-scenario: settings-web-ui / Hide the tab
+    await check('inbox tab switch: saved with another change, only the other one waits for apply', async () => {
+      const { context, page } = await fixture(browser);
+      await page.goto('http://telebrain.test/?view=settings&section=inbox');
+      await page.waitForFunction(() => savedBaseline !== null);
+      await page.locator('#f-inbox\\.show_tab').click();
+      await page.locator('#view-settings nav.side [data-section="features"]').click();
+      await page.locator('#f-features\\.todo_sync').click();
+      assert.equal(await page.locator('#settings-change-count').textContent(), '有 1 項變更尚未套用，套用時會重啟 telebrain。');
+      assert.equal(await page.locator('#save').isVisible(), true);
+
+      await page.locator('#save-only').click();
+
+      await page.waitForFunction(() => document.getElementById('settings-change-count').textContent.startsWith('已儲存的變更尚未套用'));
+      assert.equal(await page.locator('#settings-change-count').textContent(), '已儲存的變更尚未套用：實驗功能，套用時會重啟 telebrain。');
+      assert.equal(await page.locator('nav.tools [data-tool="inbox"]').isVisible(), false);
+      await context.close();
+    });
+
+    // spectra-scenario: settings-web-ui / Inbox still reachable by URL
+    await check('inbox tab switch: hidden tab and count, the inbox still opens by URL and follows other saves', async () => {
+      let show = false;
+      const { context, page } = await fixture(browser, {
+        storedConfig: () => ({ ...config, inbox: { ...config.inbox, show_tab: show } }),
+        inbox: {
+          ok: true, enabled: true, pending_count: 1, candidates: [],
+          advice: [{ id: 20, chat_title: '窗口', summary: '摘要', next_step: '步驟', questions: [], reply_draft: '草稿', expired: false }]
+        }
+      });
+      await page.goto('http://telebrain.test/?view=inbox');
+      const tab = page.locator('nav.tools [data-tool="inbox"]');
+      await page.waitForFunction(() => savedBaseline !== null && document.getElementById('inbox-badge').textContent === '1');
+
+      assert.equal(await tab.isVisible(), false);
+      assert.equal(await page.locator('#inbox-badge').isVisible(), false);
+      assert.equal(await page.locator('[data-tool-panel="inbox"]').isVisible(), true);
+
+      show = true;
+      await page.evaluate(() => window.__tbEventSource._emit('settings', '{}'));
+      await tab.waitFor({ state: 'visible' });
+      await context.close();
+    });
   } finally {
     await browser.close();
     console.log(`Screenshots: ${output}`);

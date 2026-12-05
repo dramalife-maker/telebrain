@@ -39,7 +39,8 @@
     "user_client_configured": false,
     "user_client_api_id": null,
     "user_client_api_hash": "",
-    "advice_enabled": false
+    "advice_enabled": false,
+    "show_tab": true
   },
   "heartbeat": {
     "enabled": false,

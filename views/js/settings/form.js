@@ -65,6 +65,7 @@ function collect() {
       user_client_api_id: optNum('f-uc.api_id'),
       user_client_api_hash: val('f-uc.api_hash').trim(),
       advice_enabled: !!(el('f-inbox.advice_enabled') && el('f-inbox.advice_enabled').checked),
+      show_tab: el('f-inbox.show_tab').checked,
     },
     features: {
       todo_sync: el('f-features.todo_sync').checked,
@@ -127,6 +128,7 @@ function fillForm(config) {
   setVal('f-inbox.summary_retention_days', inbox.summary_retention_days);
   setVal('f-inbox.processed_retention_days', inbox.processed_retention_days);
   if (el('f-inbox.advice_enabled')) el('f-inbox.advice_enabled').checked = !!inbox.advice_enabled;
+  el('f-inbox.show_tab').checked = inbox.show_tab !== false;
   fillWhitelist('dm', inbox.dm_whitelist || []);
   fillWhitelist('group', inbox.group_whitelist || []);
   setVal('f-uc.api_id', inbox.user_client_api_id);

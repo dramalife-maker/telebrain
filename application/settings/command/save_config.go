@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"reflect"
 
 	"telebrain/application/settings/dto"
 	settingsdomain "telebrain/domain/settings"
@@ -47,6 +48,8 @@ type pendingSave struct {
 	config settingsdomain.Config
 	// isFirst is true when no readable settings were stored.
 	isFirst bool
+	// stored is what was stored before; the zero Config when isFirst.
+	stored settingsdomain.Config
 }
 
 // Handle merges the request with the stored settings, validates and saves it.
@@ -76,6 +79,9 @@ func (command *SaveConfig) prepare(ctx context.Context, input dto.SaveConfigInpu
 		}
 		if !input.HasAdviceEnabled {
 			config.Inbox.AdviceEnabled = original.Inbox.AdviceEnabled
+		}
+		if !input.HasShowTab {
+			config.Inbox.ShowTab = original.Inbox.ShowTab
 		}
 		if !input.HasTodoSync {
 			config.Features.TodoSync = original.Features.TodoSync
@@ -119,19 +125,33 @@ func (command *SaveConfig) prepare(ctx context.Context, input dto.SaveConfigInpu
 	}); len(fieldErrors) > 0 {
 		return pendingSave{}, &dto.ValidationError{Fields: fieldErrors}
 	}
-	return pendingSave{config: config, isFirst: stored.State != settingsdomain.LoadStateLoaded}, nil
+	return pendingSave{config: config, isFirst: stored.State != settingsdomain.LoadStateLoaded, stored: stored.Config}, nil
 }
 
-// commit stores a prepared configuration and marks it pending apply.
+// commit stores a prepared configuration and marks it pending apply, unless it changed only what takes effect at once.
 func (command *SaveConfig) commit(ctx context.Context, pending pendingSave) error {
 	if err := command.repository.Save(ctx, pending.config); err != nil {
 		return fmt.Errorf("save settings: %w", err)
 	}
-	command.runtime.MarkPendingApply()
+	if pending.isFirst || !command.changedLiveSettingsOnly(ctx, pending.stored) {
+		command.runtime.MarkPendingApply()
+	}
 	if pending.isFirst && command.onFirstSave != nil {
 		command.onFirstSave()
 	}
 	return nil
+}
+
+// changedLiveSettingsOnly reports whether what is stored now differs from before, and only in settings the running
+// process does not read: inbox.show_tab. The console must treat the same settings as live (views/js/settings/state.js).
+// A store that cannot be read back counts as any other change.
+func (command *SaveConfig) changedLiveSettingsOnly(ctx context.Context, before settingsdomain.Config) bool {
+	after, err := command.repository.Load(ctx)
+	if err != nil || after.State != settingsdomain.LoadStateLoaded || before.Inbox.ShowTab == after.Config.Inbox.ShowTab {
+		return false
+	}
+	before.Inbox.ShowTab = after.Config.Inbox.ShowTab
+	return reflect.DeepEqual(before, after.Config)
 }
 
 func generateToken() (string, error) {

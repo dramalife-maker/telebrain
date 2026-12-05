@@ -205,7 +205,7 @@ func Test_Config_UnmarshalJSON_UsesRustErrorText_Table(t *testing.T) {
 		{
 			name:      "the removed todo destination",
 			overrides: map[string]any{"inbox": map[string]any{"todo_destination": "mytodo"}},
-			want:      "unknown field `todo_destination`, expected one of `digest_times`, `raw_retention_days`, `summary_retention_days`, `processed_retention_days`, `dm_whitelist`, `group_whitelist`, `user_client_configured`, `user_client_api_id`, `user_client_api_hash`, `advice_enabled`",
+			want:      "unknown field `todo_destination`, expected one of `digest_times`, `raw_retention_days`, `summary_retention_days`, `processed_retention_days`, `dm_whitelist`, `group_whitelist`, `user_client_configured`, `user_client_api_id`, `user_client_api_hash`, `advice_enabled`, `show_tab`",
 		},
 	}
 	for _, testCase := range tests {

@@ -23,6 +23,7 @@ async function load() {
     applyAssistantName(res.config?.brain?.display_name);
     fillForm(res.config || {});
     applyTodoSyncFeature(!!res.config?.features?.todo_sync);
+    applyInboxTabVisibility(res.config?.inbox?.show_tab);
     if (res.source === 'template') {
       setSimpleMode(true);
     } else if (res.source === 'store') {
@@ -65,7 +66,9 @@ async function persistSettings() {
   if (!validateThreadInputs() || !validateProviderInputs()) return false;
   const changes = settingsChanges();
   const submitted = collect();
-  const changedGroups = changes.map(settingsGroupForPath);
+  const restartChanges = settingsRestartPaths(changes);
+  const changedGroups = restartChanges.map(settingsGroupForPath);
+  const onlyLive = changes.length > 0 && restartChanges.length === 0;
   const res = await fetch('/settings/api/config', {
     method: 'PUT', headers: {'content-type': 'application/json'},
     body: JSON.stringify(submitted),
@@ -81,12 +84,13 @@ async function persistSettings() {
   savedConfig = submitted;
   savedBaseline = configSnapshot(submitted);
   applyTodoSyncFeature(!!submitted.features?.todo_sync);
+  applyInboxTabVisibility(submitted.inbox?.show_tab);
   applyAssistantName(submitted.brain?.display_name);
   showAgentCreatedNote('');
-  pendingApply = true;
+  if (!onlyLive) pendingApply = true;
   changedGroups.forEach(name => settingsPendingGroups.add(name));
   settingsChannel?.postMessage('saved');
-  showBanner('info', '已儲存，尚未生效。按「套用」使用新設定。');
+  showBanner('info', onlyLive ? '已儲存，立即生效。' : '已儲存，尚未生效。按「套用」使用新設定。');
   return true;
 }
 

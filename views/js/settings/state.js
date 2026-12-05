@@ -6,6 +6,12 @@ function configSnapshot(config) {
   return JSON.stringify(copy);
 }
 const settingsPendingGroups = new Set();
+// 儲存即生效的設定路徑：不算進套用時要重啟的變更。必須與 application/settings/command 不標待套用的設定一致。
+const SETTINGS_LIVE_PATHS = new Set(['inbox.show_tab']);
+// 變更裡要套用（重啟）才生效的路徑。
+function settingsRestartPaths(changes) {
+  return changes.filter(path => !SETTINGS_LIVE_PATHS.has(path));
+}
 function settingsDirty() {
   return savedBaseline !== null && configSnapshot(collect()) !== savedBaseline;
 }
@@ -43,8 +49,12 @@ function updateSettingsState() {
   statusAction.dataset.state = state.dataset.state;
   // 只剩已儲存未套用的變更：沒有「儲存」，主按鈕是「套用」
   const onlyPending = !dirty && pendingApply;
+  const restartChanges = settingsRestartPaths(changes);
+  // 只有儲存即生效的變更、也沒有等著套用的：只剩「儲存」
+  const onlyLive = dirty && restartChanges.length === 0 && !pendingApply;
   const applyLabel = settingsBusy === '套用中…' ? '套用中…' : onlyPending ? '套用' : '儲存並套用';
   for (const id of ['save', 'heartbeat-save']) {
+    el(id).hidden = onlyLive;
     el(id).disabled = !!settingsBusy || savedBaseline === null;
     setButtonLabel(el(id), applyLabel);
   }
@@ -56,15 +66,17 @@ function updateSettingsState() {
   if (typeof renderSettingsGroups === 'function') renderSettingsGroups();
   const unapplied = !simpleMode && (changes.length > 0 || pendingApply);
   const pendingNames = [...settingsPendingGroups].map(name => settingsGroupNames[name]).join('、');
-  const countText = changes.length > 0
-    ? `有 ${changes.length} 項變更尚未套用，套用時會重啟 telebrain。`
-    : '已儲存的變更尚未套用' + (pendingNames ? '：' + pendingNames : '') + '，套用時會重啟 telebrain。';
+  const countText = restartChanges.length > 0
+    ? `有 ${restartChanges.length} 項變更尚未套用，套用時會重啟 telebrain。`
+    : onlyLive
+      ? `有 ${changes.length} 項變更尚未儲存，儲存後立即生效。`
+      : '已儲存的變更尚未套用' + (pendingNames ? '：' + pendingNames : '') + '，套用時會重啟 telebrain。';
   for (const bar of ['settings-save-bar', 'heartbeat-save-bar']) el(bar).hidden = !unapplied;
   for (const id of ['settings-change-count', 'heartbeat-change-count']) setText(id, countText);
   for (const name of Object.keys(settingsGroupNames)) {
     const badge = document.getElementById(name === 'heartbeat' ? 'automation-badge-heartbeat' : 'settings-badge-' + name);
     if (!badge) continue;
-    const changed = changes.some(path => settingsGroupForPath(path) === name);
+    const changed = restartChanges.some(path => settingsGroupForPath(path) === name);
     const pending = pendingApply && settingsPendingGroups.has(name);
     badge.hidden = simpleMode || (!changed && !pending);
     badge.classList.toggle('pending', !changed && pending);

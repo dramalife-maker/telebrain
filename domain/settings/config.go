@@ -132,6 +132,8 @@ type InboxConfig struct {
 	UserClientAPIID        *int32                `json:"user_client_api_id"`
 	UserClientAPIHash      string                `json:"user_client_api_hash"`
 	AdviceEnabled          bool                  `json:"advice_enabled"`
+	// ShowTab shows the inbox tab in the top bar of the console; the inbox works either way.
+	ShowTab bool `json:"show_tab"`
 }
 
 // HeartbeatConfig describes the periodic wake-up of the brain.
@@ -202,6 +204,7 @@ func newDefaultInbox() InboxConfig {
 		ProcessedRetentionDays: 7,
 		DMWhitelist:            []InboxWhitelistEntry{},
 		GroupWhitelist:         []InboxWhitelistEntry{},
+		ShowTab:                true,
 	}
 }
 

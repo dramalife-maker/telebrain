@@ -34,13 +34,14 @@ function applyTodoSyncFeature(enabled) {
   if (enabled && typeof refreshTodoSync === 'function') refreshTodoSync();
 }
 
-// 重讀開關；讀不到時維持原值。
+// 重讀儲存即套用到畫面的設定；讀不到時維持原值。
 async function refreshTodoSyncFeature() {
   try {
     const res = await fetch('/settings/api/config');
     const body = await res.json();
     if (res.ok && body.ok !== false && body.config) {
       applyTodoSyncFeature(!!body.config.features?.todo_sync);
+      applyInboxTabVisibility(body.config.inbox?.show_tab);
       applyAssistantName(body.config.brain?.display_name);
     }
   } catch (_) {}

@@ -35,6 +35,11 @@ el('update-pill').addEventListener('click', () => {
   drilldownOpen('settings', el('update-pill'));
 });
 
+// 套用設定 inbox.show_tab：false 時藏頂端的收件匣頁籤（未處理數字在頁籤裡）；用網址仍可開收件匣。
+function applyInboxTabVisibility(show) {
+  document.querySelector('nav.tools [data-tool="inbox"]').hidden = show === false;
+}
+
 const WIZARD_LOCKED_HINT = '完成設定後可用';
 
 // 精靈進行中（simpleMode）停用頂部分頁與大腦指示。

@@ -3,6 +3,7 @@ package command_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"telebrain/application/settings/command"
@@ -236,5 +237,59 @@ func Test_SaveConfig_Handle_DisplayName_OmittedKeeps_Table(t *testing.T) {
 				t.Fatalf("err %v, saved %+v", err, repository.saved)
 			}
 		})
+	}
+}
+
+// Feature: 儲存設定
+//
+//	Scenario: 請求沒帶 inbox.show_tab 時保留原值，帶了就用帶的值（settings-web-ui: Inbox tab visibility）
+//	  Given 已儲存的設定藏著收件匣頁籤
+//	  When 儲存一份沒帶 inbox.show_tab 的設定，再儲存一份帶 true 的
+//	  Then 第一次存下的仍是藏著；第二次存下的是顯示
+func Test_SaveConfig_Handle_KeepsTheShowTabSwitch_WhenOmitted(t *testing.T) {
+	stored := buildValidConfig()
+	stored.Inbox.ShowTab = false
+	repository := &memoryRepository{result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: stored}}
+	handler := command.NewSaveConfig(repository, &fakeRuntime{isPortFree: true})
+
+	omittedErr := handler.Handle(context.Background(), dto.SaveConfigInput{Config: buildValidConfig()})
+	omitted := repository.saved.Inbox.ShowTab
+	givenErr := handler.Handle(context.Background(), dto.SaveConfigInput{Config: buildValidConfig(), HasShowTab: true})
+	given := repository.saved.Inbox.ShowTab
+
+	if omittedErr != nil || givenErr != nil || omitted || !given {
+		t.Fatalf("omitted saved %v, given true saved %v (errors %v %v)", omitted, given, omittedErr, givenErr)
+	}
+}
+
+// Feature: 儲存設定
+//
+//	Scenario: 只改收件匣頁籤開關不標待套用；同時改別的設定、或什麼都沒改，照舊標待套用（settings-web-ui: Inbox tab visibility）
+//	  Given 已儲存的設定顯示收件匣頁籤
+//	  When 依序：只關掉頁籤、只打開頁籤、關掉頁籤並改心跳間隔、原樣再存一次
+//	  Then 待套用次數依序為 0、0、1、2
+//
+// spectra-scenario: settings-web-ui / Hide the tab
+func Test_SaveConfig_Handle_ShowTabAloneIsNotPending(t *testing.T) {
+	repository := &memoryRepository{result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: buildValidConfig()}}
+	runtime := &fakeRuntime{isPortFree: true}
+	handler := command.NewSaveConfig(repository, runtime)
+	var counts []int
+	save := func(showTab bool, heartbeatMinutes uint64) {
+		next := buildValidConfig()
+		next.Inbox.ShowTab, next.Heartbeat.IntervalMinutes = showTab, heartbeatMinutes
+		if err := handler.Handle(context.Background(), dto.SaveConfigInput{Config: next, HasShowTab: true, HasHeartbeat: true, HasAdviceEnabled: true, HasTodoSync: true, HasDisplayName: true}); err != nil {
+			t.Fatal(err)
+		}
+		counts = append(counts, runtime.pendingCount)
+	}
+
+	save(false, 30)
+	save(true, 30)
+	save(false, 45)
+	save(false, 45)
+
+	if !slices.Equal(counts, []int{0, 0, 1, 2}) {
+		t.Fatalf("pending counts = %v", counts)
 	}
 }

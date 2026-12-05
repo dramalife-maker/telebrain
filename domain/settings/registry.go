@@ -308,6 +308,12 @@ func nullableInteger[Number ~int32 | ~int64](key string, minimum, maximum int64,
 	}
 }
 
+// onByDefault makes a flag read true while it has no row.
+func onByDefault(flag Setting) Setting {
+	flag.Default = "true"
+	return flag
+}
+
 // boolSetting is a flag; a state flag has a row only while it is true.
 func boolSetting(key string, isState bool, field func(*Config) *bool) Setting {
 	return Setting{
@@ -449,6 +455,7 @@ var registry = []Setting{
 	nullableInteger(KeyUserClientAPIID, 1, math.MaxInt32, func(config *Config) **int32 { return &config.Inbox.UserClientAPIID }),
 	stringSetting(KeyUserClientAPIHash, "", true, func(config *Config) *string { return &config.Inbox.UserClientAPIHash }),
 	boolSetting("inbox.advice_enabled", false, func(config *Config) *bool { return &config.Inbox.AdviceEnabled }),
+	onByDefault(boolSetting("inbox.show_tab", false, func(config *Config) *bool { return &config.Inbox.ShowTab })),
 	boolSetting("features.todo_sync", false, func(config *Config) *bool { return &config.Features.TodoSync }),
 	boolSetting(KeyUserClientConfigured, true, func(config *Config) *bool { return &config.Inbox.UserClientConfigured }),
 	flagOutsideConfig(KeyOnboardingDismissed),

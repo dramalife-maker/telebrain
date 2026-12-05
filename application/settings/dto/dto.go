@@ -28,12 +28,13 @@ type GetConfigResult struct {
 	SecretHints map[string]*string
 }
 
-// SaveConfigInput is a settings save request. HasHeartbeat, HasAdviceEnabled and HasTodoSync
+// SaveConfigInput is a settings save request. HasHeartbeat, HasAdviceEnabled, HasShowTab and HasTodoSync
 // tell whether the request body carried those fields; absent ones keep the stored value.
 type SaveConfigInput struct {
 	Config           settingsdomain.Config
 	HasHeartbeat     bool
 	HasAdviceEnabled bool
+	HasShowTab       bool
 	HasTodoSync      bool
 	HasDisplayName   bool
 }
