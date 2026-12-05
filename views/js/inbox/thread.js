@@ -5,6 +5,111 @@ let isThreadFetching = false;
 let localThinkingAdviceId = null;
 // 送出前討論中最大的訊息資料庫 id；0 表示送出前沒有訊息。
 let sentBaselineMessageId = 0;
+// 討論輸入框的指令清單。整行去前後空白、轉小寫後等於 name 時執行 run，不當訊息送出；run 失敗丟 Error，
+// 成功後面板顯示 notice（可含 {assistant}）。name 必須是小寫、以 / 開頭。
+const THREAD_COMMANDS = [
+  {
+    name: '/reset',
+    description: '重開這則建議的討論 session',
+    run: resetAdviceSession,
+    notice: '已重開討論 session，下一則訊息會開新的對話；建議內容與已回答問題仍會帶給{assistant}',
+  },
+];
+
+async function resetAdviceSession(adviceId) {
+  const res = await fetch(`/api/inbox/advice/${adviceId}/session/reset`, { method: 'POST' });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `重開失敗 (HTTP ${res.status})`);
+}
+
+// 指令選單：輸入框開頭是 / 時列出名稱以輸入內容開頭的指令。
+function createThreadCommandMenu(textarea) {
+  const element = document.createElement('div');
+  element.id = 'inbox-thread-commands';
+  element.className = 'inbox-thread-commands';
+  element.hidden = true;
+  const heading = document.createElement('div');
+  heading.id = 'inbox-thread-commands-title';
+  heading.className = 'inbox-thread-commands-title';
+  heading.textContent = '指令';
+  const list = document.createElement('div');
+  list.id = 'inbox-thread-command-list';
+  list.setAttribute('role', 'listbox');
+  list.setAttribute('aria-labelledby', heading.id);
+  element.append(heading, list);
+  textarea.setAttribute('aria-autocomplete', 'list');
+  textarea.setAttribute('aria-controls', list.id);
+
+  let matches = [];
+  let active = 0;
+
+  const close = () => {
+    element.hidden = true;
+    textarea.removeAttribute('aria-activedescendant');
+  };
+  const highlight = (index) => {
+    active = (index + matches.length) % matches.length;
+    [...list.children].forEach((option, i) => option.setAttribute('aria-selected', String(i === active)));
+    textarea.setAttribute('aria-activedescendant', list.children[active].id);
+  };
+  const fill = (name) => {
+    textarea.value = name;
+    close();
+    textarea.focus();
+  };
+  const option = (command, index) => {
+    const row = document.createElement('div');
+    row.id = 'inbox-thread-command-' + index;
+    row.className = 'inbox-thread-command';
+    row.setAttribute('role', 'option');
+    const name = document.createElement('span');
+    name.className = 'inbox-thread-command-name';
+    name.textContent = command.name;
+    const description = document.createElement('span');
+    description.className = 'inbox-thread-command-desc';
+    description.textContent = command.description;
+    row.append(name, description);
+    // 焦點必須留在輸入框
+    row.addEventListener('mousedown', (e) => e.preventDefault());
+    row.addEventListener('click', () => fill(command.name));
+    return row;
+  };
+  const update = () => {
+    const typed = textarea.value.toLowerCase();
+    matches = typed.startsWith('/') ? THREAD_COMMANDS.filter((command) => command.name.startsWith(typed)) : [];
+    if (!matches.length) {
+      close();
+      return;
+    }
+    list.replaceChildren(...matches.map(option));
+    element.hidden = false;
+    highlight(0);
+  };
+  // 回傳 true 表示按鍵已由選單處理。輸入內容已是反白的指令時，不攔截 Enter、Tab。
+  const handleKey = (e) => {
+    if (element.hidden) return false;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      highlight(active + (e.key === 'ArrowDown' ? 1 : -1));
+    } else if (e.key === 'Escape') {
+      close();
+    } else if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey) {
+      if (textarea.value.toLowerCase() === matches[active].name) {
+        close();
+        return false;
+      }
+      fill(matches[active].name);
+    } else {
+      return false;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    return true;
+  };
+
+  textarea.addEventListener('input', update);
+  textarea.addEventListener('blur', close);
+  return { element, handleKey };
+}
 
 function getLocalDateParts(utcText, tz) {
   if (!utcText) return null;
@@ -138,6 +243,13 @@ async function renderAdviceThread(adviceId) {
   errorBox.setAttribute('role', 'alert');
   errorBox.hidden = true;
 
+  // 面板本身的提示，不是討論訊息。
+  const noticeBox = document.createElement('div');
+  noticeBox.id = 'inbox-thread-notice';
+  noticeBox.className = 'inbox-thread-notice';
+  noticeBox.setAttribute('role', 'status');
+  noticeBox.hidden = true;
+
   // Footer / Input Area
   const footer = document.createElement('div');
   footer.className = 'inbox-thread-footer';
@@ -159,9 +271,10 @@ async function renderAdviceThread(adviceId) {
   sendBtn.className = 'inbox-thread-send-btn';
   decorateButton(sendBtn, { icon: 'send', label: '送出', withText: true });
 
-  footer.append(label, textarea, sendBtn);
+  const commandMenu = createThreadCommandMenu(textarea);
+  footer.append(commandMenu.element, label, textarea, sendBtn);
 
-  panel.append(head, messagesArea, errorBox, footer);
+  panel.append(head, messagesArea, errorBox, noticeBox, footer);
   root.appendChild(panel);
 
   // Send action
@@ -173,10 +286,20 @@ async function renderAdviceThread(adviceId) {
     sendBtn.disabled = true;
     errorBox.hidden = true;
     errorBox.textContent = '';
+    noticeBox.hidden = true;
 
     const baselineId = maxThreadMessageId(currentThreadData && currentThreadData.messages);
 
     try {
+      const command = THREAD_COMMANDS.find((candidate) => candidate.name === text.toLowerCase());
+      if (command) {
+        await command.run(adviceId);
+        textarea.value = '';
+        setNamedText(noticeBox, command.notice);
+        noticeBox.hidden = false;
+        return;
+      }
+
       const res = await fetch(`/api/inbox/advice/${adviceId}/messages`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -208,10 +331,10 @@ async function renderAdviceThread(adviceId) {
   });
 
   textarea.addEventListener('keydown', (e) => {
+    // 輸入法組字中的按鍵屬於輸入法
+    if (e.isComposing || e.keyCode === 229) return;
+    if (commandMenu.handleKey(e)) return;
     if (e.key === 'Enter' && !e.shiftKey) {
-      if (e.isComposing || e.keyCode === 229) {
-        return;
-      }
       e.preventDefault();
       doSend();
     }

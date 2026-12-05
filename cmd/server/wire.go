@@ -408,6 +408,8 @@ var (
 		inboxcommand.NewDiscardAdviceProposal,
 		inboxcommand.NewGetAdviceThread,
 		inboxcommand.NewSendAdviceMessage,
+		inboxcommand.NewResetAdviceSession,
+		wire.Bind(new(inboxdomain.AdviceSessionEraser), new(*repository.InboxAdviceRepository)),
 		provideDiscussion,
 		wire.Bind(new(inboxdomain.DiscussionPort), new(*conversation.Discussion)),
 		inboxquery.NewAdvicePhotos,

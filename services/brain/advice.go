@@ -67,6 +67,17 @@ func (brain *Brain) AdviceBusy(adviceID int64) bool {
 	return brain.advices[adviceID] != nil
 }
 
+// WhileAdviceIdle runs act while no message of the advice is being answered or waits; idle is false, and act does not
+// run, when there is one. No message of any advice starts until act returns, and act must not call the brain.
+func (brain *Brain) WhileAdviceIdle(adviceID int64, act func() error) (idle bool, err error) {
+	brain.advicesMutex.Lock()
+	defer brain.advicesMutex.Unlock()
+	if brain.advices[adviceID] != nil {
+		return false, nil
+	}
+	return true, act()
+}
+
 // adviceOf finds the advice a message replies to; found is false for an ordinary message.
 func (brain *Brain) adviceOf(ctx context.Context, message chat.IncomingMessage) (inbox.AdviceBatch, bool) {
 	if brain.options.Advice == nil || message.ReplyToMessageID == nil {

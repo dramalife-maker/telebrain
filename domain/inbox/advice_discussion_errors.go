@@ -20,6 +20,8 @@ var (
 	ErrProposalNoDraft = errors.New("提議無 reply_draft")
 	// ErrMessageLength is a discussion message that is empty or longer than MaxDiscussionChars.
 	ErrMessageLength = errors.New("訊息文字須介於 1 到 4000 字元")
+	// ErrAdviceBusy is a session reset of an advice whose session is answering.
+	ErrAdviceBusy = errors.New("這則建議的討論回覆中，請等回覆完成再重開")
 	// ErrDiscussionUnavailable is a discussion while the brain is not running.
 	ErrDiscussionUnavailable = errors.New("建議討論服務未在執行中")
 	// ErrNoReplyTarget is an advice whose notice was never sent to Telegram.
@@ -55,6 +57,9 @@ func (err *QuestionIndexError) Error() string {
 type DiscussionPort interface {
 	// Busy reports whether the brain is answering a message of the advice, or has one waiting.
 	Busy(adviceID int64) bool
+	// WhileIdle runs act while no message of the advice is being answered or waits, and starts none until act returns;
+	// idle is false, and act does not run, when there is one.
+	WhileIdle(adviceID int64, act func() error) (idle bool, err error)
 	// SendReply sends text to the conversation as a reply to a message and returns the id of the new message; it fails with
 	// ErrDiscussionUnavailable while the brain is not running.
 	SendReply(ctx context.Context, chatID int64, threadID *int64, replyTo int64, text string) (int64, error)

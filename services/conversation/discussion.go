@@ -54,6 +54,15 @@ func (discussion *Discussion) Busy(adviceID int64) bool {
 	return running != nil && running.brain.AdviceBusy(adviceID)
 }
 
+// WhileIdle implements inbox.DiscussionPort. While the brain is not running nothing is answering, and act runs.
+func (discussion *Discussion) WhileIdle(adviceID int64, act func() error) (bool, error) {
+	running := discussion.current()
+	if running == nil {
+		return true, act()
+	}
+	return running.brain.WhileAdviceIdle(adviceID, act)
+}
+
 // SendReply implements inbox.DiscussionPort.
 func (discussion *Discussion) SendReply(ctx context.Context, chatID int64, threadID *int64, replyTo int64, text string) (int64, error) {
 	running := discussion.current()

@@ -148,6 +148,7 @@ func (console *Console) Register(app *fiber.App) {
 		api.Post("/inbox/advice/:id/messages", handler.EmptyHandler(console.inbox.SendMessage))
 		api.Post("/inbox/advice/:id/proposal/adopt", handler.EmptyHandler(console.inbox.AdoptProposal))
 		api.Post("/inbox/advice/:id/proposal/discard", handler.EmptyHandler(console.inbox.DiscardProposal))
+		api.Post("/inbox/advice/:id/session/reset", handler.EmptyHandler(console.inbox.ResetSession))
 
 		todos := api.Group("/todos", middleware.RequireRunning(console.runtime, todosUnavailableMessage))
 		{

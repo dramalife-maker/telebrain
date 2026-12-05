@@ -118,6 +118,7 @@ func newFixture(t *testing.T) *fixture {
 		command.NewSendAdviceMessage(f.advice, f.port, clock),
 		command.NewAdoptAdviceDraft(f.advice, &services.AdviceRunner{}, clock),
 		command.NewDiscardAdviceProposal(f.advice, clock),
+		command.NewResetAdviceSession(f.advice, f.advice, f.port),
 		query.NewAdvicePhotos(f.advice, services.NewPhotoStore(f.media)),
 		f.runtime,
 	)
@@ -130,6 +131,7 @@ func newFixture(t *testing.T) *fixture {
 	f.app.Post("/api/inbox/advice/:id/dismiss", handler.EmptyHandler(f.controller.DismissAdvice))
 	f.app.Post("/api/inbox/advice/:id/restore", handler.EmptyHandler(f.controller.RestoreAdvice))
 	f.app.Get("/api/inbox/advice/:id/thread", handler.EmptyHandler(f.controller.Thread))
+	f.app.Post("/api/inbox/advice/:id/session/reset", handler.EmptyHandler(f.controller.ResetSession))
 	f.app.Get("/api/inbox/advice/:id", handler.EmptyHandler(f.controller.Advice))
 	f.app.Get("/api/inbox/advice/:id/images/:message_id", handler.EmptyHandler(f.controller.Image))
 	f.app.Post("/api/inbox/advice/:id/messages", handler.EmptyHandler(f.controller.SendMessage))
@@ -391,6 +393,13 @@ type portFake struct {
 
 func (port *portFake) Busy(int64) bool { return port.busy }
 
+func (port *portFake) WhileIdle(_ int64, act func() error) (bool, error) {
+	if port.busy {
+		return false, nil
+	}
+	return true, act()
+}
+
 func (port *portFake) SendReply(_ context.Context, _ int64, _ *int64, _ int64, text string) (int64, error) {
 	if port.down {
 		return 0, domain.ErrDiscussionUnavailable
@@ -458,5 +467,30 @@ func Test_AdviceThread_API(t *testing.T) {
 	}
 	if len(f.port.queued) != 1 || f.port.queued[0] != "舊版週五可以先給" {
 		t.Fatalf("queued %q", f.port.queued)
+	}
+}
+
+// Feature: 重開建議討論 session
+//
+//	Scenario: 沒有紀錄也回 200；回答中 409；不存在 404；runtime 未執行 503（inbox-advice-thread: Reset an advice discussion session from the panel）
+//	  Given 一則已送出的建議
+//	  When 依序在閒置、回答中、不存在的編號、runtime 停止時要求重設
+//	  Then 依序 200、409、404、503
+//
+// spectra-scenario: inbox-advice-thread / Reset while answering
+func Test_ResetSession_StatusCodes(t *testing.T) {
+	f := newFixture(t)
+	path := "/api/inbox/advice/" + strconv.FormatInt(f.sentAdvice(t), 10) + "/session/reset"
+
+	idle, _ := f.call(t, http.MethodPost, path)
+	f.port.busy = true
+	busy, refused := f.call(t, http.MethodPost, path)
+	f.port.busy = false
+	missing, _ := f.call(t, http.MethodPost, "/api/inbox/advice/999/session/reset")
+	f.runtime.mode = entity.ModeSetup
+	stopped, _ := f.call(t, http.MethodPost, path)
+
+	if idle != http.StatusOK || busy != http.StatusConflict || refused["error"] != domain.ErrAdviceBusy.Error() || missing != http.StatusNotFound || stopped != http.StatusServiceUnavailable {
+		t.Fatalf("statuses %d %d %d %d, refused %v", idle, busy, missing, stopped, refused)
 	}
 }

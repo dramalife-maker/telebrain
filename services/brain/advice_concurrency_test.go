@@ -225,3 +225,40 @@ func Test_Brain_Discussion_NeverTakesTheReplyOfTheHomeConversation(t *testing.T)
 		t.Fatalf("err %v, left %+v (%v), discussion replies %q", err, left, found, replies)
 	}
 }
+
+// Feature: 重開建議討論 session
+//
+//	Scenario: 回答中的建議不執行清除，其他建議照常執行（inbox-advice-thread: Reset an advice discussion session from the panel）
+//	  Given 建議 #7 的回合被卡住
+//	  When 對 #7 與 #8 要求閒置時執行
+//	  Then #7 回不閒置且沒執行，#8 有執行
+//
+// spectra-scenario: inbox-advice-thread / Reset while answering
+func Test_Brain_WhileAdviceIdle_RefusesAnAnsweringAdvice(t *testing.T) {
+	fixture := discussionFixture(t, discussed(7, 8))
+	entered, release := make(chan struct{}), make(chan struct{})
+	fixture.backend.script = func(_ context.Context, _ *fakeSession, _ string) error {
+		close(entered)
+		<-release
+		return nil
+	}
+	done := make(chan error, 1)
+	go func() { done <- fixture.brain.Handle(t.Context(), replyMessageTo(7, "第一句")) }()
+	waitFor(t, entered, "the turn of #7")
+	var ran []int64
+	act := func(id int64) (bool, error) {
+		return fixture.brain.WhileAdviceIdle(id, func() error {
+			ran = append(ran, id)
+			return nil
+		})
+	}
+
+	seven, sevenErr := act(7)
+	eight, eightErr := act(8)
+	close(release)
+	waitFor(t, doneSignal(done), "the turn of #7 to end")
+
+	if seven || !eight || sevenErr != nil || eightErr != nil || !slices.Equal(ran, []int64{8}) {
+		t.Fatalf("idle %v %v, errors %v %v, ran %v", seven, eight, sevenErr, eightErr, ran)
+	}
+}

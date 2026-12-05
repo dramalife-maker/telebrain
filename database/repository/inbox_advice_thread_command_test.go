@@ -27,6 +27,13 @@ type portFake struct {
 
 func (port *portFake) Busy(adviceID int64) bool { return port.busy || port.busyAdvice[adviceID] }
 
+func (port *portFake) WhileIdle(adviceID int64, act func() error) (bool, error) {
+	if port.Busy(adviceID) {
+		return false, nil
+	}
+	return true, act()
+}
+
 func (port *portFake) SendReply(_ context.Context, _ int64, _ *int64, replyTo int64, text string) (int64, error) {
 	if port.sendFailure != nil {
 		return 0, port.sendFailure

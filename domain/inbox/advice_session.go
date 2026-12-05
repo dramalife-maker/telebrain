@@ -15,3 +15,9 @@ type AdviceSessionStore interface {
 	// SaveSession replaces the session of the advice; the agent and the session id must not be blank.
 	SaveSession(ctx context.Context, adviceID int64, session AdviceSession) error
 }
+
+// AdviceSessionEraser forgets the brain session of an advice, so that its next turn opens a new one.
+type AdviceSessionEraser interface {
+	// DeleteSession removes the session of the advice; an advice without one is not an error.
+	DeleteSession(ctx context.Context, adviceID int64) error
+}

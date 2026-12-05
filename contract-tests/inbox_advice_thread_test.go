@@ -119,6 +119,76 @@ func Test_Inbox_Advice_ProposeSeveralFields(t *testing.T) {
 	}
 }
 
+// Feature: inbox-advice-thread — 重開討論 session
+//
+//	Scenario: 回答中重設回 409 且下一則仍接續舊 session；閒置時重設回 200，討論串不變，下一則開新 session
+//
+// spectra-scenario: inbox-advice-thread / Reset while answering
+// spectra-scenario: inbox-advice-thread / Reset keeps the thread
+// spectra-scenario: inbox-advice-thread / Reset then talk
+func Test_Inbox_Advice_SessionReset(t *testing.T) {
+	verifies(t, "inbox-advice-thread", "Reset an advice discussion session from the panel")
+
+	ctx, inst, feed := startInboxAdvice(t, nil, []int64{inboxGroupID})
+	inst.Agent.SetScript(t, harness.Script{Rules: []harness.Rule{
+		harness.AdviceSuggestRule(),
+		harness.ClassifierYesRule(),
+		{Match: "慢一點", Actions: []harness.Action{{DelayMs: 4000}, {Reply: "慢回覆"}}},
+		{Match: "第一句", Actions: []harness.Action{{Reply: "討論回覆"}}},
+		{Match: "更新摘要", Actions: []harness.Action{{Reply: "討論回覆"}}},
+		pingRule(),
+	}})
+	captureThenAdviceTick(ctx, t, inst, feed, inboxGroupID,
+		harness.ObservedText(950, inboxGroupID, true, "@alice 請確認交期", true),
+	)
+	_ = waitAdviceNotice(t, inst)
+	id := int64(readNumber(t, listAdvice(ctx, t, inst)[0], "id"))
+	reset := fmt.Sprintf("/api/inbox/advice/%d/session/reset", id)
+	send := func(text string) {
+		inst.Console.Expect(ctx, t, http.StatusAccepted, http.MethodPost, fmt.Sprintf("/api/inbox/advice/%d/messages", id), map[string]any{"text": text})
+	}
+	busy := func() bool { return getAdviceThread(ctx, t, inst, id, http.StatusOK)["busy"] == true }
+	answered := func(count int) func() bool {
+		return func() bool {
+			thread := getAdviceThread(ctx, t, inst, id, http.StatusOK)
+			return thread["busy"] == false && len(readList(t, thread, "messages")) >= count
+		}
+	}
+	sessionsWith := func(text string) (ids []string) {
+		for _, session := range inst.Agent.ListPromptedSessions() {
+			if strings.Contains(strings.Join(session.Prompts, "\n"), text) {
+				ids = append(ids, session.ID)
+			}
+		}
+		return ids
+	}
+
+	inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, reset, nil)
+	send("第一句")
+	harness.Eventually(t, adviceTimeout, "first answer", answered(2))
+	inst.CallTool(ctx, t, inst.NewMCPClient(ctx, t), "inbox_advice_propose", map[string]any{"advice_id": id, "next_step": "先回覆日期"})
+	send("慢一點")
+	harness.Eventually(t, adviceTimeout, "advice busy", busy)
+	inst.Console.Expect(ctx, t, http.StatusConflict, http.MethodPost, reset, nil)
+	harness.Eventually(t, adviceTimeout, "slow answer", answered(4))
+	before := getAdviceThread(ctx, t, inst, id, http.StatusOK)
+	first, slow := sessionsWith("第一句"), sessionsWith("慢一點")
+
+	inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, reset, nil)
+
+	after := getAdviceThread(ctx, t, inst, id, http.StatusOK)
+	if len(readList(t, after, "messages")) != 4 || after["proposal"] == nil || fmt.Sprint(after) != fmt.Sprint(before) {
+		t.Fatalf("thread changed by the reset: %v then %v", before, after)
+	}
+	send("更新摘要")
+	harness.Eventually(t, adviceTimeout, "answer after the reset", answered(6))
+	updated := sessionsWith("更新摘要")
+	if len(first) != 1 || len(slow) != 1 || slow[0] != first[0] || len(updated) != 1 || updated[0] == first[0] {
+		t.Fatalf("sessions %v, %v after the refused reset, %v after the reset", first, slow, updated)
+	}
+	inst.Console.Expect(ctx, t, http.StatusNotFound, http.MethodPost, "/api/inbox/advice/999999/session/reset", nil)
+}
+
 // Feature: inbox-advice-thread — brain dismiss
 // spectra-scenario: go-inbox-advice-thread / Discussion contract tests
 func Test_Inbox_Advice_BrainDismiss(t *testing.T) {

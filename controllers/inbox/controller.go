@@ -54,6 +54,7 @@ type Controller struct {
 	send          *command.SendAdviceMessage
 	adopt         *command.AdoptAdviceDraft
 	discard       *command.DiscardAdviceProposal
+	reset         *command.ResetAdviceSession
 	photos        *query.AdvicePhotos
 	runtime       runtimedomain.StatusProvider
 	// AcceptTimeout bounds an accept; zero is DefaultAcceptTimeout.
@@ -66,12 +67,12 @@ func NewController(
 	add *command.AddCandidate, dismiss *command.DismissCandidate, restore *command.RestoreCandidate,
 	acceptAdvice *command.AcceptAdvice, dismissAdvice *command.DismissAdvice, restoreAdvice *command.RestoreAdvice,
 	thread *command.GetAdviceThread, send *command.SendAdviceMessage, adopt *command.AdoptAdviceDraft, discard *command.DiscardAdviceProposal,
-	photos *query.AdvicePhotos, runtime runtimedomain.StatusProvider,
+	reset *command.ResetAdviceSession, photos *query.AdvicePhotos, runtime runtimedomain.StatusProvider,
 ) *Controller {
 	return &Controller{
 		list: list, add: add, dismiss: dismiss, restore: restore,
 		acceptAdvice: acceptAdvice, dismissAdvice: dismissAdvice, restoreAdvice: restoreAdvice,
-		thread: thread, send: send, adopt: adopt, discard: discard, photos: photos, runtime: runtime,
+		thread: thread, send: send, adopt: adopt, discard: discard, reset: reset, photos: photos, runtime: runtime,
 	}
 }
 
@@ -500,6 +501,28 @@ func (controller *Controller) proposalAction(req *handler.EmptyRequest, act func
 		return refuse(ctx, fiber.StatusBadRequest, textBadProposal)
 	case errors.Is(err, domain.ErrProposalNoDraft):
 		return refuse(ctx, fiber.StatusBadRequest, textNoDraft)
+	default:
+		return refuse(ctx, fiber.StatusInternalServerError, err.Error())
+	}
+}
+
+// ResetSession is POST /api/inbox/advice/{id}/session/reset: the next discussion message opens a new brain session.
+func (controller *Controller) ResetSession(req *handler.EmptyRequest) error {
+	ctx := req.Ctx
+	if ok, err := controller.ready(ctx); !ok {
+		return err
+	}
+	id, valid := candidateID(ctx)
+	if !valid {
+		return refuse(ctx, fiber.StatusNotFound, textAdviceNotFound)
+	}
+	switch err := controller.reset.Handle(ctx.Context(), id); {
+	case err == nil:
+		return ctx.JSON(fiber.Map{"ok": true})
+	case errors.Is(err, domain.ErrAdviceNotFound):
+		return refuse(ctx, fiber.StatusNotFound, textAdviceNotFound)
+	case errors.Is(err, domain.ErrAdviceBusy):
+		return refuse(ctx, fiber.StatusConflict, domain.ErrAdviceBusy.Error())
 	default:
 		return refuse(ctx, fiber.StatusInternalServerError, err.Error())
 	}

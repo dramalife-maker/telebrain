@@ -7,7 +7,10 @@ import (
 	"telebrain/domain/inbox"
 )
 
-var _ inbox.AdviceSessionStore = (*InboxAdviceRepository)(nil)
+var (
+	_ inbox.AdviceSessionStore  = (*InboxAdviceRepository)(nil)
+	_ inbox.AdviceSessionEraser = (*InboxAdviceRepository)(nil)
+)
 
 // LoadSession implements inbox.AdviceSessionStore.
 func (repository *InboxAdviceRepository) LoadSession(ctx context.Context, adviceID int64) (inbox.AdviceSession, bool, error) {
@@ -36,6 +39,14 @@ func (repository *InboxAdviceRepository) SaveSession(ctx context.Context, advice
 		adviceID, session.Agent, session.SessionID).Error
 	if err != nil {
 		return fmt.Errorf("save advice session: %w", err)
+	}
+	return nil
+}
+
+// DeleteSession implements inbox.AdviceSessionEraser.
+func (repository *InboxAdviceRepository) DeleteSession(ctx context.Context, adviceID int64) error {
+	if err := repository.db.WithContext(ctx).Exec(`DELETE FROM inbox_advice_sessions WHERE advice_id = ?`, adviceID).Error; err != nil {
+		return fmt.Errorf("delete advice session: %w", err)
 	}
 	return nil
 }

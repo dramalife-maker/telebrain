@@ -72,6 +72,12 @@ func (fake *discussionFake) SaveSession(_ context.Context, adviceID int64, store
 	return nil
 }
 
+func (fake *discussionFake) forget(adviceID int64) {
+	fake.mutex.Lock()
+	defer fake.mutex.Unlock()
+	delete(fake.sessions, adviceID)
+}
+
 func (fake *discussionFake) repliesOf(adviceID int64) []string {
 	fake.mutex.Lock()
 	defer fake.mutex.Unlock()
@@ -507,5 +513,35 @@ func Test_Brain_Busy(t *testing.T) {
 
 	if none || !during || after {
 		t.Fatalf("busy: none %v, during %v, after %v", none, during, after)
+	}
+}
+
+// Feature: 重開建議討論 session
+//
+//	Scenario: 紀錄清掉後，下一則討論開新 session，不接續舊的（inbox-advice-thread: Reset an advice discussion session from the panel）
+//	  Given 建議 #7 已經回答過一則，有 session 紀錄
+//	  When 閒置時清掉紀錄，再送「更新摘要」
+//	  Then 清除有執行；第二則開了新 session，沒有任何 resume，紀錄換成新的 id
+//
+// spectra-scenario: inbox-advice-thread / Reset then talk
+func Test_Brain_Discussion_OpensANewSessionAfterAReset(t *testing.T) {
+	discussion := discussed()
+	fixture := discussionFixture(t, discussion)
+	fixture.adviceReplies()
+	firstErr := fixture.brain.Handle(t.Context(), replyMessage("怎麼回"))
+	first, _ := discussion.sessionOf(7)
+
+	idle, resetErr := fixture.brain.WhileAdviceIdle(7, func() error {
+		discussion.forget(7)
+		return nil
+	})
+	secondErr := fixture.brain.Handle(t.Context(), replyMessage("更新摘要"))
+
+	second, found := discussion.sessionOf(7)
+	if firstErr != nil || !idle || resetErr != nil || secondErr != nil || !found || second.SessionID == first.SessionID {
+		t.Fatalf("errors %v %v %v, idle %v, sessions %+v then %+v", firstErr, resetErr, secondErr, idle, first, second)
+	}
+	if fixture.backend.opened != 2 || len(fixture.backend.resumed) != 0 {
+		t.Fatalf("opened %d sessions, resumed %v", fixture.backend.opened, fixture.backend.resumed)
 	}
 }

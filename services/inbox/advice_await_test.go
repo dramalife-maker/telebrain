@@ -119,6 +119,8 @@ type idleBrain struct{}
 
 func (idleBrain) Busy(int64) bool { return false }
 
+func (idleBrain) WhileIdle(_ int64, act func() error) (bool, error) { return true, act() }
+
 func (idleBrain) SendReply(context.Context, int64, *int64, int64, string) (int64, error) {
 	return 0, domain.ErrDiscussionUnavailable
 }

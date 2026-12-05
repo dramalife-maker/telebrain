@@ -10461,6 +10461,145 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: inbox-advice-thread / Reset then talk
+    await check('inbox discussion panel resets the session on /reset instead of sending it', async () => {
+      const posts = [];
+      let busy = true;
+      const notice = '已重開討論 session，下一則訊息會開新的對話；建議內容與已回答問題仍會帶給助理';
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true, enabled: true, pending_count: 1, candidates: [],
+          advice: [{ id: 184, chat_title: '窗口', summary: '摘要', next_step: '步驟', questions: [], reply_draft: '草稿', expired: false }]
+        },
+        thread: { ok: true, messages: [], proposal: null, answers: {}, reply_draft: '草稿', busy: false },
+        write: async (route) => {
+          const path = new URL(route.request().url()).pathname;
+          if (!path.startsWith('/api/inbox/advice/')) return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
+          posts.push({ path, body: route.request().postData() });
+          if (path.endsWith('/messages')) return route.fulfill({ status: 202, contentType: 'application/json', body: '{"ok":true,"message_id":99}' });
+          if (busy) return route.fulfill({ status: 409, contentType: 'application/json', body: '{"ok":false,"error":"這則建議的討論回覆中，請等回覆完成再重開"}' });
+          return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
+        }
+      });
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-184');
+      await page.waitForSelector('section[aria-label="和助理討論"]');
+      const input = page.locator('#inbox-thread-input');
+      const shown = page.locator('#inbox-thread-notice');
+      const error = page.locator('#inbox-thread-error');
+
+      await input.fill('/reset');
+      await input.press('Enter');
+      await error.waitFor({ state: 'visible' });
+      assert.equal(await error.textContent(), '這則建議的討論回覆中，請等回覆完成再重開');
+      assert.equal(await shown.isVisible(), false);
+      assert.equal(await input.inputValue(), '/reset');
+
+      busy = false;
+      await input.fill('  /ReSet \n');
+      await page.locator('#inbox-thread-send').click();
+      await shown.waitFor({ state: 'visible' });
+      assert.equal(await shown.textContent(), notice);
+      assert.equal(await shown.getAttribute('role'), 'status');
+      assert.equal(await error.isVisible(), false);
+      assert.equal(await input.inputValue(), '');
+      assert.equal(await page.locator('.inbox-thread-msg').count(), 0);
+      await page.evaluate(() => refreshAdviceThread());
+      assert.equal(await shown.isVisible(), true);
+
+      await input.fill('更新摘要');
+      await input.press('Enter');
+      await shown.waitFor({ state: 'hidden' });
+      await page.waitForFunction(() => !document.getElementById('inbox-thread-send').disabled);
+      assert.deepEqual(posts, [
+        { path: '/api/inbox/advice/184/session/reset', body: null },
+        { path: '/api/inbox/advice/184/session/reset', body: null },
+        { path: '/api/inbox/advice/184/messages', body: '{"text":"更新摘要"}' },
+      ]);
+
+      await context.close();
+    });
+
+    // spectra-scenario: inbox-advice-thread / Command menu
+    await check('inbox discussion panel lists commands while the input starts with a slash', async () => {
+      const posts = [];
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true, enabled: true, pending_count: 1, candidates: [],
+          advice: [{ id: 184, chat_title: '窗口', summary: '摘要', next_step: '步驟', questions: [], reply_draft: '草稿', expired: false }]
+        },
+        thread: { ok: true, messages: [], proposal: null, answers: {}, reply_draft: '草稿', busy: false },
+        write: async (route) => {
+          const path = new URL(route.request().url()).pathname;
+          if (path.startsWith('/api/inbox/advice/')) posts.push(path);
+          return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
+        }
+      });
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-184');
+      await page.waitForSelector('section[aria-label="和助理討論"]');
+      const input = page.locator('#inbox-thread-input');
+      const menu = page.locator('#inbox-thread-commands');
+      const options = menu.getByRole('option');
+      const selected = () => options.evaluateAll(all => all.map(o => o.getAttribute('aria-selected') === 'true'));
+      const focused = () => input.evaluate(node => node === document.activeElement);
+
+      await input.fill('/');
+      await menu.waitFor({ state: 'visible' });
+      assert.equal(await menu.locator('.inbox-thread-commands-title').textContent(), '指令');
+      assert.deepEqual(await options.allInnerTexts(), ['/reset\n重開這則建議的討論 session']);
+      assert.deepEqual(await selected(), [true]);
+      const [menuBox, inputBox] = [await menu.boundingBox(), await input.boundingBox()];
+      assert.ok(menuBox.y + menuBox.height <= inputBox.y, 'the menu is above the input');
+
+      for (const value of ['/x', '說明 /', '/reset ', '']) {
+        await input.fill(value);
+        assert.equal(await menu.isVisible(), false, value);
+      }
+
+      for (const key of ['Enter', 'Tab']) {
+        await input.fill('/RE');
+        await input.press(key);
+        assert.equal(await input.inputValue(), '/reset', key);
+        assert.equal(await menu.isVisible(), false, key);
+        assert.equal(await focused(), true, key);
+      }
+
+      await input.fill('/r');
+      await input.press('Escape');
+      assert.equal(await menu.isVisible(), false);
+      assert.equal(await input.inputValue(), '/r');
+
+      await input.fill('/');
+      await options.first().click();
+      assert.equal(await input.inputValue(), '/reset');
+      assert.equal(await menu.isVisible(), false);
+      assert.equal(await focused(), true);
+
+      await input.fill('/');
+      await input.evaluate(node => node.blur());
+      assert.equal(await menu.isVisible(), false);
+      assert.deepEqual(posts, []);
+
+      await page.evaluate(() => THREAD_COMMANDS.push({ name: '/rest', description: '第二個指令' }));
+      await input.fill('/res');
+      assert.deepEqual(await selected(), [true, false]);
+      await input.press('ArrowDown');
+      assert.deepEqual(await selected(), [false, true]);
+      await input.press('ArrowDown');
+      assert.deepEqual(await selected(), [true, false]);
+      await input.press('ArrowUp');
+      await input.press('Enter');
+      assert.equal(await input.inputValue(), '/rest');
+
+      // 整行已是指令時 Enter 執行它
+      await input.fill('/reset');
+      await input.press('Enter');
+      await page.locator('#inbox-thread-notice').waitFor({ state: 'visible' });
+      assert.deepEqual(posts, ['/api/inbox/advice/184/session/reset']);
+      assert.equal(await menu.isVisible(), false);
+
+      await context.close();
+    });
+
     await check('inbox discussion panel does not send blank or whitespace message', async () => {
       let postCount = 0;
       const { context, page } = await fixture(browser, {
