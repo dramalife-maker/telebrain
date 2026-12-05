@@ -2090,6 +2090,63 @@ async function check(name, body) {
       }
     });
 
+    // 套用送出後的頁面：status() 決定服務此刻回報什麼，apply 決定套用請求的結果。
+    async function applied(browser, apply) {
+      let reported = { mode: 'running', startup_complete: true, settings_pending_apply: true };
+      const { context, page } = await fixture(browser);
+      await context.route('**/api/status', route => route.fulfill({ json: { ok: true, version: 'fixture', uptime_seconds: 5, ...reported } }));
+      if (apply) await context.route('**/settings/api/apply', apply);
+      await modifyField(page, '[id="f-chat.admin_id"]', '456');
+      await confirmSaveAndApply(page);
+      await page.locator('#reconnect-notice').waitFor({ state: 'visible' });
+      const notices = () => page.evaluate(() => [document.getElementById('banner').className, document.getElementById('banner').textContent, !document.getElementById('reconnect-notice').hidden]);
+      return { context, page, notices, report: next => { reported = { ...reported, ...next }; } };
+    }
+
+    // spectra-scenario: settings-web-ui / Notice clears after restart
+    await check('apply notice: clears once the service is back, then says so for a few seconds', async () => {
+      for (const apply of [null, route => route.abort()]) {
+        const { context, page, notices, report } = await applied(browser, apply);
+        const sent = await notices();
+        assert.match(sent[1], apply ? /連線中斷/ : /設定已交付套用/);
+        await page.waitForTimeout(1500);
+        assert.deepEqual(await notices(), sent, 'kept while the settings are pending');
+        report({ settings_pending_apply: false, startup_complete: false });
+        await page.waitForTimeout(1500);
+        assert.deepEqual(await notices(), sent, 'kept until startup completes');
+        report({ startup_complete: true });
+        await page.waitForFunction(() => document.getElementById('banner').textContent === '設定已套用');
+        const shownAt = Date.now();
+        assert.deepEqual(await notices(), ['info', '設定已套用', false]);
+        await page.waitForFunction(() => document.getElementById('banner').textContent === '', null, { timeout: 8000 });
+        const lasted = Date.now() - shownAt;
+        assert(lasted > 3000 && lasted < 6000, `shown for about 4 seconds, got ${lasted}ms`);
+        await context.close();
+      }
+    });
+
+    // spectra-scenario: settings-web-ui / Recovery fails
+    await check('apply notice: becomes an error when the service falls back to setup', async () => {
+      const { context, page, notices, report } = await applied(browser);
+      report({ mode: 'setup', reason: 'listen on 127.0.0.1:8765', settings_pending_apply: false, startup_complete: false });
+      await page.waitForFunction(() => document.getElementById('banner').className === 'error');
+      const [, text] = await notices();
+      assert.match(text, /套用失敗.*listen on 127\.0\.0\.1:8765/);
+      await page.waitForTimeout(1500);
+      assert.equal((await notices())[1], text);
+      await context.close();
+    });
+
+    // spectra-scenario: settings-web-ui / Later notice is kept
+    await check('apply notice: a later notice is left alone', async () => {
+      const { context, page, notices, report } = await applied(browser);
+      await page.evaluate(() => showBanner('error', '管理員 ID 錯誤'));
+      report({ settings_pending_apply: false });
+      await page.locator('#reconnect-notice').waitFor({ state: 'hidden' });
+      assert.deepEqual(await notices(), ['error', '管理員 ID 錯誤', false]);
+      await context.close();
+    });
+
     // spectra-scenario: settings-web-ui / Save without restart
     // spectra-scenario: settings-web-ui / Apply pending changes later
     await check('save bar: 儲存 only saves, and 套用 later only applies', async () => {

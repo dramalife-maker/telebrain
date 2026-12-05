@@ -136,6 +136,7 @@ function formatStatusTime(date) {
 
 async function refreshStatus() {
   let res;
+  const waitingForApply = typeof applyWait === 'undefined' ? null : applyWait;
   try {
     res = await shellJson('/api/status');
   } catch (_) {
@@ -185,6 +186,7 @@ async function refreshStatus() {
     updateSettingsState();
   }
   updatePortConflict(res);
+  if (waitingForApply) settleApplyNotice(waitingForApply, res);
   setText('runtime-info', 'v' + res.version + ' · 已運行 ' + formatUptime(res.uptime_seconds) + (res.updateAvailable ? ' · 有新版' : ''));
   if (res.updateAvailable) refreshUpdatePill();
   else renderUpdatePill(null);

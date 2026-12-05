@@ -105,8 +105,54 @@ function showReconnect() {
   el('reconnect-notice').hidden = false;
 }
 
+// 套用送出後等服務恢復。notice 是那次套用的橫幅編號。
+let applyWait = null;
+const APPLY_POLL_MS = 1000;
+const APPLIED_NOTICE_MS = 4000;
+
+function stopApplyWait() {
+  if (applyWait) clearTimeout(applyWait.timer);
+  applyWait = null;
+}
+
+function waitForApply(notice) {
+  stopApplyWait();
+  applyWait = { notice, timer: null };
+  pollApply(applyWait);
+}
+
+// 服務重啟期間讀不到狀態是正常的，這裡的失敗不計入頁首的連線狀態。
+function pollApply(wait) {
+  wait.timer = setTimeout(async () => {
+    try {
+      const status = await shellJson('/api/status');
+      if (settleApplyNotice(wait, status)) refreshStatus();
+    } catch (_) {}
+    if (applyWait === wait) pollApply(wait);
+  }, APPLY_POLL_MS);
+}
+
+// settleApplyNotice 依 /api/status 的回應收掉那次套用的提示，有結果時回 true。wait 是送出狀態請求當下的 applyWait。
+function settleApplyNotice(wait, status) {
+  if (!wait || wait !== applyWait) return false;
+  const failed = status.mode === 'setup';
+  const recovered = status.mode === 'running' && status.startup_complete === true && status.settings_pending_apply === false;
+  if (!failed && !recovered) return false;
+  stopApplyWait();
+  if (recovered) el('reconnect-notice').hidden = true;
+  if (!isShownBanner(wait.notice)) return true;
+  if (failed) {
+    showBanner('error', '套用失敗：' + (status.reason || '服務停在設定模式。'));
+    return true;
+  }
+  const done = showBanner('info', '設定已套用');
+  setTimeout(() => { if (isShownBanner(done)) clearBanner(); }, APPLIED_NOTICE_MS);
+  return true;
+}
+
 async function runSettingsAction(apply) {
   if (settingsBusy || savedBaseline === null) return;
+  stopApplyWait();
   clearBanner();
   clearFieldErrors();
   el('reconnect-notice').hidden = true;
@@ -134,13 +180,18 @@ async function runSettingsAction(apply) {
       }
       pendingApply = false;
       settingsPendingGroups.clear();
-      showBanner('info', '設定已交付套用，服務正在重新連線。請查看狀態確認結果。');
+      const notice = showBanner('info', '設定已交付套用，服務正在重新連線。請查看狀態確認結果。');
       showReconnect();
+      // 首次啟動由啟動步驟接手
+      if (!firstStart) waitForApply(notice);
     }
     actionSuccess = true;
   } catch (error) {
-    showBanner('error', applicationSent ? '連線中斷，無法確認套用結果。請重新連線查看狀態。' : '儲存失敗，請檢查連線後重試。輸入內容仍保留。');
-    if (applicationSent) showReconnect();
+    const notice = showBanner('error', applicationSent ? '連線中斷，無法確認套用結果。請重新連線查看狀態。' : '儲存失敗，請檢查連線後重試。輸入內容仍保留。');
+    if (applicationSent) {
+      showReconnect();
+      if (!firstStart) waitForApply(notice);
+    }
   } finally {
     settingsBusy = '';
     updateSettingsState();
