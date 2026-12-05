@@ -2163,3 +2163,75 @@ code:
   - views/js/settings/actions.js
   - views/js/shell/status.js
 -->
+
+---
+### Requirement: Saving keeps settings without a field
+
+When the settings page saves, the submitted configuration SHALL start from the complete configuration last loaded from or saved to the server and SHALL overlay only the values of the fields shown on the page, so that a setting without a field on the page is sent back with its stored value.
+
+#### Scenario: Hidden setting keeps its value
+
+- **GIVEN** the loaded configuration has `brain.doc_download_retention_hours` 72, which has no field on the page
+- **WHEN** the operator turns off `在頂端顯示收件匣頁籤` and chooses `儲存`
+- **THEN** the save request carries `brain.doc_download_retention_hours` 72 and the settings are not pending apply
+
+<!-- @trace
+source: settings-keep-hidden-fields
+updated: 2026-12-05
+code:
+  - CHANGELOG.md
+  - scripts/test-views.cjs
+  - views/js/settings/actions.js
+  - views/js/settings/form.js
+-->
+
+---
+### Requirement: Inbox tab visibility
+
+The settings SHALL include `inbox.show_tab`, a boolean defaulting to true and stored with the other settings. Settings › 收件匣 SHALL show at its top a toggle `在頂端顯示收件匣頁籤`. Saving a change to this toggle SHALL take effect in the console immediately, SHALL NOT require a restart and SHALL NOT mark settings as pending apply. When it is false the top bar SHALL hide the `收件匣` tab together with its pending count; opening the Inbox tool by its URL SHALL still work, and inbox capture, digests, advice and Telegram notices SHALL be unaffected.
+
+#### Scenario: Hide the tab
+
+- **GIVEN** `inbox.show_tab` is true
+- **WHEN** the operator turns off `在頂端顯示收件匣頁籤` and chooses `儲存`
+- **THEN** the top bar no longer shows `收件匣`, no restart is requested and the settings are not pending apply
+
+#### Scenario: Default shows the tab
+
+- **GIVEN** a configuration that has never set `inbox.show_tab`
+- **WHEN** the console loads
+- **THEN** the top bar shows `收件匣`
+
+#### Scenario: Inbox still reachable by URL
+
+- **GIVEN** `inbox.show_tab` is false
+- **WHEN** the operator opens `/?view=inbox`
+- **THEN** the Inbox tool is shown
+
+<!-- @trace
+source: inbox-tab-toggle
+updated: 2026-12-05
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - application/settings/command/save_config.go
+  - application/settings/dto/dto.go
+  - controllers/settings/controller.go
+  - controllers/settings/dto/dto.go
+  - domain/settings/config.go
+  - domain/settings/registry.go
+  - domain/settings/testdata/first_run_config.json
+  - scripts/test-views.cjs
+  - views/index.html
+  - views/js/schedule/automation.js
+  - views/js/settings/actions.js
+  - views/js/settings/form.js
+  - views/js/settings/state.js
+  - views/js/shell/nav.js
+tests:
+  - application/settings/unit_test/command/save_config_test.go
+  - contract-tests/inbox_show_tab_test.go
+  - controllers/settings/dto/dto_test.go
+  - domain/settings/config_test.go
+  - domain/settings/registry_test.go
+-->
