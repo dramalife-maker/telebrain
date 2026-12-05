@@ -83,7 +83,14 @@ async function handleAcceptAdvice(advice) {
     const ref = (body && body.ref) || '';
     if (currentInboxData && currentInboxData.advice) {
       const item = currentInboxData.advice.find(entry => entry.id === id);
-      if (item) item.todo_ref = ref;
+      if (item) {
+        if (ref && isPendingInboxItem(item) && currentInboxData.pending_count > 0) {
+          currentInboxData.pending_count--;
+          updateInboxBadge(currentInboxData.pending_count);
+        }
+        item.todo_ref = ref;
+        rerenderInboxList();
+      }
     }
     if (selectedInboxSection === 'advice-' + id) renderInboxDetail('advice-' + id);
     return;
@@ -154,7 +161,7 @@ async function handleDismissItem(kind, id, title) {
     } else if (!isCand && currentInboxData.advice) {
       currentInboxData.advice = currentInboxData.advice.filter(a => a.id !== id);
     }
-    if (stashedItem && !stashedItem.expired && currentInboxData.pending_count > 0) {
+    if (stashedItem && isPendingInboxItem(stashedItem) && currentInboxData.pending_count > 0) {
       currentInboxData.pending_count--;
       updateInboxBadge(currentInboxData.pending_count);
     }
@@ -175,7 +182,7 @@ async function handleDismissItem(kind, id, title) {
         } else if (!isCand && currentInboxData.advice) {
           currentInboxData.advice.unshift(stashedItem);
         }
-        if (!stashedItem.expired) {
+        if (isPendingInboxItem(stashedItem)) {
           currentInboxData.pending_count = (currentInboxData.pending_count || 0) + 1;
           updateInboxBadge(currentInboxData.pending_count);
         }
@@ -187,6 +194,11 @@ async function handleDismissItem(kind, id, title) {
   }
 }
 
+// isPendingInboxItem 是算進待處理數字的項目：沒過期，也沒加入待辦的建議。
+function isPendingInboxItem(item) {
+  return !item.expired && !item.todo_ref;
+}
+
 function inboxItemSection(entry) {
   return (entry.kind === 'candidate' ? 'candidate-' : 'advice-') + entry.id;
 }
@@ -196,11 +208,10 @@ function inboxItemApiBase(entry) {
 }
 
 function expiredInboxEntries() {
-  const data = currentInboxData || {};
-  return [
-    ...(data.candidates || []).filter(c => c.expired).map(item => ({ kind: 'candidate', id: item.id, item })),
-    ...(data.advice || []).filter(a => a.expired).map(item => ({ kind: 'advice', id: item.id, item })),
-  ];
+  return partitionInbox(currentInboxData).expItems.map(entry => {
+    const list = entry.kind === 'candidate' ? currentInboxData.candidates : currentInboxData.advice;
+    return { kind: entry.kind, id: entry.id, item: list.find(item => item.id === entry.id) };
+  });
 }
 
 function confirmDismissAllExpired() {
@@ -310,41 +321,21 @@ async function restoreDismissedExpired(entries) {
 
 function findNextInboxSection(removedSec) {
   if (!currentInboxData) return null;
-  const candidates = currentInboxData.candidates || [];
-  const advice = currentInboxData.advice || [];
-
-  const live = [
-    ...candidates.map(c => ({ id: 'candidate-' + c.id, exp: c.expired })),
-    ...advice.map(a => ({ id: 'advice-' + a.id, exp: a.expired })),
-  ].filter(x => x.id !== removedSec);
-
-  const unexpired = live.filter(x => !x.exp);
-  if (unexpired.length > 0) return unexpired[0].id;
-  if (live.length > 0) return live[0].id;
-  return null;
+  // inboxSections 的順序：過期的排在最後
+  const left = inboxSections(partitionInbox(currentInboxData)).filter(sec => sec !== removedSec);
+  return left[0] || null;
 }
 
 function refreshInboxAfterChange(nextSec) {
   selectedInboxSection = nextSec;
   const tz = TAIWAN_TIMEZONE;
-  const candidates = (currentInboxData && currentInboxData.candidates) || [];
-  const advice = (currentInboxData && currentInboxData.advice) || [];
-
-  const activeCand = candidates.filter(c => !c.expired);
-  const activeAdv = advice.filter(a => !a.expired);
-  const expItems = [
-    ...candidates.filter(c => c.expired).map(c => ({ ...c, kind: 'candidate' })),
-    ...advice.filter(a => a.expired).map(a => ({ ...a, kind: 'advice' })),
-  ];
-
-  if (activeCand.length === 0 && activeAdv.length === 0 && expItems.length === 0) {
+  const groups = partitionInbox(currentInboxData);
+  if (inboxSections(groups).length === 0) {
     renderEmptyList();
     renderInboxAllDone(currentInboxData ? currentInboxData.next_digest_at : null, tz);
     return;
   }
-
-  const isSelectedExpired = expItems.some(x => (x.kind === 'candidate' ? 'candidate-' : 'advice-') + x.id === nextSec);
-  renderInboxList(activeCand, activeAdv, expItems, nextSec, isSelectedExpired, tz);
+  renderInboxList(groups, nextSec, tz);
   renderInboxDetail(nextSec);
 }
 

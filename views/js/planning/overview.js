@@ -485,7 +485,7 @@ function updateOverviewInboxEntry(data) {
       const candidates = Array.isArray(current.candidates) ? current.candidates : [];
       const advice = Array.isArray(current.advice) ? current.advice : [];
       const n = candidates.filter(c => !c.expired).length;
-      const m = advice.filter(a => !a.expired).length;
+      const m = advice.filter(a => !a.expired && !a.todo_ref).length;
       summaryEl.textContent = `${n} 個待確認 · ${m} 則建議`;
     }
   }

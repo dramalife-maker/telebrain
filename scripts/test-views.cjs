@@ -9281,6 +9281,35 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: inbox-console / Advice added to todos moves to its own group
+    await check('advice added to todos has its own group and is not counted', async () => {
+      const entry = (id, extra) => ({ id, chat_title: '客戶群', summary: '事項 ' + id, next_step: '回覆', questions: [], reply_draft: '', todo_ref: null, expired: false, ...extra });
+      const inbox = { ok: true, enabled: true, pending_count: 1, candidates: [], advice: [entry(198), entry(197, { todo_ref: '58' }), entry(150, { todo_ref: '41', expired: true })] };
+      const { context, page } = await fixture(browser, { inbox, write: route => route.fulfill({ json: { ok: true, ref: '60' } }) });
+      const layout = () => page.locator('#inbox-list-items').evaluate(list => [...list.querySelectorAll('.inbox-group-header, button.inbox-item, summary')].map(node => node.classList.contains('inbox-item')
+        ? node.dataset.section + (node.querySelector('.inbox-item-todo') ? ' ' + node.querySelector('.inbox-item-todo').textContent : '')
+        : node.textContent));
+      await page.goto('http://telebrain.test/?view=overview');
+      await page.waitForFunction(() => document.getElementById('overview-inbox-summary').textContent.includes('則建議'));
+      assert.equal(await page.locator('#overview-inbox-summary').textContent(), '0 個待確認 · 1 則建議');
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-198');
+      await page.locator('#inbox-advice-accept').waitFor();
+      assert.deepEqual(await layout(), ['待確認 0', '建議 1', 'advice-198', '已轉待辦 2', 'advice-197 #58', 'advice-150 #41']);
+
+      await page.locator('#inbox-advice-accept').click();
+      await page.waitForFunction(() => document.getElementById('inbox-group-advice-title').textContent === '建議 0');
+      assert.deepEqual(await layout(), ['待確認 0', '建議 0', '已轉待辦 3', 'advice-198 #60', 'advice-197 #58', 'advice-150 #41']);
+      assert.equal(await page.locator('#inbox-badge').isVisible(), false, 'nothing is pending');
+      assert.equal(await page.locator('#inbox-list-items [data-section="advice-198"]').getAttribute('aria-current'), 'true');
+
+      await page.locator('#inbox-list-items [data-section="advice-197"]').click();
+      await page.locator('#inbox-advice-dismiss').click();
+      await page.waitForFunction(() => document.getElementById('inbox-group-followed-title').textContent === '已轉待辦 2');
+      assert.equal(await page.locator('#inbox-badge').isVisible(), false);
+      assert.equal(await page.locator('#inbox-list-items summary').count(), 0, 'an old advice with a todo is not expired');
+      await context.close();
+    });
+
     await check('advice detail adds the source to todos and keeps the advice listed', async () => {
       const { context, page } = await fixture(browser, {
         inbox: {

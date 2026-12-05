@@ -71,6 +71,9 @@ func (todo Todo) DisplayTitle() string {
 	return todo.Content
 }
 
+// IsClosedStatus reports whether a todo with status needs nothing more: done or cancelled.
+func IsClosedStatus(status string) bool { return status == StatusDone || status == StatusCancelled }
+
 // IsValidStatus reports whether status is one of the four todo statuses.
 func IsValidStatus(status string) bool {
 	switch status {

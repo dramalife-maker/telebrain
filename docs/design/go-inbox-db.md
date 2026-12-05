@@ -161,6 +161,8 @@ CREATE TABLE inbox_advice_batches (
   sent_at                TEXT    CHECK (sent_at IS NULL OR sent_at GLOB {TW}),
   dismissed_at           TEXT    CHECK (dismissed_at IS NULL OR dismissed_at GLOB {TW}),
   resolved_at            TEXT    CHECK (resolved_at IS NULL OR resolved_at GLOB {TW}),
+  -- migration 1796450000：誰結案的，和 resolved_at 成對；reeval＝重新評估，todo＝連到的待辦完成或取消
+  resolved_by            TEXT    CHECK (resolved_by IS NULL OR resolved_by IN ('reeval','todo')),
   reeval_watermark       INTEGER,
   reeval_attempts        INTEGER NOT NULL DEFAULT 0 CHECK (reeval_attempts BETWEEN 0 AND 3),
   reeval_next_attempt_at TEXT    CHECK (reeval_next_attempt_at IS NULL OR reeval_next_attempt_at GLOB {TW}),

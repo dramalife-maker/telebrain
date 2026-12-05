@@ -42,7 +42,7 @@ views/
     │   ├── detail.js   # 排程右欄詳情、先讀後改欄位、草稿與儲存列、暫停/恢復/刪除操作
     │   └── create.js   # 一句話草稿、排程規則編輯與確認建立
     ├── inbox/          # 收件匣工具（URL `view=inbox`）
-    │   ├── list.js     # 收件匣左欄清單、分組（待確認、建議、原生 details 已過期）、摘要行與空狀態
+    │   ├── list.js     # 收件匣左欄清單、分組（partitionInbox：待確認、建議、已轉待辦、原生 details 已過期）、摘要行與空狀態
     │   ├── photos.js   # 建議詳情的圖片縮圖（GET /api/inbox/advice/{id}）與放大對話框（原生 dialog，Escape 關閉）
     │   ├── detail.js   # 候選詳情與加入待辦（處理中狀態）、建議詳情各段、草稿占位標示與複製、略過與復原
     │   └── thread.js   # 建議討論面板（和大腦討論）、輸入與送出、思考中狀態、草稿提議差異與採用/保留、已回答標示連動

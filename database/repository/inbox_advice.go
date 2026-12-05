@@ -456,7 +456,7 @@ func (repository *InboxAdviceRepository) commitOpen(ctx context.Context, id int6
 func (repository *InboxAdviceRepository) CommitReevalResolved(ctx context.Context, id int64, resolvedAt time.Time, watermark int64, inbound []inbox.SourceRef) (bool, error) {
 	at := stamp(resolvedAt)
 	return repository.commitOpen(ctx, id, inbound, resolvedAt, `UPDATE inbox_advice_batches
-		SET resolved_at = ?, reeval_watermark = ?, reeval_attempts = 0, reeval_next_attempt_at = NULL, last_error = NULL, updated_at = ?
+		SET resolved_at = ?, resolved_by = 'reeval', reeval_watermark = ?, reeval_attempts = 0, reeval_next_attempt_at = NULL, last_error = NULL, updated_at = ?
 		WHERE id = ? AND `+openPredicate, at, watermark, at, id)
 }
 
@@ -543,7 +543,7 @@ func (repository *InboxAdviceRepository) writeGroup(tx *gorm.DB, commit inbox.Gr
 		touched[update.AdviceID] = true
 	}
 	for _, id := range commit.Resolutions {
-		if err := touch(`UPDATE inbox_advice_batches SET resolved_at = ?, `+memberWatermark+` WHERE id = ?`, stamp(commit.ResolvedAt), commit.Watermark, at, id); err != nil {
+		if err := touch(`UPDATE inbox_advice_batches SET resolved_at = ?, resolved_by = 'reeval', `+memberWatermark+` WHERE id = ?`, stamp(commit.ResolvedAt), commit.Watermark, at, id); err != nil {
 			return err
 		}
 		touched[id] = true
@@ -595,8 +595,21 @@ func (repository *InboxAdviceRepository) SetSourceTitles(ctx context.Context, id
 
 // SetTodoRef implements inbox.AdviceRepository.
 func (repository *InboxAdviceRepository) SetTodoRef(ctx context.Context, id int64, todoRef string, now time.Time) (bool, error) {
-	return repository.changed(ctx, `UPDATE inbox_advice_batches SET todo_ref = ?, updated_at = ?
-		WHERE id = ? AND `+openPredicate+` AND todo_ref IS NULL`, todoRef, stamp(now), id)
+	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Exec(`UPDATE inbox_advice_batches SET todo_ref = ?, updated_at = ?
+			WHERE id = ? AND `+openPredicate+` AND todo_ref IS NULL`, todoRef, stamp(now), id)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return errNoRow
+		}
+		return resolveIfTodoClosed(tx, todoRef, now)
+	})
+	if errors.Is(err, errNoRow) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // SurfacedSources implements inbox.AdviceRepository.

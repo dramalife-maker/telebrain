@@ -152,7 +152,8 @@ type AdviceRepository interface {
 
 	// SetSourceTitles fills the source titles that are still blank.
 	SetSourceTitles(ctx context.Context, id int64, chat, topic *string, now time.Time) error
-	// SetTodoRef records the todo of an open advice that has none; false otherwise.
+	// SetTodoRef records the todo of an open advice that has none; false otherwise. A todo that is already done or
+	// cancelled resolves the advice in the same write.
 	SetTodoRef(ctx context.Context, id int64, todoRef string, now time.Time) (bool, error)
 	// SurfacedSources returns the sources owned by a ready or sent batch, dismissed and resolved ones included.
 	SurfacedSources(ctx context.Context) (map[SourceRef]struct{}, error)

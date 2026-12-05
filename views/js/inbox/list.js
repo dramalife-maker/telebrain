@@ -24,6 +24,31 @@ function formatInboxSource(chatTitle, topicTitle, dateUtc, tz) {
   return parts.join(' · ');
 }
 
+// partitionInbox 把清單分成四組。加入待辦的建議（todo_ref）自成一組，不算待處理，也不會過期。
+function partitionInbox(data) {
+  const candidates = (data && data.candidates) || [];
+  const advice = (data && data.advice) || [];
+  const own = advice.filter(a => !a.todo_ref);
+  return {
+    activeCand: candidates.filter(c => !c.expired),
+    activeAdv: own.filter(a => !a.expired),
+    followed: advice.filter(a => a.todo_ref),
+    expItems: [
+      ...candidates.filter(c => c.expired).map(c => ({ ...c, kind: 'candidate' })),
+      ...own.filter(a => a.expired).map(a => ({ ...a, kind: 'advice' })),
+    ],
+  };
+}
+
+function inboxSections({ activeCand, activeAdv, followed, expItems }) {
+  return [
+    ...activeCand.map(c => 'candidate-' + c.id),
+    ...activeAdv.map(a => 'advice-' + a.id),
+    ...followed.map(a => 'advice-' + a.id),
+    ...expItems.map(x => (x.kind === 'candidate' ? 'candidate-' : 'advice-') + x.id),
+  ];
+}
+
 async function refreshInbox() {
   const notice = el('inbox-notice');
   if (notice) notice.hidden = true;
@@ -54,30 +79,15 @@ async function refreshInbox() {
   const digestEl = el('inbox-digest-line');
   if (digestEl) digestEl.replaceChildren(...inboxDigestLines(res.last_digest_at, res.next_digest_at, tz));
 
-  const candidates = res.candidates || [];
-  const advice = res.advice || [];
-
-  const activeCand = candidates.filter(c => !c.expired);
-  const activeAdv = advice.filter(a => !a.expired);
-  const expItems = [
-    ...candidates.filter(c => c.expired).map(c => ({ ...c, kind: 'candidate' })),
-    ...advice.filter(a => a.expired).map(a => ({ ...a, kind: 'advice' })),
-  ];
-
-  const totalCount = activeCand.length + activeAdv.length + expItems.length;
-  if (totalCount === 0) {
-    renderEmptyList(activeCand.length, activeAdv.length);
+  const groups = partitionInbox(res);
+  const allSections = inboxSections(groups);
+  if (allSections.length === 0) {
+    renderEmptyList();
     renderInboxAllDone(res.next_digest_at, tz);
     selectedInboxSection = null;
     writeView();
     return;
   }
-
-  const allSections = [
-    ...activeCand.map(c => 'candidate-' + c.id),
-    ...activeAdv.map(a => 'advice-' + a.id),
-    ...expItems.map(x => (x.kind === 'candidate' ? 'candidate-' : 'advice-') + x.id),
-  ];
 
   let selected = selectedInboxSection;
   if (!selected || !allSections.includes(selected)) {
@@ -86,9 +96,7 @@ async function refreshInbox() {
     writeView();
   }
 
-  const isSelectedExpired = expItems.some(x => (x.kind === 'candidate' ? 'candidate-' : 'advice-') + x.id === selected);
-
-  renderInboxList(activeCand, activeAdv, expItems, selected, isSelectedExpired, tz);
+  renderInboxList(groups, selected, tz);
   renderInboxDetail(selected);
 }
 
@@ -213,7 +221,8 @@ function createInboxItemButton(sec, title, source, isSelected, isBusy) {
   return btn;
 }
 
-function renderInboxList(activeCand, activeAdv, expItems, selected, isSelectedExpired, tz) {
+function renderInboxList({ activeCand, activeAdv, followed, expItems }, selected, tz) {
+  const isSelectedExpired = expItems.some(x => (x.kind === 'candidate' ? 'candidate-' : 'advice-') + x.id === selected);
   const container = el('inbox-list-items');
   if (!container) return;
   container.replaceChildren();
@@ -260,7 +269,26 @@ function renderInboxList(activeCand, activeAdv, expItems, selected, isSelectedEx
     }
   }
 
-  // 3. 原生 details 的已過期分組；沒有過期項目時不顯示。
+  // 3. 已轉待辦；沒有時不顯示。
+  if (followed.length > 0) {
+    const head = document.createElement('div');
+    head.className = 'inbox-group-header';
+    head.id = 'inbox-group-followed-title';
+    head.textContent = '已轉待辦 ' + followed.length;
+    container.appendChild(head);
+    for (const a of followed) {
+      const sec = 'advice-' + a.id;
+      const src = formatInboxSource(a.chat_title, a.thread_title, a.sent_at, tz);
+      const item = createInboxItemButton(sec, '#' + a.id + ' ' + (a.summary || ''), src, selected === sec, false);
+      const todo = document.createElement('span');
+      todo.className = 'inbox-item-todo';
+      todo.textContent = String(a.todo_ref).startsWith('#') ? a.todo_ref : '#' + a.todo_ref;
+      item.querySelector('.inbox-item-title-row').appendChild(todo);
+      container.appendChild(item);
+    }
+  }
+
+  // 4. 原生 details 的已過期分組；沒有過期項目時不顯示。
   if (expItems.length === 0) return;
   const details = document.createElement('details');
   details.id = 'inbox-expired-details';
@@ -302,22 +330,7 @@ function renderInboxList(activeCand, activeAdv, expItems, selected, isSelectedEx
 
 // 依 currentInboxData 與目前選取重畫清單，不重畫右欄詳情。
 function rerenderInboxList() {
-  const candidates = (currentInboxData && currentInboxData.candidates) || [];
-  const advice = (currentInboxData && currentInboxData.advice) || [];
-  const expItems = [
-    ...candidates.filter(c => c.expired).map(c => ({ ...c, kind: 'candidate' })),
-    ...advice.filter(a => a.expired).map(a => ({ ...a, kind: 'advice' })),
-  ];
-  const selected = selectedInboxSection;
-  const isSelectedExpired = expItems.some(x => (x.kind === 'candidate' ? 'candidate-' : 'advice-') + x.id === selected);
-  renderInboxList(
-    candidates.filter(c => !c.expired),
-    advice.filter(a => !a.expired),
-    expItems,
-    selected,
-    isSelectedExpired,
-    TAIWAN_TIMEZONE
-  );
+  renderInboxList(partitionInbox(currentInboxData), selectedInboxSection, TAIWAN_TIMEZONE);
 }
 
 // 暫時的 renderInboxDetail 樁函式，後續由 detail.js 覆寫

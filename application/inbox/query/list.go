@@ -32,7 +32,7 @@ type Listing struct {
 	Enabled      bool
 	LastDigestAt *time.Time
 	NextDigestAt *time.Time
-	// PendingCount counts the listed candidates and advice that are not expired.
+	// PendingCount counts the listed candidates and advice that are not expired, without the advice added to todos.
 	PendingCount int
 	// Candidates are the pending candidates no advice owns.
 	Candidates []ListedCandidate
@@ -110,7 +110,8 @@ func (query *ListInbox) Handle(ctx context.Context) (Listing, error) {
 			}
 		}
 		listing.Advice = append(listing.Advice, listed)
-		if !listed.Expired {
+		// an advice added to todos is followed by its todo
+		if !listed.Expired && batch.TodoRef == nil {
 			listing.PendingCount++
 		}
 	}

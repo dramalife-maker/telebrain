@@ -127,3 +127,23 @@ func Test_ListInbox_ListsAdviceAndHidesItsSources(t *testing.T) {
 		t.Fatalf("advice %+v", listing.Advice)
 	}
 }
+
+// Feature: 收件匣列表
+//
+//	Scenario: 已加入待辦的建議照樣列出但不計入 pending_count（inbox-http-api: Inbox listing API）
+//	  Given 一則今天送出、todo_ref 為 58 的開啟中建議
+//	  When 列出
+//	  Then 清單帶著它與 todo_ref，PendingCount 為 0
+//
+// spectra-scenario: inbox-http-api / Advice added to todos is not pending
+func Test_ListInbox_AdviceAddedToTodosIsNotPending(t *testing.T) {
+	now := time.Date(2026, 11, 22, 14, 20, 0, 0, taipei)
+	sent, reference := now.Add(-time.Hour), "58"
+	advice := adviceFake{active: []inbox.AdviceBatch{{ID: 197, SentAt: &sent, TodoRef: &reference}}}
+
+	listing, err := query.NewListInbox(loaded(true), candidatesFake{}, stateFake{}, advice, func() time.Time { return now }).Handle(t.Context())
+
+	if err != nil || len(listing.Advice) != 1 || listing.Advice[0].TodoRef == nil || *listing.Advice[0].TodoRef != "58" || listing.PendingCount != 0 {
+		t.Fatalf("listing %+v, err %v", listing, err)
+	}
+}

@@ -104,7 +104,8 @@ func (repository *TodoRepository) Get(ctx context.Context, id int64) (todo.Todo,
 }
 
 // Update implements todo.Repository: it reads the todo and runs change inside one transaction (the connection string
-// begins every transaction with the write lock) and writes only the columns of the patch change returns.
+// begins every transaction with the write lock) and writes only the columns of the patch change returns. A status that
+// goes between closed and not closed moves the advice of the todo in the same transaction.
 func (repository *TodoRepository) Update(ctx context.Context, id int64, change func(current todo.Todo) (*todo.Patch, error)) (bool, error) {
 	wrote := false
 	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -125,6 +126,11 @@ func (repository *TodoRepository) Update(ctx context.Context, id int64, change f
 		statement, arguments := patchStatement(*patch, id)
 		if err := tx.Exec(statement, arguments...).Error; err != nil {
 			return fmt.Errorf("update todo %d: %w", id, translateForeignKey(err, todo.ErrTypeNotFound))
+		}
+		if patch.Status != nil {
+			if err := followTodoStatus(tx, id, rows[0].Status, *patch.Status, patch.At); err != nil {
+				return err
+			}
 		}
 		wrote = true
 		return nil

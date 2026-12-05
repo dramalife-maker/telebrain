@@ -20,6 +20,7 @@ type InboxAdviceBatch struct {
 	SentAt              *Time   // 送達時間
 	DismissedAt         *Time   // 略過時間
 	ResolvedAt          *Time   // 結案時間
+	ResolvedBy          *string // 結案來源：reeval 或 todo，和 resolved_at 成對
 	ReevalWatermark     *int64  // 重新評估已納入的最大來源訊息 id
 	ReevalAttempts      int     // 重新評估已佔用次數
 	ReevalNextAttemptAt *Time   // 重新評估下次可嘗試時間
