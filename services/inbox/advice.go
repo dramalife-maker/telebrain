@@ -70,6 +70,9 @@ type AdviceRunner struct {
 
 	mutex sync.Mutex
 	chat  AdviceChat
+	// attached guards noticeChat, the chat for the writes that do not run inside a tick.
+	attached   sync.Mutex
+	noticeChat AdviceChat
 	// delivering is held from the moment a notice is sent until the delivery is recorded.
 	delivering sync.Mutex
 }
@@ -84,14 +87,17 @@ func (runner *AdviceRunner) AwaitDelivery() {
 // Attach sets the bot the advice delivers through and returns the function that takes it away. Without a bot a tick
 // analyzes and re-evaluates but delivers and edits nothing.
 func (runner *AdviceRunner) Attach(chat AdviceChat) (detach func()) {
+	runner.setChat(chat)
+	return func() { runner.setChat(nil) }
+}
+
+func (runner *AdviceRunner) setChat(chat AdviceChat) {
 	runner.mutex.Lock()
 	defer runner.mutex.Unlock()
 	runner.chat = chat
-	return func() {
-		runner.mutex.Lock()
-		defer runner.mutex.Unlock()
-		runner.chat = nil
-	}
+	runner.attached.Lock()
+	defer runner.attached.Unlock()
+	runner.noticeChat = chat
 }
 
 // Recover makes the batches whose attempt an earlier process reserved due again: nothing is in flight when a process

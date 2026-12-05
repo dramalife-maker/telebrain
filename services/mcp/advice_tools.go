@@ -48,6 +48,10 @@ type AdviceAnswer struct {
 type AdviceProposeArguments struct {
 	AdviceID   int64          `json:"advice_id"`
 	ReplyDraft *string        `json:"reply_draft"`
+	Summary    *string        `json:"summary"`
+	Facts      *[]string      `json:"facts"`
+	NextStep   *string        `json:"next_step"`
+	Questions  *[]string      `json:"questions"`
 	Answers    []AdviceAnswer `json:"answers"`
 }
 
@@ -62,7 +66,10 @@ func (tools *AdviceTools) AdvicePropose(ctx context.Context, arguments AdvicePro
 	for _, answer := range arguments.Answers {
 		answers = append(answers, command.QuestionAnswer{Index: answer.Index, Answer: answer.Answer})
 	}
-	err := tools.Propose.Handle(ctx, command.ProposeAdviceInput{AdviceID: arguments.AdviceID, ReplyDraft: arguments.ReplyDraft, Answers: answers})
+	err := tools.Propose.Handle(ctx, command.ProposeAdviceInput{
+		AdviceID: arguments.AdviceID, ReplyDraft: arguments.ReplyDraft, Summary: arguments.Summary, Facts: arguments.Facts,
+		NextStep: arguments.NextStep, Questions: arguments.Questions, Answers: answers,
+	})
 	if err != nil {
 		return adviceFailure(arguments.AdviceID, err)
 	}
@@ -96,8 +103,10 @@ func adviceFailure(id int64, err error) string {
 	}
 	var notSent *inbox.NotSentError
 	var badIndex *inbox.QuestionIndexError
+	var tooMany *inbox.TooManyItemsError
 	switch {
-	case errors.As(err, &notSent), errors.As(err, &badIndex), errors.Is(err, inbox.ErrProposalEmpty):
+	case errors.As(err, &notSent), errors.As(err, &badIndex), errors.As(err, &tooMany), errors.Is(err, inbox.ErrProposalEmpty),
+		errors.Is(err, inbox.ErrQuestionsWithAnswers):
 		return "錯誤：" + err.Error() + "。"
 	case errors.Is(err, inbox.ErrNoProposal):
 		return fmt.Sprintf("錯誤：建議 #%d %s。", id, err)

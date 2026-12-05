@@ -8,8 +8,10 @@ import (
 
 // Errors of the discussion actions.
 var (
-	// ErrProposalEmpty is a proposal with neither a draft nor an answer.
-	ErrProposalEmpty = errors.New("至少需提供 reply_draft 或 answers 其中一項")
+	// ErrProposalEmpty is a proposal with neither a field nor an answer.
+	ErrProposalEmpty = errors.New("至少需提供 reply_draft、summary、facts、next_step、questions 或 answers 其中一項")
+	// ErrQuestionsWithAnswers is a proposal that replaces the questions and answers them in one call.
+	ErrQuestionsWithAnswers = errors.New("questions 與 answers 不可同時提供")
 	// ErrNoProposal is an adopt or a discard of an advice that has no pending draft proposal.
 	ErrNoProposal = errors.New("無待處理的草稿提議")
 	// ErrProposalFormat is a stored proposal that is not a JSON object.
@@ -58,4 +60,15 @@ type DiscussionPort interface {
 	SendReply(ctx context.Context, chatID int64, threadID *int64, replyTo int64, text string) (int64, error)
 	// Enqueue hands a message of the operator to the brain as if it had come from Telegram.
 	Enqueue(chatID int64, threadID *int64, messageID int64, text string) error
+}
+
+// TooManyItemsError is a proposed list with more than MaxArrayItems items.
+type TooManyItemsError struct {
+	Field string
+	Count int
+}
+
+// Error implements error.
+func (err *TooManyItemsError) Error() string {
+	return fmt.Sprintf("%s 超過 %d 項上限（目前 %d 項）", err.Field, MaxArrayItems, err.Count)
 }

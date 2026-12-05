@@ -2957,6 +2957,10 @@
     font-weight: 600;
     color: #166534;
   }
+  .inbox-proposal-field { display: flex; flex-direction: column; gap: 4px; }
+  .inbox-proposal-label { font-size: var(--font-small); font-weight: 600; color: #166534; }
+  .inbox-proposal-old { margin: 0; font-size: var(--font-secondary); color: var(--subtle); text-decoration: line-through; white-space: pre-wrap; word-break: break-word; }
+  .inbox-proposal-stale { margin: 0; padding: 8px 12px; border-radius: 6px; background: var(--pending-bg); color: var(--pending-text); font-size: var(--font-secondary); }
   .inbox-proposal-body {
     margin: 0;
     line-height: 2;

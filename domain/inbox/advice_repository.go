@@ -169,10 +169,11 @@ type AdviceRepository interface {
 	ListDiscussion(ctx context.Context, adviceID int64) ([]AdviceDiscussionEntry, error)
 	// LastTelegramMessageID returns the Telegram message id of the newest discussion message that has one.
 	LastTelegramMessageID(ctx context.Context, adviceID int64) (messageID int64, found bool, err error)
-	// SetProposal replaces the draft proposal and the answers of an advice that was delivered; false otherwise.
+	// SetProposal replaces the proposal and the answers of an advice that was delivered; false otherwise.
 	SetProposal(ctx context.Context, id int64, proposalJSON, answersJSON *string, now time.Time) (bool, error)
-	// AdoptDraft stores the result with the adopted draft and clears the proposal of a delivered advice that has one.
-	AdoptDraft(ctx context.Context, id int64, resultJSON string, now time.Time) (bool, error)
+	// AdoptDraft stores the result with the adopted fields and clears the proposal of a delivered advice that has one,
+	// and its answers when clearAnswers is set.
+	AdoptDraft(ctx context.Context, id int64, resultJSON string, clearAnswers bool, now time.Time) (bool, error)
 	// ClearProposal drops the proposal of an advice that has one; false otherwise.
 	ClearProposal(ctx context.Context, id int64, now time.Time) (bool, error)
 }

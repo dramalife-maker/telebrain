@@ -586,41 +586,67 @@ function diffDraftProposal(oldStr, newStr) {
   return { overLimit: false, tokens };
 }
 
-function updateAdviceDraftContent(newDraft) {
-  if (currentAdviceItem) {
-    currentAdviceItem.reply_draft = newDraft;
-  }
-  const draftP = el('inbox-advice-draft');
-  const draftHeading = el('inbox-draft-heading');
-  if (!draftP) return;
+// 提議可改的欄位，依詳情頁的順序；list 欄位是字串陣列。
+const PROPOSAL_FIELDS = [
+  { key: 'summary', label: '摘要' },
+  { key: 'facts', label: '已知事實', list: true },
+  { key: 'next_step', label: '下一步建議' },
+  { key: 'questions', label: '待釐清問題', list: true },
+  { key: 'reply_draft', label: '回覆草稿' },
+];
+const PROPOSAL_STALE_NOTE = '建議已有新進展，這份提議是在更新前提出的';
 
-  draftP.replaceChildren();
+function proposalFieldText(value) {
+  return Array.isArray(value) ? value.join('\n') : (value || '');
+}
 
-  const parts = newDraft.split(/(\[請填入[^\]]*\])/g);
-  let placeholderCount = 0;
-  for (const part of parts) {
-    if (!part) continue;
-    if (/^\[請填入[^\]]*\]$/.test(part)) {
-      placeholderCount++;
+// proposalChanges 是提議裡和目前內容不同的欄位。
+function proposalChanges(proposal, current) {
+  return PROPOSAL_FIELDS.filter(field => proposal[field.key] !== undefined && proposal[field.key] !== null
+    && proposalFieldText(proposal[field.key]) !== proposalFieldText(current[field.key]));
+}
+
+// 提議的內容只能以文字節點放入。
+function proposalFieldNode(field, currentValue, proposed) {
+  const wrap = document.createElement('div');
+  wrap.className = 'inbox-proposal-field';
+  wrap.dataset.field = field.key;
+  const label = document.createElement('div');
+  label.className = 'inbox-proposal-label';
+  label.textContent = field.label;
+  const old = document.createElement('p');
+  old.className = 'inbox-proposal-old';
+  old.textContent = proposalFieldText(currentValue) || '（無）';
+  const body = document.createElement('p');
+  body.className = 'inbox-proposal-body';
+  const text = proposalFieldText(proposed);
+  if (field.key !== 'reply_draft') {
+    body.textContent = text || '（無）';
+  } else {
+    const diff = diffDraftProposal(proposalFieldText(currentValue), text);
+    label.textContent += diff.overLimit ? ' · 內容較長，未標示改動處' : ' · 綠色是改動處';
+    for (const token of diff.tokens) {
+      if (token.type !== 'added') {
+        body.appendChild(document.createTextNode(token.text));
+        continue;
+      }
       const mark = document.createElement('mark');
-      mark.className = 'draft-placeholder';
-      mark.appendChild(document.createTextNode(part));
-      draftP.appendChild(mark);
-    } else {
-      draftP.appendChild(document.createTextNode(part));
+      mark.className = 'draft-proposal-change';
+      mark.textContent = token.text;
+      body.appendChild(mark);
     }
   }
+  wrap.append(label, old, body);
+  return wrap;
+}
 
-  if (draftHeading) {
-    const existingHint = draftHeading.querySelector('.inbox-draft-hint');
-    if (existingHint) existingHint.remove();
-    if (placeholderCount > 0) {
-      const hint = document.createElement('span');
-      hint.className = 'inbox-draft-hint';
-      hint.textContent = ' · 有 ' + placeholderCount + ' 處要你自己填';
-      draftHeading.appendChild(hint);
-    }
-  }
+// 採用後清單與詳情照提議重畫；討論輸入框裡還沒送出的字保留。
+function applyAdoptedProposal(advice, proposal, changes) {
+  for (const field of changes) advice[field.key] = proposal[field.key];
+  const typed = el('inbox-thread-input') ? el('inbox-thread-input').value : '';
+  rerenderInboxList();
+  renderInboxDetail('advice-' + advice.id);
+  if (el('inbox-thread-input')) el('inbox-thread-input').value = typed;
 }
 
 function updateAdviceDetailProposal(proposal, currentReplyDraft) {
@@ -628,38 +654,28 @@ function updateAdviceDetailProposal(proposal, currentReplyDraft) {
   if (!root) return;
   root.replaceChildren();
 
-  if (!proposal || !proposal.reply_draft) return;
-
-  const currentDraft = currentReplyDraft || (currentAdviceItem && currentAdviceItem.reply_draft) || '';
-  const proposedDraft = proposal.reply_draft;
-  const isOverLimit = (currentDraft.length + proposedDraft.length) > 4000;
+  const advice = currentAdviceItem;
+  if (!proposal || !advice) return;
+  const current = { ...advice, reply_draft: currentReplyDraft || advice.reply_draft };
+  const changes = proposalChanges(proposal, current);
+  if (changes.length === 0) return;
 
   const box = document.createElement('section');
   box.className = 'inbox-proposal-box';
-  setNamedAttribute(box, 'aria-label', '{assistant}提議的新草稿');
+  setNamedAttribute(box, 'aria-label', '{assistant}提議的更新');
 
   const title = document.createElement('div');
   title.className = 'inbox-proposal-title';
-  setNamedText(title, isOverLimit ? '{assistant}提議的新草稿 · 內容較長，未標示改動處' : '{assistant}提議的新草稿 · 綠色是改動處');
+  setNamedText(title, '{assistant}提議的更新');
+  box.appendChild(title);
 
-  const body = document.createElement('p');
-  body.className = 'inbox-proposal-body';
-
-  if (isOverLimit) {
-    body.appendChild(document.createTextNode(proposedDraft));
-  } else {
-    const diff = diffDraftProposal(currentDraft, proposedDraft);
-    for (const t of diff.tokens) {
-      if (t.type === 'added') {
-        const mark = document.createElement('mark');
-        mark.className = 'draft-proposal-change';
-        mark.appendChild(document.createTextNode(t.text));
-        body.appendChild(mark);
-      } else {
-        body.appendChild(document.createTextNode(t.text));
-      }
-    }
+  if (proposal.stale) {
+    const stale = document.createElement('p');
+    stale.className = 'inbox-proposal-stale';
+    stale.textContent = PROPOSAL_STALE_NOTE;
+    box.appendChild(stale);
   }
+  for (const field of changes) box.appendChild(proposalFieldNode(field, current[field.key], proposal[field.key]));
 
   const errEl = document.createElement('p');
   errEl.id = 'inbox-proposal-error';
@@ -674,7 +690,7 @@ function updateAdviceDetailProposal(proposal, currentReplyDraft) {
   adoptBtn.type = 'button';
   adoptBtn.id = 'inbox-proposal-adopt';
   adoptBtn.className = 'inbox-proposal-adopt-btn';
-  adoptBtn.textContent = '採用新草稿';
+  adoptBtn.textContent = '採用提議';
 
   const keepBtn = document.createElement('button');
   keepBtn.type = 'button';
@@ -683,50 +699,36 @@ function updateAdviceDetailProposal(proposal, currentReplyDraft) {
   keepBtn.textContent = '保留原本';
 
   actions.append(adoptBtn, keepBtn);
-  box.append(title, body, errEl, actions);
+  box.append(errEl, actions);
   root.appendChild(box);
 
-  adoptBtn.addEventListener('click', async () => {
+  const decide = async (action, failure, done) => {
     adoptBtn.disabled = true;
     keepBtn.disabled = true;
     errEl.hidden = true;
     try {
-      const res = await fetch(`/api/inbox/advice/${currentAdviceId}/proposal/adopt`, { method: 'POST' });
+      const res = await fetch(`/api/inbox/advice/${advice.id}/proposal/${action}`, { method: 'POST' });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || '採用失敗');
+        throw new Error(data.error || failure);
       }
-      updateAdviceDraftContent(proposedDraft);
       box.remove();
-      announceInboxMessage('已採用新草稿');
-      if (typeof refreshAdviceThread === 'function') refreshAdviceThread();
+      done();
     } catch (e) {
-      errEl.textContent = e.message || '採用失敗';
+      errEl.textContent = e.message || failure;
       errEl.hidden = false;
       adoptBtn.disabled = false;
       keepBtn.disabled = false;
     }
-  });
+  };
 
-  keepBtn.addEventListener('click', async () => {
-    adoptBtn.disabled = true;
-    keepBtn.disabled = true;
-    errEl.hidden = true;
-    try {
-      const res = await fetch(`/api/inbox/advice/${currentAdviceId}/proposal/discard`, { method: 'POST' });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || '保留失敗');
-      }
-      box.remove();
-      if (typeof refreshAdviceThread === 'function') refreshAdviceThread();
-    } catch (e) {
-      errEl.textContent = e.message || '保留失敗';
-      errEl.hidden = false;
-      adoptBtn.disabled = false;
-      keepBtn.disabled = false;
-    }
-  });
+  adoptBtn.addEventListener('click', () => decide('adopt', '採用失敗', () => {
+    applyAdoptedProposal(advice, proposal, changes);
+    announceInboxMessage('已採用提議');
+  }));
+  keepBtn.addEventListener('click', () => decide('discard', '保留失敗', () => {
+    if (typeof refreshAdviceThread === 'function') refreshAdviceThread();
+  }));
 }
 
 function updateAdviceDetailAnswers(answers) {

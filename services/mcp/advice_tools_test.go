@@ -65,7 +65,7 @@ func Test_AdviceTools_Texts(t *testing.T) {
 		}, &inbox.QuestionIndexError{ID: 7, Index: 5, Count: 2}, "錯誤：無效的問題序號 5（建議 #7 共有 2 道待釐清問題）。"},
 		{"propose empty", func(err error) string {
 			return (&mcp.AdviceTools{Propose: &proposerFake{err: err}}).AdvicePropose(t.Context(), arguments)
-		}, inbox.ErrProposalEmpty, "錯誤：至少需提供 reply_draft 或 answers 其中一項。"},
+		}, inbox.ErrProposalEmpty, "錯誤：至少需提供 reply_draft、summary、facts、next_step、questions 或 answers 其中一項。"},
 		{"adopt without a proposal", func(err error) string {
 			return (&mcp.AdviceTools{Adopt: idActionFake{err}}).AdviceAdoptDraft(t.Context(), mcp.AdviceArguments{AdviceID: 7})
 		}, inbox.ErrNoProposal, "錯誤：建議 #7 無待處理的草稿提議。"},

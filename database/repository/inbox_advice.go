@@ -731,9 +731,10 @@ func (repository *InboxAdviceRepository) SetProposal(ctx context.Context, id int
 }
 
 // AdoptDraft implements inbox.AdviceRepository.
-func (repository *InboxAdviceRepository) AdoptDraft(ctx context.Context, id int64, resultJSON string, now time.Time) (bool, error) {
-	return repository.changed(ctx, `UPDATE inbox_advice_batches SET result_json = ?, proposal_json = NULL, updated_at = ?
-		WHERE id = ? AND status = 'sent' AND proposal_json IS NOT NULL`, resultJSON, stamp(now), id)
+func (repository *InboxAdviceRepository) AdoptDraft(ctx context.Context, id int64, resultJSON string, clearAnswers bool, now time.Time) (bool, error) {
+	return repository.changed(ctx, `UPDATE inbox_advice_batches SET result_json = ?, proposal_json = NULL,
+		answers_json = CASE WHEN ? THEN NULL ELSE answers_json END, updated_at = ?
+		WHERE id = ? AND status = 'sent' AND proposal_json IS NOT NULL`, resultJSON, clearAnswers, stamp(now), id)
 }
 
 // ClearProposal implements inbox.AdviceRepository.

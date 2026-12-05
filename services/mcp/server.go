@@ -212,9 +212,13 @@ func registerInboxTools(server *toolServer, tools *InboxTools) {
 		return
 	}
 	adviceID := property{"advice_id", integerSchema("建議編號。")}
-	register(server, "inbox_advice_propose", "為 Inbox 主動建議提議新回覆草稿或標記已回答的問題。advice_id 為建議編號；reply_draft 可選；answers 可選（列表，每項包含從 0 起算的問題序號 index 與回答 answer）。兩者至少需提供一項。",
+	register(server, "inbox_advice_propose", "為 Inbox 主動建議提議修改（回覆草稿、摘要、已知事實、下一步、待釐清問題）或標記已回答的問題；提議要使用者在控制台採用才生效。advice_id 為建議編號，其餘可選但至少一項；帶內容欄位時整份取代待處理的提議，沒帶的欄位採用時維持原樣。questions 與 answers 不可同時帶。",
 		objectSchema([]string{"advice_id"}, adviceID,
-			property{"reply_draft", stringSchema("覆寫待處理提議的回覆草稿。")},
+			property{"reply_draft", stringSchema("提議的回覆草稿。")},
+			property{"summary", stringSchema("提議的摘要。")},
+			property{"facts", textListSchema("提議的已知事實，整份取代；最多 5 項。")},
+			property{"next_step", stringSchema("提議的下一步。")},
+			property{"questions", textListSchema("提議的待釐清問題，整份取代（空陣列＝沒有問題）；最多 5 項；採用時清除已回答紀錄。")},
 			property{"answers", &jsonschema.Schema{Type: "array", Description: "合併進已回答問題的回答清單。", Items: &jsonschema.Schema{
 				Type: "object", Required: []string{"index", "answer"},
 				Properties: map[string]*jsonschema.Schema{"index": integerSchema("從 0 起算的問題序號。"), "answer": stringSchema("回答。")},
@@ -224,6 +228,10 @@ func registerInboxTools(server *toolServer, tools *InboxTools) {
 		objectSchema([]string{"advice_id"}, adviceID), tools.advice.AdviceAdoptDraft)
 	register(server, "inbox_advice_dismiss", "略過收件匣中的主動建議。僅在使用者明確要求略過、不處理或不用記待辦時呼叫。",
 		objectSchema([]string{"advice_id"}, adviceID), tools.advice.AdviceDismiss)
+}
+
+func textListSchema(description string) *jsonschema.Schema {
+	return &jsonschema.Schema{Type: "array", Description: description, Items: &jsonschema.Schema{Type: "string"}}
 }
 
 func registerMemoryTools(server *toolServer, tools *MemoryTools) {

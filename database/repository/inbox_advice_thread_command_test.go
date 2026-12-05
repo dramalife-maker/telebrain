@@ -65,7 +65,7 @@ func Test_AdviceProposal_ProposeThenAdopt(t *testing.T) {
 	id := sentWithQuestions(ctx, t, advice)
 	port := &portFake{}
 	propose := command.NewProposeAdvice(advice, adviceClock)
-	adopt := command.NewAdoptAdviceDraft(advice, adviceClock)
+	adopt := command.NewAdoptAdviceDraft(advice, &noticesFake{}, adviceClock)
 	thread := command.NewGetAdviceThread(advice, port)
 
 	proposeErr := propose.Handle(ctx, command.ProposeAdviceInput{AdviceID: id, ReplyDraft: textOf(" B "), Answers: []command.QuestionAnswer{{Index: 1, Answer: "週五"}}})
@@ -118,6 +118,8 @@ func Test_GetAdviceThread_BusyBelongsToOneAdvice(t *testing.T) {
 //	  Given 一個有兩道問題的已送出建議與一個 ready 建議
 //	  When 提議沒有內容、回答第 5 題、對不存在與 ready 的建議提議，並在沒有提議時採用與捨棄
 //	  Then 依序為 ErrProposalEmpty、序號錯誤（點名序號與共 2 題）、ErrAdviceNotFound、狀態錯誤（目前為 ready）、ErrNoProposal、ErrNoProposal；建議沒有被改動
+//
+// spectra-scenario: inbox-advice-thread / Invalid question index
 func Test_AdviceProposal_Errors(t *testing.T) {
 	ctx, _, advice := adviceDatabase(t)
 	id := sentWithQuestions(ctx, t, advice)
@@ -128,7 +130,7 @@ func Test_AdviceProposal_Errors(t *testing.T) {
 	badIndex := propose.Handle(ctx, command.ProposeAdviceInput{AdviceID: id, Answers: []command.QuestionAnswer{{Index: 5, Answer: "x"}}})
 	missing := propose.Handle(ctx, command.ProposeAdviceInput{AdviceID: 999, ReplyDraft: textOf("B")})
 	notSent := propose.Handle(ctx, command.ProposeAdviceInput{AdviceID: ready, ReplyDraft: textOf("B")})
-	adoptNothing := command.NewAdoptAdviceDraft(advice, adviceClock).Handle(ctx, id)
+	adoptNothing := command.NewAdoptAdviceDraft(advice, &noticesFake{}, adviceClock).Handle(ctx, id)
 	discardNothing := command.NewDiscardAdviceProposal(advice, adviceClock).Handle(ctx, id)
 
 	var indexErr *inbox.QuestionIndexError

@@ -10724,6 +10724,7 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: inbox-console / Adopt
     await check('inbox advice detail displays proposal block with char-level diff and adopt updates draft', async () => {
       let adoptCalled = false;
       let threadProposal = {
@@ -10770,7 +10771,9 @@ async function check(name, body) {
 
       // Check proposal box title and diff highlight
       const proposalBox = page.locator('.inbox-proposal-box');
-      assert.equal(await proposalBox.locator('.inbox-proposal-title').innerText(), '助理提議的新草稿 · 綠色是改動處');
+      assert.equal(await proposalBox.locator('.inbox-proposal-title').innerText(), '助理提議的更新');
+      assert.equal(await proposalBox.locator('.inbox-proposal-label').innerText(), '回覆草稿 · 綠色是改動處');
+      assert.deepEqual(await proposalBox.locator('.inbox-proposal-actions button').allTextContents(), ['採用提議', '保留原本']);
 
       const highlight = proposalBox.locator('.draft-proposal-change');
       await highlight.waitFor();
@@ -10783,8 +10786,40 @@ async function check(name, body) {
 
       // Reply draft updated
       assert.equal(await page.locator('#inbox-advice-draft').innerText(), '舊版可以在 11/13 前先給你');
-      assert.equal(await page.locator('#todo-toast-text').innerText(), '已採用新草稿');
+      assert.equal(await page.locator('#todo-toast-text').innerText(), '已採用提議');
 
+      await context.close();
+    });
+
+    // spectra-scenario: inbox-console / Stale proposal is marked
+    await check('advice proposal compares only the changed fields, marks a stale one and shows them once adopted', async () => {
+      let proposal = { summary: '改成三款 <b>x</b>', facts: ['已確認三款'], next_step: '步驟', questions: [], created_at: '2026-11-06T09:00:00Z', stale: true };
+      const advice = { id: 20, chat_title: '窗口', summary: '時程討論', facts: ['舊事實'], next_step: '步驟', questions: ['哪一款？'], reply_draft: '草稿', expired: false };
+      const inbox = { ok: true, enabled: true, pending_count: 1, candidates: [], advice: [advice] };
+      const thread = { ok: true, messages: [], get proposal() { return proposal; }, answers: {}, reply_draft: '草稿', busy: false };
+      const { context, page } = await fixture(browser, { inbox, thread, write: route => { proposal = null; return route.fulfill({ json: { ok: true } }); } });
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
+      const box = page.locator('.inbox-proposal-box');
+      await box.waitFor();
+      const fields = await box.locator('.inbox-proposal-field').evaluateAll(nodes => nodes.map(node => [node.dataset.field, node.querySelector('.inbox-proposal-label').textContent, node.querySelector('.inbox-proposal-old').textContent, node.querySelector('.inbox-proposal-body').textContent]));
+      assert.deepEqual(fields, [
+        ['summary', '摘要', '時程討論', '改成三款 <b>x</b>'],
+        ['facts', '已知事實', '舊事實', '已確認三款'],
+        ['questions', '待釐清問題', '哪一款？', '（無）'],
+      ]);
+      assert.equal(await box.locator('b').count(), 0);
+      assert.equal(await box.locator('.inbox-proposal-stale').textContent(), '建議已有新進展，這份提議是在更新前提出的');
+      assert.deepEqual(await box.locator('.inbox-proposal-actions button').allTextContents(), ['採用提議', '保留原本']);
+      await page.locator('#inbox-thread-input').fill('還沒送出的訊息');
+      await page.screenshot({ path: path.join(output, 'advice-proposal-fields.png') });
+
+      await page.locator('#inbox-proposal-adopt').click();
+      await page.waitForFunction(() => !document.querySelector('.inbox-proposal-box'));
+      assert.equal(await page.locator('.inbox-detail-title').textContent(), '改成三款 <b>x</b>');
+      assert.equal(await page.locator('#inbox-advice-facts .inbox-section-body').textContent(), '已確認三款');
+      assert.equal(await page.locator('#inbox-advice-questions li').count(), 0);
+      assert.match(await page.locator('#inbox-list-items [data-section="advice-20"]').textContent(), /改成三款/);
+      assert.equal(await page.locator('#inbox-thread-input').inputValue(), '還沒送出的訊息', 'a typed message survives the redraw');
       await context.close();
     });
 
@@ -10878,7 +10913,7 @@ async function check(name, body) {
       await page.waitForSelector('.inbox-proposal-box');
 
       const proposalBox = page.locator('.inbox-proposal-box');
-      assert.match(await proposalBox.locator('.inbox-proposal-title').innerText(), /內容較長，未標示改動處/);
+      assert.match(await proposalBox.locator('.inbox-proposal-label').innerText(), /內容較長，未標示改動處/);
       assert.equal(await proposalBox.locator('.draft-proposal-change').count(), 0);
 
       await context.close();

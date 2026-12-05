@@ -93,8 +93,8 @@ func Test_InboxAdviceRepository_ProposalWrites(t *testing.T) {
 
 	proposedSent, _ := repository.SetProposal(ctx, sent, &proposal, nil, adviceNow)
 	proposedReady, _ := repository.SetProposal(ctx, ready, &proposal, nil, adviceNow)
-	adopted, _ := repository.AdoptDraft(ctx, sent, `{"decision":"suggest","summary":"s","reply_draft":"B"}`, adviceNow)
-	adoptedAgain, _ := repository.AdoptDraft(ctx, sent, `{"decision":"suggest","summary":"s","reply_draft":"C"}`, adviceNow)
+	adopted, _ := repository.AdoptDraft(ctx, sent, `{"decision":"suggest","summary":"s","reply_draft":"B"}`, false, adviceNow)
+	adoptedAgain, _ := repository.AdoptDraft(ctx, sent, `{"decision":"suggest","summary":"s","reply_draft":"C"}`, false, adviceNow)
 	discardedReady, _ := repository.ClearProposal(ctx, ready, adviceNow)
 	_, _ = repository.SetProposal(ctx, sent, &proposal, nil, adviceNow)
 	discardedSent, _ := repository.ClearProposal(ctx, sent, adviceNow)

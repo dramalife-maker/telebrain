@@ -98,6 +98,8 @@ type adviceChat struct {
 	edits   []sentNotice
 	replies []sentNotice
 	failure error
+	// editFailure is what every edit answers; the edit is recorded either way.
+	editFailure error
 }
 
 func (chat *adviceChat) SendInlineKeyboard(_ context.Context, chatID int64, threadID *int64, text string, keyboard telegram.InlineKeyboardMarkup) (int64, error) {
@@ -115,7 +117,7 @@ func (chat *adviceChat) EditMessageText(_ context.Context, chatID, messageID int
 	chat.mutex.Lock()
 	defer chat.mutex.Unlock()
 	chat.edits = append(chat.edits, sentNotice{chatID: chatID, id: messageID, text: text, keyboard: keyboard})
-	return nil
+	return chat.editFailure
 }
 
 func (chat *adviceChat) SendReply(_ context.Context, chatID int64, threadID *int64, replyTo int64, text string) (int64, error) {

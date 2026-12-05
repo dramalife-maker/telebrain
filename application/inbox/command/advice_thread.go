@@ -20,14 +20,63 @@ type QuestionAnswer struct {
 	Answer string
 }
 
-// ProposeAdviceInput is what the brain proposes for an advice: a new reply draft, answers to its questions, or both.
+// ProposeAdviceInput is what the brain proposes for an advice: new content fields, answers to its questions, or both.
+// A nil or blank text is not proposed; an empty list proposes no items.
 type ProposeAdviceInput struct {
 	AdviceID   int64
 	ReplyDraft *string
+	Summary    *string
+	Facts      *[]string
+	NextStep   *string
+	Questions  *[]string
 	Answers    []QuestionAnswer
 }
 
-// ProposeAdvice records a draft proposal and the answered questions of a delivered advice.
+// proposedText is the trimmed text, nil when there is none.
+func proposedText(text *string) *string {
+	if text == nil {
+		return nil
+	}
+	trimmed := strings.TrimSpace(*text)
+	if trimmed == "" {
+		return nil
+	}
+	return &trimmed
+}
+
+// proposedList is the list without blank items, nil when the field was not given.
+func proposedList(field string, items *[]string) (*[]string, error) {
+	if items == nil {
+		return nil, nil
+	}
+	cleaned := []string{}
+	for _, item := range *items {
+		if trimmed := strings.TrimSpace(item); trimmed != "" {
+			cleaned = append(cleaned, trimmed)
+		}
+	}
+	if len(cleaned) > inbox.MaxArrayItems {
+		return nil, &inbox.TooManyItemsError{Field: field, Count: len(cleaned)}
+	}
+	return &cleaned, nil
+}
+
+func (input ProposeAdviceInput) proposal() (inbox.AdviceProposal, error) {
+	facts, err := proposedList("facts", input.Facts)
+	if err != nil {
+		return inbox.AdviceProposal{}, err
+	}
+	questions, err := proposedList("questions", input.Questions)
+	if err != nil {
+		return inbox.AdviceProposal{}, err
+	}
+	return inbox.AdviceProposal{
+		Summary: proposedText(input.Summary), Facts: facts, NextStep: proposedText(input.NextStep),
+		Questions: questions, ReplyDraft: proposedText(input.ReplyDraft),
+	}, nil
+}
+
+// ProposeAdvice records the proposal and the answered questions of a delivered advice.
 type ProposeAdvice struct {
 	advice inbox.AdviceRepository
 	now    func() time.Time
@@ -63,15 +112,19 @@ func questionsOf(resultJSON *string) []string {
 	return questions
 }
 
-// Handle records the proposal. The errors are inbox.ErrProposalEmpty, inbox.ErrAdviceNotFound, *inbox.NotSentError,
-// *inbox.QuestionIndexError and database errors.
+// Handle records the proposal: proposed fields replace the pending proposal, answers merge into the answered questions.
+// The errors are inbox.ErrProposalEmpty, inbox.ErrQuestionsWithAnswers, *inbox.TooManyItemsError,
+// inbox.ErrAdviceNotFound, *inbox.NotSentError, *inbox.QuestionIndexError and database errors.
 func (command *ProposeAdvice) Handle(ctx context.Context, input ProposeAdviceInput) error {
-	draft := ""
-	if input.ReplyDraft != nil {
-		draft = strings.TrimSpace(*input.ReplyDraft)
+	proposal, err := input.proposal()
+	if err != nil {
+		return err
 	}
-	if draft == "" && len(input.Answers) == 0 {
+	switch {
+	case !proposal.HasContent() && len(input.Answers) == 0:
 		return inbox.ErrProposalEmpty
+	case input.Questions != nil && len(input.Answers) > 0:
+		return inbox.ErrQuestionsWithAnswers
 	}
 	batch, err := command.advice.Get(ctx, input.AdviceID)
 	if err != nil {
@@ -102,8 +155,9 @@ func (command *ProposeAdvice) Handle(ctx context.Context, input ProposeAdviceInp
 		answersJSON = &encoded
 	}
 	proposalJSON := batch.ProposalJSON
-	if draft != "" {
-		encoded, err := marshal(map[string]string{"reply_draft": draft, "created_at": command.now().Format(time.RFC3339)})
+	if proposal.HasContent() {
+		proposal.BasedOn, proposal.CreatedAt = inbox.ContentFingerprint(batch.ResultJSON), command.now().Format(time.RFC3339)
+		encoded, err := marshal(proposal)
 		if err != nil {
 			return err
 		}
@@ -130,19 +184,27 @@ func marshal(value any) (string, error) {
 	return strings.TrimRight(buffer.String(), "\n"), nil
 }
 
-// AdoptAdviceDraft writes the reply draft of the pending proposal into the suggestion and clears the proposal.
+// AdviceNotices rewrites the delivered notice of an advice with new content; a failure is its own to log.
+type AdviceNotices interface {
+	RewriteNotice(ctx context.Context, batch inbox.AdviceBatch, suggestion inbox.AdviceAnalysisResult)
+}
+
+// AdoptAdviceDraft writes the fields of the pending proposal into the suggestion, clears the proposal and rewrites the
+// delivered notice.
 type AdoptAdviceDraft struct {
-	advice inbox.AdviceRepository
-	now    func() time.Time
+	advice  inbox.AdviceRepository
+	notices AdviceNotices
+	now     func() time.Time
 }
 
 // NewAdoptAdviceDraft creates the command.
-func NewAdoptAdviceDraft(advice inbox.AdviceRepository, now func() time.Time) *AdoptAdviceDraft {
-	return &AdoptAdviceDraft{advice: advice, now: now}
+func NewAdoptAdviceDraft(advice inbox.AdviceRepository, notices AdviceNotices, now func() time.Time) *AdoptAdviceDraft {
+	return &AdoptAdviceDraft{advice: advice, notices: notices, now: now}
 }
 
-// Handle adopts the draft. The errors are inbox.ErrAdviceNotFound, *inbox.NotSentError, inbox.ErrNoProposal,
-// inbox.ErrProposalFormat, inbox.ErrProposalNoDraft and database errors.
+// Handle adopts the proposal; fields it does not carry stay as they currently are. The errors are
+// inbox.ErrAdviceNotFound, *inbox.NotSentError, inbox.ErrNoProposal, inbox.ErrProposalFormat,
+// inbox.ErrProposalNoDraft (a proposal without any field) and database errors.
 func (command *AdoptAdviceDraft) Handle(ctx context.Context, id int64) error {
 	batch, err := command.advice.Get(ctx, id)
 	if err != nil {
@@ -154,29 +216,33 @@ func (command *AdoptAdviceDraft) Handle(ctx context.Context, id int64) error {
 	if batch.ProposalJSON == nil {
 		return inbox.ErrNoProposal
 	}
-	var proposal map[string]json.RawMessage
+	var proposal inbox.AdviceProposal
 	if err := json.Unmarshal([]byte(*batch.ProposalJSON), &proposal); err != nil {
 		return inbox.ErrProposalFormat
 	}
-	var draft string
-	if err := json.Unmarshal(proposal["reply_draft"], &draft); err != nil {
+	if !proposal.HasContent() {
 		return inbox.ErrProposalNoDraft
 	}
 	result := map[string]any{}
 	if batch.ResultJSON != nil {
 		_ = json.Unmarshal([]byte(*batch.ResultJSON), &result)
 	}
-	result["reply_draft"] = draft
+	proposal.Apply(result)
 	encoded, err := marshal(result)
 	if err != nil {
 		return err
 	}
-	written, err := command.advice.AdoptDraft(ctx, id, encoded, command.now())
+	written, err := command.advice.AdoptDraft(ctx, id, encoded, proposal.Questions != nil, command.now())
 	if err != nil {
 		return err
 	}
 	if !written {
 		return inbox.ErrNoProposal
+	}
+	// an ended advice keeps the notice that says so
+	var suggestion inbox.AdviceAnalysisResult
+	if batch.DismissedAt == nil && batch.ResolvedAt == nil && json.Unmarshal([]byte(encoded), &suggestion) == nil {
+		command.notices.RewriteNotice(context.WithoutCancel(ctx), batch, suggestion)
 	}
 	return nil
 }
@@ -210,7 +276,8 @@ func (command *DiscardAdviceProposal) Handle(ctx context.Context, id int64) erro
 // AdviceThread is the discussion of an advice with its proposal, answers and draft.
 type AdviceThread struct {
 	Messages []inbox.AdviceDiscussionEntry
-	// Proposal and Answers are the stored JSON; Proposal is nil without a readable proposal and Answers is {} then.
+	// Proposal is the pending proposal with "stale" in place of its fingerprint, nil without a readable one; Answers is the
+	// stored JSON, {} when there is none.
 	Proposal   json.RawMessage
 	Answers    json.RawMessage
 	ReplyDraft *string
@@ -241,7 +308,7 @@ func (query *GetAdviceThread) Handle(ctx context.Context, id int64) (AdviceThrea
 	}
 	thread := AdviceThread{Messages: messages, Answers: json.RawMessage("{}")}
 	if batch.ProposalJSON != nil && json.Valid([]byte(*batch.ProposalJSON)) {
-		thread.Proposal = json.RawMessage(*batch.ProposalJSON)
+		thread.Proposal = shownProposal(*batch.ProposalJSON, batch.ResultJSON)
 	}
 	if batch.AnswersJSON != nil && json.Valid([]byte(*batch.AnswersJSON)) {
 		thread.Answers = json.RawMessage(*batch.AnswersJSON)
@@ -256,6 +323,22 @@ func (query *GetAdviceThread) Handle(ctx context.Context, id int64) (AdviceThrea
 	}
 	thread.Busy = query.port.Busy(batch.ID)
 	return thread, nil
+}
+
+// shownProposal is the stored proposal with stale telling whether the content changed since it was made.
+func shownProposal(stored string, resultJSON *string) json.RawMessage {
+	var fields map[string]any
+	if err := json.Unmarshal([]byte(stored), &fields); err != nil || fields == nil {
+		return json.RawMessage(stored)
+	}
+	basedOn, _ := fields["based_on"].(string)
+	delete(fields, "based_on")
+	fields["stale"] = basedOn != "" && basedOn != inbox.ContentFingerprint(resultJSON)
+	encoded, err := marshal(fields)
+	if err != nil {
+		return json.RawMessage(stored)
+	}
+	return json.RawMessage(encoded)
 }
 
 // SendAdviceMessage sends a message of the operator into the discussion of an advice: to the home conversation as a

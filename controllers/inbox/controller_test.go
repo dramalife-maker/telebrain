@@ -116,7 +116,7 @@ func newFixture(t *testing.T) *fixture {
 		command.NewRestoreAdvice(f.advice, clock),
 		command.NewGetAdviceThread(f.advice, f.port),
 		command.NewSendAdviceMessage(f.advice, f.port, clock),
-		command.NewAdoptAdviceDraft(f.advice, clock),
+		command.NewAdoptAdviceDraft(f.advice, &services.AdviceRunner{}, clock),
 		command.NewDiscardAdviceProposal(f.advice, clock),
 		query.NewAdvicePhotos(f.advice, services.NewPhotoStore(f.media)),
 		f.runtime,

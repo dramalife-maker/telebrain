@@ -404,6 +404,7 @@ var (
 		inboxcommand.NewRestoreAdvice,
 		inboxcommand.NewProposeAdvice,
 		inboxcommand.NewAdoptAdviceDraft,
+		wire.Bind(new(inboxcommand.AdviceNotices), new(*inboxservice.AdviceRunner)),
 		inboxcommand.NewDiscardAdviceProposal,
 		inboxcommand.NewGetAdviceThread,
 		inboxcommand.NewSendAdviceMessage,

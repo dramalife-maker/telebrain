@@ -1,0 +1,68 @@
+package inbox
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+)
+
+// AdviceProposal is the pending change of an advice, stored as proposal_json; a nil field leaves the content as it is.
+type AdviceProposal struct {
+	Summary  *string   `json:"summary,omitempty"`
+	Facts    *[]string `json:"facts,omitempty"`
+	NextStep *string   `json:"next_step,omitempty"`
+	// Questions replaces the whole list; adopting it clears the recorded answers.
+	Questions  *[]string `json:"questions,omitempty"`
+	ReplyDraft *string   `json:"reply_draft,omitempty"`
+	// BasedOn is the ContentFingerprint of the advice the proposal was made against; blank in an older proposal.
+	BasedOn   string `json:"based_on,omitempty"`
+	CreatedAt string `json:"created_at"`
+}
+
+// HasContent reports whether the proposal changes any field.
+func (proposal AdviceProposal) HasContent() bool {
+	return proposal.Summary != nil || proposal.Facts != nil || proposal.NextStep != nil || proposal.Questions != nil || proposal.ReplyDraft != nil
+}
+
+// Apply writes the fields the proposal carries into content, the decoded result_json.
+func (proposal AdviceProposal) Apply(content map[string]any) {
+	if proposal.Summary != nil {
+		content["summary"] = *proposal.Summary
+	}
+	if proposal.Facts != nil {
+		content["facts"] = *proposal.Facts
+	}
+	if proposal.NextStep != nil {
+		content["next_step"] = *proposal.NextStep
+	}
+	if proposal.Questions != nil {
+		content["questions"] = *proposal.Questions
+	}
+	if proposal.ReplyDraft != nil {
+		content["reply_draft"] = *proposal.ReplyDraft
+	}
+}
+
+// ContentFingerprint identifies what the operator reads in a result_json: summary, facts, next step, questions and
+// reply draft. Two results with the same of these have the same fingerprint.
+func ContentFingerprint(resultJSON *string) string {
+	var content struct {
+		Summary    any `json:"summary"`
+		Facts      any `json:"facts"`
+		NextStep   any `json:"next_step"`
+		Questions  any `json:"questions"`
+		ReplyDraft any `json:"reply_draft"`
+	}
+	raw := ""
+	if resultJSON != nil {
+		raw = *resultJSON
+	}
+	encoded := []byte(raw)
+	if err := json.Unmarshal(encoded, &content); err == nil {
+		if canonical, err := json.Marshal(content); err == nil {
+			encoded = canonical
+		}
+	}
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:8])
+}

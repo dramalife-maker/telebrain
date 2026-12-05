@@ -371,6 +371,21 @@ func (runner *AdviceRunner) runSingle(ctx context.Context, batch domain.AdviceBa
 	return nil
 }
 
+// RewriteNotice implements command.AdviceNotices: the delivered notice shows the new content, with no new message. It
+// does not wait for a running tick.
+func (runner *AdviceRunner) RewriteNotice(ctx context.Context, batch domain.AdviceBatch, suggestion domain.AdviceAnalysisResult) {
+	runner.attached.Lock()
+	chat := runner.noticeChat
+	runner.attached.Unlock()
+	if chat == nil || batch.SentMessageID == nil {
+		return
+	}
+	text := domain.FormatInboxAdviceNotification(batch, suggestion, noticeLimit)
+	if err := chat.EditMessageText(ctx, batch.HomeChatID, *batch.SentMessageID, text, adviceKeyboard(batch)); err != nil {
+		slog.ErrorContext(ctx, "inbox advice home notification edit failed", "batch", batch.ID, "error", err)
+	}
+}
+
 // editNotice rewrites the notice of a delivered advice; a failure is logged and does not stop the tick.
 func (runner *AdviceRunner) editNotice(ctx context.Context, batch domain.AdviceBatch, text string) {
 	if runner.chat == nil {
