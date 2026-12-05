@@ -12,6 +12,8 @@ var (
 	ErrAdviceNotFound = errors.New("advice not found")
 	// ErrAdviceInvalidState is an action on an advice that is not delivered, or already dismissed or resolved.
 	ErrAdviceInvalidState = errors.New("advice is not open")
+	// ErrAdviceKind is a kind that is neither action nor fyi.
+	ErrAdviceKind = errors.New("unknown advice kind")
 )
 
 // NewAdviceBatch is the advice batch a run creates; its Sources own the messages the batch covers.
@@ -132,6 +134,8 @@ type AdviceRepository interface {
 	ListOpenSent(ctx context.Context) ([]AdviceBatch, error)
 	// ListActive returns the open batches, newest first.
 	ListActive(ctx context.Context) ([]AdviceBatch, error)
+	// ListDelivered returns every delivered batch that is still kept, dismissed and resolved ones included, newest first.
+	ListDelivered(ctx context.Context) ([]AdviceBatch, error)
 	// ResolveReply returns the advice a Telegram message of a chat belongs to: the one whose home notice it is, else the
 	// one whose discussion holds it. The topic plays no part.
 	ResolveReply(ctx context.Context, chatID, messageID int64) (adviceID int64, found bool, err error)
@@ -162,6 +166,8 @@ type AdviceRepository interface {
 	// Dismiss and Restore return ErrAdviceNotFound or ErrAdviceInvalidState.
 	Dismiss(ctx context.Context, id int64, now time.Time) error
 	Restore(ctx context.Context, id int64, now time.Time) error
+	// SetKind changes the kind of an open advice and nothing else of it; ErrAdviceNotFound or ErrAdviceInvalidState.
+	SetKind(ctx context.Context, id int64, kind AdviceKind, now time.Time) error
 	// RecordDiscussionMessage appends a message to the discussion of an advice; a message with a Telegram message id that
 	// the chat already has is not recorded again and recorded is false.
 	RecordDiscussionMessage(ctx context.Context, message AdviceDiscussionMessage, now time.Time) (recorded bool, err error)

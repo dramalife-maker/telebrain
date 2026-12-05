@@ -18,7 +18,8 @@ import (
 // NewHandler returns the Streamable HTTP handler of the tools. Every request is answered on its own, so a client keeps
 // working across a restart of the process. The resident brain, which holds the token of the settings, is offered every
 // tool; the short-lived agent of a schedule or a followup holds the token of its run (runs may be nil: there is none)
-// and is offered only the tools of ShortLivedTools; a run token that is not in progress is offered none.
+// and is offered only the tools of ShortLivedTools; the turn of an advice discussion holds a token too and is offered
+// every tool but those of withheldFromDiscussion; a run token that is not in progress is offered none.
 func NewHandler(todos *TodoTools, messages *MessageTools, memories *MemoryTools, schedules *ScheduleTools, inbox *InboxTools, general *GeneralTools, followups *FollowupTools, runs *RunRegistry) http.Handler {
 	build := func(allow func(string) bool, followups *FollowupTools) *sdkmcp.Server {
 		server := &toolServer{server: sdkmcp.NewServer(&sdkmcp.Implementation{Name: ServerName, Version: environment.Version()}, nil), allow: allow}
@@ -34,6 +35,7 @@ func NewHandler(todos *TodoTools, messages *MessageTools, memories *MemoryTools,
 	resident := build(func(string) bool { return true }, followups)
 	scheduled := build(allowOnly(ShortLivedTools(false)), followups)
 	none := build(func(string) bool { return false }, followups)
+	discussion := build(func(name string) bool { return !slices.Contains(withheldFromDiscussion, name) }, followups)
 	serverOf := func(request *http.Request) *sdkmcp.Server {
 		token := bearerOf(request.Header.Get("Authorization"))
 		if !strings.HasPrefix(token, RunTokenPrefix) {
@@ -46,6 +48,8 @@ func NewHandler(todos *TodoTools, messages *MessageTools, memories *MemoryTools,
 		switch {
 		case !isKnown:
 			return none
+		case run.Discussion:
+			return discussion
 		case run.FollowupID == 0:
 			return scheduled
 		default:
@@ -79,6 +83,10 @@ func ShortLivedTools(followupRun bool) []string {
 	}
 	return tools
 }
+
+// withheldFromDiscussion are the tools an advice discussion is not offered: only the operator saves what an advice
+// proposes to remember.
+var withheldFromDiscussion = []string{"memory_add", "memory_update", "memory_remove"}
 
 // ServerName is the name sessions know the MCP server by.
 const ServerName = "telebrain"
@@ -212,13 +220,19 @@ func registerInboxTools(server *toolServer, tools *InboxTools) {
 		return
 	}
 	adviceID := property{"advice_id", integerSchema("建議編號。")}
-	register(server, "inbox_advice_propose", "為 Inbox 主動建議提議修改（回覆草稿、摘要、已知事實、下一步、待釐清問題）或標記已回答的問題；提議要使用者在控制台採用才生效。advice_id 為建議編號，其餘可選但至少一項；帶內容欄位時整份取代待處理的提議，沒帶的欄位採用時維持原樣。questions 與 answers 不可同時帶。",
+	register(server, "inbox_advice_propose", "為 Inbox 主動建議提議修改（回覆草稿、摘要、已知事實、下一步、待釐清問題、記憶草稿、卡片類型）或標記已回答的問題；提議要使用者在控制台採用才生效。advice_id 為建議編號，其餘可選但至少一項；帶內容欄位時整份取代待處理的提議，沒帶的欄位採用時維持原樣。questions 與 answers 不可同時帶。使用者說要記下或修改記憶內容時用 memo 提議（採用只改草稿，不會寫入長期記憶）。",
 		objectSchema([]string{"advice_id"}, adviceID,
 			property{"reply_draft", stringSchema("提議的回覆草稿。")},
 			property{"summary", stringSchema("提議的摘要。")},
 			property{"facts", textListSchema("提議的已知事實，整份取代；最多 5 項。")},
 			property{"next_step", stringSchema("提議的下一步。")},
 			property{"questions", textListSchema("提議的待釐清問題，整份取代（空陣列＝沒有問題）；最多 5 項；採用時清除已回答紀錄。")},
+			property{"memo", &jsonschema.Schema{Type: "object", Required: []string{"content"}, Description: "提議的記憶草稿，四欄整份取代。",
+				Properties: map[string]*jsonschema.Schema{
+					"title": stringSchema("一句話寫清楚重點的標題，最多 60 字。"), "content": stringSchema("要記住的內容，最多 1200 字。"),
+					"tag": stringSchema("分組標籤，最多 30 字；省略代表沒有。"), "expires_at": stringSchema("有效期限 YYYY-MM-DD；省略代表永久。"),
+				}}},
+			property{"kind", stringSchema("提議的卡片類型：action（待辦）或 fyi（知會）。")},
 			property{"answers", &jsonschema.Schema{Type: "array", Description: "合併進已回答問題的回答清單。", Items: &jsonschema.Schema{
 				Type: "object", Required: []string{"index", "answer"},
 				Properties: map[string]*jsonschema.Schema{"index": integerSchema("從 0 起算的問題序號。"), "answer": stringSchema("回答。")},

@@ -8,6 +8,7 @@ import (
 
 	"telebrain/application/inbox/command"
 	"telebrain/domain/inbox"
+	"telebrain/domain/memory"
 	"telebrain/services/mcp"
 )
 
@@ -90,6 +91,39 @@ func Test_AdviceTools_Texts(t *testing.T) {
 	for _, name := range []string{"inbox_advice_propose", "inbox_advice_adopt_draft", "inbox_advice_dismiss"} {
 		if !slices.Contains(mcp.ToolNames(), name) {
 			t.Errorf("ToolNames lacks %s", name)
+		}
+	}
+}
+
+// Feature: 建議討論工具
+//
+//	Scenario: inbox_advice_propose 收 memo 與 kind，規則錯誤回固定文字
+//	  Given 記錄參數的提議指令
+//	  When 帶 memo 與 kind 呼叫；指令回記憶規則錯誤與未知 kind
+//	  Then 參數原樣交給指令；錯誤以「錯誤：」開頭
+//
+// spectra-scenario: inbox-advice-thread / Discussion proposes a new expiry
+func Test_AdviceTools_ProposeMemoAndKind(t *testing.T) {
+	proposer := &proposerFake{}
+	kind := "action"
+	arguments := mcp.AdviceProposeArguments{AdviceID: 7, Kind: &kind, Memo: &mcp.AdviceMemoArguments{Title: "t", Content: "c", Tag: "g", ExpiresAt: "2026-12-13"}}
+
+	proposed := (&mcp.AdviceTools{Propose: proposer}).AdvicePropose(t.Context(), arguments)
+
+	if proposed != "已為建議 #7 記錄草稿提議與已回答問題。" || proposer.input.Kind == nil || *proposer.input.Kind != inbox.KindAction ||
+		proposer.input.Memo == nil || *proposer.input.Memo != (inbox.AdviceMemo{Title: "t", Content: "c", Tag: "g", ExpiresAt: "2026-12-13"}) {
+		t.Fatalf("%q %+v", proposed, proposer.input)
+	}
+	for _, failure := range []struct {
+		err  error
+		want string
+	}{
+		{memory.ErrTitleTooLong, "錯誤：標題最多 60 字。"},
+		{memory.ErrExpiryFormat, "錯誤：有效期格式錯誤，請用 YYYY-MM-DD。"},
+		{inbox.ErrAdviceKind, "錯誤：kind 只能是 action 或 fyi。"},
+	} {
+		if got := (&mcp.AdviceTools{Propose: &proposerFake{err: failure.err}}).AdvicePropose(t.Context(), arguments); got != failure.want {
+			t.Errorf("%v: %q, want %q", failure.err, got, failure.want)
 		}
 	}
 }

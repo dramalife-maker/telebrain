@@ -162,6 +162,25 @@ func (command *DismissAdvice) Handle(ctx context.Context, id int64) error {
 	return command.advice.Dismiss(ctx, id, command.now())
 }
 
+// SetAdviceKind changes whether an open advice is an action or information.
+type SetAdviceKind struct {
+	advice inbox.AdviceRepository
+	now    func() time.Time
+}
+
+// NewSetAdviceKind creates the command.
+func NewSetAdviceKind(advice inbox.AdviceRepository, now func() time.Time) *SetAdviceKind {
+	return &SetAdviceKind{advice: advice, now: now}
+}
+
+// Handle sets the kind; inbox.ErrAdviceKind, inbox.ErrAdviceNotFound or inbox.ErrAdviceInvalidState otherwise.
+func (command *SetAdviceKind) Handle(ctx context.Context, id int64, kind inbox.AdviceKind) error {
+	if !kind.Valid() {
+		return inbox.ErrAdviceKind
+	}
+	return command.advice.SetKind(ctx, id, kind, command.now())
+}
+
 // RestoreAdvice brings a dismissed advice back.
 type RestoreAdvice struct {
 	advice inbox.AdviceRepository

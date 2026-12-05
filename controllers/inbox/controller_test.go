@@ -15,6 +15,7 @@ import (
 
 	"telebrain/application/inbox/command"
 	"telebrain/application/inbox/query"
+	todofake "telebrain/application/todo/unit_test/fake"
 	"telebrain/application/userclient/unit_test/fake"
 	"telebrain/cmd/rdbms/migrate"
 	"telebrain/controllers/handler"
@@ -22,12 +23,14 @@ import (
 	"telebrain/controllers/middleware"
 	"telebrain/database/repository"
 	domain "telebrain/domain/inbox"
+	"telebrain/domain/memory"
 	runtimedomain "telebrain/domain/runtime"
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/entity"
 	services "telebrain/services/inbox"
 
 	"github.com/gofiber/fiber/v3"
+	"gorm.io/gorm"
 	"pkg/rdbms"
 )
 
@@ -70,6 +73,8 @@ type fixture struct {
 	app        *fiber.App
 	advice     *repository.InboxAdviceRepository
 	repository *repository.InboxCandidateRepository
+	memories   *repository.MemoryRepository
+	db         *gorm.DB
 	settings   *fake.Settings
 	runtime    *modeFake
 	sink       *sinkFake
@@ -97,6 +102,8 @@ func newFixture(t *testing.T) *fixture {
 	f := &fixture{
 		advice:     repository.NewInboxAdviceRepository(db),
 		repository: repository.NewInboxCandidateRepository(db),
+		memories:   repository.NewMemoryRepository(db),
+		db:         db,
 		settings:   &fake.Settings{Result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: config}},
 		runtime:    &modeFake{mode: entity.ModeRunning},
 		sink:       &sinkFake{reference: "12"},
@@ -107,7 +114,7 @@ func newFixture(t *testing.T) *fixture {
 	clock := func() time.Time { return f.now }
 	add := command.NewAddCandidate(f.repository, recordsFake{}, f.sink, clock)
 	f.controller = controller.NewController(
-		query.NewListInbox(f.settings, f.repository, f.repository, f.advice, clock),
+		query.NewListInbox(f.settings, f.repository, f.repository, f.advice, f.memories, clock),
 		add,
 		command.NewDismissCandidate(f.repository, clock),
 		command.NewRestoreCandidate(f.repository, clock),
@@ -120,6 +127,9 @@ func newFixture(t *testing.T) *fixture {
 		command.NewDiscardAdviceProposal(f.advice, clock),
 		command.NewResetAdviceSession(f.advice, f.advice, f.port),
 		query.NewAdvicePhotos(f.advice, services.NewPhotoStore(f.media)),
+		command.NewSaveAdviceMemo(f.advice, &todofake.Publisher{}, silentNotices{}, clock),
+		command.NewSetAdviceKind(f.advice, clock),
+		query.NewRelatedAdvice(f.advice, f.memories, clock),
 		f.runtime,
 	)
 	f.app = fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
@@ -137,6 +147,9 @@ func newFixture(t *testing.T) *fixture {
 	f.app.Post("/api/inbox/advice/:id/messages", handler.EmptyHandler(f.controller.SendMessage))
 	f.app.Post("/api/inbox/advice/:id/proposal/adopt", handler.EmptyHandler(f.controller.AdoptProposal))
 	f.app.Post("/api/inbox/advice/:id/proposal/discard", handler.EmptyHandler(f.controller.DiscardProposal))
+	f.app.Post("/api/inbox/advice/:id/memo", handler.EmptyHandler(f.controller.SaveMemo))
+	f.app.Post("/api/inbox/advice/:id/kind", handler.EmptyHandler(f.controller.SetKind))
+	f.app.Get("/api/inbox/advice/:id/related", handler.EmptyHandler(f.controller.Related))
 	return f
 }
 
@@ -492,5 +505,222 @@ func Test_ResetSession_StatusCodes(t *testing.T) {
 
 	if idle != http.StatusOK || busy != http.StatusConflict || refused["error"] != domain.ErrAdviceBusy.Error() || missing != http.StatusNotFound || stopped != http.StatusServiceUnavailable {
 		t.Fatalf("statuses %d %d %d %d, refused %v", idle, busy, missing, stopped, refused)
+	}
+}
+
+type silentNotices struct{}
+
+func (silentNotices) Added(context.Context, string, memory.Scope)   {}
+func (silentNotices) Updated(context.Context, string, memory.Scope) {}
+
+// informationalAdvice is a delivered advice of kind fyi with a memo.
+func (f *fixture) informationalAdvice(t *testing.T) int64 {
+	t.Helper()
+	id := f.sentAdvice(t)
+	result := `{"decision":"suggest","kind":"fyi","summary":"部署時間","facts":[],"questions":[],"next_step":"","memo":{"title":"部署時間","content":"週五部署","tag":"工作群","expires_at":"2999-01-01"}}`
+	if err := f.db.Exec(`UPDATE inbox_advice_batches SET result_json = ? WHERE id = ?`, result, id).Error; err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func listedAdvice(t *testing.T, f *fixture) []any {
+	t.Helper()
+	status, body := f.call(t, http.MethodGet, "/api/inbox")
+	if status != http.StatusOK {
+		t.Fatalf("list %d %v", status, body)
+	}
+	advice, _ := body["advice"].([]any)
+	return advice
+}
+
+// Feature: 建議的記憶草稿 API
+//
+//	Scenario: 列表帶 kind、memo、補標籤與已記下的記憶；知會卡記下後離開清單
+//	  Given 一張知會卡
+//	  When 列出、記下、再列出
+//	  Then 列出時 kind 為 fyi、memo 四欄、memories 空；記下回 {ok, memory_id, dismissed:true}；清單不再有它
+//
+// spectra-scenario: inbox-http-api / Informational memo is saved and the Advice leaves the list
+func Test_SaveMemo_InformationalLeavesTheList(t *testing.T) {
+	f := newFixture(t)
+	id := f.informationalAdvice(t)
+
+	before := listedAdvice(t, f)
+	status, saved := f.callWith(t, http.MethodPost, "/api/inbox/advice/"+itoa(id)+"/memo", `{"title":"部署時間","content":"週五部署","tag":null,"expires_at":""}`)
+	after := listedAdvice(t, f)
+
+	item, _ := before[0].(map[string]any)
+	memo, _ := item["memo"].(map[string]any)
+	memories, isList := item["memories"].([]any)
+	if item["kind"] != "fyi" || memo["title"] != "部署時間" || memo["content"] != "週五部署" || memo["tag"] != "工作群" || memo["expires_at"] != "2999-01-01" ||
+		item["memo_tag"] != "工作群" || !isList || len(memories) != 0 {
+		t.Fatalf("listed %v", item)
+	}
+	if status != http.StatusOK || saved["ok"] != true || saved["memory_id"] != float64(1) || saved["dismissed"] != true || len(after) != 0 {
+		t.Fatalf("save %d %v, then %v", status, saved, after)
+	}
+}
+
+// Feature: 建議的記憶草稿 API
+//
+//	Scenario: 沒有 kind 的舊建議是 action；記下後仍列出並帶記憶
+//	  Given 一張舊格式的建議
+//	  When 記下後列出
+//	  Then kind 為 action、memo 為 null；回應沒有 dismissed；memories 帶編號與顯示標題
+//
+// spectra-scenario: inbox-http-api / Action memo keeps the Advice open
+func Test_SaveMemo_ActionKeepsTheAdvice(t *testing.T) {
+	f := newFixture(t)
+	id := f.sentAdvice(t)
+
+	status, saved := f.callWith(t, http.MethodPost, "/api/inbox/advice/"+itoa(id)+"/memo", `{"content":"週五部署"}`)
+	listed := listedAdvice(t, f)
+
+	if status != http.StatusOK || saved["dismissed"] != nil || len(listed) != 1 {
+		t.Fatalf("save %d %v, listed %v", status, saved, listed)
+	}
+	item, _ := listed[0].(map[string]any)
+	memories, _ := item["memories"].([]any)
+	if item["kind"] != "action" || item["memo"] != nil || len(memories) != 1 {
+		t.Fatalf("listed %v", item)
+	}
+	if first, _ := memories[0].(map[string]any); first["id"] != float64(1) || first["display_title"] != "週五部署" {
+		t.Fatalf("memories %v", memories)
+	}
+}
+
+// Feature: 建議的記憶草稿 API
+//
+//	Scenario: 拒絕的狀態碼與訊息
+//	  Given 一張知會卡
+//	  When 送超長標題、壞日期、空內容、不存在的 replace_id、壞本文、不存在的建議、略過後再記
+//	  Then 依序 400 記憶 API 的訊息、404「找不到該記憶」、400、404「找不到建議」、400「這則建議已處理」；沒有寫入任何記憶
+//
+// spectra-scenario: inbox-http-api / Invalid memo writes nothing
+// spectra-scenario: inbox-http-api / Handled Advice rejects a memo
+func Test_SaveMemo_Refusals(t *testing.T) {
+	f := newFixture(t)
+	id := f.informationalAdvice(t)
+	path := "/api/inbox/advice/" + itoa(id) + "/memo"
+	refusals := []struct {
+		path, body string
+		status     int
+		message    string
+	}{
+		{path, `{"title":"` + strings.Repeat("字", 61) + `","content":"c"}`, 400, "標題最多 60 字"},
+		{path, `{"content":"c","expires_at":"2026/12/12"}`, 400, "有效期格式錯誤"},
+		{path, `{"content":" "}`, 400, "記憶內容不可為空"},
+		{path, `{"content":"c","replace_id":99}`, 404, "找不到該記憶"},
+		{path, `not json`, 400, "無效的請求內容"},
+		{"/api/inbox/advice/999/memo", `{"content":"c"}`, 404, "找不到建議"},
+	}
+	for _, refusal := range refusals {
+		status, body := f.callWith(t, http.MethodPost, refusal.path, refusal.body)
+		if status != refusal.status || body["error"] != refusal.message {
+			t.Fatalf("%s %s: %d %v", refusal.path, refusal.body, status, body)
+		}
+	}
+	if status, _ := f.call(t, http.MethodPost, "/api/inbox/advice/"+itoa(id)+"/dismiss"); status != http.StatusOK {
+		t.Fatalf("dismiss %d", status)
+	}
+	status, body := f.callWith(t, http.MethodPost, path, `{"content":"c"}`)
+
+	memories, err := f.memories.ListAll(t.Context())
+	if status != 400 || body["error"] != "這則建議已處理" || err != nil || len(memories) != 0 {
+		t.Fatalf("handled: %d %v, memories %v %v", status, body, memories, err)
+	}
+}
+
+// Feature: 建議的卡片類型 API
+//
+//	Scenario: 手動切換、加入待辦自動轉待辦卡、拒絕的值與狀態
+//	  Given 一張知會卡
+//	  When 切成 action、切回 fyi、送未知值，再加入待辦、記下記憶、略過後切換、對不存在的建議切換
+//	  Then 切換只改 kind；未知值 400 且不變；加入待辦後是 action 帶 todo_ref，記下不略過；略過後 400「這則建議已處理」；不存在 404
+//
+// spectra-scenario: inbox-http-api / Owner switches the kind manually
+// spectra-scenario: inbox-http-api / Unknown kind is rejected
+// spectra-scenario: inbox-http-api / Adding an informational Advice to todos makes it an action
+func Test_AdviceKind_API(t *testing.T) {
+	f := newFixture(t)
+	f.seed(t, f.now, 7)
+	id := f.informationalAdvice(t)
+	path := "/api/inbox/advice/" + itoa(id)
+	kind := func() (any, any) {
+		item, _ := listedAdvice(t, f)[0].(map[string]any)
+		return item["kind"], item["todo_ref"]
+	}
+
+	status, body := f.callWith(t, http.MethodPost, path+"/kind", `{"kind":"action"}`)
+	switched, todoRef := kind()
+	if status != 200 || body["ok"] != true || switched != "action" || todoRef != nil {
+		t.Fatalf("to action: %d %v, %v %v", status, body, switched, todoRef)
+	}
+	f.callWith(t, http.MethodPost, path+"/kind", `{"kind":"fyi"}`)
+	status, body = f.callWith(t, http.MethodPost, path+"/kind", `{"kind":"todo"}`)
+	if unchanged, _ := kind(); status != 400 || body["error"] != "無效的請求內容" || unchanged != "fyi" {
+		t.Fatalf("unknown kind: %d %v, %v", status, body, unchanged)
+	}
+
+	if status, body = f.call(t, http.MethodPost, path+"/accept"); status != 200 {
+		t.Fatalf("accept %d %v", status, body)
+	}
+	status, saved := f.callWith(t, http.MethodPost, path+"/memo", `{"content":"週五部署"}`)
+	if added, reference := kind(); added != "action" || reference != "12" || status != 200 || saved["dismissed"] != nil {
+		t.Fatalf("after add: %v %v, save %d %v", added, reference, status, saved)
+	}
+
+	f.call(t, http.MethodPost, path+"/dismiss")
+	status, body = f.callWith(t, http.MethodPost, path+"/kind", `{"kind":"fyi"}`)
+	missing, missingBody := f.callWith(t, http.MethodPost, "/api/inbox/advice/999/kind", `{"kind":"fyi"}`)
+	if status != 400 || body["error"] != "這則建議已處理" || missing != 404 || missingBody["error"] != "找不到建議" {
+		t.Fatalf("refusals: %d %v, %d %v", status, body, missing, missingBody)
+	}
+}
+
+// Feature: 相關記憶與卡片 API
+//
+//	Scenario: 列出同標籤的記憶與同話題的已處理卡片；不相干的不列；不存在的建議 404
+//	  Given 一張知會卡（草稿標籤「工作群」）、同標籤的過期記憶、不相干記憶、同聊天同話題已略過的卡片
+//	  When 取相關
+//	  Then 記憶帶顯示標題、標籤、已過期與原因「同標籤」；卡片帶摘要、狀態「已處理」與原因「同話題」
+//
+// spectra-scenario: inbox-http-api / Related lists the same-tag memory and the same-chat Advice
+// spectra-scenario: inbox-http-api / Unrelated items are not listed
+func Test_Related_API(t *testing.T) {
+	f := newFixture(t)
+	older := f.sentAdvice(t)
+	if status, _ := f.call(t, http.MethodPost, "/api/inbox/advice/"+itoa(older)+"/dismiss"); status != 200 {
+		t.Fatal("dismiss")
+	}
+	for _, stored := range []memory.Memory{
+		{Title: "測試環境網址", Content: "https://test.invalid", Tag: "工作群", ExpiresAt: "2000-01-01"},
+		{Title: "停車公告", Content: "地下室", Tag: "總務"},
+	} {
+		if _, err := f.memories.Insert(t.Context(), stored, f.now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	title := "工作群"
+	id, _, err := f.advice.CreateBatch(t.Context(), domain.NewAdviceBatch{
+		SourceChatID: -100777, SourceThreadKey: "42", ChatTitle: &title, InputSnapshot: "snapshot", HomeChatID: 1001,
+		Sources: []domain.SourceRef{{ChatID: -100777, ThreadKey: "42", MessageID: 8}}, SnapshotMaxMessageID: 8,
+	}, f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := `{"decision":"suggest","kind":"fyi","summary":"部署時間","memo":{"title":"部署時間","content":"週五","tag":"工作群"}}`
+	if err := f.db.Exec(`UPDATE inbox_advice_batches SET result_json = ?, status = 'sent', sent_at = '2026-11-22 14:00:00+08:00', sent_message_id = 901 WHERE id = ?`, result, id).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	status, body := f.call(t, http.MethodGet, "/api/inbox/advice/"+itoa(id)+"/related")
+	missing, _ := f.call(t, http.MethodGet, "/api/inbox/advice/999/related")
+
+	encoded, _ := json.Marshal(body)
+	want := `{"advice":[{"id":` + itoa(older) + `,"reason":"同話題","status":"已處理","summary":"對方請確認範圍"}],"memories":[{"display_title":"測試環境網址","expired":true,"id":1,"reason":"同標籤","tag":"工作群"}],"ok":true}`
+	if status != 200 || string(encoded) != want || missing != 404 {
+		t.Fatalf("related %d %s, missing %d", status, encoded, missing)
 	}
 }

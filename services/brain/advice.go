@@ -105,7 +105,14 @@ func (brain *Brain) discuss(ctx context.Context, message chat.IncomingMessage, a
 // the next turn. The agent it ran on is returned.
 func (brain *Brain) runAdviceTurn(ctx context.Context, message chat.IncomingMessage, advice inbox.AdviceBatch) (string, error) {
 	active := &slot{openedAt: brain.options.Now()}
-	agentName, err := brain.openAdviceSession(ctx, advice.ID, active)
+	servers := brain.options.MCPServers
+	if brain.options.AdviceMCPServers != nil {
+		var end func()
+		servers, end = brain.options.AdviceMCPServers()
+		// deferred before the close of the session, so it runs after it
+		defer end()
+	}
+	agentName, err := brain.openAdviceSession(ctx, advice.ID, active, servers)
 	if err != nil {
 		brain.options.Advice.RecordReply(ctx, advice.ID, brain.errorText(err), message.ConversationID, message.ThreadID, nil)
 		return agentName, err
@@ -126,14 +133,14 @@ func (brain *Brain) runAdviceTurn(ctx context.Context, message chat.IncomingMess
 
 // openAdviceSession opens the session of the advice into active: the recorded agent session when the recorded agent is
 // still an enabled agent and resumes, else a new session of the configured brain agent. It returns the agent it opened.
-func (brain *Brain) openAdviceSession(ctx context.Context, adviceID int64, active *slot) (string, error) {
+func (brain *Brain) openAdviceSession(ctx context.Context, adviceID int64, active *slot, servers []domain.MCPServer) (string, error) {
 	recorded, found, err := brain.options.Advice.LoadSession(ctx, adviceID)
 	if err != nil {
 		slog.WarnContext(ctx, "could not read the session record of an advice", "advice", adviceID, "error", err)
 	}
 	if err == nil && found {
 		if agent, isConfigured := brain.options.Agents[recorded.Agent]; isConfigured && agent.Enabled {
-			resumeErr := brain.openAdviceAgent(ctx, active, recorded.Agent, recorded.SessionID)
+			resumeErr := brain.openAdviceAgent(ctx, active, recorded.Agent, recorded.SessionID, servers)
 			if resumeErr == nil {
 				return recorded.Agent, nil
 			}
@@ -141,12 +148,13 @@ func (brain *Brain) openAdviceSession(ctx context.Context, adviceID int64, activ
 		}
 	}
 	name := brain.options.Brain.Agent
-	return name, brain.openAdviceAgent(ctx, active, name, "")
+	return name, brain.openAdviceAgent(ctx, active, name, "", servers)
 }
 
 // openAdviceAgent opens the session of agentName into active, resuming resumeID unless it is blank. The session is
-// opened as a session of the conversation: the home of the agent as working directory, the same gate and MCP servers.
-func (brain *Brain) openAdviceAgent(ctx context.Context, active *slot, agentName, resumeID string) error {
+// opened as a session of the conversation, with the home of the agent as working directory and the same gate, but with
+// the MCP servers given.
+func (brain *Brain) openAdviceAgent(ctx context.Context, active *slot, agentName, resumeID string, servers []domain.MCPServer) error {
 	resolved, err := brain.options.Resolver.Resolve(ctx, agentName)
 	if err != nil {
 		return err
@@ -155,6 +163,7 @@ func (brain *Brain) openAdviceAgent(ctx context.Context, active *slot, agentName
 		return err
 	}
 	openOptions := brain.sessionOptions(ctx, agentName, resolved, active)
+	openOptions.MCPServers = servers
 	var opened domain.Session
 	if resumeID != "" {
 		opened, err = resolved.Backend.Resume(ctx, resumeID, openOptions)

@@ -7,6 +7,7 @@ import (
 
 	"telebrain/application/inbox/command"
 	"telebrain/domain/inbox"
+	"telebrain/domain/memory"
 )
 
 // AdviceProposer records the draft proposal and the answers the brain makes for an advice.
@@ -53,6 +54,17 @@ type AdviceProposeArguments struct {
 	NextStep   *string        `json:"next_step"`
 	Questions  *[]string      `json:"questions"`
 	Answers    []AdviceAnswer `json:"answers"`
+	// Memo replaces the whole memo of the advice.
+	Memo *AdviceMemoArguments `json:"memo"`
+	Kind *string              `json:"kind"`
+}
+
+// AdviceMemoArguments is the memo of inbox_advice_propose.
+type AdviceMemoArguments struct {
+	Title     string `json:"title"`
+	Content   string `json:"content"`
+	Tag       string `json:"tag"`
+	ExpiresAt string `json:"expires_at"`
 }
 
 // AdviceArguments are the arguments of inbox_advice_adopt_draft and inbox_advice_dismiss.
@@ -66,10 +78,18 @@ func (tools *AdviceTools) AdvicePropose(ctx context.Context, arguments AdvicePro
 	for _, answer := range arguments.Answers {
 		answers = append(answers, command.QuestionAnswer{Index: answer.Index, Answer: answer.Answer})
 	}
-	err := tools.Propose.Handle(ctx, command.ProposeAdviceInput{
+	input := command.ProposeAdviceInput{
 		AdviceID: arguments.AdviceID, ReplyDraft: arguments.ReplyDraft, Summary: arguments.Summary, Facts: arguments.Facts,
 		NextStep: arguments.NextStep, Questions: arguments.Questions, Answers: answers,
-	})
+	}
+	if memo := arguments.Memo; memo != nil {
+		input.Memo = &inbox.AdviceMemo{Title: memo.Title, Content: memo.Content, Tag: memo.Tag, ExpiresAt: memo.ExpiresAt}
+	}
+	if arguments.Kind != nil {
+		kind := inbox.AdviceKind(*arguments.Kind)
+		input.Kind = &kind
+	}
+	err := tools.Propose.Handle(ctx, input)
 	if err != nil {
 		return adviceFailure(arguments.AdviceID, err)
 	}
@@ -100,6 +120,12 @@ func (tools *AdviceTools) AdviceDismiss(ctx context.Context, arguments AdviceArg
 func adviceFailure(id int64, err error) string {
 	if errors.Is(err, inbox.ErrAdviceNotFound) {
 		return fmt.Sprintf("錯誤：找不到建議 #%d。", id)
+	}
+	if errors.Is(err, inbox.ErrAdviceKind) {
+		return "錯誤：kind 只能是 action 或 fyi。"
+	}
+	if text, isRefusal := memory.FailureText(err, "memory_remove"); isRefusal {
+		return text
 	}
 	var notSent *inbox.NotSentError
 	var badIndex *inbox.QuestionIndexError

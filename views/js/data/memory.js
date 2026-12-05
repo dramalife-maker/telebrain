@@ -65,6 +65,28 @@ function memoryExtended(current, days, months) {
   return ymd(new Date(base.getFullYear(), base.getMonth() + months, Math.min(base.getDate(), last)));
 }
 
+// openMemoryInContext 開「所有記憶」並把焦點放到那一筆。
+let memoryFocusId = null;
+
+function openMemoryInContext(id) {
+  memoryUi.query = '';
+  memoryUi.tag = '';
+  memoryFocusId = id;
+  showTool('data', 'memories');
+}
+
+function focusPendingMemory() {
+  if (memoryFocusId == null) return;
+  const card = document.querySelector('#context-memories .ctx-memory[data-id="' + memoryFocusId + '"]');
+  if (!card) return;
+  memoryFocusId = null;
+  const folded = card.closest('details');
+  if (folded) folded.open = true;
+  card.tabIndex = -1;
+  card.scrollIntoView({ block: 'center' });
+  card.focus();
+}
+
 async function reloadMemories(focusSelector) {
   await loadContextResource('memories', false);
   renderContextPage();

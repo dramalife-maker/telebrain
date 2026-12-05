@@ -2,6 +2,7 @@
 package inbox
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"telebrain/application/inbox/query"
 	"telebrain/controllers/handler"
 	domain "telebrain/domain/inbox"
+	"telebrain/domain/memory"
 	runtimedomain "telebrain/domain/runtime"
 	"telebrain/entity"
 
@@ -41,7 +43,7 @@ const DefaultAcceptTimeout = 120 * time.Second
 // sqliteLayout is how the console reads a time: UTC without an offset.
 const sqliteLayout = "2006-01-02 15:04:05"
 
-// Controller handles GET /api/inbox and /api/inbox/{candidates,advice}/{id}/{accept,dismiss,restore}.
+// Controller handles GET /api/inbox, /api/inbox/{candidates,advice}/{id}/{accept,dismiss,restore} and the advice routes.
 type Controller struct {
 	list          *query.ListInbox
 	add           *command.AddCandidate
@@ -56,6 +58,9 @@ type Controller struct {
 	discard       *command.DiscardAdviceProposal
 	reset         *command.ResetAdviceSession
 	photos        *query.AdvicePhotos
+	saveMemo      *command.SaveAdviceMemo
+	setKind       *command.SetAdviceKind
+	related       *query.RelatedAdvice
 	runtime       runtimedomain.StatusProvider
 	// AcceptTimeout bounds an accept; zero is DefaultAcceptTimeout.
 	AcceptTimeout time.Duration
@@ -67,12 +72,12 @@ func NewController(
 	add *command.AddCandidate, dismiss *command.DismissCandidate, restore *command.RestoreCandidate,
 	acceptAdvice *command.AcceptAdvice, dismissAdvice *command.DismissAdvice, restoreAdvice *command.RestoreAdvice,
 	thread *command.GetAdviceThread, send *command.SendAdviceMessage, adopt *command.AdoptAdviceDraft, discard *command.DiscardAdviceProposal,
-	reset *command.ResetAdviceSession, photos *query.AdvicePhotos, runtime runtimedomain.StatusProvider,
+	reset *command.ResetAdviceSession, photos *query.AdvicePhotos, saveMemo *command.SaveAdviceMemo, setKind *command.SetAdviceKind, related *query.RelatedAdvice, runtime runtimedomain.StatusProvider,
 ) *Controller {
 	return &Controller{
 		list: list, add: add, dismiss: dismiss, restore: restore,
 		acceptAdvice: acceptAdvice, dismissAdvice: dismissAdvice, restoreAdvice: restoreAdvice,
-		thread: thread, send: send, adopt: adopt, discard: discard, reset: reset, photos: photos, runtime: runtime,
+		thread: thread, send: send, adopt: adopt, discard: discard, reset: reset, photos: photos, saveMemo: saveMemo, setKind: setKind, related: related, runtime: runtime,
 	}
 }
 
@@ -89,6 +94,19 @@ type AdviceResponse struct {
 	SentAt      *string  `json:"sent_at"`
 	TodoRef     *string  `json:"todo_ref"`
 	Expired     bool     `json:"expired"`
+	// Kind is action or fyi; Memo is null when the advice proposes none; MemoTag is the tag a memo of the advice takes
+	// when it has none.
+	Kind    domain.AdviceKind  `json:"kind"`
+	Memo    *domain.AdviceMemo `json:"memo"`
+	MemoTag string             `json:"memo_tag"`
+	// Memories are the long-term memories saved from the advice.
+	Memories []SavedMemoryResponse `json:"memories"`
+}
+
+// SavedMemoryResponse names a memory saved from an advice.
+type SavedMemoryResponse struct {
+	ID           int64  `json:"id"`
+	DisplayTitle string `json:"display_title"`
 }
 
 func adviceResponse(listed query.ListedAdvice) AdviceResponse {
@@ -96,10 +114,15 @@ func adviceResponse(listed query.ListedAdvice) AdviceResponse {
 	if listed.SourceChatTitle != nil {
 		chatTitle = *listed.SourceChatTitle
 	}
+	memories := make([]SavedMemoryResponse, 0, len(listed.Memories))
+	for _, saved := range listed.Memories {
+		memories = append(memories, SavedMemoryResponse{ID: saved.ID, DisplayTitle: saved.DisplayTitle()})
+	}
 	return AdviceResponse{
 		ID: listed.ID, ChatTitle: chatTitle, ThreadTitle: listed.SourceThreadTitle, Summary: listed.Suggestion.Summary,
 		Facts: nonNil(listed.Suggestion.Facts), NextStep: listed.Suggestion.NextStep, Questions: nonNil(listed.Suggestion.Questions),
 		ReplyDraft: listed.Suggestion.ReplyDraft, SentAt: optionalUTC(listed.SentAt), TodoRef: listed.TodoRef, Expired: listed.Expired,
+		Kind: cmp.Or(listed.Suggestion.Kind, domain.KindAction), Memo: listed.Suggestion.Memo, MemoTag: listed.MemoTag(), Memories: memories,
 	}
 }
 
@@ -526,6 +549,156 @@ func (controller *Controller) ResetSession(req *handler.EmptyRequest) error {
 	default:
 		return refuse(ctx, fiber.StatusInternalServerError, err.Error())
 	}
+}
+
+// Texts of the memo answers; the validation ones are those of the memory API.
+const (
+	textHandled        = "這則建議已處理"
+	textMemoryNotFound = "找不到該記憶"
+)
+
+var memoRefusals = []struct {
+	err     error
+	message string
+}{
+	{memory.ErrEmpty, "記憶內容不可為空"},
+	{memory.ErrTooLong, "記憶內容超過字數上限"},
+	{memory.ErrTitleTooLong, "標題最多 60 字"},
+	{memory.ErrTagTooLong, "標籤最多 30 字"},
+	{memory.ErrExpiryFormat, "有效期格式錯誤"},
+	{memory.ErrAtLimit, "此範圍記憶筆數已達上限"},
+}
+
+// SaveMemo is POST /api/inbox/advice/{id}/memo: the memo the operator confirmed becomes a long-term memory; dismissed
+// is true in the answer when the advice was informational and left the list with it.
+func (controller *Controller) SaveMemo(req *handler.EmptyRequest) error {
+	ctx := req.Ctx
+	if ok, err := controller.ready(ctx); !ok {
+		return err
+	}
+	id, valid := candidateID(ctx)
+	if !valid {
+		return refuse(ctx, fiber.StatusNotFound, textAdviceNotFound)
+	}
+	var body struct {
+		Title     string `json:"title"`
+		Content   string `json:"content"`
+		Tag       string `json:"tag"`
+		ExpiresAt string `json:"expires_at"`
+		ReplaceID *int64 `json:"replace_id"`
+	}
+	if err := json.Unmarshal(ctx.Req().Body(), &body); err != nil {
+		return refuse(ctx, fiber.StatusBadRequest, textBadRequest)
+	}
+	saved, err := controller.saveMemo.Handle(ctx.Context(), command.SaveMemoInput{
+		AdviceID: id, ReplaceID: body.ReplaceID,
+		Memo: domain.AdviceMemo{Title: body.Title, Content: body.Content, Tag: body.Tag, ExpiresAt: body.ExpiresAt},
+	})
+	if err == nil {
+		return ctx.JSON(struct {
+			OK        bool  `json:"ok"`
+			MemoryID  int64 `json:"memory_id"`
+			Dismissed bool  `json:"dismissed,omitempty"`
+		}{true, saved.MemoryID, saved.Dismissed})
+	}
+	for _, refusal := range memoRefusals {
+		if errors.Is(err, refusal.err) {
+			return refuse(ctx, fiber.StatusBadRequest, refusal.message)
+		}
+	}
+	switch {
+	case errors.Is(err, domain.ErrAdviceNotFound):
+		return refuse(ctx, fiber.StatusNotFound, textAdviceNotFound)
+	case errors.Is(err, domain.ErrAdviceInvalidState):
+		return refuse(ctx, fiber.StatusBadRequest, textHandled)
+	case errors.Is(err, memory.ErrNotFound):
+		return refuse(ctx, fiber.StatusNotFound, textMemoryNotFound)
+	default:
+		return refuse(ctx, fiber.StatusInternalServerError, err.Error())
+	}
+}
+
+// SetKind is POST /api/inbox/advice/{id}/kind: an open advice becomes an action or information.
+func (controller *Controller) SetKind(req *handler.EmptyRequest) error {
+	ctx := req.Ctx
+	if ok, err := controller.ready(ctx); !ok {
+		return err
+	}
+	id, valid := candidateID(ctx)
+	if !valid {
+		return refuse(ctx, fiber.StatusNotFound, textAdviceNotFound)
+	}
+	var body struct {
+		Kind domain.AdviceKind `json:"kind"`
+	}
+	if err := json.Unmarshal(ctx.Req().Body(), &body); err != nil {
+		return refuse(ctx, fiber.StatusBadRequest, textBadRequest)
+	}
+	switch err := controller.setKind.Handle(ctx.Context(), id, body.Kind); {
+	case err == nil:
+		return ctx.JSON(fiber.Map{"ok": true})
+	case errors.Is(err, domain.ErrAdviceKind):
+		return refuse(ctx, fiber.StatusBadRequest, textBadRequest)
+	case errors.Is(err, domain.ErrAdviceNotFound):
+		return refuse(ctx, fiber.StatusNotFound, textAdviceNotFound)
+	case errors.Is(err, domain.ErrAdviceInvalidState):
+		return refuse(ctx, fiber.StatusBadRequest, textHandled)
+	default:
+		return refuse(ctx, fiber.StatusInternalServerError, err.Error())
+	}
+}
+
+// RelatedMemoryResponse is a memory related to an advice.
+type RelatedMemoryResponse struct {
+	ID           int64   `json:"id"`
+	DisplayTitle string  `json:"display_title"`
+	Tag          *string `json:"tag"`
+	Expired      bool    `json:"expired"`
+	Reason       string  `json:"reason"`
+}
+
+// RelatedCardResponse is another advice related to an advice.
+type RelatedCardResponse struct {
+	ID      int64  `json:"id"`
+	Summary string `json:"summary"`
+	Status  string `json:"status"`
+	Reason  string `json:"reason"`
+}
+
+// Related is GET /api/inbox/advice/{id}/related: the memories and advice that have something to do with it.
+func (controller *Controller) Related(req *handler.EmptyRequest) error {
+	ctx := req.Ctx
+	if ok, err := controller.ready(ctx); !ok {
+		return err
+	}
+	id, valid := candidateID(ctx)
+	if !valid {
+		return refuse(ctx, fiber.StatusNotFound, textAdviceNotFound)
+	}
+	related, err := controller.related.Handle(ctx.Context(), id)
+	switch {
+	case errors.Is(err, domain.ErrAdviceNotFound):
+		return refuse(ctx, fiber.StatusNotFound, textAdviceNotFound)
+	case err != nil:
+		return refuse(ctx, fiber.StatusInternalServerError, err.Error())
+	}
+	memories := make([]RelatedMemoryResponse, 0, len(related.Memories))
+	for _, found := range related.Memories {
+		item := RelatedMemoryResponse{ID: found.ID, DisplayTitle: found.DisplayTitle(), Expired: found.Expired, Reason: found.Reason}
+		if found.Tag != "" {
+			item.Tag = &found.Tag
+		}
+		memories = append(memories, item)
+	}
+	cards := make([]RelatedCardResponse, 0, len(related.Advice))
+	for _, card := range related.Advice {
+		cards = append(cards, RelatedCardResponse(card))
+	}
+	return ctx.JSON(struct {
+		OK       bool                    `json:"ok"`
+		Memories []RelatedMemoryResponse `json:"memories"`
+		Advice   []RelatedCardResponse   `json:"advice"`
+	}{true, memories, cards})
 }
 
 // ImageResponse is one photo of an advice.

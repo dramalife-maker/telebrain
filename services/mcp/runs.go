@@ -14,14 +14,17 @@ const RunTokenPrefix = settingsdomain.ReservedTokenPrefix
 
 const runTokenBytes = 32
 
-// Run is a short-lived agent run the MCP endpoint serves with a reduced set of tools.
+// Run is an agent session the MCP endpoint serves with a reduced set of tools.
 type Run struct {
-	// FollowupID is the followup the run works on; 0 for a scheduled run.
+	// FollowupID is the followup the run works on; 0 for a scheduled run and for a discussion.
 	FollowupID int64
+	// Discussion marks a turn that discusses an inbox advice.
+	Discussion bool
 }
 
-// RunRegistry issues the credentials of the short-lived agent sessions of schedules and followups. A run token is made
-// when the run starts and revoked when it ends; the endpoint offers the session behind it only the tools of its run.
+// RunRegistry issues the credentials of the agent sessions that get fewer tools than the resident brain: the runs of
+// schedules and followups and the turns of advice discussions. A token is made when the run starts and revoked when it
+// ends; the endpoint offers the session behind it only the tools of its run.
 type RunRegistry struct {
 	mutex sync.Mutex
 	runs  map[string]Run
@@ -38,6 +41,11 @@ func (registry *RunRegistry) BeginScheduled() (token string, end func()) {
 // BeginFollowup issues the token of the run of followup id; end revokes it and may be called more than once.
 func (registry *RunRegistry) BeginFollowup(id int64) (token string, end func()) {
 	return registry.begin(Run{FollowupID: id})
+}
+
+// BeginDiscussion issues the token of a turn that discusses an advice; end revokes it and may be called more than once.
+func (registry *RunRegistry) BeginDiscussion() (token string, end func()) {
+	return registry.begin(Run{Discussion: true})
 }
 
 func (registry *RunRegistry) begin(run Run) (string, func()) {

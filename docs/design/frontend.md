@@ -45,6 +45,7 @@ views/
     │   ├── list.js     # 收件匣左欄清單、分組（partitionInbox：待確認、建議、已轉待辦、原生 details 已過期）、摘要行與空狀態
     │   ├── photos.js   # 建議詳情的圖片縮圖（GET /api/inbox/advice/{id}）與放大對話框（原生 dialog，Escape 關閉）
     │   ├── detail.js   # 候選詳情與加入待辦（處理中狀態）、建議詳情各段、草稿占位標示與複製、略過與復原
+    │   ├── memo.js     # 建議的知會／待辦標籤切換、記憶草稿卡（就地編輯、取代舊記憶、記下來）與詳情底部的相關區
     │   └── thread.js   # 建議討論面板（和大腦討論）、輸入與送出、思考中狀態、草稿提議差異與採用/保留、已回答標示連動
     ├── data/           # 情境工具（URL `view=data`）
     │   ├── nav.js      # 情境狀態與載入、左欄（總覽、全域、專案、聊天）與搜尋、標題區、情境選取（showDataSection, selectContext）、共用 DOM 與請求工具（ctxEl, ctxSend）
@@ -89,7 +90,7 @@ views/
 - **依賴順序載入**：瀏覽器依 HTML 標籤順序同步解析並執行。
   1. `js/core/` 必須最先載入：包含基礎工具（`el()`）、頂層狀態宣告與 `events.js`（`onLiveEvent`／`startLiveEvents`）。
   2. `js/shell/icons.js` 排在其他腳本之前（`core/` 之後）：其他腳本的頂層程式碼可以呼叫它。
-  3. 各功能工具腳本：頂層程式碼僅能存取 `core/`、`shell/icons.js` 與所屬檔案內的識別字；跨工具呼叫必須延遲至函式或事件回呼中。其中自動化工具腳本依 `rule.js → list.js → automation.js → rule-editor.js → detail.js → create.js` 依序載入；收件匣工具依 `list.js → photos.js → detail.js → thread.js` 依序載入。
+  3. 各功能工具腳本：頂層程式碼僅能存取 `core/`、`shell/icons.js` 與所屬檔案內的識別字；跨工具呼叫必須延遲至函式或事件回呼中。其中自動化工具腳本依 `rule.js → list.js → automation.js → rule-editor.js → detail.js → create.js` 依序載入；收件匣工具依 `list.js → photos.js → detail.js → memo.js → thread.js` 依序載入。
   4. `js/app.js` 必須最後載入：註冊頁首／日誌等即時事件、呼叫 `startLiveEvents()`、初次 `refreshShell` 以及初始資料載入。
 - **按鈕圖示**：圖示一律取自 `index.html` 開頭的圖示集；腳本用 `iconButton`／`decorateButton`，靜態 HTML 寫同樣的 class（`btn-icon` 或 `btn-icon-text`＋`btn-label`、`tone-*`）與 `<use href="#i-…">`。
 - **無行內程式**：`index.html` 不得包含行內 `<style>` 或不含 `src` 的 `<script>` 區塊。

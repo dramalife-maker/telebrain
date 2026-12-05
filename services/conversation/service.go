@@ -227,6 +227,7 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 		tools = append(tools, mcp.PermissionTitles(tool)...)
 	}
 	rules := service.homeRules(config.Agents)
+	toolServer := domain.MCPServer{Name: mcp.ServerName, URL: fmt.Sprintf("http://%s:%d/mcp", mcpHost, config.MCP.Port), Token: config.MCP.Token}
 	conversationBrain := brain.New(brain.Options{
 		Messenger: messenger, Resolver: service.resolver,
 		SessionReader: service.sessionReader, SessionWriter: service.sessionWriter, Replies: service.replies,
@@ -235,9 +236,7 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 		Topics:     messenger, Files: messenger, SessionDeleter: service.sessionDeleter, Attachments: service.attachmentReceiver(client),
 		Brain: config.Brain, Agents: config.Agents, GroupID: config.Chat.GroupID, HomeThreadID: config.Chat.HomeThreadID,
 		Home: brain.AgentHomes(service.homes, config.Agents), Turns: service.turns,
-		MCPServers: []domain.MCPServer{{
-			Name: mcp.ServerName, URL: fmt.Sprintf("http://%s:%d/mcp", mcpHost, config.MCP.Port), Token: config.MCP.Token,
-		}},
+		MCPServers: []domain.MCPServer{toolServer}, AdviceMCPServers: service.discussion.mcpServers(toolServer),
 		Advice: service.adviceDiscussion(), Followups: service.followups.Notices,
 		Gate: brain.NewToolGate(tools).WithAudit(service.audit), HomeGate: func(agentName, home string) domain.PermissionGate { return rules(agentName, home) },
 	})

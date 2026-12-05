@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"strings"
 )
 
@@ -127,8 +128,14 @@ func separateFieldsEmpty(value any) bool {
 		listFieldEmpty(value, "facts") && listFieldEmpty(value, "questions") && draft == nil
 }
 
-// updateResult is the validated suggest result of an update decision object.
+// updateResult is the validated suggest result of an update decision object; a kind or memo it carries is ignored.
 func updateResult(object any) (AdviceAnalysisResult, error) {
+	if members, isObject := object.(map[string]any); isObject {
+		members = maps.Clone(members)
+		delete(members, "kind")
+		delete(members, "memo")
+		object = members
+	}
 	data, err := json.Marshal(object)
 	if err != nil {
 		return AdviceAnalysisResult{}, fmt.Errorf("update 無法對應建議結果：%w", err)
@@ -140,6 +147,7 @@ func updateResult(object any) (AdviceAnalysisResult, error) {
 	if err := parsed.Validate(); err != nil {
 		return AdviceAnalysisResult{}, err
 	}
+	parsed.Kind = ""
 	return parsed, nil
 }
 

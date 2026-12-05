@@ -158,7 +158,6 @@ const minimumSimilarity = 2
 // The same non-empty tag scores 2 and every distinct character bigram the display titles share scores 1.
 // The target itself, by id, is left out; which candidates the caller may see is the caller's choice.
 func Similar(target Memory, candidates []Memory, limit int) []Memory {
-	wanted := bigrams(target.DisplayTitle())
 	type scored struct {
 		memory Memory
 		score  int
@@ -172,11 +171,7 @@ func Similar(target Memory, candidates []Memory, limit int) []Memory {
 		if target.Tag != "" && candidate.Tag == target.Tag {
 			score = 2
 		}
-		for bigram := range bigrams(candidate.DisplayTitle()) {
-			if wanted[bigram] {
-				score++
-			}
-		}
+		score += SharedBigrams(target.DisplayTitle(), candidate.DisplayTitle())
 		if score >= minimumSimilarity {
 			found = append(found, scored{memory: candidate, score: score})
 		}
@@ -189,6 +184,17 @@ func Similar(target Memory, candidates []Memory, limit int) []Memory {
 		result = append(result, one.memory)
 	}
 	return result
+}
+
+// SharedBigrams counts the distinct character bigrams two texts share, spaces and punctuation left out.
+func SharedBigrams(left, right string) int {
+	wanted, shared := bigrams(left), 0
+	for bigram := range bigrams(right) {
+		if wanted[bigram] {
+			shared++
+		}
+	}
+	return shared
 }
 
 // bigrams are the distinct pairs of neighbouring characters of text without its spaces and punctuation.

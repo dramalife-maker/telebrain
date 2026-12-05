@@ -109,6 +109,9 @@ type Options struct {
 	// Home is the working directory of the sessions of an agent.
 	Home       func(agentName string) (string, error)
 	MCPServers []domain.MCPServer
+	// AdviceMCPServers are the MCP servers of one turn of an advice discussion, which end revokes; nil gives such a turn
+	// MCPServers.
+	AdviceMCPServers func() (servers []domain.MCPServer, end func())
 	// Gate is the gate of a session whose agent cannot be told to ask before every tool.
 	Gate domain.PermissionGate
 	// HomeGate makes the gate of a session in the home of an agent that can; nil leaves every session with Gate.

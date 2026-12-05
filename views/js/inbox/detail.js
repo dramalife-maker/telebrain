@@ -19,12 +19,15 @@ function renderAdviceTodoAction(advice, mainCol) {
   const wrap = document.createElement('div');
   wrap.className = 'inbox-actions-row';
   const dismissBtn = adviceDismissButton(advice);
+  // 知會卡以「記下來」為主要按鈕，待辦卡以「加入待辦」為主
+  const informational = isInformationalAdvice(advice);
+  const memoBtn = adviceMemoButton(advice, informational && !advice.todo_ref);
   if (advice.todo_ref) {
     const done = document.createElement('span');
     done.id = 'inbox-advice-todo';
     done.className = 'inbox-advice-todo';
     done.textContent = '已加入待辦 ' + advice.todo_ref;
-    wrap.append(done, dismissBtn);
+    wrap.append(done, memoBtn, dismissBtn);
     mainCol.appendChild(wrap);
     return;
   }
@@ -44,7 +47,7 @@ function renderAdviceTodoAction(advice, mainCol) {
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.id = 'inbox-advice-accept';
-  btn.className = 'inbox-btn-primary';
+  btn.className = informational ? 'inbox-btn-secondary' : 'inbox-btn-primary';
   btn.disabled = busy;
   if (busy) btn.textContent = '加入中…';
   else decorateButton(btn, { icon: 'plus', label: '加入待辦', withText: true });
@@ -56,7 +59,7 @@ function renderAdviceTodoAction(advice, mainCol) {
   hint.hidden = !busy;
 
   btn.addEventListener('click', () => { handleAcceptAdvice(advice); });
-  wrap.append(btn, dismissBtn, hint);
+  wrap.append(...(informational ? [memoBtn, btn] : [btn, memoBtn]), dismissBtn, hint);
   mainCol.append(errBox, wrap);
 }
 
@@ -89,6 +92,7 @@ async function handleAcceptAdvice(advice) {
           updateInboxBadge(currentInboxData.pending_count);
         }
         item.todo_ref = ref;
+        item.kind = 'action';
         rerenderInboxList();
       }
     }
@@ -129,7 +133,6 @@ async function handleDismissItem(kind, id, title) {
   const isCand = kind === 'candidate';
   const sec = (isCand ? 'candidate-' : 'advice-') + id;
   const dismissUrl = isCand ? `/api/inbox/candidates/${id}/dismiss` : `/api/inbox/advice/${id}/dismiss`;
-  const restoreUrl = isCand ? `/api/inbox/candidates/${id}/restore` : `/api/inbox/advice/${id}/restore`;
 
   let stashedItem = null;
   if (currentInboxData) {
@@ -155,6 +158,14 @@ async function handleDismissItem(kind, id, title) {
     return;
   }
 
+  finishDismiss(kind, id, stashedItem, '已略過「' + title + '」');
+}
+
+// finishDismiss 收掉已在伺服器略過的項目、選下一個，並提供復原的提示。
+function finishDismiss(kind, id, stashedItem, message) {
+  const isCand = kind === 'candidate';
+  const sec = (isCand ? 'candidate-' : 'advice-') + id;
+  const restoreUrl = isCand ? `/api/inbox/candidates/${id}/restore` : `/api/inbox/advice/${id}/restore`;
   if (currentInboxData) {
     if (isCand && currentInboxData.candidates) {
       currentInboxData.candidates = currentInboxData.candidates.filter(c => c.id !== id);
@@ -172,7 +183,7 @@ async function handleDismissItem(kind, id, title) {
   writeView();
 
   if (typeof showTodoToast === 'function') {
-    showTodoToast('已略過「' + title + '」', async () => {
+    showTodoToast(message, async () => {
       const res = await fetch(restoreUrl, { method: 'POST' });
       if (!res.ok) throw new Error('復原失敗');
 
@@ -593,17 +604,22 @@ const PROPOSAL_FIELDS = [
   { key: 'next_step', label: '下一步建議' },
   { key: 'questions', label: '待釐清問題', list: true },
   { key: 'reply_draft', label: '回覆草稿' },
+  { key: 'memo', label: '記憶草稿', text: memo => (memo
+    ? ['標題：' + (memo.title || '（無）'), '內容：' + memo.content, '標籤：' + (memo.tag || '（無）'), '有效期：' + (memo.expires_at || '永久')].join('\n')
+    : '') },
+  { key: 'kind', label: '卡片類型', text: kind => adviceKindLabel(kind) },
 ];
 const PROPOSAL_STALE_NOTE = '建議已有新進展，這份提議是在更新前提出的';
 
-function proposalFieldText(value) {
+function proposalFieldText(field, value) {
+  if (field.text) return field.text(value);
   return Array.isArray(value) ? value.join('\n') : (value || '');
 }
 
 // proposalChanges 是提議裡和目前內容不同的欄位。
 function proposalChanges(proposal, current) {
   return PROPOSAL_FIELDS.filter(field => proposal[field.key] !== undefined && proposal[field.key] !== null
-    && proposalFieldText(proposal[field.key]) !== proposalFieldText(current[field.key]));
+    && proposalFieldText(field, proposal[field.key]) !== proposalFieldText(field, current[field.key]));
 }
 
 // 提議的內容只能以文字節點放入。
@@ -616,14 +632,14 @@ function proposalFieldNode(field, currentValue, proposed) {
   label.textContent = field.label;
   const old = document.createElement('p');
   old.className = 'inbox-proposal-old';
-  old.textContent = proposalFieldText(currentValue) || '（無）';
+  old.textContent = proposalFieldText(field, currentValue) || '（無）';
   const body = document.createElement('p');
   body.className = 'inbox-proposal-body';
-  const text = proposalFieldText(proposed);
+  const text = proposalFieldText(field, proposed);
   if (field.key !== 'reply_draft') {
     body.textContent = text || '（無）';
   } else {
-    const diff = diffDraftProposal(proposalFieldText(currentValue), text);
+    const diff = diffDraftProposal(proposalFieldText(field, currentValue), text);
     label.textContent += diff.overLimit ? ' · 內容較長，未標示改動處' : ' · 綠色是改動處';
     for (const token of diff.tokens) {
       if (token.type !== 'added') {
@@ -640,13 +656,10 @@ function proposalFieldNode(field, currentValue, proposed) {
   return wrap;
 }
 
-// 採用後清單與詳情照提議重畫；討論輸入框裡還沒送出的字保留。
+// 採用後清單與詳情照提議重畫。
 function applyAdoptedProposal(advice, proposal, changes) {
   for (const field of changes) advice[field.key] = proposal[field.key];
-  const typed = el('inbox-thread-input') ? el('inbox-thread-input').value : '';
-  rerenderInboxList();
-  renderInboxDetail('advice-' + advice.id);
-  if (el('inbox-thread-input')) el('inbox-thread-input').value = typed;
+  redrawAdvice(advice);
 }
 
 function updateAdviceDetailProposal(proposal, currentReplyDraft) {
@@ -758,6 +771,7 @@ function updateAdviceDetailAnswers(answers) {
 }
 
 function renderAdviceDetail(advice, container, tz) {
+  const restoreMemoFocus = currentAdviceId === advice.id ? holdMemoFocus() : () => {};
   currentAdviceId = advice.id;
   currentAdviceItem = advice;
   container.replaceChildren();
@@ -797,7 +811,7 @@ function renderAdviceDetail(advice, container, tz) {
   src.className = 'inbox-card-source';
   src.textContent = '來源：' + formatInboxSource(advice.chat_title, advice.thread_title, advice.sent_at, tz);
 
-  metaRow.append(tag, src);
+  metaRow.append(tag, adviceKindButton(advice), src);
 
   const h2 = document.createElement('h2');
   h2.className = 'inbox-detail-title';
@@ -848,7 +862,9 @@ function renderAdviceDetail(advice, container, tz) {
   nP.className = 'inbox-section-body';
   nP.textContent = advice.next_step || '';
   nextSec.append(nH3, nP);
-  mainCol.appendChild(nextSec);
+  // 知會卡與由知會轉成的待辦卡沒有下一步，空的待辦段落不顯示
+  const sparse = isInformationalAdvice(advice) || !advice.next_step;
+  if (!sparse) mainCol.appendChild(nextSec);
 
   // 5. 待釐清問題
   const questions = advice.questions || [];
@@ -867,7 +883,7 @@ function renderAdviceDetail(advice, container, tz) {
     qOl.appendChild(li);
   }
   qSec.append(qH3, qOl);
-  mainCol.appendChild(qSec);
+  if (questions.length || !sparse) mainCol.appendChild(qSec);
 
   // 6. 回覆草稿（必須以文字節點插入，不可用 innerHTML）
   const draftCard = document.createElement('div');
@@ -932,9 +948,20 @@ function renderAdviceDetail(advice, container, tz) {
   mainCol.appendChild(proposalRoot);
 
   draftCard.append(draftHead, draftP);
-  mainCol.appendChild(draftCard);
+  if (rawDraft || !sparse) mainCol.appendChild(draftCard);
+
+  const memoRoot = document.createElement('div');
+  memoRoot.id = 'inbox-memo-root';
+  mainCol.appendChild(memoRoot);
+  renderAdviceMemo(advice);
 
   renderAdviceTodoAction(advice, mainCol);
+
+  const relatedRoot = document.createElement('div');
+  relatedRoot.id = 'inbox-related-root';
+  mainCol.appendChild(relatedRoot);
+  loadAdviceRelated(advice);
+  restoreMemoFocus();
 
   copyBtn.addEventListener('click', async () => {
     const statusEl = el('inbox-copy-status');

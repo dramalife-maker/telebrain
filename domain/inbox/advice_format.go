@@ -43,6 +43,9 @@ func sourceLabel(batch AdviceBatch) string {
 	return chat + " › " + topic
 }
 
+// informationalLabel starts the notification of an advice of kind fyi.
+const informationalLabel = "【知會】"
+
 // FormatInboxAdviceNotification is the home notification of an advice, at most maxLen runes. A text that is too long
 // keeps its header and footer and has its body cut and followed by " [TRUNCATED]"; when header and footer alone do not
 // fit, the first maxLen runes of the whole text.
@@ -61,7 +64,14 @@ func FormatInboxAdviceNotification(batch AdviceBatch, suggestion AdviceAnalysisR
 	}
 
 	header := fmt.Sprintf("💡 [Inbox 建議 #%d]\n來源：%s\n\n", batch.ID, sourceLabel(batch))
-	body := fmt.Sprintf("摘要：%s\n\n下一步建議：%s%s%s", suggestion.Summary, suggestion.NextStep, questions, draft)
+	if suggestion.Kind == KindFYI {
+		header = informationalLabel + header
+	}
+	nextStep := ""
+	if !blank(suggestion.NextStep) {
+		nextStep = "\n\n下一步建議：" + suggestion.NextStep
+	}
+	body := "摘要：" + suggestion.Summary + nextStep + questions + draft
 	full := header + body + noticeFooter
 	if runeCount(full) <= maxLen {
 		return full

@@ -230,3 +230,44 @@ func Test_ShortLived_ScheduledRunCannotCallHeartbeatAdd(t *testing.T) {
 		t.Fatalf("answer %s, checklist %v", answer, err)
 	}
 }
+
+// Feature: 建議討論的工具
+//
+//	Scenario: 討論 session 看不到、也呼叫不了記憶寫入工具，其他與大腦相同
+//	  Given 帶討論 token 的 session、常駐大腦，與收件匣建議工具
+//	  When 各自 tools/list，再以討論 token 呼叫 memory_add、memory_update、memory_remove；結束後再用同一 token
+//	  Then 討論清單恰是大腦清單扣掉三個寫入工具（含 memory_get、inbox_advice_propose）；三個呼叫都回錯誤且沒有寫入；大腦仍有三個；結束後沒有任何工具
+//
+// spectra-scenario: inbox-advice-thread / Discussion session does not see memory writes
+func Test_Discussion_SessionCannotWriteMemories(t *testing.T) {
+	runs := NewRunRegistry()
+	memories, repository, publisher := newMemoryTools()
+	inbox := NewInboxTools(loadedSettings(), nil, nil).WithAdvice(AdviceTools{})
+	handler := NewHandler(newToolsFixture(t, todo.ConnectorCatalog{}).tools, NewMessageTools(relay.New()), memories, newScheduleFixture(nil).tools, inbox, nil, nil, runs)
+	token, end := runs.BeginDiscussion()
+
+	discussion := toolNames(t, postAs(t, handler, token, listRequest))
+	brain := toolNames(t, postAs(t, handler, "main-token", listRequest))
+	answers := []string{
+		postAs(t, handler, token, callRequest("memory_add", `{"content":"x","chat_id":"1001"}`)),
+		postAs(t, handler, token, callRequest("memory_update", `{"memory_id":1,"content":"x","chat_id":"1001"}`)),
+		postAs(t, handler, token, callRequest("memory_remove", `{"memory_id":1,"chat_id":"1001"}`)),
+	}
+	end()
+	ended := toolNames(t, postAs(t, handler, token, listRequest))
+
+	withheld := []string{"memory_add", "memory_update", "memory_remove"}
+	want := slices.DeleteFunc(slices.Clone(brain), func(name string) bool { return slices.Contains(withheld, name) })
+	if !slices.Equal(discussion, want) || len(brain)-len(discussion) != 3 || !slices.Contains(discussion, "memory_get") || !slices.Contains(discussion, "inbox_advice_propose") {
+		t.Fatalf("discussion tools = %v, brain %v", discussion, brain)
+	}
+	for _, answer := range answers {
+		if !strings.Contains(answer, `"error"`) || strings.Contains(answer, `"isError":false`) {
+			t.Errorf("a memory write was not refused: %s", answer)
+		}
+	}
+	rows, err := repository.ListAll(t.Context())
+	if err != nil || len(rows) != 0 || len(publisher.Topics()) != 0 || len(ended) != 0 {
+		t.Fatalf("rows %v %v, published %v, tools after end %v", rows, err, publisher.Topics(), ended)
+	}
+}

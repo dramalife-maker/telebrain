@@ -229,6 +229,7 @@ function renderContextDetail() {
   if (info.project) content.appendChild(buildProjectSection(info.project));
   if (dataSection === 'memories' || dataSection === 'global' || info.chat) content.appendChild(buildMemorySection(dataSection));
   if (dataSection === 'sessions' || info.chat) content.appendChild(buildSessionSection(dataSection));
+  focusPendingMemory();
 }
 
 function renderContextPage() {

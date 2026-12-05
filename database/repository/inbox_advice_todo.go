@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"time"
 
+	"telebrain/domain/inbox"
 	"telebrain/domain/todo"
 
 	"gorm.io/gorm"
@@ -14,11 +15,14 @@ import (
 // must start with UPDATE inbox_advice_batches, which the write observer reads the table from. All of them run inside
 // the transaction of the change they follow.
 
-// linkAdviceTodo records the todo of an open advice that has none, and resolves it when that todo is already closed;
-// linked is false when the advice takes no todo.
+// setResultKind sets the kind, bound once, in a readable result_json and leaves any other as it is.
+const setResultKind = `result_json = CASE WHEN json_valid(result_json) THEN json_set(result_json, '$.kind', ?) ELSE result_json END`
+
+// linkAdviceTodo records the todo of an open advice that has none, makes it an action, and resolves it when that todo
+// is already closed; linked is false when the advice takes no todo.
 func linkAdviceTodo(tx *gorm.DB, adviceID int64, todoRef string, now time.Time) (linked bool, err error) {
-	result := tx.Exec(`UPDATE inbox_advice_batches SET todo_ref = ?, updated_at = ?
-		WHERE id = ? AND `+openPredicate+` AND todo_ref IS NULL`, todoRef, stamp(now), adviceID)
+	result := tx.Exec(`UPDATE inbox_advice_batches SET todo_ref = ?, `+setResultKind+`, updated_at = ?
+		WHERE id = ? AND `+openPredicate+` AND todo_ref IS NULL`, todoRef, inbox.KindAction, stamp(now), adviceID)
 	if result.Error != nil {
 		return false, fmt.Errorf("record the todo of advice %d: %w", adviceID, result.Error)
 	}

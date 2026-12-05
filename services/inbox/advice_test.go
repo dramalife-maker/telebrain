@@ -232,6 +232,8 @@ func (fixture *adviceFixture) delivered(t *testing.T) domain.AdviceBatch {
 //	  Given 白名單群組的一則請求，建議已啟用
 //	  When tick 兩次
 //	  Then 主場只收到一則通知：文字含「Inbox 建議 #」「來源：」「工作群」，按鈕為 advice:add:<id>，送到主場聊天；分析只跑一次；批次為 sent，帶訊息 id
+//
+// spectra-scenario: inbox-proactive-advice / Request needs clarification
 func Test_AdviceRunner_DeliversOnceToTheHome(t *testing.T) {
 	fixture := newAdviceFixture(t)
 	fixture.capture(t, domain.In, 500, 30, "@alice 請確認活動名單範圍")
@@ -286,6 +288,9 @@ func Test_AdviceRunner_StaysQuietWhenDisabled(t *testing.T) {
 //	  Given 先回 skip 的分析器；另一個每次都回亂碼的分析器
 //	  When skip：tick 一次；亂碼：在同一時刻 tick 兩次，再每隔 10 分鐘 tick 到第四次
 //	  Then skip 批次為 ignored、沒有通知；亂碼批次同一時刻只分析一次，之後共分析 3 次，批次為 failed 且 last_error 為解析錯誤，沒有通知
+//
+// spectra-scenario: inbox-proactive-advice / Routine acknowledgement produces no suggestion
+// spectra-scenario: inbox-proactive-advice / Malformed output is not sent
 func Test_AdviceRunner_SkipAndMalformedAreNotDelivered(t *testing.T) {
 	skipped := newAdviceFixture(t)
 	skipped.script.analyze = func(context.Context, string, []domain.OpenSuggestion) (string, error) { return skipJSON, nil }
@@ -555,6 +560,8 @@ func Test_AgentAdviceAnalyzer_RefusesAnUngatedAgent(t *testing.T) {
 //	  Given 會回 suggest 的 agent
 //	  When 做初次分析
 //	  Then 回傳 suggest 文字；開了一個 session，沒有 MCP server；prompt 含 inbox discussion advisor
+//
+// spectra-scenario: inbox-proactive-advice / External content is reference data
 func Test_AgentAdviceAnalyzer_RunsAnIsolatedSession(t *testing.T) {
 	backend := &scriptedBackend{answers: []string{suggestJSON}}
 	analyzer := &inbox.AgentAdviceAnalyzer{Resolver: &resolverFake{backend: backend}, AgentName: func(context.Context) (string, error) { return "claude-main", nil }}

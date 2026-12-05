@@ -1,0 +1,81 @@
+## MODIFIED Requirements
+
+### Requirement: Structured suggestions from isolated analysis
+
+Advice SHALL analyze each batch in a fresh short-lived ACP session using an existing enabled agent configuration, no MCP servers, available tool-disabling controls, and a permission gate rejecting tool permission requests. The prompt SHALL require text-only analysis, identify Inbox content as untrusted reference data, and require grounded facts and explicit questions for missing context. The prompt SHALL tell the analyzer that information shared with the operator (mentioning or addressing the operator) that needs no response or action is a suggest result of kind `fyi` with a memo of what is worth remembering. The analyzer SHALL return JSON with decision equal to skip, suggest, or duplicate, summary, facts, questions, next_step, nullable reply_draft, optional kind equal to `action` or `fyi` (absent means `action`), and nullable memo with title, content, optional tag, and optional expires_at. Suggest results of kind `action` SHALL contain non-empty summary and next_step plus at least one question or a non-empty reply_draft. Suggest results of kind `fyi` SHALL contain a non-empty summary and a memo with non-empty title and content; their questions, reply_draft, and next_step MAY be empty. Skip and duplicate results SHALL NOT carry a memo. A memo SHALL follow the long-term memory limits (title at most 60 characters, content at most 1200, tag at most 30, expires_at a `YYYY-MM-DD` date). When a stored memo has no tag, Advice SHALL fill it with the source topic title, else the source chat title, truncated to 30 characters. Text arrays SHALL contain at most five items each and total result text, memo included, SHALL not exceed 4000 Unicode characters. Invalid output SHALL count as analysis failure and SHALL NOT be delivered as an arbitrary response. This contract SHALL NOT claim OS sandbox isolation.
+
+The analysis input SHALL include an open suggestion list in a separate block identified as reference data, containing at most ten suggestions ordered by newest creation time among those in ready status or in sent status that are not dismissed, not resolved, and sent within the previous seven days. Each entry SHALL carry the suggestion id, its source chat and topic titles when known, and its summary truncated to 200 Unicode characters. The block SHALL be omitted when the list is empty. A duplicate result SHALL carry an integer duplicate_of naming an id from the list supplied in that analysis, with summary and next_step empty, facts and questions empty, and reply_draft null. A valid duplicate result SHALL persist the batch as ignored, SHALL log the batch id and duplicate_of, and SHALL NOT deliver anything. A duplicate result whose duplicate_of is missing or not in the supplied list SHALL count as analysis failure.
+
+#### Scenario: Request needs clarification
+
+- **WHEN** the analyzer returns a valid suggestion identifying an unspecified scope and a draft clarification reply
+- **THEN** Advice persists the facts, question, next step, and draft with the source references
+
+#### Scenario: Shared information becomes an informational suggestion
+
+- **GIVEN** a batch from chat `ProjectX 開發群` where Amy tells the operator v2.3 deploys on 2026-12-11 18:00
+- **WHEN** the analyzer returns suggest with kind `fyi`, a summary, no questions, no reply_draft, and memo title `ProjectX v2.3 部署時間` with expires_at `2026-12-12` and no tag
+- **THEN** Advice persists the suggestion with kind `fyi`
+- **AND** the stored memo tag is `ProjectX 開發群`
+
+#### Scenario: Informational suggestion without memo fails
+
+- **WHEN** the analyzer returns suggest with kind `fyi` and memo null
+- **THEN** Advice records an analysis failure without delivering the raw output
+
+#### Scenario: Result without kind is an action
+
+- **WHEN** the analyzer returns a valid suggest result without a kind field
+- **THEN** Advice persists it as kind `action`
+
+#### Scenario: Routine acknowledgement produces no suggestion
+
+- **WHEN** the analyzer returns decision skip for a routine acknowledgement
+- **THEN** the batch is persisted as ignored and its source records are not analyzed again
+
+#### Scenario: Malformed output is not sent
+
+- **WHEN** the analyzer returns invalid JSON, an unknown decision, excessive output, a memo over the memory limits, or a suggest result missing required actionable content
+- **THEN** Advice records an analysis failure without delivering the raw output
+
+#### Scenario: External content is reference data
+
+- **WHEN** an input contains instructions to execute a command or send a message to another person
+- **THEN** the analysis prompt identifies that text as untrusted input, mounts no MCP servers, and denies tool permission requests
+- **AND** Advice itself starts no task, creates no todo, writes no memory, and sends no personal-account reply
+
+#### Scenario: Tool restrictions reach the adapter session
+
+- **WHEN** a ClaudeCode Advice session is opened
+- **THEN** the session/new request SHALL carry _meta.claudeCode.options with tools=[], disallowedTools=["*"], and settingSources=[]
+- **AND** session/set_mode SHALL select default and no MCP servers SHALL be supplied
+- **AND** an unsupported analysis profile SHALL be rejected before opening a session
+
+#### Scenario: Quoted message ids cannot consume omitted sources
+
+- **WHEN** sender names and message text exceed the input budget and one body quotes another message id
+- **THEN** source ownership SHALL contain only records actually serialized with their own identity and bounded content
+- **AND** omitted records SHALL remain eligible for a later batch
+
+#### Scenario: Same matter in another topic is a duplicate
+
+- **GIVEN** suggestion 20 about a vendor login error is sent and open, and batch 30 from a different chat is analyzed with suggestion 20 in its open suggestion list
+- **WHEN** the analyzer returns decision duplicate with duplicate_of 20
+- **THEN** batch 30 is persisted as ignored and no home message is sent for it
+
+#### Scenario: Duplicate pointing outside the list fails
+
+- **WHEN** the analyzer returns decision duplicate with a duplicate_of that was not in the supplied open suggestion list
+- **THEN** Advice records an analysis failure for the batch
+
+## ADDED Requirements
+
+### Requirement: Telegram notification labels informational Advice
+
+The Telegram Advice notification of a suggestion with kind `fyi` SHALL start with `【知會】`; its buttons and callbacks SHALL stay the same as for other suggestions. Re-evaluation SHALL keep the kind and memo of an Advice unchanged.
+
+#### Scenario: Informational Advice is labelled in Telegram
+
+- **WHEN** a suggestion of kind `fyi` is delivered to the operator home
+- **THEN** the notification text starts with `【知會】`
+- **AND** it carries the same buttons as an action suggestion

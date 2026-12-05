@@ -274,8 +274,8 @@ func provideInboxTools(
 
 // provideDiscussion is the running brain as the advice discussion sees it; the brain finds the advice a reply belongs
 // to through the repository.
-func provideDiscussion(advice inboxdomain.AdviceRepository, sessions *repository.InboxAdviceRepository, runner *inboxservice.AdviceRunner, photos *inboxservice.PhotoStore, now func() time.Time) *conversation.Discussion {
-	return &conversation.Discussion{Advice: &inboxservice.Discussion{Repo: advice, Sessions: sessions, Delivery: runner, Photos: photos, Now: now}}
+func provideDiscussion(advice inboxdomain.AdviceRepository, sessions *repository.InboxAdviceRepository, runner *inboxservice.AdviceRunner, photos *inboxservice.PhotoStore, runs *mcp.RunRegistry, now func() time.Time) *conversation.Discussion {
+	return &conversation.Discussion{Advice: &inboxservice.Discussion{Repo: advice, Sessions: sessions, Delivery: runner, Photos: photos, Now: now}, Tokens: runs}
 }
 
 // provideInboxTitles resolves chat titles from the dialogs of the user client.

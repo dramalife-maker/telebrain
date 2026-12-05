@@ -369,6 +369,8 @@ async function fixture(browser, options = {}) {
     if (url.pathname === '/api/followups') body = { ok: true, followups: [] };
     if (url.pathname === '/api/projects') body.projects = options.projects || [];
     if (url.pathname === '/api/memories') body.memories = options.memories || [];
+    if (url.pathname === '/api/memories/tags') body.tags = options.memoryTags || [];
+    if (/^\/api\/inbox\/advice\/\d+\/related$/.test(url.pathname)) Object.assign(body, { memories: [], advice: [] }, (options.related || {})[url.pathname]);
     if (url.pathname === '/api/sessions') body.sessions = options.sessions || [];
     if (options.readDelay && options.readDelay[url.pathname]) await new Promise(resolve => setTimeout(resolve, options.readDelay[url.pathname]));
     if (options.readStatus && options.readStatus[url.pathname]) {
@@ -9385,6 +9387,196 @@ async function check(name, body) {
       await context.close();
     });
 
+    const memoAdvice = (id, more) => ({
+      id, chat_title: 'ProjectX 開發群', thread_title: null, summary: 'v2.3 部署時間', facts: ['週五 18:00'], next_step: '', questions: [], reply_draft: null,
+      sent_at: '2026-12-05 03:00:00', todo_ref: null, expired: false, kind: 'fyi', memo_tag: 'ProjectX 開發群', memories: [],
+      memo: { title: 'ProjectX v2.3 部署時間', content: '2026-12-11 18:00 部署', tag: 'ProjectX', expires_at: '2999-12-12' }, ...more,
+    });
+    const openAdvice = async (section, advice, extra = {}) => {
+      const inbox = { ok: true, enabled: true, pending_count: advice.length, candidates: [], advice };
+      const fx = await fixture(browser, { inbox, ...extra });
+      await fx.page.goto('http://telebrain.test/?view=inbox&section=' + section);
+      await fx.page.locator('#inbox-advice-dismiss').waitFor();
+      return fx;
+    };
+    const actionRow = page => page.locator('#inbox-advice-dismiss').evaluate(node => [...node.parentElement.querySelectorAll('button, .inbox-advice-todo')]
+      .map(child => child.id + (child.classList.contains('inbox-btn-primary') ? ' primary' : '')));
+    const memoReply = more => route => route.fulfill({ json: { ok: true, memory_id: 231, ...more } });
+
+    // spectra-scenario: inbox-console / Informational Advice shows its label
+    // spectra-scenario: inbox-console / Owner turns an informational Advice into an action
+    await check('informational advice is labelled and the label switches the kind', async () => {
+      const { context, page, calls, errors } = await openAdvice('advice-212', [memoAdvice(212), memoAdvice(215, { kind: 'action', memo: null, next_step: '回覆' })], { write: route => route.fulfill({ json: { ok: true } }) });
+      assert.equal(await page.locator('#inbox-list-items [data-section="advice-212"] .inbox-kind').textContent(), '知會');
+      assert.equal(await page.locator('#inbox-list-items [data-section="advice-215"] .inbox-kind').count(), 0);
+      assert.equal(await page.locator('#inbox-advice-kind').textContent(), '知會');
+      assert.deepEqual(await actionRow(page), ['inbox-advice-memo-save primary', 'inbox-advice-accept', 'inbox-advice-dismiss']);
+
+      await page.locator('#inbox-advice-kind').click();
+      await page.waitForFunction(() => document.getElementById('inbox-advice-kind').textContent === '待辦');
+      assert.deepEqual(calls.at(-1), { path: '/api/inbox/advice/212/kind', method: 'POST', body: { kind: 'action' } });
+      assert.deepEqual(await actionRow(page), ['inbox-advice-accept primary', 'inbox-advice-memo-save', 'inbox-advice-dismiss']);
+      assert.equal(await page.locator('#inbox-list-items [data-section="advice-212"] .inbox-kind').count(), 0);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: inbox-console / Adding to todos switches the action row
+    await check('adding an informational advice to todos makes saving keep it', async () => {
+      const write = route => route.request().url().endsWith('/accept') ? route.fulfill({ json: { ok: true, ref: '60' } }) : memoReply()(route);
+      const { context, page, errors } = await openAdvice('advice-212', [memoAdvice(212)], { write });
+      await page.locator('#inbox-advice-accept').click();
+      await page.waitForFunction(() => document.getElementById('inbox-advice-todo'));
+      assert.equal(await page.locator('#inbox-advice-kind').textContent(), '待辦');
+      assert.deepEqual(await actionRow(page), ['inbox-advice-todo', 'inbox-advice-memo-save', 'inbox-advice-dismiss']);
+
+      await page.locator('#inbox-advice-memo-save').click();
+      await page.locator('.inbox-memo-saved').waitFor();
+      assert.equal(await page.locator('#inbox-list-items [data-section="advice-212"]').count(), 1);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: inbox-console / Informational memo is saved in one press
+    await check('an informational memo is saved in one press and can be undone', async () => {
+      const write = route => route.request().url().endsWith('/restore') ? route.fulfill({ json: { ok: true } }) : memoReply({ dismissed: true })(route);
+      const { context, page, calls, errors } = await openAdvice('advice-212', [memoAdvice(212)], { write });
+      const card = page.locator('#inbox-memo-card');
+      assert.equal(await card.locator('.inbox-memo-title').textContent(), 'ProjectX v2.3 部署時間');
+      assert.equal(await card.locator('.inbox-memo-content').textContent(), '2026-12-11 18:00 部署');
+      assert.deepEqual(await card.locator('.inbox-memo-chip').allTextContents(), ['ProjectX', '有效到 2999/12/12']);
+      assert.match(await card.innerText(), /內容來自收件匣，存之前請確認/);
+      assert.equal(await card.locator('input[type="radio"]').count(), 0, 'nothing related to replace');
+
+      await page.locator('#inbox-advice-memo-save').click();
+      await page.waitForFunction(() => !document.querySelector('#inbox-list-items [data-section="advice-212"]'));
+      assert.deepEqual(calls.at(-1), { path: '/api/inbox/advice/212/memo', method: 'POST', body: { title: 'ProjectX v2.3 部署時間', content: '2026-12-11 18:00 部署', tag: 'ProjectX', expires_at: '2999-12-12' } });
+      assert.equal(await page.locator('#todo-toast-text').textContent(), '已記下 #231 · 卡片已收進已處理');
+      await page.locator('#todo-toast-undo').click();
+      await page.locator('#inbox-list-items [data-section="advice-212"]').waitFor();
+      assert.equal(calls.at(-1).path, '/api/inbox/advice/212/restore');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: inbox-console / Owner edits the draft and replaces an old memory
+    await check('the owner edits the memo draft and replaces an old memory', async () => {
+      let refused = true;
+      const write = route => {
+        if (!refused) return memoReply({ dismissed: true })(route);
+        refused = false;
+        return route.fulfill({ status: 400, json: { ok: false, error: '標題最多 60 字' } });
+      };
+      const related = { '/api/inbox/advice/212/related': { memories: [{ id: 17, display_title: 'ProjectX v2.2 部署時間', tag: 'ProjectX', expired: true, reason: '同標籤、標題相近' }] } };
+      const { context, page, calls, errors } = await openAdvice('advice-212', [memoAdvice(212)], { write, related, memoryTags: ['ProjectX', '部門'] });
+      const card = page.locator('#inbox-memo-card');
+      await card.locator('label', { hasText: '取代 #17 ProjectX v2.2 部署時間（已過期）' }).waitFor();
+      assert.equal(await card.getByRole('radio', { name: '新增一筆' }).isChecked(), true);
+
+      await card.locator('.inbox-memo-edit').click();
+      await card.locator('datalist option').first().waitFor({ state: 'attached' });
+      assert.deepEqual(await card.locator('datalist option').evaluateAll(nodes => nodes.map(node => node.value)), ['ProjectX', '部門']);
+      await card.locator('.inbox-memo-input-title').fill('v2.3 部署改週日');
+      const redrawn = await card.locator('.inbox-memo-input-title').evaluate(node => { node.setSelectionRange(2, 2); node.dataset.before = '1'; window.__tbEventSource._emit('inbox', '{}'); return true; });
+      assert(redrawn);
+      await page.waitForFunction(() => { const input = document.querySelector('#inbox-memo-card .inbox-memo-input-title'); return input && !input.dataset.before; });
+      assert.deepEqual(await page.evaluate(() => [document.activeElement.value, document.activeElement.selectionStart]), ['v2.3 部署改週日', 2], 'a live redraw keeps the typed draft and the cursor');
+      await card.getByRole('button', { name: '+1 週' }).click();
+      assert.equal(await card.locator('.inbox-memo-input-expires').inputValue(), '2999-12-19');
+      await card.getByRole('button', { name: '完成編輯' }).click();
+      assert.equal(await card.locator('.inbox-memo-title').textContent(), 'v2.3 部署改週日');
+      assert.equal(calls.length, 0, 'finishing the edit sends nothing');
+      await card.locator('label', { hasText: '取代 #17' }).click();
+
+      await page.locator('#inbox-advice-memo-save').click();
+      await card.locator('.inbox-error', { hasText: '標題最多 60 字' }).waitFor();
+      assert.equal(await card.locator('.inbox-memo-title').textContent(), 'v2.3 部署改週日', 'an error keeps the draft');
+      await page.locator('#inbox-advice-memo-save').click();
+      await page.waitForFunction(() => !document.querySelector('#inbox-list-items [data-section="advice-212"]'));
+      assert.deepEqual(calls.at(-1).body, { title: 'v2.3 部署改週日', content: '2026-12-11 18:00 部署', tag: 'ProjectX', expires_at: '2999-12-19', replace_id: 17 });
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: inbox-console / Action Advice without memo opens a prefilled form
+    // spectra-scenario: inbox-console / Saved action Advice shows the memory
+    await check('an action advice without memo opens a prefilled form and then shows the memory', async () => {
+      const summary = '請確認'.repeat(30);
+      const advice = memoAdvice(215, { kind: 'action', memo: null, summary, facts: ['事實一', '事實二'], next_step: '回覆', thread_title: '部署', memo_tag: '部署' });
+      const memories = [{ id: 232, content: 'x', title: null, display_title: 'x', tag: null, expired: false, chat_id: null, is_global: true, expires_at: null, source_advice_id: 215 }];
+      const { context, page, calls, errors } = await openAdvice('advice-215', [advice], { write: memoReply({ memory_id: 232 }), memories });
+      assert.equal(await page.locator('#inbox-memo-card').count(), 0);
+
+      await page.locator('#inbox-advice-memo-save').click();
+      const card = page.locator('#inbox-memo-card');
+      assert.equal(await card.locator('.inbox-memo-input-title').inputValue(), summary.slice(0, 60));
+      assert.equal(await card.locator('.inbox-memo-input-content').inputValue(), summary + '\n事實一\n事實二');
+      assert.equal(await card.locator('.inbox-memo-input-tag').inputValue(), '部署');
+      assert.equal(await card.locator('.inbox-memo-input-expires').inputValue(), '');
+      assert.equal(calls.length, 0, 'the first press only opens the form');
+
+      await page.locator('#inbox-advice-memo-save').click();
+      await page.locator('.inbox-memo-saved', { hasText: '已記下 #232' }).waitFor();
+      assert.deepEqual(calls.at(-1).body, { title: summary.slice(0, 60), content: summary + '\n事實一\n事實二', tag: '部署', expires_at: '' });
+      assert.equal(await page.locator('#inbox-list-items [data-section="advice-215"]').count(), 1);
+      await page.locator('.inbox-memo-saved button', { hasText: '#232' }).click();
+      await page.waitForFunction(() => new URL(location.href).searchParams.get('view') === 'data' && document.activeElement?.dataset.id === '232');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: inbox-console / Related section expands a memory
+    await check('the related section expands a memory and selects an open advice', async () => {
+      const related = { '/api/inbox/advice/212/related': {
+        memories: [{ id: 198, display_title: '測試環境網址', tag: 'ProjectX', expired: false, reason: '同標籤' }],
+        advice: [{ id: 209, summary: 'hotfix 流程', status: '待處理', reason: '同群組' }, { id: 188, summary: 'v2.2 部署通知全文', status: '已處理', reason: '同話題' }],
+      } };
+      const memories = [{ id: 198, content: 'https://staging.test.invalid，帳號找 Amy', display_title: '測試環境網址' }];
+      const { context, page, errors } = await openAdvice('advice-212', [memoAdvice(212), memoAdvice(209, { summary: 'hotfix 流程' })], { related, memories });
+      const section = page.locator('#inbox-related');
+      await section.waitFor();
+      assert.equal(await section.locator('h3').evaluate(node => node.firstChild.textContent), '相關 · 3');
+      assert.deepEqual(await section.locator('.inbox-related-item').evaluateAll(nodes => nodes.map(node => [node.querySelector('.inbox-related-kind').textContent, node.querySelector('.inbox-related-reason').textContent, node.classList.contains('is-old')])),
+        [['記憶', '同標籤', false], ['卡片', '同群組 · 待處理', false], ['卡片', '同話題 · 已處理', true]]);
+
+      await section.locator('.inbox-related-item', { hasText: '#198' }).click();
+      await section.locator('.inbox-related-peek', { hasText: '帳號找 Amy' }).waitFor();
+      await section.locator('.inbox-related-item', { hasText: '#188' }).click();
+      await section.locator('.inbox-related-peek', { hasText: 'v2.2 部署通知全文' }).waitFor();
+      await section.locator('.inbox-related-item', { hasText: '#209' }).click();
+      await page.waitForFunction(() => document.querySelector('#inbox-list-items [aria-current="true"]')?.dataset.section === 'advice-209');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: inbox-console / No related items hides the section
+    await check('nothing related leaves no related section', async () => {
+      const { context, page, errors } = await openAdvice('advice-212', [memoAdvice(212)]);
+      await page.waitForResponse(response => response.url().endsWith('/related'), { timeout: 2000 }).catch(() => {});
+      await page.waitForTimeout(200);
+      assert.equal(await page.locator('#inbox-related').count(), 0);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('the proposal box shows the proposed memo and kind', async () => {
+      const proposal = { memo: { title: 'ProjectX v2.3 部署時間', content: '2026-12-11 18:00 部署', tag: 'ProjectX', expires_at: '2999-12-13' }, kind: 'action', stale: false };
+      const thread = { messages: [], proposal, answers: {}, reply_draft: null, busy: false };
+      const { context, page, errors } = await openAdvice('advice-212', [memoAdvice(212)], { thread, write: route => route.fulfill({ json: { ok: true } }) });
+      const box = page.locator('.inbox-proposal-box');
+      await box.waitFor();
+      assert.deepEqual(await box.locator('.inbox-proposal-label').allTextContents(), ['記憶草稿', '卡片類型']);
+      assert.match(await box.locator('[data-field="memo"] .inbox-proposal-old').textContent(), /有效期：2999-12-12/);
+      assert.match(await box.locator('[data-field="memo"] .inbox-proposal-body').textContent(), /有效期：2999-12-13/);
+      assert.equal(await box.locator('[data-field="kind"] .inbox-proposal-old').textContent(), '知會');
+      assert.equal(await box.locator('[data-field="kind"] .inbox-proposal-body').textContent(), '待辦');
+      await page.locator('#inbox-proposal-adopt').click();
+      await page.waitForFunction(() => document.getElementById('inbox-advice-kind').textContent === '待辦');
+      assert.deepEqual(await page.locator('#inbox-memo-card .inbox-memo-chip').allTextContents(), ['ProjectX', '有效到 2999/12/13']);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
     // spectra-scenario: inbox-console / Advice added to todos moves to its own group
     await check('advice added to todos has its own group and is not counted', async () => {
       const entry = (id, extra) => ({ id, chat_title: '客戶群', summary: '事項 ' + id, next_step: '回覆', questions: [], reply_draft: '', todo_ref: null, expired: false, ...extra });
@@ -9449,7 +9641,7 @@ async function check(name, body) {
         };
       });
       assert.equal(pendingRow.same, true);
-      assert.deepEqual(pendingRow.children, ['inbox-advice-accept', 'inbox-advice-dismiss', 'inbox-busy-hint']);
+      assert.deepEqual(pendingRow.children, ['inbox-advice-accept', 'inbox-advice-memo-save', 'inbox-advice-dismiss', 'inbox-busy-hint']);
       assert.equal(await page.locator('#inbox-advice-dismiss').getAttribute('class'), 'inbox-btn-secondary btn-icon');
       assert.deepEqual(await page.locator('#inbox-advice-accept, #inbox-advice-dismiss').evaluateAll(nodes => nodes.map(node => [node.textContent, node.getAttribute('aria-label'), node.querySelector('use').getAttribute('href')])), [['加入待辦', null, '#i-plus'], ['', '略過', '#i-x']]);
       await page.locator('#inbox-advice-accept').click();
@@ -9465,7 +9657,7 @@ async function check(name, body) {
         };
       });
       assert.equal(addedRow.same, true);
-      assert.deepEqual(addedRow.children, ['inbox-advice-todo', 'inbox-advice-dismiss']);
+      assert.deepEqual(addedRow.children, ['inbox-advice-todo', 'inbox-advice-memo-save', 'inbox-advice-dismiss']);
       assert.equal(await page.locator('#inbox-list-items [data-section="advice-70"]').count(), 1);
       await context.close();
     });
@@ -9502,7 +9694,7 @@ async function check(name, body) {
         };
       });
       assert.equal(addedRow.same, true);
-      assert.deepEqual(addedRow.children, ['inbox-advice-todo', 'inbox-advice-dismiss']);
+      assert.deepEqual(addedRow.children, ['inbox-advice-todo', 'inbox-advice-memo-save', 'inbox-advice-dismiss']);
       assert.equal(await page.locator('#inbox-advice-dismiss').getAttribute('class'), 'inbox-btn-secondary btn-icon');
       await context.close();
     });

@@ -9,6 +9,7 @@ import (
 	"telebrain/application/inbox/query"
 	"telebrain/application/userclient/unit_test/fake"
 	"telebrain/domain/inbox"
+	"telebrain/domain/memory"
 	settingsdomain "telebrain/domain/settings"
 )
 
@@ -39,6 +40,13 @@ func (repository adviceFake) SurfacedSources(context.Context) (map[inbox.SourceR
 	return repository.surfaced, nil
 }
 
+// memoriesFake has saved no memory.
+type memoriesFake struct{}
+
+func (memoriesFake) ListBySourceAdvice(context.Context, []int64) ([]memory.Memory, error) {
+	return nil, nil
+}
+
 type stateFake struct{ last *time.Time }
 
 func (state stateFake) LastEnd(context.Context) (*time.Time, error) { return state.last, nil }
@@ -65,7 +73,7 @@ func Test_ListInbox_FlagsExpiredCandidates(t *testing.T) {
 		{ID: 1, CreatedAt: now.AddDate(0, 0, -8)},
 	}}
 
-	listing, err := query.NewListInbox(loaded(true), candidates, stateFake{last: &last}, adviceFake{}, func() time.Time { return now }).Handle(t.Context())
+	listing, err := query.NewListInbox(loaded(true), candidates, stateFake{last: &last}, adviceFake{}, memoriesFake{}, func() time.Time { return now }).Handle(t.Context())
 
 	if err != nil || !listing.Enabled || len(listing.Candidates) != 2 || listing.Candidates[0].ID != 2 || listing.Candidates[0].Expired || !listing.Candidates[1].Expired || listing.PendingCount != 1 ||
 		listing.LastDigestAt == nil || !listing.LastDigestAt.Equal(last) || listing.NextDigestAt == nil || !listing.NextDigestAt.Equal(time.Date(2026, 11, 22, 20, 0, 0, 0, taipei)) {
@@ -85,9 +93,9 @@ func Test_ListInbox_DisabledWithoutConfiguration(t *testing.T) {
 	empty := &fake.Settings{Result: settingsdomain.LoadResult{State: settingsdomain.LoadStateEmpty}}
 	unreadable := &fake.Settings{LoadError: errors.New("database is locked")}
 
-	off, offErr := query.NewListInbox(loaded(false), broken, stateFake{}, adviceFake{}, now).Handle(t.Context())
-	none, noneErr := query.NewListInbox(empty, broken, stateFake{}, adviceFake{}, now).Handle(t.Context())
-	enabled, enabledErr := query.NewListInbox(unreadable, broken, stateFake{}, adviceFake{}, now).Enabled(t.Context())
+	off, offErr := query.NewListInbox(loaded(false), broken, stateFake{}, adviceFake{}, memoriesFake{}, now).Handle(t.Context())
+	none, noneErr := query.NewListInbox(empty, broken, stateFake{}, adviceFake{}, memoriesFake{}, now).Handle(t.Context())
+	enabled, enabledErr := query.NewListInbox(unreadable, broken, stateFake{}, adviceFake{}, memoriesFake{}, now).Enabled(t.Context())
 
 	if offErr != nil || off.Enabled || noneErr != nil || none.Enabled || enabledErr == nil || enabled {
 		t.Fatalf("off %+v %v, none %+v %v, enabled %v %v", off, offErr, none, noneErr, enabled, enabledErr)
@@ -117,7 +125,7 @@ func Test_ListInbox_ListsAdviceAndHidesItsSources(t *testing.T) {
 		},
 	}
 
-	listing, err := query.NewListInbox(loaded(true), candidates, stateFake{}, advice, func() time.Time { return now }).Handle(t.Context())
+	listing, err := query.NewListInbox(loaded(true), candidates, stateFake{}, advice, memoriesFake{}, func() time.Time { return now }).Handle(t.Context())
 
 	if err != nil || len(listing.Candidates) != 1 || listing.Candidates[0].MessageID != 2 || len(listing.Advice) != 2 || listing.PendingCount != 2 {
 		t.Fatalf("listing %+v, err %v", listing, err)
@@ -141,7 +149,7 @@ func Test_ListInbox_AdviceAddedToTodosIsNotPending(t *testing.T) {
 	sent, reference := now.Add(-time.Hour), "58"
 	advice := adviceFake{active: []inbox.AdviceBatch{{ID: 197, SentAt: &sent, TodoRef: &reference}}}
 
-	listing, err := query.NewListInbox(loaded(true), candidatesFake{}, stateFake{}, advice, func() time.Time { return now }).Handle(t.Context())
+	listing, err := query.NewListInbox(loaded(true), candidatesFake{}, stateFake{}, advice, memoriesFake{}, func() time.Time { return now }).Handle(t.Context())
 
 	if err != nil || len(listing.Advice) != 1 || listing.Advice[0].TodoRef == nil || *listing.Advice[0].TodoRef != "58" || listing.PendingCount != 0 {
 		t.Fatalf("listing %+v, err %v", listing, err)

@@ -30,6 +30,9 @@ type ProposeAdviceInput struct {
 	NextStep   *string
 	Questions  *[]string
 	Answers    []QuestionAnswer
+	// Memo replaces the whole memo of the advice; Kind is action or fyi.
+	Memo *inbox.AdviceMemo
+	Kind *inbox.AdviceKind
 }
 
 // proposedText is the trimmed text, nil when there is none.
@@ -70,10 +73,24 @@ func (input ProposeAdviceInput) proposal() (inbox.AdviceProposal, error) {
 	if err != nil {
 		return inbox.AdviceProposal{}, err
 	}
-	return inbox.AdviceProposal{
+	proposal := inbox.AdviceProposal{
 		Summary: proposedText(input.Summary), Facts: facts, NextStep: proposedText(input.NextStep),
 		Questions: questions, ReplyDraft: proposedText(input.ReplyDraft),
-	}, nil
+	}
+	if input.Memo != nil {
+		memo, err := input.Memo.Clean()
+		if err != nil {
+			return inbox.AdviceProposal{}, err
+		}
+		proposal.Memo = &memo
+	}
+	if input.Kind != nil && *input.Kind != "" {
+		if !input.Kind.Valid() {
+			return inbox.AdviceProposal{}, inbox.ErrAdviceKind
+		}
+		proposal.Kind = input.Kind
+	}
+	return proposal, nil
 }
 
 // ProposeAdvice records the proposal and the answered questions of a delivered advice.
@@ -113,7 +130,8 @@ func questionsOf(resultJSON *string) []string {
 }
 
 // Handle records the proposal: proposed fields replace the pending proposal, answers merge into the answered questions.
-// The errors are inbox.ErrProposalEmpty, inbox.ErrQuestionsWithAnswers, *inbox.TooManyItemsError,
+// The errors are inbox.ErrProposalEmpty, inbox.ErrQuestionsWithAnswers, *inbox.TooManyItemsError, inbox.ErrAdviceKind, the
+// memory errors of a refused memo,
 // inbox.ErrAdviceNotFound, *inbox.NotSentError, *inbox.QuestionIndexError and database errors.
 func (command *ProposeAdvice) Handle(ctx context.Context, input ProposeAdviceInput) error {
 	proposal, err := input.proposal()

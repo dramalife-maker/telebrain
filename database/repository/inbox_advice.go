@@ -347,6 +347,11 @@ func (repository *InboxAdviceRepository) ListActive(ctx context.Context) ([]inbo
 	return repository.list(ctx, `SELECT * FROM inbox_advice_batches WHERE `+openPredicate+` ORDER BY sent_at DESC, id DESC`)
 }
 
+// ListDelivered implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) ListDelivered(ctx context.Context) ([]inbox.AdviceBatch, error) {
+	return repository.list(ctx, `SELECT * FROM inbox_advice_batches WHERE status = 'sent' ORDER BY id DESC`)
+}
+
 // ResolveReply implements inbox.AdviceRepository.
 func (repository *InboxAdviceRepository) ResolveReply(ctx context.Context, chatID, messageID int64) (int64, bool, error) {
 	var ids []int64
@@ -460,11 +465,17 @@ func (repository *InboxAdviceRepository) CommitReevalResolved(ctx context.Contex
 		WHERE id = ? AND `+openPredicate, at, watermark, at, id)
 }
 
+// replaceContent writes a new result_json, bound twice, over the stored one while keeping the stored kind and memo as
+// they are at the time of the write.
+const replaceContent = `result_json = CASE WHEN json_valid(result_json)
+	THEN json_patch(?, json_object('kind', json_extract(result_json, '$.kind'), 'memo', json_extract(result_json, '$.memo')))
+	ELSE ? END`
+
 // CommitReevalUpdate implements inbox.AdviceRepository.
 func (repository *InboxAdviceRepository) CommitReevalUpdate(ctx context.Context, id int64, resultJSON string, watermark int64, inbound []inbox.SourceRef, now time.Time) (bool, error) {
 	return repository.commitOpen(ctx, id, inbound, now, `UPDATE inbox_advice_batches
-		SET result_json = ?, reeval_watermark = ?, reeval_attempts = 0, reeval_next_attempt_at = NULL, last_error = NULL, updated_at = ?
-		WHERE id = ? AND `+openPredicate, resultJSON, watermark, stamp(now), id)
+		SET `+replaceContent+`, reeval_watermark = ?, reeval_attempts = 0, reeval_next_attempt_at = NULL, last_error = NULL, updated_at = ?
+		WHERE id = ? AND `+openPredicate, resultJSON, resultJSON, watermark, stamp(now), id)
 }
 
 // CommitReevalSeparate implements inbox.AdviceRepository.
@@ -537,7 +548,7 @@ func (repository *InboxAdviceRepository) writeGroup(tx *gorm.DB, commit inbox.Gr
 	}
 	touched := map[int64]bool{}
 	for _, update := range commit.Updates {
-		if err := touch(`UPDATE inbox_advice_batches SET result_json = ?, `+memberWatermark+` WHERE id = ?`, update.ResultJSON, commit.Watermark, at, update.AdviceID); err != nil {
+		if err := touch(`UPDATE inbox_advice_batches SET `+replaceContent+`, `+memberWatermark+` WHERE id = ?`, update.ResultJSON, update.ResultJSON, commit.Watermark, at, update.AdviceID); err != nil {
 			return err
 		}
 		touched[update.AdviceID] = true
@@ -641,6 +652,13 @@ func (repository *InboxAdviceRepository) LatestOwnedInbound(ctx context.Context,
 func (repository *InboxAdviceRepository) Dismiss(ctx context.Context, id int64, now time.Time) error {
 	at := stamp(now)
 	changed, err := repository.changed(ctx, `UPDATE inbox_advice_batches SET dismissed_at = ?, updated_at = ? WHERE id = ? AND `+openPredicate, at, at, id)
+	return repository.actionResult(ctx, id, changed, err)
+}
+
+// SetKind implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) SetKind(ctx context.Context, id int64, kind inbox.AdviceKind, now time.Time) error {
+	changed, err := repository.changed(ctx, `UPDATE inbox_advice_batches SET `+setResultKind+`, updated_at = ? WHERE id = ? AND `+openPredicate,
+		kind, stamp(now), id)
 	return repository.actionResult(ctx, id, changed, err)
 }
 

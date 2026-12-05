@@ -249,6 +249,9 @@ func (runner *AdviceRunner) analyzeBatch(ctx context.Context, batch domain.Advic
 		_, err = runner.Repo.RecordSkip(ctx, batch.ID, runner.Now())
 		return err
 	}
+	if parsed.Memo != nil && parsed.Memo.Tag == "" {
+		parsed.Memo.Tag = runner.withTopicTitle(ctx, runner.withChatTitle(ctx, batch, now), now).MemoTag()
+	}
 	encoded, err := parsed.JSON()
 	if err != nil {
 		return runner.failAnalysis(ctx, batch.ID, err)

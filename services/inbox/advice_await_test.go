@@ -10,6 +10,7 @@ import (
 	"telebrain/application/inbox/query"
 	"telebrain/application/userclient/unit_test/fake"
 	domain "telebrain/domain/inbox"
+	"telebrain/domain/memory"
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/services/inbox"
 	"telebrain/services/telegram"
@@ -109,6 +110,12 @@ func (noDigest) LastEnd(context.Context) (*time.Time, error) { return nil, nil }
 
 func (noDigest) ImportOnce(context.Context, *time.Time) (bool, error) { return false, nil }
 
+type noMemories struct{}
+
+func (noMemories) ListBySourceAdvice(context.Context, []int64) ([]memory.Memory, error) {
+	return nil, nil
+}
+
 type noRecords struct{}
 
 func (noRecords) Find(int64, *string, int64) (domain.Record, bool, error) {
@@ -136,7 +143,7 @@ func (idleBrain) Enqueue(int64, *int64, int64, string) error { return domain.Err
 func Test_AdviceReaders_ListWaitsForTheDeliveryInFlight(t *testing.T) {
 	flight := startInFlight(t)
 	var settings settingsdomain.Repository = &fake.Settings{Result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: flight.fixture.config}}
-	list := query.NewListInbox(settings, noCandidates{}, noDigest{}, flight.readers, func() time.Time { return flight.fixture.now })
+	list := query.NewListInbox(settings, noCandidates{}, noDigest{}, flight.readers, noMemories{}, func() time.Time { return flight.fixture.now })
 
 	listing := read(t, flight, func(ctx context.Context) query.Listing {
 		listing, err := list.Handle(ctx)

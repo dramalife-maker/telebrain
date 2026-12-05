@@ -221,6 +221,16 @@ function createInboxItemButton(sec, title, source, isSelected, isBusy) {
   return btn;
 }
 
+// 知會建議在標題旁標「知會」。
+function markInformationalItem(button, advice) {
+  if (advice.kind !== 'fyi') return button;
+  const label = document.createElement('span');
+  label.className = 'inbox-kind inbox-kind-fyi';
+  label.textContent = '知會';
+  button.querySelector('.inbox-item-title-row').appendChild(label);
+  return button;
+}
+
 function renderInboxList({ activeCand, activeAdv, followed, expItems }, selected, tz) {
   const isSelectedExpired = expItems.some(x => (x.kind === 'candidate' ? 'candidate-' : 'advice-') + x.id === selected);
   const container = el('inbox-list-items');
@@ -265,7 +275,7 @@ function renderInboxList({ activeCand, activeAdv, followed, expItems }, selected
       const sec = 'advice-' + a.id;
       const src = formatInboxSource(a.chat_title, a.thread_title, a.sent_at, tz);
       const title = '#' + a.id + ' ' + (a.summary || '');
-      container.appendChild(createInboxItemButton(sec, title, src, selected === sec, false));
+      container.appendChild(markInformationalItem(createInboxItemButton(sec, title, src, selected === sec, false), a));
     }
   }
 
@@ -284,7 +294,7 @@ function renderInboxList({ activeCand, activeAdv, followed, expItems }, selected
       todo.className = 'inbox-item-todo';
       todo.textContent = String(a.todo_ref).startsWith('#') ? a.todo_ref : '#' + a.todo_ref;
       item.querySelector('.inbox-item-title-row').appendChild(todo);
-      container.appendChild(item);
+      container.appendChild(markInformationalItem(item, a));
     }
   }
 
@@ -321,7 +331,8 @@ function renderInboxList({ activeCand, activeAdv, followed, expItems }, selected
     const title = isCand ? x.label : '#' + x.id + ' ' + (x.summary || '');
     const src = formatInboxSource(x.chat_title, x.thread_title, isCand ? x.message_date : x.sent_at, tz);
     const busy = isCand && inboxBusyItems.has(x.id);
-    expList.appendChild(createInboxItemButton(sec, title, src, selected === sec, busy));
+    const item = createInboxItemButton(sec, title, src, selected === sec, busy);
+    expList.appendChild(isCand ? item : markInformationalItem(item, x));
   }
 
   details.appendChild(expList);

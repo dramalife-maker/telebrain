@@ -62,10 +62,15 @@ const activeMemory = "(expires_at IS NULL OR expires_at >= ?)"
 
 // Insert implements memory.Repository.
 func (repository *MemoryRepository) Insert(ctx context.Context, stored memory.Memory, at time.Time) (int64, error) {
+	return insertMemory(repository.db.WithContext(ctx), stored, at)
+}
+
+// insertMemory is Insert on db, which may be a transaction.
+func insertMemory(db *gorm.DB, stored memory.Memory, at time.Time) (int64, error) {
 	stamp := models.Time{Time: at}
 	scope := stored.Scope.Normalize()
 	var id int64
-	err := repository.db.WithContext(ctx).Raw(
+	err := db.Raw(
 		"INSERT INTO memories (content, chat_id, message_thread_id, title, tag, expires_at, source_advice_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
 		stored.Content, scope.ChatID, scope.ThreadID, nullIfEmpty(stored.Title), nullIfEmpty(stored.Tag), nullIfEmpty(stored.ExpiresAt),
 		stored.SourceAdviceID, stamp, stamp,
@@ -156,6 +161,11 @@ func visibleCondition(scope memory.Scope) (string, []any) {
 		return "chat_id IS NULL", []any{}
 	}
 	return "(chat_id IS NULL OR (chat_id = ? AND message_thread_id IS ?))", []any{*scope.ChatID, scope.ThreadID}
+}
+
+// ListBySourceAdvice returns the memories saved from any of the advice, ordered by id.
+func (repository *MemoryRepository) ListBySourceAdvice(ctx context.Context, adviceIDs []int64) ([]memory.Memory, error) {
+	return repository.list(ctx, memoryColumns+"WHERE source_advice_id IN ? ORDER BY id", adviceIDs)
 }
 
 // Tags implements memory.Repository.

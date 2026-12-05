@@ -14,6 +14,9 @@ type AdviceProposal struct {
 	// Questions replaces the whole list; adopting it clears the recorded answers.
 	Questions  *[]string `json:"questions,omitempty"`
 	ReplyDraft *string   `json:"reply_draft,omitempty"`
+	// Memo replaces the whole memo; adopting it writes no long-term memory.
+	Memo *AdviceMemo `json:"memo,omitempty"`
+	Kind *AdviceKind `json:"kind,omitempty"`
 	// BasedOn is the ContentFingerprint of the advice the proposal was made against; blank in an older proposal.
 	BasedOn   string `json:"based_on,omitempty"`
 	CreatedAt string `json:"created_at"`
@@ -21,7 +24,8 @@ type AdviceProposal struct {
 
 // HasContent reports whether the proposal changes any field.
 func (proposal AdviceProposal) HasContent() bool {
-	return proposal.Summary != nil || proposal.Facts != nil || proposal.NextStep != nil || proposal.Questions != nil || proposal.ReplyDraft != nil
+	return proposal.Summary != nil || proposal.Facts != nil || proposal.NextStep != nil || proposal.Questions != nil || proposal.ReplyDraft != nil ||
+		proposal.Memo != nil || proposal.Kind != nil
 }
 
 // Apply writes the fields the proposal carries into content, the decoded result_json.
@@ -41,10 +45,16 @@ func (proposal AdviceProposal) Apply(content map[string]any) {
 	if proposal.ReplyDraft != nil {
 		content["reply_draft"] = *proposal.ReplyDraft
 	}
+	if proposal.Memo != nil {
+		content["memo"] = *proposal.Memo
+	}
+	if proposal.Kind != nil {
+		content["kind"] = *proposal.Kind
+	}
 }
 
-// ContentFingerprint identifies what the operator reads in a result_json: summary, facts, next step, questions and
-// reply draft. Two results with the same of these have the same fingerprint.
+// ContentFingerprint identifies what the operator reads in a result_json: summary, facts, next step, questions, reply
+// draft, memo and kind. Two results with the same of these have the same fingerprint; no kind is the kind action.
 func ContentFingerprint(resultJSON *string) string {
 	var content struct {
 		Summary    any `json:"summary"`
@@ -52,6 +62,8 @@ func ContentFingerprint(resultJSON *string) string {
 		NextStep   any `json:"next_step"`
 		Questions  any `json:"questions"`
 		ReplyDraft any `json:"reply_draft"`
+		Memo       any `json:"memo,omitempty"`
+		Kind       any `json:"kind,omitempty"`
 	}
 	raw := ""
 	if resultJSON != nil {
@@ -59,6 +71,9 @@ func ContentFingerprint(resultJSON *string) string {
 	}
 	encoded := []byte(raw)
 	if err := json.Unmarshal(encoded, &content); err == nil {
+		if content.Kind == string(KindAction) {
+			content.Kind = nil
+		}
 		if canonical, err := json.Marshal(content); err == nil {
 			encoded = canonical
 		}

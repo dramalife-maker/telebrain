@@ -545,3 +545,41 @@ func Test_Brain_Discussion_OpensANewSessionAfterAReset(t *testing.T) {
 		t.Fatalf("opened %d sessions, resumed %v", fixture.backend.opened, fixture.backend.resumed)
 	}
 }
+
+// Feature: 建議討論的工具範圍
+//
+//	Scenario: 建議 session 用專屬的 MCP 連線，回合結束即撤銷；主對話不受影響
+//	  Given 大腦可取得討論用的 MCP 連線
+//	  When 先開主對話，再回覆一則建議
+//	  Then 主對話用原連線；建議 session 用討論 token；回合結束時 session 已關閉才撤銷
+//
+// spectra-scenario: inbox-advice-thread / Discussion session does not see memory writes
+func Test_Brain_Discussion_UsesItsOwnMCPServers(t *testing.T) {
+	discussion := discussed()
+	var begun, ended int
+	var fixture *fixture
+	closedAtEnd := false
+	fixture = newFixture(t, func(options *brain.Options) {
+		options.Advice = discussion
+		options.AdviceMCPServers = func() ([]agent.MCPServer, func()) {
+			begun++
+			return []agent.MCPServer{{Name: "telebrain", URL: "http://127.0.0.1:1/mcp", Token: "discussion"}}, func() {
+				ended++
+				closedAtEnd = fixture.backend.sessions[1].closed
+			}
+		}
+	})
+	if err := fixture.brain.Handle(t.Context(), message("先開主對話")); err != nil {
+		t.Fatal(err)
+	}
+
+	err := fixture.brain.Handle(t.Context(), replyMessage("補一句"))
+
+	if err != nil || len(fixture.backend.sessions) != 2 {
+		t.Fatalf("handle: %v, sessions %d", err, len(fixture.backend.sessions))
+	}
+	home, dedicated := fixture.backend.sessions[0].options.MCPServers, fixture.backend.sessions[1].options.MCPServers
+	if len(home) != 1 || home[0].Token != "t" || len(dedicated) != 1 || dedicated[0].Token != "discussion" || begun != 1 || ended != 1 || !closedAtEnd {
+		t.Fatalf("home %+v, advice %+v, begun %d ended %d closed %v", home, dedicated, begun, ended, closedAtEnd)
+	}
+}

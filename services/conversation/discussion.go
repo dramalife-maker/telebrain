@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"sync"
 
+	domain "telebrain/domain/agent"
 	"telebrain/domain/chat"
 	"telebrain/domain/inbox"
 	"telebrain/services/brain"
@@ -16,12 +17,32 @@ import (
 type Discussion struct {
 	// Advice is where the brain finds the advice a reply belongs to; nil leaves every reply an ordinary message.
 	Advice brain.AdviceDiscussion
+	// Tokens issues the MCP token of each discussion turn; nil leaves the turns with the token of the brain.
+	Tokens DiscussionTokens
 
 	mutex   sync.Mutex
 	running *runningBrain
 }
 
 var _ inbox.DiscussionPort = (*Discussion)(nil)
+
+// DiscussionTokens issues the MCP credential of one discussion turn; *mcp.RunRegistry implements it.
+type DiscussionTokens interface {
+	BeginDiscussion() (token string, end func())
+}
+
+// mcpServers are the servers of a discussion turn: server with a token of its own.
+func (discussion *Discussion) mcpServers(server domain.MCPServer) func() ([]domain.MCPServer, func()) {
+	if discussion == nil || discussion.Tokens == nil {
+		return nil
+	}
+	return func() ([]domain.MCPServer, func()) {
+		token, end := discussion.Tokens.BeginDiscussion()
+		turn := server
+		turn.Token = token
+		return []domain.MCPServer{turn}, end
+	}
+}
 
 // runningBrain is what Start gives the discussion.
 type runningBrain struct {

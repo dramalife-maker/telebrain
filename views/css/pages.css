@@ -3007,6 +3007,39 @@
     cursor: not-allowed;
   }
 
+  /* 知會標籤、記憶草稿卡與相關區 */
+  .inbox-kind { flex: 0 0 auto; padding: 1px 8px; border: 1px solid transparent; border-radius: var(--radius-pill); background: var(--selected); color: var(--accent); font: inherit; font-size: var(--font-small); font-weight: 600; white-space: nowrap; }
+  .inbox-kind-fyi { background: var(--memo-bg); color: var(--memo-text); }
+  button.inbox-kind { min-height: 24px; cursor: pointer; }
+  button.inbox-kind:hover { border-color: currentColor; background: var(--surface); color: var(--text); }
+  .inbox-memo-card { display: flex; flex-direction: column; gap: 8px; max-width: 760px; padding: 14px 16px; border: 1px solid var(--memo-border); border-radius: var(--radius-panel); background: var(--memo-bg); }
+  .inbox-memo-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 28px; font-size: var(--font-small); font-weight: 600; color: var(--memo-text); }
+  .inbox-memo-warning { margin: 0; font-size: var(--font-small); color: var(--risk-text); }
+  .inbox-memo-title, .inbox-memo-content, .inbox-memo-saved { margin: 0; overflow-wrap: anywhere; }
+  .inbox-memo-title { font-weight: 600; }
+  .inbox-memo-content { white-space: pre-wrap; color: var(--muted); line-height: 1.7; }
+  .inbox-memo-chips, .inbox-memo-expiry { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px; }
+  .inbox-memo-chip { padding: 2px 9px; border: 1px solid var(--border); border-radius: var(--radius-pill); background: var(--surface); font-size: var(--font-small); color: var(--muted); }
+  .inbox-memo-form { display: flex; flex-direction: column; gap: 10px; }
+  .inbox-memo-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 10px; }
+  .inbox-memo-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: var(--font-small); color: var(--subtle); }
+  .inbox-memo-input { width: 100%; min-width: 0; padding: 7px 9px; border: 1px solid var(--input-border); border-radius: var(--radius-input); background: var(--input); color: var(--text); font: inherit; font-size: var(--font-secondary); resize: vertical; }
+  .inbox-memo-similar { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 8px 0 0; border: 0; border-top: 1px dashed var(--memo-border); font-size: var(--font-secondary); }
+  .inbox-memo-similar legend { float: left; width: 100%; padding: 0; font-size: var(--font-small); font-weight: 600; color: var(--subtle); }
+  .inbox-memo-choice { display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; cursor: pointer; }
+  .inbox-memo-link { min-height: 24px; padding: 0; border: 0; background: transparent; color: var(--accent); font: inherit; text-align: left; text-decoration: underline; cursor: pointer; }
+  .inbox-related { display: flex; flex-direction: column; gap: 2px; max-width: 760px; margin-top: 8px; padding-top: 12px; border-top: 1px solid var(--border); }
+  .inbox-related h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+  .inbox-related-why { font-weight: 400; color: var(--subtle); }
+  .inbox-related-item { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: 0; border-radius: var(--radius-input); background: transparent; color: var(--text); font: inherit; font-size: var(--font-secondary); text-align: left; cursor: pointer; }
+  .inbox-related-item:hover { background: var(--divider); color: var(--text); }
+  .inbox-related-item.is-old .inbox-related-title { color: var(--subtle); }
+  .inbox-related-kind { padding: 0 6px; border-radius: 6px; background: var(--divider); font-size: var(--font-small); color: var(--muted); }
+  .inbox-related-title { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+  .inbox-related-reason { font-size: var(--font-small); color: var(--subtle); }
+  .inbox-related-peek { margin: 0 0 6px 30px; padding: 6px 10px; border-radius: var(--radius-input); background: var(--surface); font-size: var(--font-secondary); color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .inbox-related-peek[hidden] { display: none; }
+
   /* 草稿提議區 */
   .inbox-proposal-box {
     max-width: 760px;

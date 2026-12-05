@@ -1,6 +1,7 @@
 package inbox
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -31,7 +32,8 @@ func DiscussionNote(batch AdviceBatch) string {
 		"若使用者明確要求略過、不處理或不用記待辦，請呼叫 inbox_advice_dismiss（advice_id 為 %d）；未成功呼叫前不得回覆已略過。\n"+
 		"若使用者要求修改或更新回覆草稿、回答了待釐清問題，或討論中確認了新事實、改變了下一步、解決或新增了待釐清問題，必須呼叫 inbox_advice_propose（advice_id 為 %d）："+
 		"新草稿放 reply_draft；只記答案時放 answers（問題序號從 0 起算）；要改內容時，summary、facts、next_step、questions 一次送整份最新內容，已回答的內容寫進 facts"+
-		"（questions 與 answers 不可同時帶，facts 與 questions 各最多 %d 項）。未成功呼叫前不得回覆已更新；提議成功後，告訴使用者可在控制台按「採用提議」。\n\n",
+		"（questions 與 answers 不可同時帶，facts 與 questions 各最多 %d 項）。未成功呼叫前不得回覆已更新；提議成功後，告訴使用者可在控制台按「採用提議」。\n"+
+		"這裡不能直接寫記憶：使用者要記下或修改記憶內容時，用 inbox_advice_propose 的 memo 提議整份草稿；要改卡片是知會還是待辦時用 kind。\n\n",
 		batch.ID, batch.SourceChatID, topic, suggestionInfo(batch), answersInfo(batch), proposalInfo(batch), sanitizeSnapshot(batch.InputSnapshot), photoInfo(batch), batch.ID, batch.ID, MaxArrayItems)
 }
 
@@ -55,7 +57,21 @@ func suggestionInfo(batch AdviceBatch) string {
 		draft = sanitizeUntrustedField(*result.ReplyDraft)
 	}
 	return fmt.Sprintf("建議摘要：%s\n已知事實：%s\n待釐清問題：%s\n建議下一步：%s\n回覆草稿：%s\n",
-		sanitizeUntrustedField(result.Summary), facts, questions, sanitizeUntrustedField(result.NextStep), draft)
+		sanitizeUntrustedField(result.Summary), facts, questions, sanitizeUntrustedField(result.NextStep), draft) + memoInfo(result)
+}
+
+// memoInfo names the kind of an informational advice and the memo the advice proposes.
+func memoInfo(result AdviceAnalysisResult) string {
+	lines := ""
+	if result.Kind == KindFYI {
+		lines = "卡片類型：知會\n"
+	}
+	if memo := result.Memo; memo != nil {
+		lines += fmt.Sprintf("記憶草稿：標題 %s；內容 %s；標籤 %s；有效期 %s\n",
+			sanitizeUntrustedField(memo.Title), sanitizeUntrustedField(memo.Content),
+			sanitizeUntrustedField(cmp.Or(memo.Tag, "無")), sanitizeUntrustedField(cmp.Or(memo.ExpiresAt, "永久")))
+	}
+	return lines
 }
 
 func joinOrNone(items []string) string {
