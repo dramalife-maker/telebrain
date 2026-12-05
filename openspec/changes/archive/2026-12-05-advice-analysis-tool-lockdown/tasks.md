@@ -13,7 +13,7 @@
 
 ## 3. 驗證
 
-- [x] 3.1 [after: 2.1] 實機冒煙（暫存 DB，30 分鐘時限）：真實 adapter 跑一次要求讀檔的分析（無 tool_call、結果正常）與一次帶圖片的分析（讀得到圖）；`make build`、`make test`、`make linter` 通過，契約測試全綠；`CHANGELOG.md` 一句白話。
+- [x] 3.1 [after: 2.1] 實機冒煙（暫存 DB，30 分鐘時限）：真實 adapter 跑一次要求讀檔的分析（無 tool_call、結果正常）與一次帶圖片的分析（讀得到圖）；`make build`、`make test`、`make linter` 通過，契約測試全綠；`CHANGELOG.md` 一句白話。（pm2 驗收 2026-12-05）
 
   冒煙（2026-12-05，真實 adapter、`AgentAdviceAnalyzer` 實際路徑、model haiku、暫存資料夾、不用資料庫與 Telegram；側錄 ACP 往返）：
   - 送出的 `session/new` 帶三欄與 `ask=["*"]`、`mcpServers=[]`，`set_mode` 為 `default`；帶圖片的是 `tools=["Read"]`＋列名 disallow。

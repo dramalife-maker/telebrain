@@ -37,3 +37,8 @@
   - 端到端：telebrain 的大腦、ACP 後端與閘門驅動 claude-agent-acp 0.112.0（假模型、假 MCP），使用者與專案的 settings 全部 allow。討論回合前的一般回合不徵詢就讀到 `.env` 與 `telebrain.db`（對照組）。討論回合裡 Read `.env`、兩種 Grep、`cat telebrain.db`、`echo`、寫檔、Agent、使用者自己的 MCP、Monitor 都被拒，機密內容沒有進到模型；讀 README 與 telebrain 的 MCP 放行。Read `telebrain.db` 是工具自己以二進位檔拒絕，沒有走到徵詢。閘門放行 Agent 時，子代理的 Read 與 Bash 都有徵詢並被拒。之後的一般回合沿用同一個 session id，回到原本行為。
 - 2.3：Windows 上 `filepath.EvalSymlinks` 不解析 junction，穿過 junction 的路徑直接失敗，所以 `send_file` 修正前沒有外洩，而是把所有穿過 junction 的路徑（含指向專案內的）回成「無法解析路徑」。改用共用的 `project.RealPath`，送出的就是檢查過的那個最終路徑。
 - 仍然存在：討論內容留在對話紀錄裡，之後的一般回合接續同一個 session，而一般回合沒有上述限制。cursor、agy 與 settings 裡的 hooks 沒有驗證。
+
+## 2026-12-05：分析 session 看得到全部工具（advice-analysis-tool-lockdown）
+
+- 五號實測（claude-agent-acp 0.112.0）：只靠 `ask=["*"]`＋`refuseAll` 時，收件匣分析 session 的 init 列出全部內建工具（含 Bash、PowerShell、Write）與使用者全域 MCP 共 58 個，安全只靠「一律拒絕」。`_meta.claudeCode.options` 加 `tools=[]`、`disallowedTools=["*"]`、`settingSources=[]` 後皆為 0。帶圖片的分析需要 Read（圖片以路徑給），改用 `tools=["Read"]`＋逐一列名 disallow；`disallowedTools=["*"]` 會連 Read 拿掉。
+- 同型未處理：其他讀不可信內容但不是 `Analysis` 的 isolated session（todosync suggest）仍看得到全部工具與使用者 MCP；外部同步目前是預設關閉的實驗功能。
