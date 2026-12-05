@@ -13543,6 +13543,54 @@ async function check(name, body) {
       await tab.waitFor({ state: 'visible' });
       await context.close();
     });
+
+    // spectra-scenario: settings-web-ui / Hidden setting keeps its value
+    await check('settings save sends back the settings that have no field', async () => {
+      let hours = 72;
+      const { context, page, calls } = await fixture(browser, {
+        storedConfig: () => ({ ...config, brain: { ...config.brain, doc_download_retention_hours: hours } }),
+        write: route => route.fulfill({ contentType: 'application/json', body: '{"ok":true}' })
+      });
+      await page.goto('http://telebrain.test/?view=settings&section=inbox');
+      await page.waitForFunction(() => savedBaseline !== null);
+      assert.deepEqual(await page.evaluate(() => settingsChanges()), []);
+      const save = async () => {
+        await page.locator('#f-inbox\\.show_tab').click();
+        await page.locator('#save-only').click();
+        await page.waitForFunction(() => !settingsBusy && !settingsDirty());
+        return calls.filter(call => call.path === '/settings/api/config').at(-1).body;
+      };
+
+      assert.equal((await save()).brain.doc_download_retention_hours, 72);
+      // 存過一次之後仍帶著
+      assert.equal((await save()).brain.doc_download_retention_hours, 72);
+
+      // 重新讀到的值取代舊的
+      hours = 90;
+      await page.evaluate(() => load());
+      const body = await save();
+      assert.equal(body.brain.doc_download_retention_hours, 90);
+      assert.equal(body.brain.agent, config.brain.agent);
+      await context.close();
+    });
+
+    // spectra-scenario: settings-web-ui / Hidden setting keeps its value
+    await check('settings save drops the rows the operator removed', async () => {
+      const { context, page, calls } = await fixture(browser, {
+        storedConfig: () => ({ ...config, chat: { ...config.chat, allowed: { '-100': { user_ids: [1], require_mention: true, thread_ids: [5] } } } }),
+        write: route => route.fulfill({ contentType: 'application/json', body: '{"ok":true}' })
+      });
+      await page.goto('http://telebrain.test/?view=settings&section=chat');
+      await page.waitForFunction(() => savedBaseline !== null);
+      await page.evaluate(() => {
+        document.querySelector('#allowed-rows [data-f=threads]').value = '';
+        updateSettingsState();
+      });
+      await page.locator('#save-only').click();
+      await page.waitForFunction(() => !settingsBusy && !settingsDirty());
+      assert.deepEqual(calls.at(-1).body.chat.allowed, { '-100': { user_ids: [1], require_mention: true } });
+      await context.close();
+    });
   } finally {
     await browser.close();
     console.log(`Screenshots: ${output}`);

@@ -7,7 +7,21 @@ function loadBrainBriefingDefault() {
   setVal('f-brain.briefing', text);
   updateSettingsState();
 }
+// 逐鍵覆蓋的區塊；其餘的值（providers、agents）整個以畫面為準。
+const SETTINGS_SECTIONS = ['chat', 'mcp', 'brain', 'heartbeat', 'scheduler', 'inbox', 'features'];
+
+// collect 是要送出的整份設定：以 savedConfig（最近一次讀到或存成功的整份設定）的深複製為底，再蓋上畫面欄位，
+// 沒有畫面欄位的鍵必須原樣送回。區塊裡的清單與對照表（allowed、白名單）整個以畫面為準。
 function collect() {
+  const base = savedConfig ? JSON.parse(JSON.stringify(savedConfig)) : {};
+  const screen = collectFields();
+  const config = { ...base, ...screen };
+  for (const section of SETTINGS_SECTIONS) config[section] = { ...base[section], ...screen[section] };
+  return config;
+}
+
+// collectFields 是畫面欄位組成的設定。
+function collectFields() {
   let allowed = collectAllowed();
   let home_thread_id = optNum('f-chat.home_thread_id');
   let group_id = num('f-chat.group_id');

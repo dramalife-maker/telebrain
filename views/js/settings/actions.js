@@ -31,6 +31,8 @@ async function load() {
     } else {
       setSimpleMode(false);
     }
+    // collect 以 savedConfig 為底，必須先換成這次讀到的整份設定
+    savedConfig = res.config || null;
     savedConfig = collect();
     savedBaseline = configSnapshot(savedConfig);
     closeSettingsEdits();
