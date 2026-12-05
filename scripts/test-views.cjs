@@ -3557,11 +3557,63 @@ async function check(name, body) {
           await page.goto(`http://telebrain.test/?view=${view}`);
           await page.waitForFunction(view => view === 'overview'
             ? document.getElementById('overview-week-days').children.length === 7
-            : document.querySelectorAll('#calendar-grid .cal-cell').length === 42, view);
+            : document.querySelectorAll('#calendar-grid .cal-cell').length === 35, view);
           if (view === 'overview') await page.locator('.overview-schedule-item').waitFor();
           await page.screenshot({ path: path.join(output, `review-${view}-${width}x${height}.png`), animations: 'disabled', caret: 'hide' });
         }
       }
+      await context.close();
+    });
+
+    // spectra-scenario: daily-planning / Rows follow the month
+    // spectra-scenario: daily-planning / Rows follow the month / row count
+    await check('calendar month grid has one row for each week of the month', async () => {
+      const requests = [];
+      const { context, page } = await fixture(browser, { planning: true });
+      await context.route('**/api/calendar**', route => {
+        const url = new URL(route.request().url());
+        requests.push([url.searchParams.get('from'), url.searchParams.get('to')]);
+        return route.fulfill({ json: { ok: true, items: [], skipped_schedules: 0 } });
+      });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto('http://telebrain.test/?view=calendar');
+      await page.locator('#calendar-grid .cal-cell').first().waitFor();
+      let shown = [2026, 11];
+      const goto = async (year, month) => {
+        const steps = (year - shown[0]) * 12 + month - shown[1];
+        for (let i = 0; i < Math.abs(steps); i++) await page.locator(steps > 0 ? '#calendar-next' : '#calendar-prev').click();
+        shown = [year, month];
+        await page.waitForFunction(label => document.getElementById('calendar-month-label').textContent.includes(label), `${month} 月`);
+        await page.waitForLoadState('networkidle');
+      };
+      const measure = () => page.evaluate(() => {
+        const grid = document.getElementById('calendar-grid');
+        const cells = [...grid.querySelectorAll('.cal-cell')];
+        const heights = cells.map(cell => cell.getBoundingClientRect().height);
+        return {
+          count: cells.length, first: cells[0].getAttribute('aria-label'), last: cells.at(-1).getAttribute('aria-label'),
+          rows: new Set(cells.map(cell => Math.round(cell.getBoundingClientRect().top))).size,
+          height: heights[0], even: Math.max(...heights) - Math.min(...heights) < 1,
+          filled: grid.getBoundingClientRect().bottom - cells.at(-1).getBoundingClientRect().bottom < 1,
+        };
+      });
+      const heights = {};
+      for (const [year, month, rows, first, last] of [
+        [2026, 12, 5, '2026-11-29', '2027-01-02'],
+        [2026, 8, 6, '2026-07-26', '2026-09-05'],
+        [2026, 2, 4, '2026-02-01', '2026-02-28'],
+      ]) {
+        await goto(year, month);
+        const shape = await measure();
+        assert.deepEqual([shape.rows, shape.count, shape.first, shape.last, shape.even, shape.filled], [rows, rows * 7, first, last, true, true], `${year}-${month}`);
+        assert(requests.some(range => range[0] === first && range[1] === last), `${year}-${month} asks for the shown days: ${JSON.stringify(requests.at(-1))}`);
+        heights[rows] = shape.height;
+        await page.screenshot({ path: path.join(output, `calendar-${rows}-weeks.png`) });
+      }
+      assert(heights[4] > heights[5] && heights[5] > heights[6], 'fewer rows give taller cells: ' + JSON.stringify(heights));
+      await page.setViewportSize({ width: 390, height: 844 });
+      assert.equal((await measure()).rows, 4);
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       await context.close();
     });
 
@@ -3754,9 +3806,9 @@ async function check(name, body) {
             more: cell.querySelector('.cal-more:not([hidden])')?.textContent,
           };
         }));
-        assert.equal(cells.length, 42);
+        assert.equal(cells.length, 35); // 2026-11 跨五週
         for (const cell of cells) {
-          if (width >= 960) assert(cell.top >= 0 && cell.bottom <= height, 'all six weeks fit: ' + JSON.stringify(cell));
+          if (width >= 960) assert(cell.top >= 0 && cell.bottom <= height, 'every week fits: ' + JSON.stringify(cell));
           for (const row of cell.rows) {
             assert(row.height >= 18, `${width}x${height}: item height >= 18px: ${JSON.stringify(row)}`);
             assert(row.top >= cell.top && row.bottom <= cell.bottom, 'item stays inside date cell: ' + JSON.stringify({ cell, row }));
@@ -4657,6 +4709,7 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: daily-planning / Bars show status
     await check('calendar displays status bars for open, doing, done, overdue, schedules, and legend', async () => {
       const { context, page, errors } = await fixture(browser, { planning: true });
       await context.route('**/api/calendar**', async route => {
@@ -4778,6 +4831,7 @@ async function check(name, body) {
     });
 
     // spectra-scenario: daily-planning / Cycle status
+    // spectra-scenario: daily-planning / Open a schedule from the calendar
     await check('calendar status control cycles open doing done open, inline add posts, and schedule opens drawer', async () => {
       const { context, page, calls, errors } = await fixture(browser, { planning: true, schedules: true });
       await serveTodos(context, [
@@ -4884,6 +4938,7 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: daily-planning / Narrow window
     await check('planning keeps a large calendar beside independently scrolling day items', async () => {
       const { context, page, errors } = await fixture(browser, { planning: true });
       for (const [width, height] of [[1440, 900], [1024, 768], [1440, 600], [390, 844], [780, 600]]) {
@@ -4892,7 +4947,7 @@ async function check(name, body) {
           await page.locator(`[data-tool="${tool}"]`).click();
           const grid = page.locator('#calendar-grid');
           const list = page.locator('#calendar-day-detail');
-          await page.waitForFunction(() => document.getElementById('calendar-grid').querySelectorAll('.cal-cell').length === 42);
+          await page.waitForFunction(() => document.getElementById('calendar-grid').querySelectorAll('.cal-cell').length === 35);
           const calendar = await grid.boundingBox();
           const items = await list.boundingBox();
           assert(calendar.height >= 6 * 44, 'date cells must remain usable');
@@ -6220,7 +6275,7 @@ async function check(name, body) {
       await context.close();
     });
 
-    await check('calendar grid 6th week fits within 1440x900 viewport without cut off', async () => {
+    await check('calendar grid last week fits within 1440x900 viewport without cut off', async () => {
       const { context, page, errors } = await fixture(browser, { planning: true });
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.goto('http://telebrain.test/?view=calendar');
@@ -6230,7 +6285,7 @@ async function check(name, body) {
       const lastCellBox = await lastCell.boundingBox();
       assert(lastCellBox, 'last calendar cell bounding box must exist');
       const cellBottom = lastCellBox.y + lastCellBox.height;
-      assert(cellBottom <= 900, `calendar 6th week cell bottom (${cellBottom}) must be inside 1440x900 viewport (<= 900)`);
+      assert(cellBottom <= 900, `calendar last week cell bottom (${cellBottom}) must be inside 1440x900 viewport (<= 900)`);
 
       assert.deepEqual(errors, []);
       await context.close();
@@ -12278,7 +12333,7 @@ async function check(name, body) {
       await context.route('**/api/todos**', route => route.fulfill({ json: { ok: true, today: '2026-11-20', timezone: 'Asia/Taipei', todos: [] } }));
       await context.route('**/api/calendar**', route => route.fulfill({ json: { ok: true, items: [] } }));
       await page.goto('http://telebrain.test/?view=calendar');
-      await page.waitForFunction(() => document.querySelectorAll('#calendar-grid .cal-cell').length === 42);
+      await page.waitForFunction(() => document.querySelectorAll('#calendar-grid .cal-cell').length === 35);
       assert.equal(await page.locator('#calendar-type-filters button').count(), 0, 'no toggle shown when no types and no todos');
 
       await context.close();

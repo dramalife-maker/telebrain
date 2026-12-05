@@ -1287,7 +1287,7 @@
     min-height: 0;
     display: grid;
     grid-template-columns: repeat(7, minmax(0, 1fr));
-    grid-template-rows: 24px repeat(6, minmax(0, 1fr));
+    grid-template-rows: 24px repeat(var(--cal-weeks, 6), minmax(0, 1fr));
     gap: 6px;
     margin: 0;
   }
@@ -1493,7 +1493,7 @@
   }
   @media (max-width: 959px) {
     .planning-layout { grid-template-columns: minmax(0, 1fr); flex: 0 0 auto; min-height: 0; gap: 24px; }
-    .planning-calendar .month-cal { flex: none; grid-template-rows: 24px repeat(6, minmax(44px, 8vh)); }
+    .planning-calendar .month-cal { flex: none; grid-template-rows: 24px repeat(var(--cal-weeks, 6), minmax(44px, 8vh)); }
     .planning-agenda { overflow: visible; padding-left: 0; border-left: 0; border-top: 1px solid var(--border); padding-top: 20px; }
   }
   @media (max-width: 900px) {

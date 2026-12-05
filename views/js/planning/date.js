@@ -16,9 +16,15 @@ function monthGridStart(monthDate) {
   const first = new Date(monthDate.getFullYear(), monthDate.getMonth(), 1);
   return new Date(first.getFullYear(), first.getMonth(), first.getDate() - first.getDay());
 }
+// monthGridWeeks 是月曆的列數：1 號所在週到月底所在週（週日起），4 到 6。
+function monthGridWeeks(monthDate) {
+  const lead = new Date(monthDate.getFullYear(), monthDate.getMonth(), 1).getDay();
+  const days = new Date(monthDate.getFullYear(), monthDate.getMonth() + 1, 0).getDate();
+  return Math.ceil((lead + days) / 7);
+}
 function monthRange(monthDate) {
   const start = monthGridStart(monthDate);
-  const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 41);
+  const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + monthGridWeeks(monthDate) * 7 - 1);
   return { from: ymd(start), to: ymd(end) };
 }
 function weekMonday(baseDate) {

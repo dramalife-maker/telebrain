@@ -153,7 +153,9 @@ function renderMonthCal(target, monthDate, selectedDate, onSelect) {
     target.appendChild(cell);
   }
   let cursor = monthGridStart(monthDate);
-  for (let i = 0; i < 42; i++) {
+  const weeks = monthGridWeeks(monthDate);
+  target.style.setProperty('--cal-weeks', weeks);
+  for (let i = 0; i < weeks * 7; i++) {
     const dateText = ymd(cursor);
     const btn = document.createElement('button');
     btn.type = 'button';
