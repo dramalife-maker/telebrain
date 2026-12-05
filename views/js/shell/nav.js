@@ -29,12 +29,17 @@ for (const btn of document.querySelectorAll('nav.tools [data-tool]')) {
 
 el('shell-settings').addEventListener('click', () => showTool('settings', settingsSection));
 el('brain-indicator').addEventListener('click', () => showTool('settings', 'brain'));
+el('update-pill').addEventListener('click', () => {
+  showTool('settings', 'updates');
+  // 窄畫面要進到詳情欄，不停在設定選單
+  drilldownOpen('settings', el('update-pill'));
+});
 
 const WIZARD_LOCKED_HINT = '完成設定後可用';
 
 // 精靈進行中（simpleMode）停用頂部分頁與大腦指示。
 function lockShellNavigation(locked) {
-  for (const button of [...document.querySelectorAll('nav.tools [data-tool]'), el('brain-indicator')]) {
+  for (const button of [...document.querySelectorAll('nav.tools [data-tool]'), el('brain-indicator'), el('update-pill')]) {
     button.disabled = locked;
     button.title = locked ? WIZARD_LOCKED_HINT : '';
   }

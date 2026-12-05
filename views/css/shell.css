@@ -27,6 +27,9 @@
   #shell-runtime[data-mode=offline]::before { background: var(--danger); }
   #shell-settings, #brain-indicator { min-height: 32px; padding: 5px 10px; border-radius: var(--radius-button); font-size: 13px; font-weight: 400; }
   #brain-indicator { color: var(--text); background: var(--surface); border: 1px solid var(--border); }
+  #update-pill { gap: 6px; min-height: 32px; padding: 6px 14px; border: 0; border-radius: var(--radius-pill); background: var(--accent); color: #FFFFFF; font-size: 13px; font-weight: 600; white-space: nowrap; box-shadow: 0 1px 2px rgba(36, 73, 216, 0.3); }
+  #update-pill:hover { background: var(--accent); filter: brightness(1.08); }
+  @media (max-width: 640px) { #update-pill { min-height: 44px; } }
   #shell-settings[data-state=pending] { background: var(--pending-bg); color: var(--pending-text); }
   #shell-settings[data-state=dirty] { background: var(--dirty-bg); color: var(--dirty-text); }
   #shell-settings[hidden] { display: none; }

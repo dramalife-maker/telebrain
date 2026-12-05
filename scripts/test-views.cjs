@@ -13032,6 +13032,75 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: desktop-self-update / Top bar pill opens the update section
+    // spectra-scenario: desktop-self-update / Top bar pill opens the update section / pill text by state
+    await check('update pill follows the update state and only opens the update section', async () => {
+      const status = (state, extra = {}) => ({ current: '0.17.0', latest: '0.18.0', notes: '', state, progress: 0, checkedAt: null, error: null, skipped: '', autoCheck: true, ...extra });
+      let current = status('available');
+      let available = true;
+      const asked = [];
+      const { context, page } = await fixture(browser);
+      await context.route('**/api/status', route => route.fulfill({ json: { ok: true, mode: 'running', startup_complete: true, version: '0.17.0', uptime_seconds: 60, settings_pending_apply: false, updateAvailable: available } }));
+      await context.route('**/settings/api/update**', route => {
+        asked.push(route.request().method() + ' ' + new URL(route.request().url()).pathname);
+        return route.fulfill({ json: current });
+      });
+      await page.reload();
+      const pill = page.locator('#update-pill');
+      await pill.waitFor({ state: 'visible' });
+      assert.deepEqual(await pill.evaluate(node => [node.previousElementSibling.id, node.nextElementSibling.id, node.textContent, node.querySelector('use').getAttribute('href')]), ['shell-status', 'brain-indicator', '有新版 v0.18.0', '#i-download']);
+      assert.deepEqual(await pill.evaluate(node => { const style = getComputedStyle(node); return [style.backgroundColor, style.color, style.borderRadius]; }), ['rgb(36, 73, 216)', 'rgb(255, 255, 255)', '999px']);
+      await page.screenshot({ path: path.join(output, 'update-pill.png') });
+
+      const emit = () => page.evaluate(() => window.__emitLiveEvent('status'));
+      for (const [next, want] of [
+        [status('downloading', { progress: 42 }), '下載中 42%'],
+        [status('ready', { progress: 100 }), '重新啟動並更新'],
+        [status('available', { skipped: '0.18.0' }), ''],
+        [status('available', { skipped: '0.17.5' }), '有新版 v0.18.0'],
+        [status('idle'), ''],
+        [status('error', { latest: '' }), ''],
+        [status('disabled', { latest: '' }), ''],
+      ]) {
+        current = next;
+        await emit();
+        await page.waitForFunction(text => {
+          const node = document.getElementById('update-pill');
+          return text ? !node.hidden && node.textContent === text : node.hidden;
+        }, want);
+        assert.equal(await pill.isVisible(), !!want, next.state);
+      }
+
+      // 下載中沒有事件也要跟著進度走到完成
+      current = status('downloading', { progress: 10 });
+      await emit();
+      await page.waitForFunction(() => document.getElementById('update-pill').textContent === '下載中 10%');
+      current = status('downloading', { progress: 55 });
+      await page.waitForFunction(() => document.getElementById('update-pill').textContent === '下載中 55%');
+      current = status('ready', { progress: 100 });
+      await page.waitForFunction(() => document.getElementById('update-pill').textContent === '重新啟動並更新');
+
+      current = status('available');
+      await emit();
+      await page.waitForFunction(() => document.getElementById('update-pill').textContent === '有新版 v0.18.0');
+      await pill.click();
+      await page.locator('#update-section').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#view-settings [data-section="updates"]').getAttribute('aria-current'), 'page');
+      assert.deepEqual(asked.filter(line => !line.startsWith('GET ')), [], 'choosing the pill starts nothing');
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.locator('nav.tools [data-tool="overview"]').click();
+      await pill.click();
+      assert.equal(await page.locator('#update-section').isVisible(), true, 'the section itself shows on a narrow window');
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll at 390');
+      await page.screenshot({ path: path.join(output, 'update-pill-390.png') });
+
+      available = false;
+      await emit();
+      await pill.waitFor({ state: 'hidden' });
+      await context.close();
+    });
+
     // spectra-scenario: desktop-self-update / Conversation turn running
     await check('a refused restart shows why and keeps the download', async () => {
       const ready = { current: '0.16.0', latest: '0.16.1', notes: '', state: 'ready', progress: 100, checkedAt: null, error: null, skipped: '', autoCheck: true };

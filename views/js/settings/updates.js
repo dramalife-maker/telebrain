@@ -75,6 +75,7 @@ function updateNotesNodes(notes) {
 
 function renderUpdate(status) {
   updateShown = status;
+  renderUpdatePill(status);
   setText('update-current', status.current || '');
   setText('update-latest', status.latest || '—');
   setText('update-checked', updateCheckedText(status.checkedAt));

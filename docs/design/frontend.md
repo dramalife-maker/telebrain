@@ -23,7 +23,7 @@ views/
     │   ├── icons.js    # 按鈕圖示：iconButton、decorateButton、setButtonLabel、setButtonIcon、setButtonTone；圖示集是 index.html 的 <symbol id="i-…">
     │   ├── url.js      # 視圖解析與 URL 狀態同步（resolveView, currentView, writeView）
     │   ├── page-state.js # 工具載入中（withToolLoading）、讀取失敗重試（showToolError, clearToolError）與狀態容器管理
-    │   ├── status.js   # 系統狀態／大腦／收件匣數字重抓、Uptime 格式化、日誌更新
+    │   ├── status.js   # 系統狀態／大腦／收件匣數字重抓、Uptime 格式化、日誌更新、頂端列新版膠囊（renderUpdatePill、refreshUpdatePill；下載中每秒重抓 /settings/api/update）
     │   ├── changelog.js # 版本標示開啟更新紀錄對話框、GET /api/changelog 渲染、localStorage 未讀紅點
     │   ├── nav.js      # 頂部五大工具切換導覽與快捷跳轉（showTool, data-tool, data-go）
     │   ├── checklist.js # 「下一步」清單：完成畫面與總覽共用（GET /api/onboarding、onboarding 事件；「不再顯示」以 POST /api/onboarding/dismiss 存在伺服器，只收起總覽的清單）

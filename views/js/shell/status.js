@@ -73,6 +73,43 @@ async function refreshInboxBadge() {
   }
 }
 
+// 頂端列的新版膠囊（#update-pill）：只在有版本可下載、下載中、等重新啟動時顯示。
+let updatePillTimer = null;
+let updatePillSeq = 0;
+let updatePillState = '';
+
+function updatePillText(status) {
+  if (!status) return '';
+  if (status.state === 'downloading') return `下載中 ${status.progress}%`;
+  if (status.state === 'ready') return '重新啟動並更新';
+  if (status.state === 'available' && status.latest !== status.skipped) return '有新版 v' + status.latest;
+  return '';
+}
+
+// status 是 /settings/api/update 的回應，null 收起膠囊。
+function renderUpdatePill(status) {
+  updatePillSeq++;
+  updatePillState = status ? status.state : '';
+  clearTimeout(updatePillTimer);
+  const text = updatePillText(status);
+  el('update-pill').hidden = !text;
+  setButtonLabel(el('update-pill'), text);
+  // 下載的進度與完成沒有即時事件
+  if (updatePillState === 'downloading') updatePillTimer = setTimeout(refreshUpdatePill, 1000);
+}
+
+async function refreshUpdatePill() {
+  const seq = ++updatePillSeq;
+  try {
+    const response = await fetch('/settings/api/update');
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const status = await response.json();
+    if (seq === updatePillSeq) renderUpdatePill(status);
+  } catch (_) {
+    if (seq === updatePillSeq && updatePillState === 'downloading') updatePillTimer = setTimeout(refreshUpdatePill, 1000);
+  }
+}
+
 async function refreshShell() {
   const tasks = [refreshStatus(), refreshBrain(), refreshInboxBadge()];
   if (typeof refreshAdviceThread === 'function') tasks.push(refreshAdviceThread());
@@ -149,6 +186,8 @@ async function refreshStatus() {
   }
   updatePortConflict(res);
   setText('runtime-info', 'v' + res.version + ' · 已運行 ' + formatUptime(res.uptime_seconds) + (res.updateAvailable ? ' · 有新版' : ''));
+  if (res.updateAvailable) refreshUpdatePill();
+  else renderUpdatePill(null);
   el('runtime-info').hidden = false;
   if (typeof syncChangelogIndicator === 'function') syncChangelogIndicator(res.version);
   const banner = el('status-reason-banner');
