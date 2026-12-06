@@ -8,7 +8,7 @@ import (
 const (
 	// FirstCheckDelay and CheckInterval are when the tray build looks for new versions.
 	FirstCheckDelay = 30 * time.Second
-	CheckInterval   = 6 * time.Hour
+	CheckInterval   = time.Hour
 	// checkTimeout bounds one check.
 	checkTimeout = time.Minute
 )

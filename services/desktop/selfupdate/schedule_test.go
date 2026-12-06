@@ -101,3 +101,10 @@ func Test_Run_EndsForADevBuild(t *testing.T) {
 		t.Fatalf("%d checks", f.checks())
 	}
 }
+
+// Test_CheckInterval_IsOneHour 驗證排程的自動檢查間隔是 1 小時（desktop-self-update: Hourly check）。
+func Test_CheckInterval_IsOneHour(t *testing.T) {
+	if selfupdate.CheckInterval != time.Hour {
+		t.Fatalf("CheckInterval = %v, want 1h", selfupdate.CheckInterval)
+	}
+}
