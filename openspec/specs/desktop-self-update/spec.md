@@ -8,7 +8,7 @@ The tray build finds newer stable releases on GitHub, tells the user, and replac
 
 ### Requirement: Update check against GitHub stable releases
 
-The tray build SHALL check the latest stable GitHub Release once shortly after startup and every 6 hours afterwards while automatic checking is enabled. Draft and prerelease releases SHALL be treated as no release. A 404 response SHALL mean the current version is up to date. A network error SHALL keep the last successful result and record the error. A build whose version is `dev` SHALL report the `disabled` state and SHALL NOT check.
+The tray build SHALL check the latest stable GitHub Release once shortly after startup and every hour afterwards while automatic checking is enabled. Draft and prerelease releases SHALL be treated as no release. A 404 response SHALL mean the current version is up to date. A network error SHALL keep the last successful result and record the error. A build whose version is `dev` SHALL report the `disabled` state and SHALL NOT check.
 
 #### Scenario: Newer release found
 
@@ -24,6 +24,11 @@ The tray build SHALL check the latest stable GitHub Release once shortly after s
 
 - **WHEN** a previous check found 0.16.1 and the next check fails with a network error
 - **THEN** latest version stays 0.16.1 and the error code is `network`
+
+#### Scenario: Hourly check
+
+- **WHEN** automatic checking is enabled and the startup check has run
+- **THEN** the next scheduled check runs one hour later
 
 #### Scenario: Automatic check disabled
 
@@ -42,68 +47,17 @@ The tray build SHALL check the latest stable GitHub Release once shortly after s
 
 
 <!-- @trace
-source: auto-update
-updated: 2026-12-04
+source: update-check-hourly
+updated: 2026-12-06
 code:
-  - AGENTS.md
-  - CHANGELOG.md
-  - README.md
-  - cmd/server/app.go
-  - cmd/server/providers.go
-  - cmd/server/tray_windows.go
-  - cmd/server/wire.go
-  - cmd/server/wire_gen.go
-  - controllers/selfupdate/controller.go
-  - controllers/status/controller.go
-  - database/repository/onboarding.go
-  - database/repository/settings.go
-  - database/repository/update_preferences.go
-  - docs/design/frontend.md
-  - domain/settings/registry.go
-  - domain/settings/update.go
-  - main.go
-  - routers/console.go
-  - scripts/test-views.cjs
-  - services/brain/brain.go
-  - services/brain/config_files.go
-  - services/conversation/service.go
-  - services/desktop/selfupdate/busy.go
-  - services/desktop/selfupdate/cleanup.go
-  - services/desktop/selfupdate/endpoint.go
-  - services/desktop/selfupdate/endpoint_updatetest.go
-  - services/desktop/selfupdate/manager.go
-  - services/desktop/selfupdate/previous.go
+  - scripts/test-mini.cjs
+  - views/mini/todos.js
   - services/desktop/selfupdate/schedule.go
-  - services/desktop/selfupdate/source.go
-  - services/desktop/shell_windows.go
-  - services/events/sources.go
-  - services/scheduler/activity.go
-  - services/scheduler/agent.go
-  - services/scheduler/followup.go
-  - services/scheduler/gate.go
-  - services/scheduler/scheduler.go
-  - telebrain-desktop.exe~
-  - views/css/pages.css
-  - views/index.html
-  - views/js/settings/chat.js
-  - views/js/settings/readfirst.js
-  - views/js/settings/updates.js
-  - views/js/shell/status.js
-  - views/js/shell/url.js
+  - go.work.sum
+  - views/mini/mini.css
+  - CHANGELOG.md
 tests:
-  - controllers/selfupdate/controller_test.go
-  - database/repository/update_preferences_test.go
-  - domain/settings/registry_test.go
-  - services/brain/working_test.go
-  - services/desktop/selfupdate/busy_test.go
-  - services/desktop/selfupdate/cleanup_test.go
-  - services/desktop/selfupdate/fixture_test.go
-  - services/desktop/selfupdate/manager_test.go
   - services/desktop/selfupdate/schedule_test.go
-  - services/events/sources_test.go
-  - services/scheduler/activity_test.go
-  - services/scheduler/config_files_test.go
-  - services/scheduler/scheduler_test.go
 -->
 
 ---

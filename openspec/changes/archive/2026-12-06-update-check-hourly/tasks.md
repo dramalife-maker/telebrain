@@ -4,4 +4,4 @@
 
 ## 2. 整體驗證
 
-- [x] 2.1 [after: 1.1] `CHANGELOG.md` Changed 一句白話（自動檢查更新改為每小時一次）；`make build`、`make test`、`make linter` 通過。
+- [x] 2.1 [after: 1.1] `CHANGELOG.md` Changed 一句白話（自動檢查更新改為每小時一次）；`make build`、`make test`、`make linter` 通過。（pm2 驗收 2026-12-06）
