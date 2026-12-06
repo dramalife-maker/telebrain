@@ -258,9 +258,6 @@ async function miniTodoSheet(todo) {
   const date = miniEl('input');
   date.type = 'date';
   date.value = todo && todo.due_date ? todo.due_date : '';
-  const time = miniEl('input');
-  time.type = 'time';
-  time.value = todo && todo.due_time ? todo.due_time : '';
   const type = miniEl('select');
   type.appendChild(new Option('無類型', ''));
   for (const entry of types) type.appendChild(new Option(entry.name, String(entry.id)));
@@ -273,33 +270,30 @@ async function miniTodoSheet(todo) {
   error.hidden = true;
   const save = miniButton(todo ? '儲存' : '新增', 'full');
   const body = miniEl('div');
-  const due = miniEl('div', 'pair');
-  due.append(miniField('到期日', date), miniField('時間', time));
   const fail = message => { error.textContent = message; error.hidden = false; };
   if (todo && todo.status !== 'cancelled') body.appendChild(miniStatusControl(todo, fail, () => { error.hidden = true; }));
-  body.append(miniField('標題', title), due, miniField('類型', type), miniField('備註', content), error, save);
+  body.append(miniField('標題', title), miniField('到期日', date), miniField('類型', type), miniField('備註', content), error, save);
   const close = miniOpenSheet(todo ? '編輯待辦' : '新增待辦', body);
 
   save.addEventListener('click', async () => {
     error.hidden = true;
     const text = title.value.trim();
     if (!text) return fail('標題不能空白');
-    if (time.value && !date.value) return fail('要先選到期日');
-    const dueAt = date.value ? (time.value ? date.value + ' ' + time.value : date.value) : null;
     const typeId = type.value ? Number(type.value) : null;
     save.disabled = true;
     try {
       if (!todo) {
         const fields = { title: text, content: content.value };
         if (typeId !== null) fields.type_id = typeId;
-        if (dueAt) fields.due_at = dueAt;
+        if (date.value) fields.due_at = date.value;
         await miniApi('POST', '/todos', fields);
       } else {
         const patch = {};
         if (text !== (todo.title || '')) patch.title = text;
         if (content.value !== (todo.content || '')) patch.content = content.value;
         if (typeId !== (todo.type ? todo.type.id : null)) patch.type_id = typeId;
-        if (dueAt !== (todo.due_at || null)) patch.due_at = dueAt;
+        // 只在日期改了才送，沒改就不送，原有的到期時間才會保留（桌面編輯器同一規則）
+        if (date.value !== (todo.due_date || '')) patch.due_at = date.value || null;
         if (Object.keys(patch).length > 0) await miniApi('PATCH', '/todos/' + todo.id, patch);
       }
     } catch (failure) {

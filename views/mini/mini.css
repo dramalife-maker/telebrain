@@ -153,7 +153,6 @@ mark { background: color-mix(in srgb, var(--warn) 25%, transparent); color: inhe
 .sheet h3 { margin: 0 0 10px; font-size: 16px; }
 .f { display: grid; gap: 4px; margin-bottom: 10px; font-size: 12px; color: var(--hint); }
 .f input, .f textarea, .f select { font: inherit; font-size: 15px; color: var(--text); background: var(--sec); border: 0; border-radius: 10px; padding: 10px; width: 100%; }
-.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .quick { display: flex; gap: 6px; margin: -4px 0 10px; }
 .chipbtn { border: 0; background: var(--sec); color: var(--link); border-radius: 999px; padding: 4px 12px; font-size: 12px; cursor: pointer; }
 .full { display: block; width: 100%; border: 0; border-radius: 10px; background: var(--btn); color: var(--btnt); font-weight: 600; padding: 12px; cursor: pointer; margin-top: 4px; }

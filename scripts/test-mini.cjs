@@ -579,12 +579,11 @@ async function goto(page, hash) {
       assert.equal(await page.locator('.form-error').innerText(), '標題不能空白');
       await page.getByLabel('標題').fill('訂機票');
       await page.getByLabel('到期日').fill('2026-12-08');
-      await page.getByLabel('時間').fill('09:30');
       await page.getByLabel('類型').selectOption('2');
       await page.getByLabel('備註').fill('靠窗');
       await page.locator('#mini-sheet-body .full', { hasText: '新增' }).click();
       await page.locator('#mini-sheet').waitFor({ state: 'hidden' });
-      assert.deepEqual(apiCalls(state, 'POST', '/todos').at(-1).body, { title: '訂機票', content: '靠窗', type_id: 2, due_at: '2026-12-08 09:30' });
+      assert.deepEqual(apiCalls(state, 'POST', '/todos').at(-1).body, { title: '訂機票', content: '靠窗', type_id: 2, due_at: '2026-12-08' });
       await page.locator('#mini-body .row', { hasText: '訂機票' }).waitFor();
 
       await page.locator('#mini-body .row', { hasText: '整理 Q4 預算表' }).locator('.t').click();
@@ -609,6 +608,53 @@ async function goto(page, hash) {
       await context.close();
     });
 
+    // spectra-scenario: mini-app-ui / Edit sheet has no due time field
+    await check('mini todo sheet has no time field and keeps the due time when the date is not changed', async () => {
+      const { context, page, state, errors } = await openMini(browser);
+      await goto(page, 'todo');
+      await page.locator('#mini-body .row', { hasText: '回覆 Ben 報價單' }).locator('.t').click();
+      await page.locator('#mini-sheet').waitFor({ state: 'visible' });
+      assert.equal(await page.getByLabel('到期日').inputValue(), '2026-12-07');
+      assert.equal(await page.locator('#mini-sheet input[type=time]').count(), 0, 'no time input');
+      assert.equal(await page.getByLabel('時間').count(), 0);
+      await page.getByLabel('標題').fill('回覆 Ben 報價單（改）');
+      await page.locator('#mini-sheet-body .full', { hasText: '儲存' }).click();
+      await page.locator('#mini-sheet').waitFor({ state: 'hidden' });
+      assert.deepEqual(apiCalls(state, 'PATCH', '/todos/1').map(call => call.body), [{ title: '回覆 Ben 報價單（改）' }], 'no due_at, so the 17:00 stays');
+      assert.equal(state.todos.find(todo => todo.id === 1).due_at, '2026-12-07 17:00');
+      assert.match(await page.locator('#mini-body .row', { hasText: '回覆 Ben 報價單（改）' }).innerText(), /今天 17:00/, 'the list still shows the time');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('mini todo sheet sends the new date when it is changed and null when it is cleared', async () => {
+      const { context, page, state } = await openMini(browser);
+      await goto(page, 'todo');
+      await page.locator('#mini-body .row', { hasText: '整理 Q4 預算表' }).locator('.t').click();
+      await page.locator('#mini-sheet').waitFor({ state: 'visible' });
+      await page.getByLabel('到期日').fill('2026-12-12');
+      await page.locator('#mini-sheet-body .full', { hasText: '儲存' }).click();
+      await page.locator('#mini-sheet').waitFor({ state: 'hidden' });
+      await page.locator('#mini-body .row', { hasText: '整理 Q4 預算表' }).locator('.t').click();
+      await page.locator('#mini-sheet').waitFor({ state: 'visible' });
+      assert.equal(await page.getByLabel('到期日').inputValue(), '2026-12-12');
+      await page.getByLabel('到期日').fill('');
+      await page.locator('#mini-sheet-body .full', { hasText: '儲存' }).click();
+      await page.locator('#mini-sheet').waitFor({ state: 'hidden' });
+      assert.deepEqual(apiCalls(state, 'PATCH', '/todos/2').map(call => call.body), [{ due_at: '2026-12-12' }, { due_at: null }]);
+      await context.close();
+    });
+
+    await check('mini add sheet sends no due_at without a date', async () => {
+      const { context, page, state } = await openMini(browser);
+      await goto(page, 'todo');
+      await page.locator('#mini-fab').click();
+      await page.getByLabel('標題').fill('沒有日期');
+      await page.locator('#mini-sheet-body .full', { hasText: '新增' }).click();
+      await page.locator('#mini-sheet').waitFor({ state: 'hidden' });
+      assert.deepEqual(apiCalls(state, 'POST', '/todos').at(-1).body, { title: '沒有日期', content: '' });
+      await context.close();
+    });
     await check('mini inbox lists pending, added-to-todo and expired advice with their kind labels', async () => {
       const { context, page, errors } = await openMini(browser, { state: {} });
       await goto(page, 'inbox');
