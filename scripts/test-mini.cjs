@@ -95,9 +95,9 @@ async function fakeApi(state, route) {
   const todoId = (apiPath.match(/^\/todos\/(\d+)$/) || [])[1];
   if (method === 'GET' && apiPath.startsWith('/calendar')) {
     const items = state.todos.filter(t => t.due_date && t.status !== 'done' || t.due_date && t.status === 'done' && t.completed_at).map(t => ({ ...t, kind: 'todo', title: t.title, date: t.due_date, time: t.due_time }));
-    return json(route, { ok: true, today: '2026-12-07', skipped_schedules: 0, items: [...items, ...state.schedules] });
+    return json(route, { ok: true, today: state.today || '2026-12-07', skipped_schedules: 0, items: [...items, ...state.schedules] });
   }
-  if (method === 'GET' && apiPath === '/todos') return json(route, { ok: true, today: '2026-12-07', timezone: 'Asia/Taipei', todos: state.todos.filter(t => t.status === 'open' || t.status === 'doing') });
+  if (method === 'GET' && apiPath === '/todos') return json(route, { ok: true, today: state.today || '2026-12-07', timezone: 'Asia/Taipei', todos: state.todos.filter(t => t.status === 'open' || t.status === 'doing') });
   if (method === 'GET' && apiPath.startsWith('/todos/completed')) {
     if (state.completedDelay) await new Promise(resolve => setTimeout(resolve, state.completedDelay));
     const from = url.searchParams.get('from');
@@ -155,16 +155,16 @@ async function fakeApi(state, route) {
   return json(route, { ok: false, error: '找不到' }, 404);
 }
 
-// openMini 開一個新頁面：假的 Telegram.WebApp（initData 空字串＝不是從 Telegram 打開）、假的 API、凍結在 2026-12-07 的時鐘。
+// openMini 開一個新頁面：假的 Telegram.WebApp（initData 空字串＝不是從 Telegram 打開）、假的 API、凍結在 2026-12-07 的時鐘；options.now 與 options.timezoneId 換時鐘與裝置時區（環境變數 MINI_TZ 讓整套測試跑在指定的裝置時區）。
 async function openMini(browser, options = {}) {
   const state = { ...initialState(), ...(options.state || {}) };
-  const context = await browser.newContext({ viewport: { width: 390, height: 780 } });
+  const context = await browser.newContext({ viewport: { width: 390, height: 780 }, ...(options.timezoneId || process.env.MINI_TZ ? { timezoneId: options.timezoneId || process.env.MINI_TZ } : {}) });
   const page = await context.newPage();
   const errors = [];
   const external = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (process.env.DEBUG_PAGE_CONSOLE) console.log('PAGE:', message.type(), message.text()); });
-  await context.clock.setFixedTime(NOW);
+  await context.clock.setFixedTime(options.now || NOW);
   await context.addInitScript(({ initData, scheme }) => {
     const tg = { backVisible: false, backHandler: null, events: {}, haptics: [], confirms: [], confirmAnswer: true, readyCalls: 0, expandCalls: 0 };
     window.__tg = tg;
@@ -375,6 +375,32 @@ async function goto(page, hash) {
       assert.equal(await page.locator('#mini-body .row', { hasText: '十一月底完成' }).count(), 0, 'outside the last 7 days');
       assert.equal(await page.locator('#mini-body .row', { hasText: '部署報告' }).count(), 1);
       await context.close();
+    });
+    // The phone can be in any time zone: the days of the lists follow the Taiwan date the server reports, whatever the device offset.
+    // 2026-03-09 is the day after the clocks of America/Los_Angeles moved forward, where "a day earlier" is 23 hours of milliseconds.
+    await check('mini todo dates are calendar days whatever the device time zone, also across a clock change', async () => {
+      const now = new Date('2026-03-09T10:00:00+08:00');
+      const todos = [
+        todoRow({ id: 70, title: '昨天做完', status: 'done', completed_at: '2026-03-08 20:00:00+08:00' }),
+        todoRow({ id: 71, title: '今天做完', status: 'done', completed_at: '2026-03-09 08:00:00+08:00' }),
+        todoRow({ id: 72, title: '週日到期', due_at: '2026-03-15 09:00' }),
+        todoRow({ id: 73, title: '下週到期', due_at: '2026-03-16' }),
+      ];
+      for (const timezoneId of ['America/Los_Angeles', 'Pacific/Auckland', 'Asia/Taipei']) {
+        const { context, page, state, errors } = await openMini(browser, { now, timezoneId, state: { today: '2026-03-09', todos } });
+        await goto(page, 'todo');
+        await page.locator('#mini-body .row').first().waitFor();
+        assert.deepEqual(await page.locator('.sec-title').allInnerTexts(), ['本週', '之後'], timezoneId + ': Sunday still belongs to this week');
+        await page.locator('.fold', { hasText: '已完成' }).click();
+        await page.locator('#mini-body .row', { hasText: '昨天做完' }).waitFor();
+        assert.deepEqual(apiCalls(state, 'GET', '/todos/completed').map(call => call.path), ['/todos/completed?from=2026-03-03&to=2026-03-09'], timezoneId + ': seven calendar days');
+        assert.deepEqual((await page.locator('.sec-title').allInnerTexts()).slice(-2), ['今天', '昨天'], timezoneId);
+        await page.locator('.fold', { hasText: '顯示更早' }).click();
+        await page.waitForFunction(() => document.querySelector('.fold:last-child') !== null);
+        assert.equal(apiCalls(state, 'GET', '/todos/completed').at(-1).path, '/todos/completed?from=2026-02-24&to=2026-03-02', timezoneId + ': the previous seven days');
+        assert.deepEqual(errors, []);
+        await context.close();
+      }
     });
     await check('mini calendar moves between months', async () => {
       const { context, page, state } = await openMini(browser);

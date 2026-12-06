@@ -11,6 +11,12 @@ const miniTodos = {
   pending: new Set(),
 };
 
+// miniShiftDay 是 day（YYYY-MM-DD）前後 delta 天的日期；用日曆日運算，換日光節約時間的日子也不差一天。
+function miniShiftDay(day, delta) {
+  const date = parseYmd(day);
+  return ymd(new Date(date.getFullYear(), date.getMonth(), date.getDate() + delta));
+}
+
 function miniDueText(todo, today) {
   if (!todo.due_date) return '';
   const day = todo.due_date === today ? '今天' : memoryDayLabel(todo.due_date);
@@ -19,7 +25,7 @@ function miniDueText(todo, today) {
 
 // miniTodoGroups 把進行中的待辦依到期日分成今天（含逾期）、本週、之後、無期限；每組內做中（doing）的在前，再依到期時間排序。
 function miniTodoGroups(todos, today) {
-  const weekEnd = ymd(new Date(weekMonday(parseYmd(today)).getTime() + 6 * 86400000));
+  const weekEnd = miniShiftDay(ymd(weekMonday(parseYmd(today))), 6);
   const rank = todo => (todo.status === 'doing' ? 0 : 1);
   const sorted = [...todos].sort((a, b) => rank(a) - rank(b) || String(a.due_at || '9').localeCompare(String(b.due_at || '9')) || a.id - b.id);
   const groups = [
@@ -88,7 +94,7 @@ function miniRenderTodos() {
 // miniCompletedGroups 把已完成的待辦依完成日期分組，新的在前：今天、昨天，其餘寫 M/D（週）。
 function miniCompletedGroups(todos, today) {
   const days = [...new Set(todos.map(todo => todo.completed_date))].sort().reverse();
-  const yesterday = ymd(new Date(parseYmd(today).getTime() - 86400000));
+  const yesterday = miniShiftDay(today, -1);
   return days.map(day => ({
     name: day === today ? '今天' : day === yesterday ? '昨天' : (parseYmd(day).getMonth() + 1) + '/' + parseYmd(day).getDate() + '（' + MINI_WEEKDAYS[parseYmd(day).getDay()] + '）',
     todos: todos.filter(todo => todo.completed_date === day).sort((a, b) => String(b.completed_time || '').localeCompare(String(a.completed_time || ''))),
@@ -106,7 +112,7 @@ async function miniFetchCompleted(from, to) {
 // miniLoadCompleted 讀最近 7 天；已經按過「顯示更早」的，從讀到的最早一天讀到今天。
 async function miniLoadCompleted() {
   const to = miniTodos.today;
-  const from = miniTodos.completedFrom || ymd(new Date(parseYmd(to).getTime() - (MINI_COMPLETED_DAYS - 1) * 86400000));
+  const from = miniTodos.completedFrom || miniShiftDay(to, -(MINI_COMPLETED_DAYS - 1));
   todoStore.completedIds = [];
   await miniFetchCompleted(from, to);
   miniTodos.completedFrom = from;
@@ -114,8 +120,8 @@ async function miniLoadCompleted() {
 
 // miniShowEarlierCompleted 多讀前 7 天，接在下面。
 async function miniShowEarlierCompleted() {
-  const to = ymd(new Date(parseYmd(miniTodos.completedFrom).getTime() - 86400000));
-  const from = ymd(new Date(parseYmd(to).getTime() - (MINI_COMPLETED_DAYS - 1) * 86400000));
+  const to = miniShiftDay(miniTodos.completedFrom, -1);
+  const from = miniShiftDay(to, -(MINI_COMPLETED_DAYS - 1));
   try {
     await miniFetchCompleted(from, to);
     miniTodos.completedFrom = from;
