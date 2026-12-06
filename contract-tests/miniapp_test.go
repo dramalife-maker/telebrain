@@ -120,7 +120,10 @@ func Test_MiniApp_ServesOnlyTheMiniAppBehindTheOwnerToken(t *testing.T) {
 	if !strings.Contains(string(page.Body), `id="mini-body"`) || !strings.HasPrefix(page.Header.Get("Content-Type"), "text/html") {
 		t.Errorf("page: %s %q", page.Header.Get("Content-Type"), page.Body)
 	}
-	for path, want := range map[string]string{"/mini/app.js": "javascript", "/mini/mini.css": "css", "/shared/timezone.js": "javascript"} {
+	if !strings.Contains(string(page.Body), `src="/mini/app.js?v=`) || !strings.Contains(string(page.Body), `href="/mini/mini.css?v=`) || !strings.Contains(string(page.Body), `src="/shared/timezone.js?v=`) || !strings.Contains(string(page.Body), `src="https://telegram.org/js/telegram-web-app.js"`) {
+		t.Errorf("the page does not version its local resources: %s", page.Body)
+	}
+	for path, want := range map[string]string{"/mini/app.js": "javascript", "/mini/app.js?v=1.0%2Babc": "javascript", "/mini/mini.css": "css", "/shared/timezone.js?v=1.0%2Babc": "javascript"} {
 		file := mini.Expect(ctx, t, http.StatusOK, http.MethodGet, path, nil, viaTunnel)
 		if !strings.Contains(file.Header.Get("Content-Type"), want) || len(file.Body) == 0 {
 			t.Errorf("%s: %s, %d bytes", path, file.Header.Get("Content-Type"), len(file.Body))

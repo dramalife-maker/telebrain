@@ -172,6 +172,40 @@ func Test_MiniApp_AllowlistedRoutesAnswerLikeTheConsole(t *testing.T) {
 	}
 }
 
+// Feature: 手機 Mini App 的資源網址帶版本
+//
+//	Scenario: 首頁裡每個本地的 script 與 link 網址都帶 ?v=<編譯版本>，帶版本的檔案照常回 200
+//	  Given 內嵌的首頁引用 /mini/* 與 /shared/* 的檔案，版本是 0.20.0+5d936e5c
+//	  When GET /，再 GET 帶 ?v= 的各個資源網址
+//	  Then 每個本地資源網址都帶 ?v=0.20.0%2B5d936e5c（外部網址不動）；帶 query 的資源回 200 與檔案內容
+//
+// spectra-scenario: telegram-mini-app / Enabled listener serves only the Mini App
+func Test_MiniApp_PageVersionsItsLocalResources(t *testing.T) {
+	files := fstest.MapFS{
+		"index.html":         {Data: []byte("<html>console</html>")},
+		"mini/index.html":    {Data: []byte(`<link rel="stylesheet" href="/mini/mini.css"><script src="https://telegram.org/js/telegram-web-app.js"></script><script src="/shared/dates.js"></script><script src="/mini/app.js"></script>`)},
+		"mini/app.js":        {Data: []byte("mini()")},
+		"mini/mini.css":      {Data: []byte("body{}")},
+		"js/shared/dates.js": {Data: []byte("shared()")},
+	}
+	console := routers.NewConsole(nil, statusctrl.NewController(runningProvider{}), nil, nil, nil, nil, nil, nil, nil, nil, nil, viewsctrl.NewController(files), nil, nil, nil, nil, routers.Extras{}, runningProvider{})
+	controller := miniappctrl.NewController(miniapp.NewGateway("123456:BOT", 42, miniapp.DefaultPolicy()), miniappctrl.Options{AllowedHost: miniHost})
+	app := fiber.New(fiber.Config{ErrorHandler: controller.ErrorHandler})
+	routers.NewMiniApp(console, files).WithVersion("0.20.0+5d936e5c").Register(app, controller)
+
+	status, page := send(t, app, http.MethodGet, "/", miniHost, "")
+
+	want := `<link rel="stylesheet" href="/mini/mini.css?v=0.20.0%2B5d936e5c"><script src="https://telegram.org/js/telegram-web-app.js"></script><script src="/shared/dates.js?v=0.20.0%2B5d936e5c"></script><script src="/mini/app.js?v=0.20.0%2B5d936e5c"></script>`
+	if status != http.StatusOK || page != want {
+		t.Fatalf("page: %d %s", status, page)
+	}
+	for target, content := range map[string]string{"/mini/app.js?v=0.20.0%2B5d936e5c": "mini()", "/mini/mini.css?v=0.20.0%2B5d936e5c": "body{}", "/shared/dates.js?v=0.20.0%2B5d936e5c": "shared()"} {
+		if status, body := send(t, app, http.MethodGet, target, miniHost, ""); status != http.StatusOK || body != content {
+			t.Errorf("%s: %d %q", target, status, body)
+		}
+	}
+}
+
 // Feature: 第二個伺服器只提供 Mini App
 //
 //	Scenario: 首頁、/mini/*、/shared/* 是靜態檔，控制台的路徑都是 404
