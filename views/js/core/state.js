@@ -1,5 +1,3 @@
-/** 控制台所有時間一律是台灣時間。 */
-const TAIWAN_TIMEZONE = 'Asia/Taipei';
 const form = document.getElementById('form');
 const banner = document.getElementById('banner');
 let chatPlatform = 'telegram';

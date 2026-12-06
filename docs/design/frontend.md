@@ -11,8 +11,24 @@ views/
 │   ├── tokens.css      # 色彩、狀態色票、圓角、字級、等寬字型等 CSS 自訂屬性與全域 body 基礎設定
 │   ├── shell.css       # 外層 shell 版面、頂部導覽列、頁面操作標題列、狀態膠囊、焦點樣式、日期／時間欄位空白提示、按鈕動態偏好過渡
 │   └── pages.css       # 各工具面板專屬樣式（overview, calendar, schedule, data, settings）、工具側欄導覽（nav.side）
-├── mini/               # 手機 Mini App 的頁面（由第二個 listener 的 `/` 與 `/mini/*` 提供，不屬於控制台；目前是佔位頁 index.html 與 placeholder.js，不得有行內 script／style，CSP 不允許）
+├── mini/               # 手機 Mini App（由第二個 listener 的 `/` 與 `/mini/*` 提供，不屬於控制台；不得有行內 script／style，CSP 不允許）
+│   ├── index.html      # 頁面骨架、圖示集、依序載入 Telegram 腳本、`/shared/*.js`、`/mini/*.js`
+│   ├── mini.css        # 樣式；顏色取自 Telegram 的 `--tg-theme-*` 變數，語意色（知會紫、到期橘）隨 `data-scheme` 分淺深
+│   ├── api.js          # 通行證（只在記憶體）、續期、帶通行證的 fetch、圖片轉 blob:
+│   ├── sheet.js        # 疊層（詳情頁、下方面板）與 Telegram BackButton、提示列、觸覺回饋、確認框
+│   ├── calendar.js     # 行事曆頁籤（月／週格、當天行程）
+│   ├── todos.js        # 待辦頁籤與待辦編輯／新增面板
+│   ├── inbox.js        # 收件匣頁籤、建議詳情（記憶草稿、相關、提議、底部按鈕列）
+│   ├── thread.js       # 建議討論面板（開著才每 3 秒輪詢）
+│   └── app.js          # 入口：頁籤、hash 路由、主題、回到前景時重抓
 └── js/
+    ├── shared/         # 控制台與手機版共用的純邏輯：不讀頁面狀態，函式名稱與行為不變，最先載入
+    │   ├── timezone.js # TAIWAN_TIMEZONE、scheduleTimeText（API 時間文字換成台灣時間「YYYY-MM-DD HH:MM」）
+    │   ├── date.js     # ymd、parseYmd、月曆格（monthGridStart、monthGridWeeks、monthRange）、週（weekMonday、weekDays）、台灣時區的今天與記憶有效期加減（memoryToday、memoryDayLabel、memoryExtended）
+    │   ├── icons.js    # 按鈕圖示：iconSvg、decorateButton、iconButton、setButtonLabel、setButtonIcon、setButtonTone；圖示集是頁面自己的 <symbol id="i-…">
+    │   ├── todo-store.js # 待辦資料層：記錄、清單與日曆項目（todoRecord、todoStoreSet、todoStoreFillCalendar…）；不含讀 API 的 todoStoreReload（控制台在 planning/todo-store.js）
+    │   ├── draft-diff.js # diffDraftProposal：兩段草稿的差異
+    │   └── advice-memo.js # isInformationalAdvice、adviceKindLabel、memoDraftOf（建議的記憶草稿預填）
     ├── core/           # 基礎 DOM 工具、跨檔全域狀態、全域 banner、即時事件
     │   ├── dom.js      # el, setText, val, setVal, num, optStr, optNum, parseIdList, parseThreadList, formatThreadList, escapeHtml
     │   ├── assistant-name.js # 助理顯示名稱：applyAssistantName（讀設定與儲存後呼叫，就地重填標記節點）、setNamedText、setNamedAttribute、assistantNameNode、withAssistantName。畫面上指稱助理的文字一律用它，不寫死
@@ -21,7 +37,6 @@ views/
     │   ├── banner.js   # showBanner, clearBanner 全域橫幅通知控制
     │   └── events.js   # onLiveEvent、EventSource('/api/events')、resync／重連全量重抓、斷線 30 秒保底輪詢
     ├── shell/          # 控制台外層控制、導覽與狀態
-    │   ├── icons.js    # 按鈕圖示：iconButton、decorateButton、setButtonLabel、setButtonIcon、setButtonTone；圖示集是 index.html 的 <symbol id="i-…">
     │   ├── url.js      # 視圖解析與 URL 狀態同步（resolveView, currentView, writeView）
     │   ├── page-state.js # 工具載入中（withToolLoading）、讀取失敗重試（showToolError, clearToolError）與狀態容器管理
     │   ├── status.js   # 系統狀態／大腦／收件匣數字重抓、Uptime 格式化、日誌更新、頂端列新版膠囊（renderUpdatePill、refreshUpdatePill；下載中每秒重抓 /settings/api/update）
@@ -30,8 +45,7 @@ views/
     │   ├── checklist.js # 「下一步」清單：完成畫面與總覽共用（GET /api/onboarding、onboarding 事件；「不再顯示」以 POST /api/onboarding/dismiss 存在伺服器，只收起總覽的清單）
     │   └── drilldown.js # 640px 以下清單／詳情單欄點進去與返回控制（drilldownOpen, drilldownBack, isDrilldownViewport）
     ├── planning/       # 規劃工具
-    │   ├── date.js     # 日期計算、月份範圍、本地日期與週起始計算（週一至週日）
-    │   ├── todo-store.js # 待辦資料層：每個待辦 id 只有一份完整記錄（todoRecord）、清單與月曆只留 id、寫入後 todoStoreReload 讀回
+    │   ├── todo-store.js # 控制台讀回單筆待辦（todoStoreReload，GET /api/todos/{id}）；待辦資料層本身在 shared/todo-store.js：每個待辦 id 只有一份完整記錄（todoRecord）、清單與月曆只留 id、寫入後 todoStoreReload 讀回
     │   ├── todos.js    # 待辦狀態、待辦列渲染、快速新增卡片、復原提示（Toast）、右鍵選單、編輯器（打開時一律先 GET /api/todos/{id}）
     │   ├── overview.js # 總覽週列、分欄待辦清單（逾期、選定日、未排日期）、頁內新增、進行中工作渲染
     │   └── calendar.js # 行事曆網格、狀態色條與圖例、日明細狀態循環、頁內新增、規劃資料載入
@@ -85,14 +99,14 @@ views/
 
 - **CSS 載入與覆寫順序**：
   CSS 依 `tokens.css`、`shell.css`、`pages.css` 順序載入。當選擇器具有相同特異度（specificity）時，後者覆蓋前者。
-- **待辦欄位一律從資料層取**：`planning/todo-store.js` 必須在 `todos.js`、`overview.js`、`calendar.js` 之前載入。待辦只在資料層存一份（依 id，欄位照 API）；`planningCalendarItems`、`overviewCalendarItems` 與各清單只留 id（月曆另留日期與時間）；畫面渲染與事件處理一律用 `todoRecord(id)` 取欄位，不自己拼欄位、不存本地狀態（沒有 `_localStatus`）。PATCH、POST 成功後呼叫 `todoStoreReload(id)`（`GET /api/todos/{id}`）再重畫；`todos` 即時事件的整頁重讀（`GET /api/todos`、`/api/todos/completed`、`/api/calendar`）也寫進資料層。記錄每次寫入換成新物件，編輯器等需要比對的地方拿到的是快照。
+- **待辦欄位一律從資料層取**：`shared/todo-store.js`（資料層）與 `planning/todo-store.js`（讀回）必須在 `todos.js`、`overview.js`、`calendar.js` 之前載入。待辦只在資料層存一份（依 id，欄位照 API）；`planningCalendarItems`、`overviewCalendarItems` 與各清單只留 id（月曆另留日期與時間）；畫面渲染與事件處理一律用 `todoRecord(id)` 取欄位，不自己拼欄位、不存本地狀態（沒有 `_localStatus`）。PATCH、POST 成功後呼叫 `todoStoreReload(id)`（`GET /api/todos/{id}`）再重畫；`todos` 即時事件的整頁重讀（`GET /api/todos`、`/api/todos/completed`、`/api/calendar`）也寫進資料層。記錄每次寫入換成新物件，編輯器等需要比對的地方拿到的是快照。
 - **日期／時間欄位的空白提示**：`<input type="date|time|datetime-local">` 空白且未聚焦時，瀏覽器內建提示（依 WebView2 語系）以 `opacity: 0` 隱藏，改由 `shell.css` 的 `::before` 顯示固定中文提示；`core/date-placeholder.js` 負責維護 `data-empty`（`input`／`change` 事件、`HTMLInputElement.prototype.value` 寫入、`MutationObserver` 監看動態加入的欄位）。新增日期欄位只需使用這三種 `type`，不必另外標記；`value` 與送出資料不受影響。
 - **不使用模組語法**：所有腳本不得使用 `import`、`export` 陳述式。
 - **不使用非同步屬性**：所有 `<script>` 標籤一律置於 `</body>` 之前，不得加上 `async`、`defer` 或 `type="module"` 屬性。
 - **依賴順序載入**：瀏覽器依 HTML 標籤順序同步解析並執行。
-  1. `js/core/` 必須最先載入：包含基礎工具（`el()`）、頂層狀態宣告與 `events.js`（`onLiveEvent`／`startLiveEvents`）。
-  2. `js/shell/icons.js` 排在其他腳本之前（`core/` 之後）：其他腳本的頂層程式碼可以呼叫它。
-  3. 各功能工具腳本：頂層程式碼僅能存取 `core/`、`shell/icons.js` 與所屬檔案內的識別字；跨工具呼叫必須延遲至函式或事件回呼中。其中自動化工具腳本依 `rule.js → list.js → automation.js → rule-editor.js → detail.js → create.js` 依序載入；收件匣工具依 `list.js → photos.js → detail.js → memo.js → thread.js` 依序載入。
+  1. `js/shared/` 最先載入：控制台與手機版共用的純邏輯，只依賴同在 `shared/` 的檔案（`timezone.js → date.js → icons.js → todo-store.js → draft-diff.js → advice-memo.js`），不讀頁面狀態，也不呼叫 API；新增共用函式必須符合這一條。
+  2. `js/core/` 緊接在後：包含基礎工具（`el()`）、頂層狀態宣告與 `events.js`（`onLiveEvent`／`startLiveEvents`）。
+  3. 各功能工具腳本：頂層程式碼僅能存取 `shared/`、`core/` 與所屬檔案內的識別字；跨工具呼叫必須延遲至函式或事件回呼中。其中自動化工具腳本依 `rule.js → list.js → automation.js → rule-editor.js → detail.js → create.js` 依序載入；收件匣工具依 `list.js → photos.js → detail.js → memo.js → thread.js` 依序載入。
   4. `js/app.js` 必須最後載入：註冊頁首／日誌等即時事件、呼叫 `startLiveEvents()`、初次 `refreshShell` 以及初始資料載入。
 - **按鈕圖示**：圖示一律取自 `index.html` 開頭的圖示集；腳本用 `iconButton`／`decorateButton`，靜態 HTML 寫同樣的 class（`btn-icon` 或 `btn-icon-text`＋`btn-label`、`tone-*`）與 `<use href="#i-…">`。
 - **無行內程式**：`index.html` 不得包含行內 `<style>` 或不含 `src` 的 `<script>` 區塊。
@@ -105,4 +119,4 @@ views/
 - 執行檔自帶前端檔案，可以複製到任何機器獨立執行，不依賴原始碼目錄。
 - 新增頂層資料夾或檔案時，要同步更新 `views/views.go` 的 `//go:embed` 清單。
 
-前端的瀏覽器回歸測試是 `scripts/test-views.cjs`（需要可解析的 Playwright 套件；`PLAYWRIGHT_MODULE`、`CHROMIUM_EXECUTABLE`、`UI_REVIEW_DIR` 可指定套件、Chromium 與截圖目錄）。
+前端的瀏覽器回歸測試是 `scripts/test-views.cjs`（需要可解析的 Playwright 套件；`PLAYWRIGHT_MODULE`、`CHROMIUM_EXECUTABLE`、`UI_REVIEW_DIR` 可指定套件、Chromium 與截圖目錄）。手機 Mini App 的畫面測試是 `scripts/test-mini.cjs`（同樣的工具與環境變數，以假的 `Telegram.WebApp` 與假的 `/mini/api` 跑真正的 `views/mini` 與 `views/js/shared`）。

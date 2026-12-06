@@ -1,0 +1,588 @@
+// 手機版 Mini App 畫面測試：以假的 Telegram.WebApp 與假的 /mini/api 在 Chromium 跑真正的 views/mini 與 views/js/shared。
+// 需要 Playwright 與 Chromium（同 scripts/test-views.cjs，PLAYWRIGHT_MODULE、CHROMIUM_EXECUTABLE 可指定）；UI_TEST_FILTER 只跑名稱含該字串的測試。
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+
+const viewsDir = path.join(__dirname, '../views');
+const ORIGIN = 'http://mini.test';
+const NOW = new Date('2026-12-07T10:00:00+08:00');
+const CONTENT_TYPES = { '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css' };
+// 1x1 透明 PNG
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+
+function todoRow(fields) {
+  const due = fields.due_at || null;
+  return {
+    id: 0, title: '', content: '', status: 'open', due_at: due, due_date: due ? due.slice(0, 10) : null, due_time: due && due.length > 10 ? due.slice(11, 16) : null,
+    start_at: null, start_date: null, start_time: null, type: null, completed_at: null, source_type: null, source: null, params: null, ...fields,
+  };
+}
+
+function initialState() {
+  return {
+    token: 'token-1',
+    tokenSeq: 1,
+    sessionExpiresInMs: 60 * 60 * 1000,
+    refreshStatus: 200,
+    sessionStatus: 200,
+    rateLimited: false,
+    patchStatus: 200,
+    todos: [
+      todoRow({ id: 1, title: '回覆 Ben 報價單', due_at: '2026-12-07 17:00' }),
+      todoRow({ id: 2, title: '整理 Q4 預算表', due_at: '2026-12-10' }),
+      todoRow({ id: 3, title: '年終簡報草稿', due_at: '2026-12-20' }),
+      todoRow({ id: 4, title: '買咖啡' }),
+      todoRow({ id: 5, title: '部署前檢查', due_at: '2026-12-11 14:00', content: '看 CI' }),
+      todoRow({ id: 9, title: '寄出合約', status: 'done', completed_at: '2026-12-05 09:00:00+08:00' }),
+    ],
+    schedules: [{ kind: 'schedule', id: 31, title: 'v2.3 部署', date: '2026-12-11', time: '18:00' }],
+    types: [{ id: 1, name: '工作', connector_id: null }, { id: 2, name: '生活', connector_id: null }],
+    advice: [
+      {
+        id: 212, chat_title: 'ProjectX 開發群', thread_title: null, summary: 'ProjectX v2.3 週五部署', facts: ['部署：12/11（五）18:00', '凍結：main 分支'], next_step: '', questions: [],
+        reply_draft: null, sent_at: '2026-12-05 06:02:00', todo_ref: null, expired: false, kind: 'fyi',
+        memo: { title: 'ProjectX v2.3 部署時間', content: 'v2.3 於 12/11（五）18:00 部署', tag: 'ProjectX', expires_at: '2026-12-12' }, memo_tag: 'ProjectX', memories: [],
+      },
+      {
+        id: 213, chat_title: '業務群', thread_title: null, summary: '回覆 Ben 報價單', facts: [], next_step: '本週內回覆', questions: ['要報哪個方案？'],
+        reply_draft: '你好，報價 [請填入金額] 元', sent_at: '2026-12-05 03:40:00', todo_ref: null, expired: false, kind: 'action', memo: null, memo_tag: '', memories: [],
+      },
+      {
+        id: 188, chat_title: '硬體群', thread_title: null, summary: 'v2.2 部署通知', facts: [], next_step: '', questions: [], reply_draft: null, sent_at: '2026-12-03 01:00:00',
+        todo_ref: '#55', expired: false, kind: 'action', memo: null, memo_tag: '', memories: [],
+      },
+    ],
+    images: { 213: [501] },
+    thread: { messages: [], proposal: null, answers: null, reply_draft: null, busy: false },
+    related: { memories: [{ id: 198, display_title: 'ProjectX 測試環境網址', reason: '同標籤', expired: false }], advice: [{ id: 213, summary: '回覆 Ben 報價單', reason: '同群組', status: '待處理' }] },
+    memories: [{ id: 198, content: 'https://test.example.com' }],
+    calls: [],
+  };
+}
+
+function json(route, body, status = 200) {
+  return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+}
+
+function inboxBody(state) {
+  return { ok: true, last_digest_at: null, next_digest_at: null, pending_count: state.advice.filter(a => !a.todo_ref && !a.expired).length, candidates: [], advice: state.advice };
+}
+
+// fakeApi 是 /mini/api 的假伺服器；每個請求記在 state.calls（方法、路徑、本文、通行證）。
+async function fakeApi(state, route) {
+  const request = route.request();
+  const url = new URL(request.url());
+  const apiPath = url.pathname.slice('/mini/api'.length);
+  const method = request.method();
+  const body = request.postData() ? JSON.parse(request.postData()) : undefined;
+  const auth = request.headers().authorization || '';
+  state.calls.push({ method, path: apiPath + url.search, body, auth });
+
+  if (apiPath === '/session') {
+    if (state.sessionStatus !== 200) return json(route, { ok: false, error: '驗證失敗' }, state.sessionStatus);
+    return json(route, { ok: true, token: state.token, expires_at: new Date(NOW.getTime() + state.sessionExpiresInMs).toISOString() });
+  }
+  if (auth !== 'Bearer ' + state.token) return json(route, { ok: false, error: '驗證失敗' }, 401);
+  if (apiPath === '/session/refresh') {
+    if (state.refreshStatus !== 200) return json(route, { ok: false, error: '驗證失敗' }, state.refreshStatus);
+    state.token = 'token-' + (++state.tokenSeq);
+    return json(route, { ok: true, token: state.token, expires_at: new Date(NOW.getTime() + 60 * 60 * 1000).toISOString() });
+  }
+  if (state.rateLimited) return json(route, { ok: false, error: '請求太頻繁，請稍後再試' }, 429);
+
+  const todoId = (apiPath.match(/^\/todos\/(\d+)$/) || [])[1];
+  if (method === 'GET' && apiPath.startsWith('/calendar')) {
+    const items = state.todos.filter(t => t.due_date && t.status === 'open').map(t => ({ ...t, kind: 'todo', title: t.title, date: t.due_date, time: t.due_time }));
+    return json(route, { ok: true, today: '2026-12-07', skipped_schedules: 0, items: [...items, ...state.schedules] });
+  }
+  if (method === 'GET' && apiPath === '/todos') return json(route, { ok: true, today: '2026-12-07', timezone: 'Asia/Taipei', todos: state.todos.filter(t => t.status === 'open' || t.status === 'doing') });
+  if (method === 'GET' && apiPath.startsWith('/todos/completed')) return json(route, { ok: true, todos: state.todos.filter(t => t.status === 'done').map(t => ({ ...t, completed_date: t.completed_at.slice(0, 10), completed_time: t.completed_at.slice(11, 16) })) });
+  if (method === 'GET' && todoId) return json(route, { ok: true, todo: state.todos.find(t => t.id === Number(todoId)) });
+  if (method === 'PATCH' && todoId) {
+    if (state.patchStatus !== 200) return json(route, { ok: false, error: '寫入待辦失敗' }, state.patchStatus);
+    const todo = state.todos.find(t => t.id === Number(todoId));
+    Object.assign(todo, body);
+    if (body.status === 'done') todo.completed_at = '2026-12-07 10:00:00+08:00';
+    if (body.due_at !== undefined) Object.assign(todo, todoRow({ due_at: body.due_at }), { id: todo.id, title: todo.title, status: todo.status });
+    return json(route, { ok: true });
+  }
+  if (method === 'POST' && apiPath === '/todos') {
+    const id = 100 + state.todos.length;
+    state.todos.push(todoRow({ id, title: body.title, content: body.content || '', due_at: body.due_at || null }));
+    return json(route, { ok: true, id });
+  }
+  if (method === 'GET' && apiPath === '/todo-types') return json(route, { ok: true, types: state.types });
+  if (method === 'GET' && apiPath === '/inbox') return json(route, inboxBody(state));
+  const advice = (apiPath.match(/^\/inbox\/advice\/(\d+)/) || [])[1];
+  if (advice) {
+    const id = Number(advice);
+    const item = state.advice.find(a => a.id === id);
+    const action = apiPath.replace(/^\/inbox\/advice\/\d+/, '');
+    if (method === 'GET' && action === '') return json(route, { ok: true, images: (state.images[id] || []).map(message_id => ({ message_id })) });
+    if (method === 'GET' && action.startsWith('/images/')) return route.fulfill({ status: 200, contentType: 'image/png', body: PNG });
+    if (method === 'GET' && action === '/thread') return json(route, { ok: true, ...state.thread });
+    if (method === 'GET' && action === '/related') return json(route, { ok: true, ...state.related });
+    if (method === 'POST' && action === '/kind') { item.kind = body.kind; return json(route, { ok: true }); }
+    if (method === 'POST' && action === '/memo') {
+      if (item.kind === 'fyi') { state.advice = state.advice.filter(a => a.id !== id); state.dismissed = item; return json(route, { ok: true, memory_id: 231, dismissed: true }); }
+      return json(route, { ok: true, memory_id: 232 });
+    }
+    if (method === 'POST' && action === '/dismiss') { state.advice = state.advice.filter(a => a.id !== id); state.dismissed = item; return json(route, { ok: true }); }
+    if (method === 'POST' && action === '/restore') { state.advice.unshift(state.dismissed); return json(route, { ok: true }); }
+    if (method === 'POST' && action === '/accept') { item.todo_ref = '#58'; return json(route, { ok: true, ref: '#58' }); }
+    if (method === 'POST' && action === '/messages') {
+      state.thread.messages.push({ id: state.thread.messages.length + 1, role: 'user', text: body.text, via: 'console', created_at: '2026-12-07 02:00:00' });
+      state.thread.busy = true;
+      return json(route, { ok: true, message_id: 888 }, 202);
+    }
+    if (method === 'POST' && action === '/session/reset') return json(route, { ok: true });
+    if (method === 'POST' && action.startsWith('/proposal/')) { state.thread.proposal = null; return json(route, { ok: true }); }
+  }
+  if (method === 'GET' && apiPath === '/memories/tags') return json(route, { ok: true, tags: ['ProjectX', '工作'] });
+  if (method === 'GET' && apiPath === '/memories') return json(route, { ok: true, memories: state.memories });
+  return json(route, { ok: false, error: '找不到' }, 404);
+}
+
+// openMini 開一個新頁面：假的 Telegram.WebApp（initData 空字串＝不是從 Telegram 打開）、假的 API、凍結在 2026-12-07 的時鐘。
+async function openMini(browser, options = {}) {
+  const state = { ...initialState(), ...(options.state || {}) };
+  const context = await browser.newContext({ viewport: { width: 390, height: 780 } });
+  const page = await context.newPage();
+  const errors = [];
+  const external = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (process.env.DEBUG_PAGE_CONSOLE) console.log('PAGE:', message.type(), message.text()); });
+  await context.clock.setFixedTime(NOW);
+  await context.addInitScript(({ initData, scheme }) => {
+    const tg = { backVisible: false, backHandler: null, events: {}, haptics: [], confirms: [], confirmAnswer: true, readyCalls: 0, expandCalls: 0 };
+    window.__tg = tg;
+    window.Telegram = {
+      WebApp: {
+        initData,
+        colorScheme: scheme,
+        ready() { tg.readyCalls++; },
+        expand() { tg.expandCalls++; },
+        onEvent(name, handler) { tg.events[name] = handler; },
+        showConfirm(text, callback) { tg.confirms.push(text); callback(tg.confirmAnswer); },
+        BackButton: { show() { tg.backVisible = true; }, hide() { tg.backVisible = false; }, onClick(handler) { tg.backHandler = handler; } },
+        HapticFeedback: { notificationOccurred(type) { tg.haptics.push(type); } },
+      },
+    };
+  }, { initData: options.initData === undefined ? 'query_id=fake&hash=fake' : options.initData, scheme: options.scheme || 'light' });
+  await context.route('**/*', async route => {
+    const url = new URL(route.request().url());
+    if (url.hostname === 'telegram.org') return route.fulfill({ contentType: 'application/javascript', body: '' });
+    if (url.origin !== ORIGIN) {
+      external.push(url.href);
+      return route.abort();
+    }
+    if (url.pathname.startsWith('/mini/api/')) return fakeApi(state, route);
+    let file = null;
+    if (url.pathname === '/') file = path.join(viewsDir, 'mini/index.html');
+    else if (url.pathname.startsWith('/mini/')) file = path.join(viewsDir, 'mini', url.pathname.slice('/mini/'.length));
+    else if (url.pathname.startsWith('/shared/')) file = path.join(viewsDir, 'js/shared', url.pathname.slice('/shared/'.length));
+    if (!file || !file.startsWith(viewsDir) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) return route.fulfill({ status: 404, body: 'Not Found' });
+    return route.fulfill({ contentType: CONTENT_TYPES[path.extname(file)] || 'application/octet-stream', body: fs.readFileSync(file) });
+  });
+  return { context, page, state, errors, external };
+}
+
+const apiCalls = (state, method, prefix) => state.calls.filter(call => call.method === method && call.path.startsWith(prefix));
+
+async function check(name, body) {
+  if (process.env.UI_TEST_FILTER && !name.includes(process.env.UI_TEST_FILTER)) return;
+  await body();
+  console.log(`PASS ${name}`);
+}
+
+// shot 在設了 UI_REVIEW_DIR 時存一張截圖給人看；沒設就不做事。
+async function shot(page, name) {
+  if (process.env.UI_REVIEW_DIR) await page.screenshot({ path: path.join(process.env.UI_REVIEW_DIR, 'mini-' + name + '.png') });
+}
+
+async function goto(page, hash) {
+  await page.goto(ORIGIN + '/' + (hash ? '#' + hash : ''));
+}
+
+(async () => {
+  const browser = await chromium.launch({ headless: true, ...(process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {}) });
+  try {
+    // spectra-scenario: mini-app-ui / Opened outside Telegram
+    await check('mini opened outside Telegram shows the notice and sends no API request', async () => {
+      const { context, page, state, errors } = await openMini(browser, { initData: '' });
+      await goto(page, 'todo');
+      await page.locator('#mini-fatal').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#mini-fatal-text').innerText(), '請從 Telegram 打開');
+      assert.equal(state.calls.length, 0, 'no API request');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: mini-app-ui / Token is refreshed before expiry
+    await check('mini refreshes the token when less than 10 minutes remain and keeps it out of the URL and storage', async () => {
+      const { context, page, state, errors } = await openMini(browser, { state: { sessionExpiresInMs: 9 * 60 * 1000 } });
+      await goto(page, 'todo');
+      await page.locator('#mini-body .row').first().waitFor();
+      assert.equal(await page.evaluate(() => window.__tg.readyCalls + ':' + window.__tg.expandCalls), '1:1', 'ready() and expand() are called');
+      await page.evaluate(() => miniEnsureFresh());
+      assert.equal(apiCalls(state, 'POST', '/session/refresh').length >= 1, true, 'refresh was called');
+      assert.equal(state.token, 'token-2');
+      await page.evaluate(() => miniReloadCurrent());
+      await page.waitForFunction(() => document.querySelectorAll('#mini-body .row').length > 0);
+      const lastTodos = apiCalls(state, 'GET', '/todos').at(-1);
+      assert.equal(lastTodos.auth, 'Bearer token-2', 'later requests use the new token');
+      const leaks = await page.evaluate(() => [location.href, JSON.stringify(localStorage), JSON.stringify(sessionStorage), document.cookie].filter(text => text.includes('token-')));
+      assert.deepEqual(leaks, []);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: mini-app-ui / Session limit reached
+    await check('mini asks to reopen when the refresh is refused', async () => {
+      const { context, page, state } = await openMini(browser, { state: { sessionExpiresInMs: 9 * 60 * 1000, refreshStatus: 401 } });
+      await goto(page, 'todo');
+      await page.locator('#mini-fatal').waitFor({ state: 'visible' });
+      assert.match(await page.locator('#mini-fatal').innerText(), /請關閉後重新打開 Mini App/);
+      assert.equal(apiCalls(state, 'POST', '/session/refresh').length, 1);
+      await context.close();
+    });
+
+    await check('mini shows the reopen notice when the session cannot be obtained', async () => {
+      const { context, page } = await openMini(browser, { state: { sessionStatus: 401 } });
+      await goto(page, 'todo');
+      await page.locator('#mini-fatal').waitFor({ state: 'visible' });
+      assert.match(await page.locator('#mini-fatal').innerText(), /請關閉後重新打開 Mini App/);
+      await context.close();
+    });
+
+    await check('mini shows the rate limit notice for a 429 answer', async () => {
+      const { context, page, state } = await openMini(browser);
+      await goto(page, 'todo');
+      await page.locator('#mini-body .row').first().waitFor();
+      state.rateLimited = true;
+      await page.evaluate(() => miniReloadCurrent());
+      await page.locator('#mini-toast').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#mini-toast-text').innerText(), '操作太頻繁，稍後再試');
+      assert.equal(await page.locator('#mini-body .row').count() > 0, true, 'the data on screen stays');
+      await context.close();
+    });
+
+    // spectra-scenario: mini-app-ui / Selecting a day lists its items
+    await check('mini calendar lists the items of the tapped day in time order, switches to week view and opens a todo', async () => {
+      const { context, page, state, errors } = await openMini(browser);
+      await goto(page, 'cal');
+      await page.locator('.grid .d').first().waitFor();
+      assert.equal(await page.locator('.calh b').innerText(), '2026 年 12 月');
+      assert.deepEqual(apiCalls(state, 'GET', '/calendar').map(call => call.path), ['/calendar?from=2026-11-29&to=2027-01-02']);
+      assert.equal(await page.locator('.grid .d[data-date="2026-12-11"] i').count(), 1, 'a dot on the day with items');
+      assert.equal(await page.locator('.grid .d[data-date="2026-12-12"] i').count(), 0);
+      await page.locator('.grid .d[data-date="2026-12-11"]').click();
+      assert.equal(await page.locator('.sec-title').innerText(), '12/11（五）');
+      assert.deepEqual(await page.locator('#mini-body .group .row').evaluateAll(rows => rows.map(row => row.innerText.replace(/\s+/g, ' ').trim())), ['14:00 部署前檢查', '18:00 v2.3 部署 排程']);
+      await shot(page, 'calendar');
+      await page.locator('.seg button', { hasText: '週' }).click();
+      await page.waitForFunction(() => document.querySelector('.calh b').textContent.includes('–'));
+      assert.equal(await page.locator('.calh b').innerText(), '12/6 – 12/12', 'the week of the selected day');
+      assert.equal(await page.locator('.grid .d').count(), 7);
+      await page.locator('.seg button', { hasText: '月' }).click();
+      await page.locator('.grid .d[data-date="2026-12-11"]').click();
+      await page.locator('#mini-body .row', { hasText: '部署前檢查' }).click();
+      await page.locator('#mini-sheet').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#mini-sheet input[type=text]').inputValue(), '部署前檢查');
+      assert.equal(await page.evaluate(() => window.__tg.backVisible), true, 'the BackButton is shown for the sheet');
+      await page.locator('#mini-sheet-body .full', { hasText: '儲存' }).click();
+      await page.locator('#mini-sheet').waitFor({ state: 'hidden' });
+      assert.equal(apiCalls(state, 'PATCH', '/todos/').length, 0, 'nothing changed, nothing sent');
+      await page.locator('#mini-body .row', { hasText: '排程' }).click();
+      assert.equal(await page.locator('#mini-sheet').isVisible(), false, 'schedules are read-only');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('mini calendar moves between months', async () => {
+      const { context, page, state } = await openMini(browser);
+      await goto(page, 'cal');
+      await page.locator('.grid .d').first().waitFor();
+      await page.locator('.calh .nav[aria-label="下個月"]').click();
+      await page.waitForFunction(() => document.querySelector('.calh b').textContent === '2027 年 1 月');
+      assert.equal(apiCalls(state, 'GET', '/calendar').at(-1).path, '/calendar?from=2026-12-27&to=2027-02-06');
+      await context.close();
+    });
+
+    // spectra-scenario: mini-app-ui / Completing a todo
+    await check('mini todos groups by due date and completes a todo with a PATCH', async () => {
+      const { context, page, state, errors } = await openMini(browser);
+      await goto(page, 'todo');
+      await page.locator('#mini-body .row').first().waitFor();
+      assert.deepEqual(await page.locator('.sec-title').allInnerTexts(), ['今天', '本週', '之後', '無期限']);
+      assert.deepEqual(await page.locator('#mini-body .group').first().locator('.row').evaluateAll(rows => rows.map(row => row.innerText.replace(/\s+/g, ' ').trim())), ['回覆 Ben 報價單 今天 17:00']);
+      await page.locator('#mini-fab').waitFor({ state: 'visible' });
+      await shot(page, 'todos');
+      assert.equal(await page.locator('.fold').getAttribute('aria-expanded'), 'false', 'completed todos are folded');
+      await page.getByLabel('完成：回覆 Ben 報價單').click();
+      await page.waitForFunction(() => !document.body.innerText.includes('回覆 Ben 報價單'));
+      assert.deepEqual(apiCalls(state, 'PATCH', '/todos/1').map(call => call.body), [{ status: 'done' }]);
+      assert.equal(await page.evaluate(() => window.__tg.haptics.join()), 'success');
+      await page.locator('.fold').click();
+      await page.locator('#mini-body .row', { hasText: '寄出合約' }).waitFor();
+      assert.equal(await page.locator('#mini-body .row', { hasText: '回覆 Ben 報價單' }).count(), 1, 'the completed todo is in the completed group');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: mini-app-ui / Failed completion is reverted
+    await check('mini todos puts a todo back and shows an error when completing fails', async () => {
+      const { context, page } = await openMini(browser, { state: { patchStatus: 500 } });
+      await goto(page, 'todo');
+      await page.locator('#mini-body .row').first().waitFor();
+      await page.getByLabel('完成：回覆 Ben 報價單').click();
+      await page.locator('#mini-toast.err').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#mini-toast-text').innerText(), '寫入待辦失敗');
+      assert.equal(await page.locator('#mini-body .group').first().locator('.row', { hasText: '回覆 Ben 報價單' }).count(), 1, 'back in its group');
+      assert.equal(await page.getByLabel('完成：回覆 Ben 報價單').count(), 1, 'not checked');
+      assert.equal(await page.evaluate(() => window.__tg.haptics.length), 0);
+      await context.close();
+    });
+
+    await check('mini todos adds, edits and cancels a todo from the sheet', async () => {
+      const { context, page, state, errors } = await openMini(browser);
+      await goto(page, 'todo');
+      await page.locator('#mini-fab').waitFor({ state: 'visible' });
+      await page.locator('#mini-fab').click();
+      await page.locator('#mini-sheet').waitFor({ state: 'visible' });
+      await page.locator('#mini-sheet-body .full', { hasText: '新增' }).click();
+      assert.equal(await page.locator('.form-error').innerText(), '標題不能空白');
+      await page.getByLabel('標題').fill('訂機票');
+      await page.getByLabel('到期日').fill('2026-12-08');
+      await page.getByLabel('時間').fill('09:30');
+      await page.getByLabel('類型').selectOption('2');
+      await page.getByLabel('備註').fill('靠窗');
+      await page.locator('#mini-sheet-body .full', { hasText: '新增' }).click();
+      await page.locator('#mini-sheet').waitFor({ state: 'hidden' });
+      assert.deepEqual(apiCalls(state, 'POST', '/todos').at(-1).body, { title: '訂機票', content: '靠窗', type_id: 2, due_at: '2026-12-08 09:30' });
+      await page.locator('#mini-body .row', { hasText: '訂機票' }).waitFor();
+
+      await page.locator('#mini-body .row', { hasText: '整理 Q4 預算表' }).locator('.t').click();
+      await page.locator('#mini-sheet').waitFor({ state: 'visible' });
+      assert.equal(await page.getByLabel('到期日').inputValue(), '2026-12-10');
+      await page.getByLabel('標題').fill('整理 Q4 預算表（定稿）');
+      await page.locator('#mini-sheet-body .full', { hasText: '儲存' }).click();
+      await page.locator('#mini-sheet').waitFor({ state: 'hidden' });
+      assert.deepEqual(apiCalls(state, 'PATCH', '/todos/2').map(call => call.body), [{ title: '整理 Q4 預算表（定稿）' }]);
+
+      await page.locator('#mini-body .row', { hasText: '買咖啡' }).locator('.t').click();
+      await page.locator('#mini-sheet').waitFor({ state: 'visible' });
+      await page.evaluate(() => { window.__tg.confirmAnswer = false; });
+      await page.locator('#mini-sheet-body .danger').click();
+      assert.equal(await page.evaluate(() => window.__tg.confirms.length), 1, 'the cancel asks first');
+      assert.equal(apiCalls(state, 'PATCH', '/todos/4').length, 0, 'declined: nothing sent');
+      await page.evaluate(() => { window.__tg.confirmAnswer = true; });
+      await page.locator('#mini-sheet-body .danger').click();
+      await page.locator('#mini-sheet').waitFor({ state: 'hidden' });
+      assert.deepEqual(apiCalls(state, 'PATCH', '/todos/4').map(call => call.body), [{ status: 'cancelled' }]);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('mini inbox lists pending, added-to-todo and expired advice with their kind labels', async () => {
+      const { context, page, errors } = await openMini(browser, { state: {} });
+      await goto(page, 'inbox');
+      await page.locator('#mini-body .row').first().waitFor();
+      assert.deepEqual(await page.locator('.sec-title').allInnerTexts(), ['待處理 · 2', '已轉待辦 · 1']);
+      assert.deepEqual(await page.locator('#mini-body .group').first().locator('.row').evaluateAll(rows => rows.map(row => row.querySelector('.pill').textContent)), ['知會', '待辦']);
+      assert.equal(await page.locator('.tabs [data-tab="inbox"] .badge').innerText(), '2');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('mini inbox puts expired advice last', async () => {
+      const state = initialState();
+      state.advice.push({ ...state.advice[1], id: 300, summary: '過期的建議', expired: true });
+      const { context, page } = await openMini(browser, { state: { advice: state.advice } });
+      await goto(page, 'inbox');
+      await page.locator('#mini-body .row').first().waitFor();
+      assert.deepEqual(await page.locator('.sec-title').allInnerTexts(), ['待處理 · 2', '已轉待辦 · 1', '已過期 · 1']);
+      assert.equal(await page.locator('#mini-body .row.old').count(), 1);
+      await context.close();
+    });
+
+    // spectra-scenario: mini-app-ui / Informational memo saved from the phone
+    await check('mini saves the memo of an informational advice, leaves the list and offers an undo', async () => {
+      const { context, page, state, errors } = await openMini(browser);
+      await goto(page, 'inbox');
+      await page.locator('#mini-body .row[data-id="212"]').click();
+      await page.locator('#mini-memo').waitFor();
+      assert.equal(await page.locator('#mini-memo .mt').innerText(), 'ProjectX v2.3 部署時間');
+      await page.locator('#mini-related').waitFor();
+      await shot(page, 'detail');
+      await page.locator('#mini-memo-save').click();
+      await page.locator('#mini-toast-text', { hasText: '已記下' }).waitFor();
+      assert.deepEqual(apiCalls(state, 'POST', '/inbox/advice/212/memo').map(call => call.body), [{ title: 'ProjectX v2.3 部署時間', content: 'v2.3 於 12/11（五）18:00 部署', tag: 'ProjectX', expires_at: '2026-12-12' }]);
+      assert.equal(await page.locator('#mini-toast-text').innerText(), '已記下 #231 · 卡片已收進已處理');
+      assert.equal(await page.locator('#mini-detail').isVisible(), false, 'back on the list');
+      assert.equal(await page.locator('#mini-body .row[data-id="212"]').count(), 0, 'gone from the list');
+      assert.equal(await page.evaluate(() => window.__tg.haptics.join()), 'success');
+      await page.locator('#mini-toast-undo').click();
+      await page.locator('#mini-body .row[data-id="212"]').waitFor();
+      assert.equal(apiCalls(state, 'POST', '/inbox/advice/212/restore').length, 1);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: mini-app-ui / Kind label switches the bottom bar
+    await check('mini kind label switches the primary action of the bottom bar', async () => {
+      const { context, page, state } = await openMini(browser);
+      await goto(page, 'inbox/212');
+      await page.locator('#mini-actions').waitFor();
+      assert.equal(await page.locator('#mini-actions .p').innerText(), '記下來');
+      await page.locator('#mini-kind').click();
+      await page.waitForFunction(() => document.querySelector('#mini-actions .p').textContent === '加入待辦');
+      assert.deepEqual(apiCalls(state, 'POST', '/inbox/advice/212/kind').map(call => call.body), [{ kind: 'action' }]);
+      assert.equal(await page.locator('#mini-memo-save').innerText(), '記下來');
+      await page.locator('#mini-accept').click();
+      await page.locator('#mini-todo-ref').waitFor();
+      assert.equal(await page.locator('#mini-todo-ref').innerText(), '已加入待辦 #58');
+      await context.close();
+    });
+
+    // spectra-scenario: mini-app-ui / Back button closes the detail
+    await check('mini back button closes the detail and then hides itself', async () => {
+      const { context, page, errors } = await openMini(browser);
+      await goto(page, 'inbox');
+      await page.locator('#mini-body .row[data-id="213"]').click();
+      await page.locator('#mini-detail').waitFor({ state: 'visible' });
+      assert.equal(await page.evaluate(() => window.__tg.backVisible), true);
+      assert.equal(await page.evaluate(() => location.hash), '#inbox/213');
+      assert.equal(await page.locator('#mini-detail .draft mark').innerText(), '[請填入金額]');
+      await page.evaluate(() => window.__tg.backHandler());
+      await page.locator('#mini-detail').waitFor({ state: 'hidden' });
+      assert.equal(await page.locator('#mini-body .row[data-id="213"]').isVisible(), true, 'the inbox list is shown');
+      assert.equal(await page.evaluate(() => window.__tg.backVisible), false);
+      assert.equal(await page.evaluate(() => location.hash), '#inbox');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('mini shows the photos of an advice as blob URLs fetched with the token, and expands related items', async () => {
+      const { context, page, state, errors } = await openMini(browser);
+      await goto(page, 'inbox/213');
+      await page.locator('#mini-photos img').waitFor();
+      assert.match(await page.locator('#mini-photos img').getAttribute('src'), /^blob:/);
+      const imageCall = state.calls.find(call => call.path.includes('/images/501'));
+      assert.equal(imageCall.auth.startsWith('Bearer token-'), true);
+      assert.equal(state.calls.some(call => call.path.includes('token=')), false, 'no token in any URL');
+      await page.locator('#mini-related').waitFor();
+      await page.locator('#mini-related .ritem', { hasText: '#198' }).click();
+      await page.locator('#mini-related .peek').first().waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#mini-related .peek').first().innerText(), 'https://test.example.com');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('mini proposal box adopts the proposed update', async () => {
+      const thread = { messages: [], proposal: { summary: '回覆 Ben 報價單（含運費）', reply_draft: '你好，報價 [請填入金額] 元，含運費', stale: false }, answers: null, reply_draft: null, busy: false };
+      const { context, page, state, errors } = await openMini(browser, { state: { thread } });
+      await goto(page, 'inbox/213');
+      await page.locator('#mini-proposal').waitFor();
+      assert.match(await page.locator('#mini-proposal').innerText(), /助理提議的更新[\s\S]*摘要[\s\S]*回覆草稿/);
+      assert.equal(await page.locator('#mini-proposal mark').innerText(), '，含運費', 'the changed part of the draft is marked');
+      await page.locator('#mini-proposal .full', { hasText: '採用提議' }).click();
+      await page.locator('#mini-proposal').waitFor({ state: 'detached' });
+      assert.equal(apiCalls(state, 'POST', '/inbox/advice/213/proposal/adopt').length, 1);
+      assert.equal(await page.locator('#mini-detail h2').innerText(), '回覆 Ben 報價單（含運費）');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: mini-app-ui / Polling stops when the sheet closes
+    await check('mini discussion sheet polls every 3 seconds, sends messages and stops polling when closed', async () => {
+      const { context, page, state, errors } = await openMini(browser);
+      await goto(page, 'inbox/213');
+      await page.locator('#mini-actions').waitFor();
+      const threadRequests = () => apiCalls(state, 'GET', '/inbox/advice/213/thread').length;
+      await page.locator('#mini-actions [aria-label="討論"]').click();
+      await page.locator('#mini-sheet').waitFor({ state: 'visible' });
+      assert.equal(await page.evaluate(() => window.__tg.backVisible), true);
+      await page.locator('#mini-thread-input').fill('/');
+      assert.equal(await page.locator('.cmds .cmd').innerText(), '/reset · 重開這則建議的討論 session');
+      await shot(page, 'discussion');
+      await page.locator('#mini-thread-input').fill('改成週五前回覆');
+      await page.locator('#mini-sheet .sendbtn').click();
+      await page.locator('#mini-thinking').waitFor({ state: 'visible' });
+      assert.deepEqual(apiCalls(state, 'POST', '/inbox/advice/213/messages').map(call => call.body), [{ text: '改成週五前回覆' }]);
+      assert.equal((await page.locator('.chat .b.me').innerText()).split('\n')[0], '改成週五前回覆');
+      const before = threadRequests();
+      await page.waitForTimeout(3600);
+      assert.equal(threadRequests() > before, true, 'polling while open');
+      await page.evaluate(() => window.__tg.backHandler());
+      await page.locator('#mini-sheet').waitFor({ state: 'hidden' });
+      const closedAt = threadRequests();
+      await page.waitForTimeout(3600);
+      assert.equal(threadRequests(), closedAt, 'no thread request after closing');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('mini discussion sheet resets the session with the /reset command', async () => {
+      const { context, page, state } = await openMini(browser);
+      await goto(page, 'inbox/213');
+      await page.locator('#mini-actions [aria-label="討論"]').click();
+      await page.locator('#mini-thread-input').fill('/reset');
+      await page.locator('#mini-sheet .sendbtn').click();
+      await page.locator('#mini-sheet .note').waitFor({ state: 'visible' });
+      assert.equal(apiCalls(state, 'POST', '/inbox/advice/213/session/reset').length, 1);
+      assert.equal(apiCalls(state, 'POST', '/inbox/advice/213/messages').length, 0, 'a command is not sent as a message');
+      await context.close();
+    });
+
+    await check('mini reloads the current tab when the page returns to the foreground', async () => {
+      const { context, page, state } = await openMini(browser);
+      await goto(page, 'todo');
+      await page.locator('#mini-body .row').first().waitFor();
+      const count = () => apiCalls(state, 'GET', '/todos').filter(call => call.path === '/todos').length;
+      const before = count();
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await page.waitForTimeout(300);
+      assert.equal(count(), before + 1);
+      await context.close();
+    });
+
+    await check('mini follows the Telegram theme and keeps the tab in the URL hash', async () => {
+      const { context, page } = await openMini(browser, { scheme: 'light' });
+      await goto(page, 'cal');
+      await page.locator('.grid .d').first().waitFor();
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.scheme), 'light');
+      await page.evaluate(() => { window.Telegram.WebApp.colorScheme = 'dark'; window.__tg.events.themeChanged(); });
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.scheme), 'dark');
+      await shot(page, 'calendar-dark');
+      await page.locator('.tabs [data-tab="todo"]').click();
+      await page.locator('#mini-fab').waitFor({ state: 'visible' });
+      assert.equal(await page.evaluate(() => location.hash), '#todo');
+      await page.reload();
+      await page.locator('#mini-fab').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('.tabs [data-tab="todo"]').getAttribute('aria-current'), 'page', 'a reload returns to the same tab');
+      await context.close();
+    });
+
+    await check('mini page has no inline script or style and loads only its own files', async () => {
+      const { context, page, external } = await openMini(browser);
+      await goto(page, 'inbox');
+      await page.locator('#mini-body .row').first().waitFor();
+      const inline = await page.evaluate(() => ({
+        scripts: [...document.scripts].filter(script => !script.src).length,
+        styles: document.querySelectorAll('style, [style]').length,
+        handlers: [...document.querySelectorAll('*')].filter(node => [...node.attributes].some(attribute => attribute.name.startsWith('on'))).length,
+      }));
+      assert.deepEqual(inline, { scripts: 0, styles: 0, handlers: 0 });
+      assert.deepEqual(external, []);
+      await context.close();
+    });
+  } finally {
+    await browser.close();
+  }
+})().catch(error => {
+  console.error(error);
+  process.exit(1);
+});

@@ -44,27 +44,6 @@ function memoryMatches(row) {
   return !needle || [row.title, row.content].some(text => String(text || '').toLowerCase().includes(needle));
 }
 
-// 台灣時區的今天（YYYY-MM-DD）。
-function memoryToday() {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: TAIWAN_TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-}
-
-// M/D；不是今年的帶年份。
-function memoryDayLabel(day) {
-  const [year, month, date] = day.split('-').map(Number);
-  const short = month + '/' + date;
-  return String(year) === memoryToday().slice(0, 4) ? short : year + '/' + short;
-}
-
-// 從 current 與今天較晚的那天往後加；加月時日期不超出該月月底。
-function memoryExtended(current, days, months) {
-  const today = memoryToday();
-  const base = parseYmd(current > today ? current : today);
-  if (!months) return ymd(new Date(base.getFullYear(), base.getMonth(), base.getDate() + days));
-  const last = new Date(base.getFullYear(), base.getMonth() + months + 1, 0).getDate();
-  return ymd(new Date(base.getFullYear(), base.getMonth() + months, Math.min(base.getDate(), last)));
-}
-
 // openMemoryInContext 開「所有記憶」並把焦點放到那一筆。
 let memoryFocusId = null;
 

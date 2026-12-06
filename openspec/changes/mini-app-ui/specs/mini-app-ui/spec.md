@@ -1,0 +1,93 @@
+## Purpose
+
+The phone Mini App opened inside Telegram: calendar, todos, and inbox screens on top of the Mini App gateway, sharing pure front-end logic with the desktop console.
+
+## ADDED Requirements
+
+### Requirement: Shared front-end logic
+
+Pure front-end logic used by both the desktop console and the Mini App (Taiwan timezone and date formatting, month week calculation, the todo store, icons, draft diffing, memo validation) SHALL live in `views/js/shared/`, loaded first by both; moving it SHALL NOT change desktop behavior. Shared files SHALL NOT read desktop page state.
+
+#### Scenario: Desktop behavior is unchanged after moving shared logic
+
+- **WHEN** the shared logic is moved and the desktop view tests run
+- **THEN** every existing desktop scenario passes
+
+### Requirement: Mini App start and session
+
+Opened inside Telegram, the Mini App SHALL call `Telegram.WebApp.ready()` and `expand()`, exchange `Telegram.WebApp.initData` for a token at `/mini/api/session`, keep the token only in memory, refresh it when less than 10 minutes remain, and attach it to every API call; images SHALL be fetched with the token and shown as `blob:` URLs. Without init data it SHALL show `請從 Telegram 打開` and call no API; when the session cannot be obtained or refreshed it SHALL show `請關閉後重新打開 Mini App`. It SHALL follow the Telegram theme colors and theme changes.
+
+#### Scenario: Opened outside Telegram
+
+- **WHEN** the Mini App page is opened without Telegram init data
+- **THEN** it shows `請從 Telegram 打開` and sends no API request
+
+#### Scenario: Token is refreshed before expiry
+
+- **GIVEN** a token expiring in 9 minutes
+- **WHEN** the refresh check runs
+- **THEN** `/mini/api/session/refresh` is called and later requests use the new token
+
+#### Scenario: Session limit reached
+
+- **WHEN** refresh answers 401
+- **THEN** the Mini App shows `請關閉後重新打開 Mini App`
+
+### Requirement: Mini App calendar tab
+
+The calendar tab SHALL show a month or week grid switchable by a segmented control, mark days with items, and list the selected day's todos and schedules with time and title from `/mini/api/calendar`; tapping a todo SHALL open its edit sheet and schedules SHALL be read-only.
+
+#### Scenario: Selecting a day lists its items
+
+- **GIVEN** the calendar API returns a todo at 14:00 and a schedule at 18:00 on 2026-12-11
+- **WHEN** the owner taps 11 in the December month grid
+- **THEN** the list under the grid shows both items in time order
+
+### Requirement: Mini App todos tab
+
+The todos tab SHALL group open todos by due date (today, this week, later, no due date) with completed todos collapsed until opened; tapping the circle SHALL complete a todo through `PATCH /mini/api/todos/:id` and restore it with an error on failure; tapping a row SHALL open an edit sheet for title, due date and time, type, and notes with a confirmed cancel action; a floating add button SHALL open the same sheet for a new todo.
+
+#### Scenario: Completing a todo
+
+- **WHEN** the owner taps the circle of an open todo
+- **THEN** a PATCH marks it done and it moves to the completed group
+
+#### Scenario: Failed completion is reverted
+
+- **WHEN** the PATCH fails
+- **THEN** the todo returns to its group and an error is shown
+
+### Requirement: Mini App inbox tab
+
+The inbox tab SHALL list pending and added-to-todo Advice with their `知會`/`待辦` label. The Advice detail SHALL show the card content (summary, facts, next step, questions, copyable reply draft, photos), the memo draft card with edit sheet (title, tag with suggestions, content, expiry shortcuts) and new/replace choice, the related section, a tappable kind label, a pending proposal box with adopt and keep, and a fixed bottom bar with discussion, the kind-dependent primary and secondary actions (`記下來` or `加入待辦`), and dismiss. Saving a memo for an informational Advice SHALL remove it from the list with an undo toast that restores it.
+
+#### Scenario: Informational memo saved from the phone
+
+- **GIVEN** the detail of a `fyi` Advice with a memo
+- **WHEN** the owner taps `記下來`
+- **THEN** `POST /mini/api/inbox/advice/:id/memo` is sent and the Advice leaves the list with an undo toast
+
+#### Scenario: Kind label switches the bottom bar
+
+- **WHEN** the owner taps the `知會` label of an open Advice
+- **THEN** the kind API is called with `action` and `加入待辦` becomes the primary action
+
+### Requirement: Mini App discussion sheet
+
+The discussion sheet SHALL load the Advice thread, poll it every 3 seconds while open and stop when closed or hidden, send messages through `/mini/api/inbox/advice/:id/messages`, show a thinking indicator while the brain replies, and offer `/reset` from a `/` command menu.
+
+#### Scenario: Polling stops when the sheet closes
+
+- **GIVEN** the discussion sheet is open and polling
+- **WHEN** the owner closes it
+- **THEN** no further thread request is sent
+
+### Requirement: Mini App navigation and refresh
+
+Opening a detail page or sheet SHALL show the Telegram BackButton, which returns to the previous view. Returning the page to the foreground SHALL reload the current tab. Successful complete and save actions SHALL trigger success haptic feedback. A 429 answer SHALL show `操作太頻繁，稍後再試`. The current tab and Advice SHALL be kept in the URL hash, never the token.
+
+#### Scenario: Back button closes the detail
+
+- **GIVEN** an Advice detail is open
+- **WHEN** the Telegram BackButton is pressed
+- **THEN** the inbox list is shown and the BackButton is hidden

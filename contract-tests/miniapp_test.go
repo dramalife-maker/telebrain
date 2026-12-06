@@ -117,8 +117,14 @@ func Test_MiniApp_ServesOnlyTheMiniAppBehindTheOwnerToken(t *testing.T) {
 		}
 	}
 	page := mini.Expect(ctx, t, http.StatusOK, http.MethodGet, "/", nil, viaTunnel)
-	if !strings.Contains(string(page.Body), "手機版畫面準備中") || !strings.HasPrefix(page.Header.Get("Content-Type"), "text/html") {
+	if !strings.Contains(string(page.Body), `id="mini-body"`) || !strings.HasPrefix(page.Header.Get("Content-Type"), "text/html") {
 		t.Errorf("page: %s %q", page.Header.Get("Content-Type"), page.Body)
+	}
+	for path, want := range map[string]string{"/mini/app.js": "javascript", "/mini/mini.css": "css", "/shared/timezone.js": "javascript"} {
+		file := mini.Expect(ctx, t, http.StatusOK, http.MethodGet, path, nil, viaTunnel)
+		if !strings.Contains(file.Header.Get("Content-Type"), want) || len(file.Body) == 0 {
+			t.Errorf("%s: %s, %d bytes", path, file.Header.Get("Content-Type"), len(file.Body))
+		}
 	}
 	if response := mini.Call(ctx, t, http.MethodGet, "/", nil, harness.RequestOpts{Host: "127.0.0.1:" + strconv.Itoa(miniPort)}); response.Status != http.StatusMisdirectedRequest {
 		t.Errorf("a request for the wrong host answered HTTP %d", response.Status)

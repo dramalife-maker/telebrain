@@ -73,32 +73,3 @@ function scheduleRuleText(schedule) {
 
   return cron;
 }
-
-function scheduleTimeText(timeText, timezone) {
-  if (!timeText) return '';
-  const str = String(timeText).trim();
-  if (!str) return '';
-  const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(str);
-  const iso = hasZone ? str.replace(' ', 'T') : (str.includes('T') ? str + 'Z' : str.replace(' ', 'T') + 'Z');
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return str;
-  const opts = {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  };
-  let dtf;
-  if (timezone) {
-    try {
-      dtf = new Intl.DateTimeFormat('en-US', { ...opts, timeZone: timezone });
-    } catch (_) {}
-  }
-  if (!dtf) {
-    dtf = new Intl.DateTimeFormat('en-US', opts);
-  }
-  const parts = Object.fromEntries(dtf.formatToParts(d).map(p => [p.type, p.value]));
-  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`;
-}

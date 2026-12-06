@@ -99,6 +99,7 @@ type setupCause struct {
 // Supervisor runs setup mode or running mode according to the stored settings.
 type Supervisor struct {
 	Dependencies
+	menu menuButton
 }
 
 // New creates the supervisor.
@@ -210,7 +211,7 @@ func (supervisor *Supervisor) runRunning(ctx context.Context, config settingsdom
 	}
 	stopConversation := supervisor.Conversation.Start(ctx, config, client, botUsername)
 	defer stopConversation()
-	syncMenuButton(ctx, client, config)
+	supervisor.menu.apply(ctx, client, config)
 
 	// 4. 使用者帳號收訊；失效告警送主場
 	if supervisor.UserClient != nil {

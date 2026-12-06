@@ -1,3 +1,7 @@
+## Purpose
+
+The opt-in Telegram Mini App gateway: a second local-only listener behind a Cloudflare Tunnel, Telegram init-data authentication with in-memory tokens, an allowlisted API, and the bot menu entry.
+
 ## ADDED Requirements
 
 ### Requirement: Mini App listener is opt-in and local

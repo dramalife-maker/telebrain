@@ -9961,6 +9961,21 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: mini-app-ui / Desktop behavior is unchanged after moving shared logic
+    await check('desktop loads the shared logic first and still has every function that moved there', async () => {
+      const { context, page, errors } = await fixture(browser, {});
+      await page.goto('http://telebrain.test/?view=overview');
+      await page.locator('#schedule-nav, nav.tools').first().waitFor();
+      const order = await page.evaluate(() => [...document.scripts].map(script => new URL(script.src).pathname).filter(Boolean));
+      const shared = order.filter(name => name.startsWith('/static/js/shared/'));
+      assert.deepEqual(shared, ['timezone', 'date', 'icons', 'todo-store', 'draft-diff', 'advice-memo'].map(name => `/static/js/shared/${name}.js`));
+      assert.deepEqual(order.slice(0, shared.length), shared, 'the shared files come first');
+      const missing = await page.evaluate(() => ['scheduleTimeText', 'ymd', 'parseYmd', 'monthGridWeeks', 'monthRange', 'weekDays', 'memoryToday', 'memoryExtended', 'iconSvg', 'decorateButton', 'todoRecord', 'todoStoreSet', 'todoStoreReload', 'diffDraftProposal', 'memoDraftOf', 'adviceKindLabel', 'isInformationalAdvice']
+        .filter(name => typeof window[name] !== 'function').concat(typeof TAIWAN_TIMEZONE === 'string' && TAIWAN_TIMEZONE === 'Asia/Taipei' ? [] : ['TAIWAN_TIMEZONE']));
+      assert.deepEqual(missing, []);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
     // spectra-scenario: telegram-mini-app / Section shows the running state
     await check('settings Mini App section shows the listener state, the warning and tunnel steps that follow the port', async () => {
       const stored = { ...config, miniapp: { enabled: true, port: 8767, public_url: 'https://tb.example.com' } };

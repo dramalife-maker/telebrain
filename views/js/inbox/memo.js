@@ -3,14 +3,6 @@
 const adviceMemoStates = new Map();
 const adviceRelatedCache = new Map();
 
-function isInformationalAdvice(advice) {
-  return advice.kind === 'fyi';
-}
-
-function adviceKindLabel(kind) {
-  return kind === 'fyi' ? '知會' : '待辦';
-}
-
 function memoElement(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -61,19 +53,6 @@ function adviceKindButton(advice) {
     if (el('inbox-advice-kind')) el('inbox-advice-kind').focus();
   });
   return button;
-}
-
-// 沒有 memo 時以摘要（前 60 字）當標題、摘要加事實當內容預填。
-function memoDraftOf(advice) {
-  const memo = advice.memo;
-  if (memo) return { title: memo.title || '', content: memo.content || '', tag: memo.tag || '', expires_at: memo.expires_at || '' };
-  const facts = Array.isArray(advice.facts) ? advice.facts : [advice.facts];
-  return {
-    title: Array.from(advice.summary || '').slice(0, 60).join(''),
-    content: [advice.summary, ...facts].filter(Boolean).join('\n'),
-    tag: advice.memo_tag || '',
-    expires_at: '',
-  };
 }
 
 // holdMemoFocus 記下草稿表單裡的焦點與游標；詳情重畫後呼叫回傳的函式放回去。

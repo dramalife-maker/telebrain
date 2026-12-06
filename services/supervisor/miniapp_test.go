@@ -304,19 +304,33 @@ func Test_Supervisor_MiniApp_ApplyRestartsAndStopsTheListener(t *testing.T) {
 
 // Feature: Mini App 監聽
 //
-//	Scenario: 啟動與套用時依設定設定選單按鈕：啟用的設 web_app，沒啟用的設回預設
+//	Scenario: 啟動時啟用的設 web_app 選單按鈕，本來就停用的不送；執行中改成停用並套用時設回預設
 //	  Given 啟用與未啟用的 running 模式與假 Bot API
-//	  When 啟動完成
-//	  Then Bot API 各收到一次 setChatMenuButton
+//	  When 啟動完成；再把啟用的那個停用並套用
+//	  Then 啟用的收到一次、停用的收到零次 setChatMenuButton；停用套用後啟用的那個再收到一次（共兩次）
 //
 // spectra-scenario: telegram-mini-app / Enabling sets the menu button
 // spectra-scenario: telegram-mini-app / Disabling restores the default menu button
 func Test_Supervisor_MiniApp_SetsTheMenuButtonAtStart(t *testing.T) {
-	for _, enabled := range []bool{true, false} {
-		_, _, telegram := startMini(t, miniConfig(reservePort(t), reservePort(t), enabled))
+	_, _, untouched := startMini(t, miniConfig(reservePort(t), reservePort(t), false))
+	config := miniConfig(reservePort(t), reservePort(t), true)
+	instance, base, telegram := startMini(t, config)
 
-		if calls := telegram.countMethod("setChatMenuButton"); calls != 1 {
-			t.Errorf("enabled %v: setChatMenuButton called %d times", enabled, calls)
-		}
+	if calls := untouched.countMethod("setChatMenuButton"); calls != 0 {
+		t.Errorf("disabled at start: setChatMenuButton called %d times", calls)
+	}
+	if calls := telegram.countMethod("setChatMenuButton"); calls != 1 {
+		t.Fatalf("enabled at start: setChatMenuButton called %d times", calls)
+	}
+
+	config.MiniApp.Enabled = false
+	requestJSON[okBody](t, instance, http.MethodPut, base+"/settings/api/config", config)
+	requestJSON[okBody](t, instance, http.MethodPost, base+"/settings/api/apply", nil)
+	deadline := time.Now().Add(waitTimeout)
+	for telegram.countMethod("setChatMenuButton") < 2 && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if calls := telegram.countMethod("setChatMenuButton"); calls != 2 {
+		t.Errorf("after disabling: setChatMenuButton called %d times", calls)
 	}
 }

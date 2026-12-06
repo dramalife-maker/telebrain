@@ -3535,7 +3535,7 @@
 
 #update-previous { min-width: 0; overflow-wrap: anywhere; }
 
-/* 圖示按鈕（js/shell/icons.js） */
+/* 圖示按鈕（js/shared/icons.js） */
 .icon-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
 svg.icon { width: 16px; height: 16px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
 button.btn-icon { position: relative; display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; width: 32px; height: 32px; min-width: 32px; min-height: 32px; padding: 0; border: 1px solid transparent; border-radius: var(--radius-input); background: transparent; color: var(--subtle); }
