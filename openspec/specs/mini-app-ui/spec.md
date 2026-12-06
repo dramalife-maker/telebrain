@@ -185,7 +185,7 @@ tests:
 ---
 ### Requirement: Mini App todos tab
 
-The todos tab SHALL group open todos by due date (today, this week, later, no due date) with completed todos collapsed until opened; tapping the circle SHALL complete a todo through `PATCH /mini/api/todos/:id` and restore it with an error on failure; tapping a row SHALL open an edit sheet for title, due date and time, type, and notes with a confirmed cancel action; a floating add button SHALL open the same sheet for a new todo.
+The todos tab SHALL group open todos by due date (today, this week, later, no due date) with completed todos collapsed until opened; opened, the completed section SHALL load the last 7 days through `/mini/api/todos/completed`, group them by completion date (`今天`, `昨天`, then `M/D（週）`) newest first, and end with `顯示更早` which loads the previous 7 days and appends them; within a group, todos in progress (`doing`) SHALL come first and show a half-filled circle and a `進行中` label. Tapping the circle SHALL complete a todo (from not started or in progress) through `PATCH /mini/api/todos/:id` and restore it with an error on failure; tapping a row SHALL open an edit sheet for title, due date and time, type, and notes with a confirmed cancel action; for an existing todo that is not cancelled the sheet SHALL show a status control `未開始`／`進行中`／`已完成` whose selection SHALL be saved immediately through `PATCH /mini/api/todos/:id`, stay disabled while saving, update the list on success, and revert with an error in the sheet on failure; a floating add button SHALL open the same sheet for a new todo without the status control.
 
 #### Scenario: Completing a todo
 
@@ -197,49 +197,55 @@ The todos tab SHALL group open todos by due date (today, this week, later, no du
 - **WHEN** the PATCH fails
 - **THEN** the todo returns to its group and an error is shown
 
+#### Scenario: Todo in progress is marked and listed first
+
+- **GIVEN** today's group holds `回覆 Ben 報價單` (open) and `備 v2.3 release note` (doing)
+- **WHEN** the todos tab is shown
+- **THEN** `備 v2.3 release note` is first in the group with a half-filled circle and a `進行中` label
+
+#### Scenario: Status changed from the sheet is saved at once
+
+- **GIVEN** the edit sheet of an open todo
+- **WHEN** the owner taps `進行中`
+- **THEN** a PATCH with status `doing` is sent without pressing save
+- **AND** the list shows the todo with the `進行中` label
+
+#### Scenario: Failed status change reverts the control
+
+- **GIVEN** the edit sheet of an open todo
+- **WHEN** the owner taps `進行中` and the PATCH fails
+- **THEN** `未開始` is selected again and an error is shown in the sheet
+
+#### Scenario: Completed todos are grouped by day for the last week
+
+- **GIVEN** today is 2026-12-06 and todos were completed on 12-06, 12-05, 12-03, and 11-20
+- **WHEN** the owner opens the completed section
+- **THEN** the request covers 2026-11-30 to 2026-12-06 and the groups read `今天`, `昨天`, `12/3（四）`
+- **AND** the 11-20 todo is not listed until `顯示更早` is pressed enough times to reach it
+
+#### Scenario: Show earlier appends the previous week
+
+- **GIVEN** the completed section shows 2026-11-30 to 2026-12-06
+- **WHEN** the owner presses `顯示更早`
+- **THEN** a request for 2026-11-23 to 2026-11-29 is sent and its groups are appended below
+
+#### Scenario: New todo has no status control
+
+- **WHEN** the owner opens the add sheet
+- **THEN** the sheet has no status control
+
 
 <!-- @trace
-source: mini-app-ui
+source: mini-todo-status
 updated: 2026-12-06
 code:
-  - AGENTS.md
   - CHANGELOG.md
-  - docs/design/frontend.md
   - scripts/test-mini.cjs
-  - scripts/test-views.cjs
-  - services/supervisor/menu.go
-  - services/supervisor/supervisor.go
-  - views/css/pages.css
-  - views/index.html
-  - views/js/core/state.js
-  - views/js/data/memory.js
-  - views/js/inbox/detail.js
-  - views/js/inbox/memo.js
-  - views/js/planning/date.js
-  - views/js/planning/todo-store.js
-  - views/js/schedule/rule.js
-  - views/js/shared/advice-memo.js
-  - views/js/shared/date.js
-  - views/js/shared/draft-diff.js
-  - views/js/shared/icons.js
-  - views/js/shared/timezone.js
-  - views/js/shared/todo-store.js
-  - views/js/shell/icons.js
-  - views/mini/api.js
-  - views/mini/app.js
-  - views/mini/calendar.js
-  - views/mini/inbox.js
-  - views/mini/index.html
+  - services/desktop/selfupdate/schedule.go
   - views/mini/mini.css
-  - views/mini/placeholder.js
-  - views/mini/sheet.js
-  - views/mini/thread.js
   - views/mini/todos.js
 tests:
-  - contract-tests/miniapp_test.go
-  - services/supervisor/menu_internal_test.go
-  - services/supervisor/miniapp_test.go
-  - views/mini_embed_test.go
+  - services/desktop/selfupdate/schedule_test.go
 -->
 
 ---
