@@ -28,6 +28,8 @@ const (
 	EmptyChecklist
 	// Ran is a tick that ran a turn; the Outcome says how it ended.
 	Ran
+	// DailyCapReached is a tick on a day that already has DailyCap delivered messages.
+	DailyCapReached
 )
 
 // Status is how a request for a tick ended.

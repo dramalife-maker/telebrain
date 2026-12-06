@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	heartbeatdomain "telebrain/domain/heartbeat"
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/services/brain"
 	"telebrain/services/heartbeat"
@@ -15,6 +16,9 @@ type HeartbeatSetup struct {
 	Settings settingsdomain.Repository
 	// Handle is what the test trigger route reaches the running heartbeat through; it may be nil.
 	Handle *heartbeat.Handle
+	// Source and Notices run the preset checks; both may be nil, and then only the checklist runs.
+	Source  heartbeatdomain.Source
+	Notices heartbeatdomain.NoticeStore
 }
 
 // startHeartbeat runs the heartbeat on the brain until the returned function is called, which also waits for it.
@@ -23,7 +27,7 @@ func (service *Service) startHeartbeat(ctx context.Context, runner *brain.Brain)
 	if setup.Settings == nil {
 		return func() {}
 	}
-	beat := &heartbeat.Heartbeat{Settings: setup.Settings, Runner: runner, Workdir: string(service.workdir), Now: time.Now}
+	beat := &heartbeat.Heartbeat{Settings: setup.Settings, Runner: runner, Workdir: string(service.workdir), Now: time.Now, Source: setup.Source, Notices: setup.Notices}
 	detach := func() {}
 	if setup.Handle != nil {
 		detach = setup.Handle.Attach(beat)

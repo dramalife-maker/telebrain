@@ -72,6 +72,7 @@ import (
 	"telebrain/domain/audit"
 	"telebrain/domain/event"
 	followup2 "telebrain/domain/followup"
+	heartbeat2 "telebrain/domain/heartbeat"
 	inbox2 "telebrain/domain/inbox"
 	memory2 "telebrain/domain/memory"
 	modelcatalog2 "telebrain/domain/modelcatalog"
@@ -205,7 +206,9 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	buttons := provideInboxButtons(addCandidate, dismissCandidate, acceptAdvice, awaitingAdvice, autoAsker)
 	discussion := provideDiscussion(awaitingAdvice, inboxAdviceRepository, adviceRunner, photoStore, inboxAdviceOutboundRepository, runRegistry, v)
 	handle := heartbeat.NewHandle()
-	heartbeatSetup := provideHeartbeatSetup(settingsRepository, handle)
+	heartbeatSource := repository.NewHeartbeatSource(db, scheduleRepository)
+	heartbeatNoticeRepository := repository.NewHeartbeatNoticeRepository(db)
+	heartbeatSetup := provideHeartbeatSetup(settingsRepository, handle, heartbeatSource, heartbeatNoticeRepository)
 	listPendingNotices := query6.NewListPendingNotices(followupRepository)
 	markFollowupNotified := command7.NewMarkFollowupNotified(followupRepository)
 	followupNotifier := conversation.NewFollowupNotifier()
@@ -332,6 +335,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	followupController := followup.NewController(listFollowups)
 	getCalendar := query14.NewGetCalendar(todoRepository, scheduleRepository, v)
 	calendarController := calendar.NewController(getCalendar)
+	heartbeatController := provideHeartbeatController(heartbeatNoticeRepository, workdir, v)
 	changelogController := provideChangelogController()
 	modelCatalogRepository := repository.NewModelCatalogRepository(db)
 	modelLister := provideModelLister(settingsRepository)
@@ -378,7 +382,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 		cleanup()
 		return nil, nil, err
 	}
-	extras := provideConsoleExtras(followupController, calendarController, changelogController, modelsController, brainController, portcheckController, scheduledraftController, setupController, onboardingController, featureSwitch, hometopicsController, agenthomeController, selfupdateController, adviceSendFeature, sendToken)
+	extras := provideConsoleExtras(followupController, calendarController, heartbeatController, changelogController, modelsController, brainController, portcheckController, scheduledraftController, setupController, onboardingController, featureSwitch, hometopicsController, agenthomeController, selfupdateController, adviceSendFeature, sendToken)
 	console := routers.NewConsole(controller, statusController, eventsController, todoController, todotypeController, todosyncController, memoryController, projectController, scheduleController, sessionController, mcpController, viewsController, logsController, userclientController, inboxController, testticksController, extras, state)
 	miniApp := provideMiniApp(console)
 	supervisorConversation := provideConversation(conversationService, turnLog, topicRecord)
@@ -404,7 +408,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 var (
 	// DatabaseSet provides the SQLite connection and the repositories on it.
 	DatabaseSet = wire.NewSet(
-		provideDatabase, repository.NewSettingsRepository, wire.Bind(new(settings2.Repository), new(*repository.SettingsRepository)), wire.Bind(new(settings2.UserClientStore), new(*repository.SettingsRepository)), repository.NewTodoRepository, wire.Bind(new(todo2.Repository), new(*repository.TodoRepository)), wire.Bind(new(inbox2.TodoFinder), new(*repository.TodoRepository)), repository.NewTodoTypeRepository, wire.Bind(new(todo2.TypeRepository), new(*repository.TodoTypeRepository)), repository.NewConnectorRepository, wire.Bind(new(todo2.ConnectorReader), new(*repository.ConnectorRepository)), repository.NewMemoryRepository, wire.Bind(new(query13.SavedMemories), new(*repository.MemoryRepository)), wire.Bind(new(query13.AllMemories), new(*repository.MemoryRepository)), wire.Bind(new(memory2.Repository), new(*repository.MemoryRepository)), repository.NewScheduleRepository, wire.Bind(new(schedule2.Repository), new(*repository.ScheduleRepository)), repository.NewFollowupRepository, repository.NewModelCatalogRepository, wire.Bind(new(modelcatalog2.Repository), new(*repository.ModelCatalogRepository)), wire.Bind(new(followup2.Repository), new(*repository.FollowupRepository)), repository.NewSyncRepository, wire.Bind(new(todosync3.ConnectorStore), new(*repository.SyncRepository)), wire.Bind(new(todosync3.SettingsStore), new(*repository.SyncRepository)), wire.Bind(new(todosync3.LinkStore), new(*repository.SyncRepository)), wire.Bind(new(todosync3.OptionStore), new(*repository.SyncRepository)), repository.NewDownloadRepository, wire.Bind(new(attachment.Repository), new(*repository.DownloadRepository)), repository.NewAuditRepository, wire.Bind(new(audit.Repository), new(*repository.AuditRepository)), repository.NewProjectRepository, wire.Bind(new(project2.Repository), new(*repository.ProjectRepository)), repository.NewSessionRepository, wire.Bind(new(session2.Repository), new(*repository.SessionRepository)),
+		provideDatabase, repository.NewSettingsRepository, wire.Bind(new(settings2.Repository), new(*repository.SettingsRepository)), wire.Bind(new(settings2.UserClientStore), new(*repository.SettingsRepository)), repository.NewTodoRepository, wire.Bind(new(todo2.Repository), new(*repository.TodoRepository)), wire.Bind(new(inbox2.TodoFinder), new(*repository.TodoRepository)), repository.NewTodoTypeRepository, wire.Bind(new(todo2.TypeRepository), new(*repository.TodoTypeRepository)), repository.NewConnectorRepository, wire.Bind(new(todo2.ConnectorReader), new(*repository.ConnectorRepository)), repository.NewMemoryRepository, wire.Bind(new(query13.SavedMemories), new(*repository.MemoryRepository)), wire.Bind(new(query13.AllMemories), new(*repository.MemoryRepository)), wire.Bind(new(memory2.Repository), new(*repository.MemoryRepository)), repository.NewScheduleRepository, wire.Bind(new(schedule2.Repository), new(*repository.ScheduleRepository)), repository.NewFollowupRepository, repository.NewHeartbeatNoticeRepository, wire.Bind(new(heartbeat2.NoticeStore), new(*repository.HeartbeatNoticeRepository)), repository.NewHeartbeatSource, wire.Bind(new(heartbeat2.Source), new(*repository.HeartbeatSource)), repository.NewModelCatalogRepository, wire.Bind(new(modelcatalog2.Repository), new(*repository.ModelCatalogRepository)), wire.Bind(new(followup2.Repository), new(*repository.FollowupRepository)), repository.NewSyncRepository, wire.Bind(new(todosync3.ConnectorStore), new(*repository.SyncRepository)), wire.Bind(new(todosync3.SettingsStore), new(*repository.SyncRepository)), wire.Bind(new(todosync3.LinkStore), new(*repository.SyncRepository)), wire.Bind(new(todosync3.OptionStore), new(*repository.SyncRepository)), repository.NewDownloadRepository, wire.Bind(new(attachment.Repository), new(*repository.DownloadRepository)), repository.NewAuditRepository, wire.Bind(new(audit.Repository), new(*repository.AuditRepository)), repository.NewProjectRepository, wire.Bind(new(project2.Repository), new(*repository.ProjectRepository)), repository.NewSessionRepository, wire.Bind(new(session2.Repository), new(*repository.SessionRepository)),
 	)
 
 	// MemorySet provides the long-term memory use cases and their controller.
@@ -471,7 +475,8 @@ var (
 
 	// ConsoleSet provides the calendar, changelog, model catalog, brain information and port check of the console.
 	ConsoleSet = wire.NewSet(
-		provideScheduleDrafter, scheduledraft.NewDraftSchedule, scheduledraft2.NewController, query14.NewGetCalendar, calendar.NewController, provideChangelogController,
+		provideScheduleDrafter, scheduledraft.NewDraftSchedule, scheduledraft2.NewController, query14.NewGetCalendar, calendar.NewController, provideHeartbeatController,
+		provideChangelogController,
 		provideModelLister, wire.Bind(new(modelcatalog2.CLIReader), new(*agent.ModelLister)), modelcatalog.NewListModels, modelcatalog.NewToggleModel, models.NewController, query15.NewGetBrainInfo, brain.NewController, portcheck.NewController, provideBrainProber, wire.Bind(new(settings2.BrainProbe), new(*agent.Prober)), query.NewListBrainProfiles, query.NewGetBrainHandshake, provideChatDetector, wire.Bind(new(settings2.ChatDetector), new(*telegram.ChatDetector)), query.NewListSetupChats, query.NewGetAssistantName, command.NewUseFreePort, command.NewSaveInboxWatch, provideAutoStartReader, query16.NewGetChecklist, repository.NewDismissalRepository, wire.Bind(new(onboarding3.DismissalRepository), new(*repository.DismissalRepository)), query16.NewGetDismissal, command14.NewDismissChecklist, onboarding.NewController, setup.NewController, provideConsoleExtras,
 	)
 

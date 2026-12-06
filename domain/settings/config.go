@@ -146,7 +146,16 @@ type HeartbeatConfig struct {
 	Enabled         bool    `json:"enabled"`
 	IntervalMinutes uint64  `json:"interval_minutes"`
 	ActiveHours     *string `json:"active_hours,omitempty"`
+	// CheckDue, CheckInbox, CheckStuck and CheckPreview switch on the checks the system runs itself on every tick:
+	// todos due soon or overdue, Advice left unhandled, doing todos left untouched, and the morning preview.
+	CheckDue     bool `json:"check_due"`
+	CheckInbox   bool `json:"check_inbox"`
+	CheckStuck   bool `json:"check_stuck"`
+	CheckPreview bool `json:"check_preview"`
 }
+
+// DefaultHeartbeatActiveHours are the active hours of a new installation.
+const DefaultHeartbeatActiveHours = "08:00-21:00"
 
 // FeaturesConfig holds the switches of the experimental features; every one is off by default.
 type FeaturesConfig struct {
@@ -194,7 +203,7 @@ func NewFirstRunConfig() Config {
 		Brain:     newDefaultBrain(),
 		Scheduler: newDefaultScheduler(),
 		Inbox:     newDefaultInbox(),
-		Heartbeat: newDefaultHeartbeat(),
+		Heartbeat: newFirstRunHeartbeat(),
 		MiniApp:   newDefaultMiniApp(),
 		Providers: DefaultProviders(),
 		Agents: map[string]AgentConfig{
@@ -229,7 +238,14 @@ func newDefaultInbox() InboxConfig {
 	}
 }
 
+// newDefaultHeartbeat is what a field absent from stored or submitted settings takes: off.
 func newDefaultHeartbeat() HeartbeatConfig { return HeartbeatConfig{IntervalMinutes: 30} }
+
+// newFirstRunHeartbeat is the heartbeat of a new installation: on, in the daytime, with the due and inbox checks on.
+func newFirstRunHeartbeat() HeartbeatConfig {
+	hours := DefaultHeartbeatActiveHours
+	return HeartbeatConfig{Enabled: true, IntervalMinutes: 30, ActiveHours: &hours, CheckDue: true, CheckInbox: true}
+}
 
 func newDefaultMiniApp() MiniAppConfig { return MiniAppConfig{Port: DefaultMiniAppPort} }
 

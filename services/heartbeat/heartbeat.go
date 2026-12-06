@@ -30,6 +30,12 @@ type Heartbeat struct {
 	Workdir string
 	// Now is the clock; time.Now in production.
 	Now func() time.Time
+	// Source and Notices run the preset checks and remember what they reported; without either only the checklist runs.
+	Source  domain.Source
+	Notices domain.NoticeStore
+
+	pruneMutex sync.Mutex
+	prunedOn   string
 }
 
 // TickNow reads the settings again and does one tick; the timer and the test trigger route both call it.
@@ -42,7 +48,8 @@ func (heartbeat *Heartbeat) TickNow(ctx context.Context) domain.Result {
 	return domain.Result{Status: domain.Ticked, Tick: tick, Turn: turn}
 }
 
-// Tick decides from the configuration, the active hours (Taiwan time) and the checklist file whether to run a turn, and runs it.
+// Tick decides from the configuration, the active hours (Taiwan time), the preset checks and the checklist file whether
+// to run a turn, and runs it. A turn that delivered a message records the findings it listed.
 func (heartbeat *Heartbeat) Tick(ctx context.Context, config settingsdomain.HeartbeatConfig, now time.Time) (domain.TickOutcome, domain.Outcome) {
 	if !config.Enabled {
 		return domain.Disabled, 0
@@ -50,11 +57,76 @@ func (heartbeat *Heartbeat) Tick(ctx context.Context, config settingsdomain.Hear
 	if hours, hasHours := config.ActiveWindow(); hasHours && !hours.Contains(taipei.In(now)) {
 		return domain.OutsideActiveHours, 0
 	}
+	heartbeat.pruneOncePerDay(ctx, now)
+	if heartbeat.capReached(ctx, now) {
+		return domain.DailyCapReached, 0
+	}
 	checklist := heartbeat.readChecklist(ctx)
-	if domain.IsEmptyChecklist(checklist) {
+	findings := heartbeat.findings(ctx, config, now)
+	if len(findings) == 0 && domain.IsEmptyChecklist(checklist) {
 		return domain.EmptyChecklist, 0
 	}
-	return domain.Ran, heartbeat.Runner.RunHeartbeat(ctx, domain.BuildPrompt(checklist))
+	prompt, listed := domain.BuildPresetPrompt(checklist, findings)
+	outcome := heartbeat.Runner.RunHeartbeat(ctx, prompt)
+	if outcome == domain.Delivered && heartbeat.Notices != nil {
+		if err := heartbeat.Notices.RecordDelivery(ctx, listed, now); err != nil {
+			slog.WarnContext(ctx, "could not record the heartbeat delivery", "error", err)
+		}
+	}
+	return domain.Ran, outcome
+}
+
+// findings are what the enabled preset checks find that was not reported yet; a source that cannot be read finds none.
+func (heartbeat *Heartbeat) findings(ctx context.Context, config settingsdomain.HeartbeatConfig, now time.Time) []domain.Finding {
+	if heartbeat.Source == nil || heartbeat.Notices == nil || (!config.CheckDue && !config.CheckInbox && !config.CheckStuck && !config.CheckPreview) {
+		return nil
+	}
+	snapshot, err := heartbeat.Source.Snapshot(ctx, now)
+	if err != nil {
+		slog.WarnContext(ctx, "could not read the data of the heartbeat checks", "error", err)
+		return nil
+	}
+	found := domain.Evaluate(now, config, snapshot)
+	if len(found) == 0 {
+		return nil
+	}
+	notices, err := heartbeat.Notices.Notices(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "could not read the heartbeat notices", "error", err)
+		return nil
+	}
+	return domain.Filter(now, found, notices)
+}
+
+// capReached reports whether DailyCap messages were delivered on the Taiwan day of now.
+func (heartbeat *Heartbeat) capReached(ctx context.Context, now time.Time) bool {
+	if heartbeat.Notices == nil {
+		return false
+	}
+	delivered, err := heartbeat.Notices.CountDelivered(ctx, now)
+	if err != nil {
+		slog.WarnContext(ctx, "could not count the heartbeat messages of today", "error", err)
+		return false
+	}
+	return delivered >= domain.DailyCap
+}
+
+// pruneOncePerDay deletes the notices and deliveries older than NoticeRetentionDays at the first tick of each Taiwan day.
+func (heartbeat *Heartbeat) pruneOncePerDay(ctx context.Context, now time.Time) {
+	if heartbeat.Notices == nil {
+		return
+	}
+	today := taipei.In(now).Format("2006-01-02")
+	heartbeat.pruneMutex.Lock()
+	defer heartbeat.pruneMutex.Unlock()
+	if heartbeat.prunedOn == today {
+		return
+	}
+	if err := heartbeat.Notices.Prune(ctx, now.AddDate(0, 0, -domain.NoticeRetentionDays)); err != nil {
+		slog.WarnContext(ctx, "could not prune the heartbeat notices", "error", err)
+		return
+	}
+	heartbeat.prunedOn = today
 }
 
 // readChecklist is the content of HEARTBEAT.md; a missing file or one that cannot be read is empty.

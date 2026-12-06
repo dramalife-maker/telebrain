@@ -15,6 +15,8 @@ import (
 //	  Given 各種 HEARTBEAT.md 內容
 //	  When 判斷是否為空清單
 //	  Then 空字串、空白、標題、「-」「*」「- 」「- [ ]」「* [x]」為空；「- 檢查部署」「純文字一行」「- [ ] 做事」不是
+//
+// spectra-scenario: heartbeat / File with content is embedded in the prompt / emptiness judgement
 func Test_IsEmptyChecklist(t *testing.T) {
 	empty := []string{"", "  \n\n", "# Heartbeat\n", "# a\n\n## b\n-\n*\n- \n- [ ]\n* [x]\n- [X] \n"}
 	filled := []string{"- 檢查部署", "# h\n純文字一行", "- [ ] 做事", "* a", "# h\n-\n- b"}

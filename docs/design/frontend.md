@@ -54,7 +54,7 @@ views/
     ├── schedule/       # 自動化工具（URL `view=schedule`；內含排程、追蹤事項、外部同步三個區塊）
     │   ├── rule.js     # 排程規則白話化與時間格式化（scheduleRuleText, scheduleTimeText）
     │   ├── list.js     # 排程清單與狀態篩選標籤頁、狀態推導與選取連動（refreshSchedules）
-    │   ├── automation.js # 左側子選單（排程／追蹤事項／外部同步）與各項摘要、區塊切換（showAutomationSection）、唯讀的追蹤事項清單（GET /api/followups?status=）；外部同步區塊的內容由 settings/todo-sync.js 渲染
+    │   ├── automation.js # 左側子選單（排程／追蹤事項／外部同步／心跳）與各項摘要、區塊切換（showAutomationSection）、唯讀的追蹤事項清單（GET /api/followups?status=）、心跳區塊的升級提示（先不要 記在 localStorage）、今日筆數（GET /api/heartbeat/today）與自訂項目（GET/PUT /api/heartbeat/checklist）；外部同步區塊的內容由 settings/todo-sync.js 渲染
     │   ├── rule-editor.js # 共用規則編輯器（形狀解析、cron 組合、preview 呼叫）
     │   ├── detail.js   # 排程右欄詳情、先讀後改欄位、草稿與儲存列、暫停/恢復/刪除操作
     │   └── create.js   # 一句話草稿、排程規則編輯與確認建立

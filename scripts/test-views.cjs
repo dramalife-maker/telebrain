@@ -367,6 +367,8 @@ async function fixture(browser, options = {}) {
     if (todoDetail) body = { ok: true, todo: planningTodoRows(todoPatches).find(row => row.id === Number(todoDetail[1])) };
     if (url.pathname === '/api/calendar') body = { ok: true, items: [], skipped_schedules: 0 };
     if (url.pathname === '/api/followups') body = { ok: true, followups: [] };
+    if (url.pathname === '/api/heartbeat/today') body = { ok: true, delivered: 3, cap: 20, ...(options.heartbeatToday || {}) };
+    if (url.pathname === '/api/heartbeat/checklist') body = { ok: true, content: options.heartbeatChecklist ?? '' };
     if (url.pathname === '/api/projects') body.projects = options.projects || [];
     if (url.pathname === '/api/memories') body.memories = options.memories || [];
     if (url.pathname === '/api/memories/tags') body.tags = options.memoryTags || [];
@@ -1206,7 +1208,7 @@ async function check(name, body) {
 
       // a refused save puts the ticks back
       await context.route('**/settings/api/setup/inbox', route => route.fulfill({ status: 500, contentType: 'application/json', body: '{"ok":false,"error":"資料庫忙碌"}' }));
-      await page.locator('#inbox-watch-dms .inbox-watch-row[data-chat-id="111"] input').check();
+      await page.locator('#inbox-watch-dms .inbox-watch-row[data-chat-id="111"] input').click();
       await page.locator('#inbox-watch-error').waitFor();
       assert.match(await page.locator('#inbox-watch-error').textContent(), /沒有儲存：資料庫忙碌/);
       assert.equal(await page.locator('#inbox-watch-dms .inbox-watch-row[data-chat-id="111"] input').isChecked(), false, 'the refused tick is undone');
@@ -3535,6 +3537,91 @@ async function check(name, body) {
       await page.locator('#confirm-settings-apply').click();
       await page.waitForFunction(() => document.getElementById('heartbeat-save-bar').hidden);
       assert.deepEqual([lastConfigCall(calls).body.heartbeat.enabled, lastConfigCall(calls).body.heartbeat.active_hours], [true, '08:00-23:00']);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: heartbeat / Existing installation is not switched on
+    // spectra-scenario: heartbeat / Prompt turns on the defaults
+    await check('heartbeat upgrade prompt shows for an existing installation and turns on the default checks without saving', async () => {
+      const { context, page, calls } = await fixture(browser, {
+        config: { ...config, heartbeat: { enabled: false, interval_minutes: 60, active_hours: '20:00-23:00' } },
+      });
+      await page.locator('nav.tools [data-tool="schedule"]').click();
+      await page.locator('#automation-side [data-automation="heartbeat"]').click();
+
+      assert.equal(await page.locator('#heartbeat-upgrade').isVisible(), true, 'the prompt is shown');
+      assert.equal(await page.locator('[id="f-heartbeat.enabled"]').isChecked(), false, 'the stored switch is not changed');
+      for (const name of ['due', 'inbox', 'stuck', 'preview']) assert.equal(await page.locator(`[id="f-heartbeat.check_${name}"]`).isChecked(), false);
+      assert.equal(await page.locator('[id="f-heartbeat.active_hours"]').inputValue(), '20:00-23:00');
+      assert.equal(lastConfigCall(calls), undefined, 'nothing was saved by showing the prompt');
+
+      await page.locator('#heartbeat-upgrade-on').click();
+      assert.equal(await page.locator('#heartbeat-upgrade').isHidden(), true);
+      assert.deepEqual(await page.evaluate(() => ['f-heartbeat.enabled', 'f-heartbeat.check_due', 'f-heartbeat.check_inbox', 'f-heartbeat.check_stuck', 'f-heartbeat.check_preview'].map(id => document.getElementById(id).checked)), [true, true, true, false, false]);
+      assert.equal(lastConfigCall(calls), undefined, 'turning them on only edits the form');
+      assert.equal(await page.locator('#heartbeat-save-bar').isVisible(), true);
+
+      await page.locator('#heartbeat-save').click();
+      await page.locator('#confirm-settings-apply').click();
+      await page.waitForFunction(() => document.getElementById('heartbeat-save-bar').hidden);
+      const saved = lastConfigCall(calls).body.heartbeat;
+      assert.deepEqual([saved.enabled, saved.check_due, saved.check_inbox, saved.check_stuck, saved.check_preview, saved.interval_minutes, saved.active_hours], [true, true, true, false, false, 60, '20:00-23:00']);
+      await context.close();
+    });
+
+    // spectra-scenario: heartbeat / Heartbeat defaults and settings section
+    await check('heartbeat upgrade prompt: not now is remembered, defaults on or any check on hide it', async () => {
+      const off = { ...config, heartbeat: { enabled: true, interval_minutes: 30, active_hours: '08:00-21:00' } };
+      const { context, page } = await fixture(browser, { config: off });
+      await page.locator('nav.tools [data-tool="schedule"]').click();
+      await page.locator('#automation-side [data-automation="heartbeat"]').click();
+      assert.equal(await page.locator('#heartbeat-upgrade').isVisible(), true, 'enabled but every check off');
+      await page.locator('[id="f-heartbeat.check_stuck"]').check();
+      assert.equal(await page.locator('#heartbeat-upgrade').isHidden(), true, 'one check on hides it');
+      await page.locator('[id="f-heartbeat.check_stuck"]').uncheck();
+      assert.equal(await page.locator('#heartbeat-upgrade').isVisible(), true);
+
+      await page.locator('#heartbeat-upgrade-later').click();
+      assert.equal(await page.locator('#heartbeat-upgrade').isHidden(), true);
+      await page.reload();
+      await page.waitForFunction(() => document.getElementById('f-chat.token').value === 'fixture-token');
+      await page.locator('nav.tools [data-tool="schedule"]').click();
+      await page.locator('#automation-side [data-automation="heartbeat"]').click();
+      assert.equal(await page.locator('#heartbeat-upgrade').isHidden(), true, 'not now is remembered by the browser');
+      await context.close();
+
+      const fresh = await fixture(browser, { config: { ...config, heartbeat: { enabled: true, interval_minutes: 30, active_hours: '08:00-21:00', check_due: true, check_inbox: true, check_stuck: false, check_preview: false } } });
+      await fresh.page.locator('nav.tools [data-tool="schedule"]').click();
+      await fresh.page.locator('#automation-side [data-automation="heartbeat"]').click();
+      assert.equal(await fresh.page.locator('#heartbeat-upgrade').isHidden(), true, 'a new installation has the defaults on');
+      assert.deepEqual(await fresh.page.evaluate(() => ['due', 'inbox', 'stuck', 'preview'].map(name => document.getElementById('f-heartbeat.check_' + name).checked)), [true, true, false, false]);
+      await fresh.context.close();
+    });
+
+    // spectra-scenario: heartbeat / Heartbeat defaults and settings section
+    await check('heartbeat section shows today\'s count and saves the custom checklist apart from the settings', async () => {
+      const { context, page, calls, errors } = await fixture(browser, {
+        config: { ...config, heartbeat: { enabled: true, interval_minutes: 30, active_hours: '08:00-21:00', check_due: true } },
+        heartbeatToday: { delivered: 5 },
+        heartbeatChecklist: '- [ ] 每週五寫週報\n',
+      });
+      await page.locator('nav.tools [data-tool="schedule"]').click();
+      await page.locator('#automation-side [data-automation="heartbeat"]').click();
+      await page.waitForFunction(() => document.getElementById('heartbeat-today').textContent.includes('5/20'));
+      assert.equal(await page.locator('#heartbeat-today').textContent(), '今天已發 5/20 則');
+      assert.equal(await page.locator('#heartbeat-today-bar').evaluate(node => node.style.width), '25%');
+      await page.waitForFunction(() => document.getElementById('heartbeat-checklist').value !== '');
+      assert.equal(await page.locator('#heartbeat-checklist').inputValue(), '- [ ] 每週五寫週報\n');
+      assert.equal(await page.locator('#heartbeat-save-bar').isHidden(), true, 'reading the checklist is not a settings change');
+
+      await page.locator('#heartbeat-checklist').fill('- [ ] 每週五寫週報\n- check mail\n');
+      assert.equal(await page.locator('#heartbeat-save-bar').isHidden(), true, 'the checklist is not part of the settings form');
+      await page.locator('#heartbeat-checklist-save').click();
+      await page.waitForFunction(() => document.getElementById('heartbeat-checklist-state').textContent === '已儲存');
+      const put = calls.filter(call => call.path === '/api/heartbeat/checklist');
+      assert.deepEqual(put.map(call => [call.method, call.body]), [['PUT', { content: '- [ ] 每週五寫週報\n- check mail\n' }]]);
+      assert.equal(lastConfigCall(calls), undefined);
       assert.deepEqual(errors, []);
       await context.close();
     });

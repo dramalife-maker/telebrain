@@ -72,6 +72,7 @@ import (
 	auditdomain "telebrain/domain/audit"
 	"telebrain/domain/event"
 	followupdomain "telebrain/domain/followup"
+	heartbeatdomain "telebrain/domain/heartbeat"
 	inboxdomain "telebrain/domain/inbox"
 	memorydomain "telebrain/domain/memory"
 	modelcatalogdomain "telebrain/domain/modelcatalog"
@@ -126,6 +127,10 @@ var (
 		repository.NewScheduleRepository,
 		wire.Bind(new(scheduledomain.Repository), new(*repository.ScheduleRepository)),
 		repository.NewFollowupRepository,
+		repository.NewHeartbeatNoticeRepository,
+		wire.Bind(new(heartbeatdomain.NoticeStore), new(*repository.HeartbeatNoticeRepository)),
+		repository.NewHeartbeatSource,
+		wire.Bind(new(heartbeatdomain.Source), new(*repository.HeartbeatSource)),
 		repository.NewModelCatalogRepository,
 		wire.Bind(new(modelcatalogdomain.Repository), new(*repository.ModelCatalogRepository)),
 		wire.Bind(new(followupdomain.Repository), new(*repository.FollowupRepository)),
@@ -475,6 +480,7 @@ var (
 		scheduledraftctrl.NewController,
 		calendarquery.NewGetCalendar,
 		calendarctrl.NewController,
+		provideHeartbeatController,
 		provideChangelogController,
 		provideModelLister,
 		wire.Bind(new(modelcatalogdomain.CLIReader), new(*agent.ModelLister)),

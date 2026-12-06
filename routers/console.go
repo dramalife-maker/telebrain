@@ -9,6 +9,7 @@ import (
 	eventsctrl "telebrain/controllers/events"
 	followupctrl "telebrain/controllers/followup"
 	"telebrain/controllers/handler"
+	heartbeatctrl "telebrain/controllers/heartbeat"
 	hometopicsctrl "telebrain/controllers/hometopics"
 	inboxctrl "telebrain/controllers/inbox"
 	logsctrl "telebrain/controllers/logs"
@@ -64,6 +65,7 @@ type Extras struct {
 	SendToken     string
 	Followups     *followupctrl.Controller
 	Calendar      *calendarctrl.Controller
+	Heartbeat     *heartbeatctrl.Controller
 	Changelog     *changelogctrl.Controller
 	Models        *modelsctrl.Controller
 	Brain         *brainctrl.Controller
@@ -259,6 +261,13 @@ func (console *Console) Register(app *fiber.App) {
 		calendar := api.Group("/calendar", middleware.RequireRunning(console.runtime, todosUnavailableMessage))
 		{
 			calendar.Get("", handler.QueryHandler(console.extras.Calendar.Get))
+		}
+
+		heartbeat := api.Group("/heartbeat")
+		{
+			heartbeat.Get("/today", handler.ResponseHandler(console.extras.Heartbeat.Today))
+			heartbeat.Get("/checklist", handler.ResponseHandler(console.extras.Heartbeat.GetChecklist))
+			heartbeat.Put("/checklist", handler.BodyHandler(console.extras.Heartbeat.PutChecklist, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 		}
 
 		api.Get("/changelog", handler.ResponseHandler(console.extras.Changelog.Get))

@@ -32,6 +32,7 @@ import (
 	changelogctrl "telebrain/controllers/changelog"
 	eventsctrl "telebrain/controllers/events"
 	followupctrl "telebrain/controllers/followup"
+	heartbeatctrl "telebrain/controllers/heartbeat"
 	hometopicsctrl "telebrain/controllers/hometopics"
 	inboxctrl "telebrain/controllers/inbox"
 	logsctrl "telebrain/controllers/logs"
@@ -49,6 +50,7 @@ import (
 	domainagent "telebrain/domain/agent"
 	attachmentdomain "telebrain/domain/attachment"
 	"telebrain/domain/event"
+	heartbeatdomain "telebrain/domain/heartbeat"
 	inboxdomain "telebrain/domain/inbox"
 	"telebrain/domain/relay"
 	runtimedomain "telebrain/domain/runtime"
@@ -184,14 +186,19 @@ func provideAdviceAnalyzer(resolver domainagent.Resolver, settings settingsdomai
 	}
 }
 
+// provideHeartbeatController serves the heartbeat section of the settings page; the checklist lives in the brain working directory.
+func provideHeartbeatController(notices heartbeatdomain.NoticeStore, workdir conversation.Workdir, now func() time.Time) *heartbeatctrl.Controller {
+	return heartbeatctrl.NewController(notices, string(workdir), now)
+}
+
 // provideChangelogController serves the release notes embedded in the executable.
 func provideChangelogController() *changelogctrl.Controller {
 	return changelogctrl.NewController(environment.Version, environment.Changelog)
 }
 
 // provideConsoleExtras gathers the controllers of the console routes that stand alone.
-func provideConsoleExtras(followups *followupctrl.Controller, calendar *calendarctrl.Controller, changelog *changelogctrl.Controller, models *modelsctrl.Controller, brain *brainctrl.Controller, ports *portcheckctrl.Controller, draft *scheduledraftctrl.Controller, setup *setupctrl.Controller, onboarding *onboardingctrl.Controller, feature todosyncdomain.FeatureSwitch, topics *hometopicsctrl.Controller, agents *agenthomectrl.Controller, updates *selfupdatectrl.Controller, sendSwitch inboxdomain.AdviceSendSwitch, sendToken SendToken) routers.Extras {
-	return routers.Extras{SendSwitch: sendSwitch, SendToken: string(sendToken), Followups: followups, Calendar: calendar, Changelog: changelog, Models: models, Brain: brain, PortCheck: ports, ScheduleDraft: draft, Setup: setup, Onboarding: onboarding, SyncSwitch: feature, HomeTopics: topics, Agents: agents, Updates: updates}
+func provideConsoleExtras(followups *followupctrl.Controller, calendar *calendarctrl.Controller, heartbeat *heartbeatctrl.Controller, changelog *changelogctrl.Controller, models *modelsctrl.Controller, brain *brainctrl.Controller, ports *portcheckctrl.Controller, draft *scheduledraftctrl.Controller, setup *setupctrl.Controller, onboarding *onboardingctrl.Controller, feature todosyncdomain.FeatureSwitch, topics *hometopicsctrl.Controller, agents *agenthomectrl.Controller, updates *selfupdatectrl.Controller, sendSwitch inboxdomain.AdviceSendSwitch, sendToken SendToken) routers.Extras {
+	return routers.Extras{SendSwitch: sendSwitch, SendToken: string(sendToken), Followups: followups, Calendar: calendar, Heartbeat: heartbeat, Changelog: changelog, Models: models, Brain: brain, PortCheck: ports, ScheduleDraft: draft, Setup: setup, Onboarding: onboarding, SyncSwitch: feature, HomeTopics: topics, Agents: agents, Updates: updates}
 }
 
 // provideUpdates is the update of this build, disabled until the tray enables it; running work holds a restart back.
@@ -265,8 +272,8 @@ func provideTestTicks(enabled TestTickTriggers, runner *inboxservice.AdviceRunne
 }
 
 // provideHeartbeatSetup is what the conversation service runs the heartbeat with.
-func provideHeartbeatSetup(settings settingsdomain.Repository, handle *heartbeat.Handle) conversation.HeartbeatSetup {
-	return conversation.HeartbeatSetup{Settings: settings, Handle: handle}
+func provideHeartbeatSetup(settings settingsdomain.Repository, handle *heartbeat.Handle, source heartbeatdomain.Source, notices heartbeatdomain.NoticeStore) conversation.HeartbeatSetup {
+	return conversation.HeartbeatSetup{Settings: settings, Handle: handle, Source: source, Notices: notices}
 }
 
 // provideGeneralTools serves the datetime, project, send_file and heartbeat tools; the heartbeat checklist lives in the

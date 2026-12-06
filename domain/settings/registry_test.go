@@ -15,6 +15,7 @@ var settingKeys = []string{
 	"brain.session_reset_after_hours", "brain.doc_download_retention_hours", "scheduler.poll_interval_seconds",
 	"scheduler.max_lateness_minutes", "inbox.digest_times", "inbox.raw_retention_days", "inbox.summary_retention_days",
 	"inbox.processed_retention_days", "heartbeat.enabled", "heartbeat.interval_minutes", "heartbeat.active_hours",
+	"heartbeat.check_due", "heartbeat.check_inbox", "heartbeat.check_stuck", "heartbeat.check_preview",
 	"inbox.user_client_api_id", "inbox.user_client_api_hash", "inbox.advice_enabled", "inbox.show_tab", "features.todo_sync", "features.advice_send", "features.advice_auto_ask", "miniapp.enabled", "miniapp.port", "miniapp.public_url",
 	"state.inbox_user_client_configured", "state.onboarding_checklist_dismissed", "state.update_auto_check", "state.update_skipped_version",
 }
@@ -66,7 +67,7 @@ func Test_Registry_DefaultsMatchTheFirstRunTemplate(t *testing.T) {
 	for name, pair := range map[string][2]any{
 		"chat": {config.Chat.Token + "|" + string(rune(config.Chat.GroupID)), template.Chat.Token + "|" + string(rune(template.Chat.GroupID))},
 		"mcp":  {config.MCP, template.MCP}, "brain": {config.Brain, template.Brain}, "scheduler": {config.Scheduler, template.Scheduler},
-		"inbox": {config.Inbox, template.Inbox}, "heartbeat": {config.Heartbeat, template.Heartbeat},
+		"inbox": {config.Inbox, template.Inbox}, "heartbeat": {config.Heartbeat, HeartbeatConfig{IntervalMinutes: 30}},
 		"features": {config.Features, FeaturesConfig{}}, "miniapp": {config.MiniApp, template.MiniApp},
 	} {
 		got, want := pair[0], pair[1]
@@ -110,6 +111,7 @@ func Test_Registry_RowsRoundTripAConfig(t *testing.T) {
 	original.MiniApp = MiniAppConfig{Enabled: true, Port: 9200, PublicURL: "https://tb.example.com/app"}
 	original.Inbox.ShowTab = false
 	original.Heartbeat.Enabled, original.Heartbeat.IntervalMinutes, original.Heartbeat.ActiveHours = true, 15, &hours
+	original.Heartbeat.CheckDue, original.Heartbeat.CheckInbox, original.Heartbeat.CheckStuck, original.Heartbeat.CheckPreview = false, true, true, true
 
 	rows, err := original.SettingRows()
 	stored := map[string]string{}
@@ -157,12 +159,12 @@ func Test_Registry_EmptyValuesHaveNoRow(t *testing.T) {
 			t.Errorf("%s has a row: %s", key, keys[key])
 		}
 	}
-	for key, want := range map[string]string{"mcp.port": "8765", "chat.group_id": "0", "brain.agent": `"claude-code"`, "brain.display_name": `"助理"`, "heartbeat.enabled": "false", "inbox.digest_times": `["12:30","20:00"]`, "miniapp.enabled": "false", "miniapp.port": "8767"} {
+	for key, want := range map[string]string{"mcp.port": "8765", "chat.group_id": "0", "brain.agent": `"claude-code"`, "brain.display_name": `"助理"`, "heartbeat.enabled": "true", "heartbeat.check_due": "true", "heartbeat.check_stuck": "false", "inbox.digest_times": `["12:30","20:00"]`, "miniapp.enabled": "false", "miniapp.port": "8767"} {
 		if keys[key] != want {
 			t.Errorf("%s = %q, want %q", key, keys[key], want)
 		}
 	}
-	if err != nil || len(rows) != 22 || keys["features.advice_send"] != "false" || keys["features.advice_auto_ask"] != "false" {
+	if err != nil || len(rows) != 26 || keys["features.advice_send"] != "false" || keys["features.advice_auto_ask"] != "false" {
 		t.Fatalf("err %v, %d rows: %v", err, len(rows), keys)
 	}
 }
@@ -294,5 +296,29 @@ func Test_Registry_SecretKeysAreTheMaskedFields(t *testing.T) {
 	}
 	if !slices.Equal(secrets, maskedKeys) || !slices.Equal(secrets, []string{"chat.token", "mcp.token", "inbox.user_client_api_hash"}) {
 		t.Fatalf("secret keys %v, masked keys %v", secrets, maskedKeys)
+	}
+}
+
+// Feature: 心跳預設檢查設定
+//
+//	Scenario: 新安裝的範本心跳開啟、時段 08:00-21:00、只有前兩項檢查開；既有安裝已存的開關與時段不變，沒有的四個檢查讀成 false
+//	  Given 首次設定範本；以及只有舊三個 heartbeat 列（停用、60 分鐘、20:00-23:00）的資料庫列
+//	  When 讀範本、套用舊列
+//	  Then 範本為 enabled、08:00-21:00、check_due 與 check_inbox 為 true、其餘 false；舊列讀回的開關與時段照舊，四個檢查都是 false
+//
+// spectra-scenario: heartbeat / Existing installation is not switched on
+func Test_Heartbeat_NewInstallDefaultsAndExistingRows(t *testing.T) {
+	template := NewFirstRunConfig().Heartbeat
+	var existing Config
+
+	_, err := existing.ApplyRows(map[string]string{"heartbeat.enabled": "false", "heartbeat.interval_minutes": "60", "heartbeat.active_hours": `"20:00-23:00"`})
+
+	if template.ActiveHours == nil || *template.ActiveHours != "08:00-21:00" || !template.Enabled || !template.CheckDue || !template.CheckInbox || template.CheckStuck || template.CheckPreview {
+		t.Fatalf("first run heartbeat %+v", template)
+	}
+	heartbeat := existing.Heartbeat
+	if err != nil || heartbeat.Enabled || heartbeat.IntervalMinutes != 60 || heartbeat.ActiveHours == nil || *heartbeat.ActiveHours != "20:00-23:00" ||
+		heartbeat.CheckDue || heartbeat.CheckInbox || heartbeat.CheckStuck || heartbeat.CheckPreview {
+		t.Fatalf("existing heartbeat %+v, err %v", heartbeat, err)
 	}
 }

@@ -66,6 +66,7 @@ function showAutomationSection(name) {
   el('automation-followups').hidden = automationSection !== 'followups';
   el('automation-sync').hidden = automationSection !== 'sync' || todoSyncFeature !== true;
   el('automation-heartbeat').hidden = automationSection !== 'heartbeat';
+  if (automationSection === 'heartbeat') refreshHeartbeatPanel();
   const create = el('schedule-create-container');
   if (create) create.hidden = activeTool !== 'schedule' || automationSection !== 'schedule';
 }
@@ -119,13 +120,96 @@ function renderHeartbeatSummary() {
   const enabled = el('f-heartbeat.enabled').checked;
   const minutes = val('f-heartbeat.interval_minutes');
   setAutomationSummary('heartbeat', enabled ? '每 ' + (minutes || '?') + ' 分鐘' : '已關閉');
+  renderHeartbeatUpgrade();
 }
 
-for (const id of ['f-heartbeat.enabled', 'f-heartbeat.interval_minutes']) {
+const HEARTBEAT_UPGRADE_DISMISSED_KEY = 'telebrain.heartbeatUpgradeDismissed';
+const HEARTBEAT_CHECK_IDS = ['due', 'inbox', 'stuck', 'preview'].map(name => 'f-heartbeat.check_' + name);
+const HEARTBEAT_DEFAULT_ON_IDS = ['f-heartbeat.enabled', 'f-heartbeat.check_due', 'f-heartbeat.check_inbox'];
+const HEARTBEAT_DAILY_CAP_FALLBACK = 20;
+let heartbeatChecklistSaved = null;
+let heartbeatRequest = 0;
+
+function heartbeatUpgradeDismissed() {
+  try { return localStorage.getItem(HEARTBEAT_UPGRADE_DISMISSED_KEY) === '1'; } catch (_) { return false; }
+}
+
+// 心跳關閉、或四個檢查全關時，顯示可關閉的升級提示；「先不要」記在瀏覽器。
+function renderHeartbeatUpgrade() {
+  const off = !el('f-heartbeat.enabled').checked || !HEARTBEAT_CHECK_IDS.some(id => el(id).checked);
+  el('heartbeat-upgrade').hidden = !off || heartbeatUpgradeDismissed();
+}
+
+// 「打開」只勾選表單上的心跳與前兩項檢查，由使用者儲存。
+el('heartbeat-upgrade-on').addEventListener('click', () => {
+  for (const id of HEARTBEAT_DEFAULT_ON_IDS) {
+    const input = el(id);
+    input.checked = true;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  renderHeartbeatSummary();
+});
+
+el('heartbeat-upgrade-later').addEventListener('click', () => {
+  try { localStorage.setItem(HEARTBEAT_UPGRADE_DISMISSED_KEY, '1'); } catch (_) {}
+  renderHeartbeatUpgrade();
+});
+
+for (const id of ['f-heartbeat.enabled', 'f-heartbeat.interval_minutes', ...HEARTBEAT_CHECK_IDS]) {
   el(id).addEventListener('input', renderHeartbeatSummary);
   el(id).addEventListener('change', renderHeartbeatSummary);
 }
 
+function renderHeartbeatToday(delivered, cap) {
+  setText('heartbeat-today', '今天已發 ' + delivered + '/' + cap + ' 則');
+  el('heartbeat-today-bar').style.width = Math.min(100, cap > 0 ? (delivered / cap) * 100 : 0) + '%';
+}
+
+async function refreshHeartbeatToday() {
+  try {
+    const res = await fetch('/api/heartbeat/today');
+    const body = await res.json();
+    if (res.ok && body.ok) renderHeartbeatToday(Number(body.delivered) || 0, Number(body.cap) || HEARTBEAT_DAILY_CAP_FALLBACK);
+  } catch (_) {}
+}
+
+// 自訂項目文字框只在沒有未儲存的修改時被新讀到的內容取代。
+async function refreshHeartbeatChecklist(request) {
+  const box = el('heartbeat-checklist');
+  try {
+    const res = await fetch('/api/heartbeat/checklist');
+    const body = await res.json();
+    if (request !== heartbeatRequest || !res.ok || !body.ok) return;
+    if (heartbeatChecklistSaved === null || box.value === heartbeatChecklistSaved) box.value = body.content || '';
+    heartbeatChecklistSaved = body.content || '';
+  } catch (_) {}
+}
+
+function refreshHeartbeatPanel() {
+  const request = ++heartbeatRequest;
+  refreshHeartbeatToday();
+  refreshHeartbeatChecklist(request);
+}
+
+el('heartbeat-checklist-save').addEventListener('click', async () => {
+  const button = el('heartbeat-checklist-save');
+  const status = el('heartbeat-checklist-state');
+  button.disabled = true;
+  status.textContent = '儲存中…';
+  try {
+    const content = el('heartbeat-checklist').value;
+    const res = await fetch('/api/heartbeat/checklist', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content }) });
+    let body = {};
+    try { body = await res.json(); } catch (_) {}
+    if (!res.ok || body.ok === false) throw new Error(body.error || '儲存失敗');
+    heartbeatChecklistSaved = content;
+    status.textContent = '已儲存';
+  } catch (err) {
+    status.textContent = err.message || '儲存失敗';
+  } finally {
+    button.disabled = false;
+  }
+});
 function followupFilterTabs() {
   const container = el('followup-filters');
   container.replaceChildren();

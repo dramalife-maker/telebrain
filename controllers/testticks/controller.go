@@ -101,6 +101,8 @@ func (controller *Controller) Heartbeat(req *handler.EmptyRequest) (any, error) 
 		return skipped("outside_active_hours"), nil
 	case heartbeat.EmptyChecklist:
 		return skipped("empty_checklist"), nil
+	case heartbeat.DailyCapReached:
+		return skipped("daily_cap_reached"), nil
 	}
 	outcomes := map[heartbeat.Outcome]string{heartbeat.Silent: "silent", heartbeat.Delivered: "delivered", heartbeat.Failed: "failed", heartbeat.Busy: "busy"}
 	return fiber.Map{"status": "ran", "outcome": outcomes[result.Turn]}, nil

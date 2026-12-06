@@ -145,6 +145,7 @@ func Test_Controller_Heartbeat(t *testing.T) {
 		{"disabled", ticked(heartbeat.Disabled, 0), "skipped", "disabled"},
 		{"outside the hours", ticked(heartbeat.OutsideActiveHours, 0), "skipped", "outside_active_hours"},
 		{"empty checklist", ticked(heartbeat.EmptyChecklist, 0), "skipped", "empty_checklist"},
+		{"daily cap", ticked(heartbeat.DailyCapReached, 0), "skipped", "daily_cap_reached"},
 		{"silent", ticked(heartbeat.Ran, heartbeat.Silent), "ran", "silent"},
 		{"delivered", ticked(heartbeat.Ran, heartbeat.Delivered), "ran", "delivered"},
 		{"failed", ticked(heartbeat.Ran, heartbeat.Failed), "ran", "failed"},

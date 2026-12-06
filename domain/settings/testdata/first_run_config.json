@@ -43,8 +43,13 @@
     "show_tab": true
   },
   "heartbeat": {
-    "enabled": false,
-    "interval_minutes": 30
+    "enabled": true,
+    "interval_minutes": 30,
+    "active_hours": "08:00-21:00",
+    "check_due": true,
+    "check_inbox": true,
+    "check_stuck": false,
+    "check_preview": false
   },
   "features": {
     "todo_sync": false,

@@ -83,6 +83,7 @@
 | 待辦 | `todos`、`todo_types` |
 | 外部同步 | `todo_connectors`、`todo_sync_settings`、`todo_sync_links`、`todo_sync_runs`、`todo_connector_param_option_fetches`、`todo_connector_param_options` |
 | 排程 | `schedules`、`followups` |
+| 心跳 | `heartbeat_notices`（每個 `(subject, kind)` 最近一次提醒的時間）、`heartbeat_deliveries`（每則送出的心跳訊息，數每天上限） |
 | 記憶與專案 | `memories`、`projects`、`project_proposals` |
 | 收件匣 | `inbox_candidates`、`inbox_advice_batches`、`inbox_advice_inputs`、`inbox_advice_messages` |
 

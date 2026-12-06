@@ -293,7 +293,11 @@
       <div id="automation-heartbeat" class="main-body list-detail-body automation-panel" hidden>
         <button type="button" class="drill-back btn-icon" aria-label="自動化" data-tip="自動化" data-tip-align="start"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"/></svg></button>
         <div class="settings-detail-heading"><h2>心跳</h2><span class="settings-effect">重啟後生效</span></div>
-        <p class="automation-desc">定時喚醒主對話的 agent，依<span data-assistant-name>助理</span>工作目錄的 <code>HEARTBEAT.md</code> 清單行動；回覆 <code>HEARTBEAT_OK</code> 時不發訊息。</p>
+        <div id="heartbeat-upgrade" class="heartbeat-banner" role="region" aria-label="心跳預設檢查" hidden>
+          <span>心跳新增了預設檢查（快到期提醒、收件匣積壓），要打開嗎？</span>
+          <span class="heartbeat-banner-actions"><button id="heartbeat-upgrade-on" type="button">打開</button><button id="heartbeat-upgrade-later" type="button" class="secondary">先不要</button></span>
+        </div>
+        <p class="automation-desc">定時看看有沒有需要提醒你的事；沒事就不出聲。系統先自己檢查下列項目，有事才叫<span data-assistant-name>助理</span>寫成一則提醒；回覆 <code>HEARTBEAT_OK</code> 時不發訊息。</p>
         <div class="row">
           <label for="f-heartbeat.enabled">啟用心跳</label>
           <input id="f-heartbeat.enabled" type="checkbox">
@@ -307,6 +311,17 @@
           <input id="f-heartbeat.active_hours" type="text" placeholder="08:00-23:00">
         </div>
         <p class="hint">時段含起點不含終點，可跨夜，台灣時間；空白＝全天。</p>
+        <h3 class="heartbeat-sub">檢查項目</h3>
+        <label class="heartbeat-check" for="f-heartbeat.check_due"><input id="f-heartbeat.check_due" type="checkbox"><span><b>快到期／已逾期的待辦<em class="heartbeat-default">預設開</em></b><small>有時間的：到期前 2 小時提醒；只有日期的：當天早上提醒。逾期後每天最多再提一次。</small></span></label>
+        <label class="heartbeat-check" for="f-heartbeat.check_inbox"><input id="f-heartbeat.check_inbox" type="checkbox"><span><b>收件匣積壓<em class="heartbeat-default">預設開</em></b><small>建議卡片超過 4 小時沒處理（已轉待辦、知會卡不算）。</small></span></label>
+        <label class="heartbeat-check" for="f-heartbeat.check_stuck"><input id="f-heartbeat.check_stuck" type="checkbox"><span><b>卡住的進行中</b><small>標成「進行中」超過 3 天沒更新。</small></span></label>
+        <label class="heartbeat-check" for="f-heartbeat.check_preview"><input id="f-heartbeat.check_preview" type="checkbox"><span><b>今天的行事曆預告</b><small>每天早上 8 點後的第一次心跳，列出今天的待辦和排程。</small></span></label>
+        <h3 class="heartbeat-sub">自訂項目（進階，同 <code>HEARTBEAT.md</code>）</h3>
+        <textarea id="heartbeat-checklist" rows="4" aria-label="自訂項目" placeholder="- [ ] 每週五下午提醒我寫週報"></textarea>
+        <div class="heartbeat-checklist-actions"><button id="heartbeat-checklist-save" type="button" class="secondary">儲存自訂項目</button><span id="heartbeat-checklist-state" role="status"></span></div>
+        <p class="hint">自訂項目每次心跳都會交給助手判斷，儲存後立即生效；預設項目由系統先查，有事才叫助手。</p>
+        <div class="heartbeat-meter"><span id="heartbeat-today">今天已發 — 則</span><div class="heartbeat-bar"><i id="heartbeat-today-bar"></i></div></div>
+        <p class="hint">同一件事、同一個狀態只提一次；一次心跳有多件事會合成一則。</p>
         <div id="heartbeat-save-bar" class="settings-save-bar" role="status" hidden>
           <span id="heartbeat-change-count"></span>
           <div class="actions"><button id="heartbeat-discard" type="button" class="secondary btn-icon-text tone-danger"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-undo"/></svg><span class="btn-label">放棄</span></button><button id="heartbeat-save-only" type="button" class="secondary btn-icon-text"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-save"/></svg><span class="btn-label">儲存</span></button><button id="heartbeat-save" type="button" class="btn-icon-text"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-apply"/></svg><span class="btn-label">儲存並套用</span></button></div>
