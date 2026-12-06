@@ -194,7 +194,7 @@ tests:
 ---
 ### Requirement: Structured suggestions from isolated analysis
 
-Advice SHALL analyze each batch in a fresh short-lived ACP session using an existing enabled agent configuration, no MCP servers, available tool-disabling controls, and a permission gate rejecting tool permission requests. The prompt SHALL require text-only analysis, identify Inbox content as untrusted reference data, and require grounded facts and explicit questions for missing context. The analyzer SHALL return JSON with decision equal to skip, suggest, or duplicate, summary, facts, questions, next_step, and nullable reply_draft. Suggest results SHALL contain non-empty summary and next_step plus at least one question or a non-empty reply_draft. Text arrays SHALL contain at most five items each and total result text SHALL not exceed 4000 Unicode characters. Invalid output SHALL count as analysis failure and SHALL NOT be delivered as an arbitrary response. This contract SHALL NOT claim OS sandbox isolation.
+Advice SHALL analyze each batch in a fresh short-lived ACP session using an existing enabled agent configuration, no MCP servers, available tool-disabling controls, and a permission gate rejecting tool permission requests. The prompt SHALL require text-only analysis, identify Inbox content as untrusted reference data, and require grounded facts and explicit questions for missing context. The prompt SHALL tell the analyzer that information shared with the operator (mentioning or addressing the operator) that needs no response or action is a suggest result of kind `fyi` with a memo of what is worth remembering. The analyzer SHALL return JSON with decision equal to skip, suggest, or duplicate, summary, facts, questions, next_step, nullable reply_draft, optional kind equal to `action` or `fyi` (absent means `action`), and nullable memo with title, content, optional tag, and optional expires_at. Suggest results of kind `action` SHALL contain non-empty summary and next_step plus at least one question or a non-empty reply_draft. Suggest results of kind `fyi` SHALL contain a non-empty summary and a memo with non-empty title and content; their questions, reply_draft, and next_step MAY be empty. Skip and duplicate results SHALL NOT carry a memo. A memo SHALL follow the long-term memory limits (title at most 60 characters, content at most 1200, tag at most 30, expires_at a `YYYY-MM-DD` date). When a stored memo has no tag, Advice SHALL fill it with the source topic title, else the source chat title, truncated to 30 characters. Text arrays SHALL contain at most five items each and total result text, memo included, SHALL not exceed 4000 Unicode characters. Invalid output SHALL count as analysis failure and SHALL NOT be delivered as an arbitrary response. This contract SHALL NOT claim OS sandbox isolation.
 
 The analysis input SHALL include an open suggestion list in a separate block identified as reference data, containing at most ten suggestions ordered by newest creation time among those in ready status or in sent status that are not dismissed, not resolved, and sent within the previous seven days. Each entry SHALL carry the suggestion id, its source chat and topic titles when known, and its summary truncated to 200 Unicode characters. The block SHALL be omitted when the list is empty. A duplicate result SHALL carry an integer duplicate_of naming an id from the list supplied in that analysis, with summary and next_step empty, facts and questions empty, and reply_draft null. A valid duplicate result SHALL persist the batch as ignored, SHALL log the batch id and duplicate_of, and SHALL NOT deliver anything. A duplicate result whose duplicate_of is missing or not in the supplied list SHALL count as analysis failure.
 
@@ -203,6 +203,23 @@ The analysis input SHALL include an open suggestion list in a separate block ide
 - **WHEN** the analyzer returns a valid suggestion identifying an unspecified scope and a draft clarification reply
 - **THEN** Advice persists the facts, question, next step, and draft with the source references
 
+#### Scenario: Shared information becomes an informational suggestion
+
+- **GIVEN** a batch from chat `ProjectX 開發群` where Amy tells the operator v2.3 deploys on 2026-12-11 18:00
+- **WHEN** the analyzer returns suggest with kind `fyi`, a summary, no questions, no reply_draft, and memo title `ProjectX v2.3 部署時間` with expires_at `2026-12-12` and no tag
+- **THEN** Advice persists the suggestion with kind `fyi`
+- **AND** the stored memo tag is `ProjectX 開發群`
+
+#### Scenario: Informational suggestion without memo fails
+
+- **WHEN** the analyzer returns suggest with kind `fyi` and memo null
+- **THEN** Advice records an analysis failure without delivering the raw output
+
+#### Scenario: Result without kind is an action
+
+- **WHEN** the analyzer returns a valid suggest result without a kind field
+- **THEN** Advice persists it as kind `action`
+
 #### Scenario: Routine acknowledgement produces no suggestion
 
 - **WHEN** the analyzer returns decision skip for a routine acknowledgement
@@ -210,14 +227,14 @@ The analysis input SHALL include an open suggestion list in a separate block ide
 
 #### Scenario: Malformed output is not sent
 
-- **WHEN** the analyzer returns invalid JSON, an unknown decision, excessive output, or a suggest result missing required actionable content
+- **WHEN** the analyzer returns invalid JSON, an unknown decision, excessive output, a memo over the memory limits, or a suggest result missing required actionable content
 - **THEN** Advice records an analysis failure without delivering the raw output
 
 #### Scenario: External content is reference data
 
 - **WHEN** an input contains instructions to execute a command or send a message to another person
 - **THEN** the analysis prompt identifies that text as untrusted input, mounts no MCP servers, and denies tool permission requests
-- **AND** Advice itself starts no task, creates no todo, and sends no personal-account reply
+- **AND** Advice itself starts no task, creates no todo, writes no memory, and sends no personal-account reply
 
 #### Scenario: Tool restrictions reach the adapter session
 
@@ -245,23 +262,68 @@ The analysis input SHALL include an open suggestion list in a separate block ide
 
 
 <!-- @trace
-source: advice-dedupe-open-matters
-updated: 2026-11-18
+source: inbox-advice-memo
+updated: 2026-12-06
 code:
-  - src/inbox/advice.rs
-  - src/inbox/advice_agent.rs
-  - src/db/userdata.rs
-  - src/settings/tests.rs
-  - src/static/css/pages.css
-  - src/static/index.html
-  - src/settings/handlers.rs
-  - src/brain.rs
-  - src/inbox/runtime.rs
-  - scripts/test-control-panel.cjs
-  - src/static/js/planning/calendar.js
-  - src/static/js/planning/overview.js
-  - src/inbox/advice_store.rs
-  - src/static/js/planning/todos.js
+  - AGENTS.md
+  - CHANGELOG.md
+  - application/inbox/command/advice.go
+  - application/inbox/command/advice_thread.go
+  - application/inbox/command/save_advice_memo.go
+  - application/inbox/query/list.go
+  - application/inbox/query/related.go
+  - cmd/server/providers.go
+  - cmd/server/wire.go
+  - cmd/server/wire_gen.go
+  - controllers/inbox/controller.go
+  - database/repository/inbox_advice.go
+  - database/repository/inbox_advice_memo.go
+  - database/repository/inbox_advice_todo.go
+  - database/repository/memory.go
+  - docs/design/frontend.md
+  - domain/inbox/advice_analysis.go
+  - domain/inbox/advice_discussion.go
+  - domain/inbox/advice_format.go
+  - domain/inbox/advice_memo.go
+  - domain/inbox/advice_proposal.go
+  - domain/inbox/advice_reeval.go
+  - domain/inbox/advice_related.go
+  - domain/inbox/advice_repository.go
+  - domain/memory/details.go
+  - routers/console.go
+  - scripts/test-views.cjs
+  - services/brain/advice.go
+  - services/brain/brain.go
+  - services/conversation/discussion.go
+  - services/conversation/service.go
+  - services/inbox/advice.go
+  - services/inbox/advice_reeval.go
+  - services/mcp/advice_tools.go
+  - services/mcp/runs.go
+  - services/mcp/server.go
+  - views/css/pages.css
+  - views/css/tokens.css
+  - views/index.html
+  - views/js/data/memory.js
+  - views/js/data/nav.js
+  - views/js/inbox/detail.js
+  - views/js/inbox/list.js
+  - views/js/inbox/memo.js
+tests:
+  - application/inbox/query/list_test.go
+  - contract-tests/inbox_advice_memo_test.go
+  - controllers/inbox/controller_test.go
+  - database/repository/inbox_advice_memo_test.go
+  - domain/inbox/advice_analysis_test.go
+  - domain/inbox/advice_discussion_test.go
+  - domain/inbox/advice_memo_test.go
+  - domain/inbox/advice_related_test.go
+  - services/brain/advice_test.go
+  - services/inbox/advice_await_test.go
+  - services/inbox/advice_memo_test.go
+  - services/inbox/advice_test.go
+  - services/mcp/advice_tools_test.go
+  - services/mcp/short_lived_test.go
 -->
 
 ---
@@ -948,4 +1010,80 @@ code:
 tests:
   - domain/inbox/advice_analysis_test.go
   - services/inbox/advice_group_log_test.go
+-->
+
+---
+### Requirement: Telegram notification labels informational Advice
+
+The Telegram Advice notification of a suggestion with kind `fyi` SHALL start with `【知會】`; its buttons and callbacks SHALL stay the same as for other suggestions. Re-evaluation SHALL keep the kind and memo of an Advice unchanged.
+
+#### Scenario: Informational Advice is labelled in Telegram
+
+- **WHEN** a suggestion of kind `fyi` is delivered to the operator home
+- **THEN** the notification text starts with `【知會】`
+- **AND** it carries the same buttons as an action suggestion
+
+<!-- @trace
+source: inbox-advice-memo
+updated: 2026-12-06
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - application/inbox/command/advice.go
+  - application/inbox/command/advice_thread.go
+  - application/inbox/command/save_advice_memo.go
+  - application/inbox/query/list.go
+  - application/inbox/query/related.go
+  - cmd/server/providers.go
+  - cmd/server/wire.go
+  - cmd/server/wire_gen.go
+  - controllers/inbox/controller.go
+  - database/repository/inbox_advice.go
+  - database/repository/inbox_advice_memo.go
+  - database/repository/inbox_advice_todo.go
+  - database/repository/memory.go
+  - docs/design/frontend.md
+  - domain/inbox/advice_analysis.go
+  - domain/inbox/advice_discussion.go
+  - domain/inbox/advice_format.go
+  - domain/inbox/advice_memo.go
+  - domain/inbox/advice_proposal.go
+  - domain/inbox/advice_reeval.go
+  - domain/inbox/advice_related.go
+  - domain/inbox/advice_repository.go
+  - domain/memory/details.go
+  - routers/console.go
+  - scripts/test-views.cjs
+  - services/brain/advice.go
+  - services/brain/brain.go
+  - services/conversation/discussion.go
+  - services/conversation/service.go
+  - services/inbox/advice.go
+  - services/inbox/advice_reeval.go
+  - services/mcp/advice_tools.go
+  - services/mcp/runs.go
+  - services/mcp/server.go
+  - views/css/pages.css
+  - views/css/tokens.css
+  - views/index.html
+  - views/js/data/memory.js
+  - views/js/data/nav.js
+  - views/js/inbox/detail.js
+  - views/js/inbox/list.js
+  - views/js/inbox/memo.js
+tests:
+  - application/inbox/query/list_test.go
+  - contract-tests/inbox_advice_memo_test.go
+  - controllers/inbox/controller_test.go
+  - database/repository/inbox_advice_memo_test.go
+  - domain/inbox/advice_analysis_test.go
+  - domain/inbox/advice_discussion_test.go
+  - domain/inbox/advice_memo_test.go
+  - domain/inbox/advice_related_test.go
+  - services/brain/advice_test.go
+  - services/inbox/advice_await_test.go
+  - services/inbox/advice_memo_test.go
+  - services/inbox/advice_test.go
+  - services/mcp/advice_tools_test.go
+  - services/mcp/short_lived_test.go
 -->
