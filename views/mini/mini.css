@@ -201,3 +201,4 @@ mark { background: color-mix(in srgb, var(--warn) 25%, transparent); color: inhe
 .pill.st-late { background: color-mix(in srgb, var(--danger) 16%, var(--bg)); color: var(--danger); font-weight: 600; }
 .pill.st-doing { background: var(--doingbg); color: var(--doing); font-weight: 600; }
 .pill.st-open { background: var(--sec); color: var(--hint); font-weight: 600; }
+.pill.asked { background: var(--doingbg); color: var(--doing); font-weight: 600; }

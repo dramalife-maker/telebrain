@@ -3,6 +3,7 @@ package inbox
 import (
 	"context"
 	"log/slog"
+	"strings"
 
 	domain "telebrain/domain/inbox"
 	settingsdomain "telebrain/domain/settings"
@@ -21,6 +22,9 @@ type Capture struct {
 	// FeedOverride is true when the inbox test feed stands in for the MTProto session.
 	FeedOverride bool
 	Store        *Store
+	// Auto tells the messages of the owner's account that automatic asking sent: they are not the owner speaking and are not
+	// captured. nil treats every message of the owner's account as the owner's.
+	Auto domain.OutboundRepository
 }
 
 // Observe implements userclient.Consumer. A message that is not captured, or that cannot be stored, is skipped.
@@ -41,6 +45,9 @@ func (capture *Capture) Observe(ctx context.Context, message userclient.Observed
 	if !captured {
 		return
 	}
+	if capture.sentByAutoAsk(ctx, message) {
+		return
+	}
 	outcome, err := capture.Store.Append(record)
 	switch {
 	case err != nil:
@@ -48,4 +55,22 @@ func (capture *Capture) Observe(ctx context.Context, message userclient.Observed
 	case outcome == Skipped:
 		slog.DebugContext(ctx, "inbox capture skipped a message it already holds", "chat_id", message.ChatID, "message_id", message.MessageID)
 	}
+}
+
+// sentByAutoAsk is whether message is a question automatic asking sent from the owner's account. A failure to ask is
+// answered as no: the message is then captured as the owner's, which at worst holds back one question.
+func (capture *Capture) sentByAutoAsk(ctx context.Context, message userclient.Observed) bool {
+	if capture.Auto == nil || !message.Outgoing {
+		return false
+	}
+	text := ""
+	if message.Text != nil {
+		text = *message.Text
+	}
+	matched, err := capture.Auto.MatchAuto(ctx, message.ChatID, message.MessageID, strings.TrimSpace(text))
+	if err != nil {
+		slog.WarnContext(ctx, "inbox capture could not tell whether the message is an automatic question", "chat_id", message.ChatID, "message_id", message.MessageID, "error", err)
+		return false
+	}
+	return matched
 }

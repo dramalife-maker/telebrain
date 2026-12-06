@@ -27,6 +27,8 @@ type InboxAdviceBatch struct {
 	ProposalJSON        *string // 討論提案
 	AnswersJSON         *string // 討論答覆
 	TodoRef             *string // 加入待辦後的 ref
+	AutoAskFingerprint  *string // 最近一次自動詢問嘗試時的內容指紋
+	OwnerActedAt        *Time   // 擁有者最近一次改種類、採用或保留提議的時間
 	CreatedAt           Time    // 建立時間
 	UpdatedAt           Time    // 最近更新
 }

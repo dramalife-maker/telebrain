@@ -34,7 +34,10 @@ type AgentAdviceAnalyzer struct {
 	Timeout time.Duration
 }
 
-var _ AdviceAnalyzer = (*AgentAdviceAnalyzer)(nil)
+var (
+	_ AdviceAnalyzer = (*AgentAdviceAnalyzer)(nil)
+	_ QuestionWriter = (*AgentAdviceAnalyzer)(nil)
+)
 
 // Analyze implements AdviceAnalyzer.
 func (analyzer *AgentAdviceAnalyzer) Analyze(ctx context.Context, snapshot string, open []domain.OpenSuggestion, photos []domain.PromptPhoto) (string, error) {
@@ -49,6 +52,11 @@ func (analyzer *AgentAdviceAnalyzer) Reevaluate(ctx context.Context, input strin
 // ReevaluateGroup implements AdviceAnalyzer.
 func (analyzer *AgentAdviceAnalyzer) ReevaluateGroup(ctx context.Context, input string, allowResolved bool, photos []domain.PromptPhoto) (string, error) {
 	return analyzer.run(ctx, domain.BuildGroupReevalPrompt(input, allowResolved), photos)
+}
+
+// Write implements QuestionWriter: one isolated turn that holds the input snapshot of one advice and nothing else.
+func (analyzer *AgentAdviceAnalyzer) Write(ctx context.Context, snapshot string) (string, error) {
+	return analyzer.run(ctx, domain.BuildAutoQuestionPrompt(snapshot), nil)
 }
 
 func (analyzer *AgentAdviceAnalyzer) run(ctx context.Context, prompt string, photos []domain.PromptPhoto) (string, error) {

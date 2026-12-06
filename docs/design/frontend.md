@@ -77,7 +77,7 @@ views/
     │   ├── agent-drawer.js # 記憶檔與 skill 的右側編輯抽屜（#agent-drawer-overlay，在 .shell 外）：讀寫、新增與刪除 skill、未儲存確認；直接寫入家裡的檔案，不經設定存檔
     │   ├── agents.js   # Agent 左欄清單與右欄詳情（身分、模型、工作環境、記憶、Skill）：搜尋、先讀後改欄位、啟用切換、刪除確認框與「改為停用」、模型選擇連動、collectAgents
     │   ├── models.js   # AI Provider 區的分頁與各 profile 模型型錄：搜尋與顯示全部過濾、模型啟用即時勾選與反饋
-    │   ├── inbox.js    # 收件匣區的四個分頁（私訊／群組／摘要與保留／帳號連線）：私訊與群組共用一個面板、分頁名稱帶已勾選數，主動建議在摘要與保留；監聽的對話就地勾選並立即存（PUT /settings/api/setup/inbox，連續勾選排隊、失敗還原）、帳號狀態與斷線提示（inboxAccount, refreshUserClientStatus）
+    │   ├── inbox.js    # 收件匣區的四個分頁（私訊／群組／摘要與保留／帳號連線）：私訊與群組共用一個面板、分頁名稱帶已勾選數，主動建議在摘要與保留；監聽的對話就地勾選並立即存（PUT /settings/api/setup/inbox，連續勾選排隊、失敗還原）、帳號狀態與斷線提示（inboxAccount, refreshUserClientStatus）；已勾選的對話下面有「允許自動詢問」（`allow_auto_ask`，隨監聽一起存；`features.advice_auto_ask` 關著時呈灰色）
     │   ├── home-topics.js # 聊天區「主場話題 ID」的單選對話框（GET /settings/api/chat/home-threads，開著每 2 秒重抓；「使用」只填欄位）
     │   ├── form.js     # 表單資料收集（collect）、填入（fillForm）、欄位驗證錯誤處理（showFieldErrors）
     │   ├── todo-types.js # 待辦類型分組：清單、新增、改名、上下移、刪除確認，立即呼叫 /api/todo-types

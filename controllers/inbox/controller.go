@@ -102,6 +102,8 @@ type AdviceResponse struct {
 	MemoTag string             `json:"memo_tag"`
 	// Memories are the long-term memories saved from the advice.
 	Memories []SavedMemoryResponse `json:"memories"`
+	// AutoAskCount is how many automatic questions were sent for the advice.
+	AutoAskCount int `json:"auto_ask_count"`
 }
 
 // SavedMemoryResponse names a memory saved from an advice.
@@ -123,7 +125,7 @@ func adviceResponse(listed query.ListedAdvice) AdviceResponse {
 		ID: listed.ID, ChatTitle: chatTitle, ThreadTitle: listed.SourceThreadTitle, Summary: listed.Suggestion.Summary,
 		Facts: nonNil(listed.Suggestion.Facts), NextStep: listed.Suggestion.NextStep, Questions: nonNil(listed.Suggestion.Questions),
 		ReplyDraft: listed.Suggestion.ReplyDraft, SentAt: optionalUTC(listed.SentAt), TodoRef: listed.TodoRef, Expired: listed.Expired,
-		Kind: cmp.Or(listed.Suggestion.Kind, domain.KindAction), Memo: listed.Suggestion.Memo, MemoTag: listed.MemoTag(), Memories: memories,
+		Kind: cmp.Or(listed.Suggestion.Kind, domain.KindAction), Memo: listed.Suggestion.Memo, MemoTag: listed.MemoTag(), Memories: memories, AutoAskCount: listed.AutoAsked,
 	}
 }
 

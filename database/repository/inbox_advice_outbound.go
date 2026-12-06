@@ -16,7 +16,10 @@ type InboxAdviceOutboundRepository struct {
 	db *gorm.DB
 }
 
-var _ inbox.OutboundRepository = (*InboxAdviceOutboundRepository)(nil)
+var (
+	_ inbox.OutboundRepository = (*InboxAdviceOutboundRepository)(nil)
+	_ inbox.AutoSendCounts     = (*InboxAdviceOutboundRepository)(nil)
+)
 
 // NewInboxAdviceOutboundRepository creates the repository on db.
 func NewInboxAdviceOutboundRepository(db *gorm.DB) *InboxAdviceOutboundRepository {
@@ -138,4 +141,88 @@ func (repository *InboxAdviceOutboundRepository) FailStalePending(ctx context.Co
 		return 0, fmt.Errorf("fail stale outbound sends: %w", result.Error)
 	}
 	return result.RowsAffected, nil
+}
+
+// AutoSentBetween implements inbox.AutoSendCounts.
+func (repository *InboxAdviceOutboundRepository) AutoSentBetween(ctx context.Context, from, to time.Time) (int, error) {
+	return repository.count(ctx, `origin = 'auto' AND status = 'sent' AND created_at >= ? AND created_at < ?`, stamp(from), stamp(to))
+}
+
+// AutoSentInChatSince implements inbox.AutoSendCounts.
+func (repository *InboxAdviceOutboundRepository) AutoSentInChatSince(ctx context.Context, chatID int64, since time.Time) (int, error) {
+	return repository.count(ctx, `origin = 'auto' AND status = 'sent' AND chat_id = ? AND created_at > ?`, chatID, stamp(since))
+}
+
+func (repository *InboxAdviceOutboundRepository) count(ctx context.Context, condition string, arguments ...any) (int, error) {
+	var count int
+	if err := repository.db.WithContext(ctx).Raw(`SELECT COUNT(*) FROM inbox_advice_outbound WHERE `+condition, arguments...).Scan(&count).Error; err != nil {
+		return 0, fmt.Errorf("count automatic sends: %w", err)
+	}
+	return count, nil
+}
+
+// LastAutoSentAt implements inbox.AutoSendCounts.
+func (repository *InboxAdviceOutboundRepository) LastAutoSentAt(ctx context.Context) (time.Time, bool, error) {
+	var last *models.Time
+	if err := repository.db.WithContext(ctx).Raw(`SELECT MAX(created_at) FROM inbox_advice_outbound WHERE origin = 'auto' AND status = 'sent'`).Scan(&last).Error; err != nil {
+		return time.Time{}, false, fmt.Errorf("read the last automatic send: %w", err)
+	}
+	if last == nil || last.IsZero() {
+		return time.Time{}, false, nil
+	}
+	return last.Time, true, nil
+}
+
+// ListAutoSent implements inbox.AutoSendCounts.
+func (repository *InboxAdviceOutboundRepository) ListAutoSent(ctx context.Context, from, to time.Time) ([]inbox.OutboundRecord, error) {
+	var rows []outboundRow
+	err := repository.db.WithContext(ctx).Raw(`SELECT `+outboundColumns+` FROM inbox_advice_outbound
+		WHERE origin = 'auto' AND status = 'sent' AND created_at >= ? AND created_at < ? ORDER BY id`, stamp(from), stamp(to)).Scan(&rows).Error
+	if err != nil {
+		return nil, fmt.Errorf("list automatic sends: %w", err)
+	}
+	records := make([]inbox.OutboundRecord, 0, len(rows))
+	for _, row := range rows {
+		records = append(records, row.record())
+	}
+	return records, nil
+}
+
+// Reject implements inbox.OutboundRepository.
+func (repository *InboxAdviceOutboundRepository) Reject(ctx context.Context, send inbox.NewOutbound, code string, now time.Time) error {
+	err := repository.db.WithContext(ctx).Exec(`INSERT INTO inbox_advice_outbound
+		(advice_id, origin, origin_kind, text, chat_id, thread_key, reply_to_message_id, status, error, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, 'rejected', ?, ?)`,
+		send.AdviceID, send.Origin, send.Kind, send.Text, send.ChatID, send.ThreadKey, send.ReplyToMessageID, code, stamp(now)).Error
+	if err != nil {
+		return fmt.Errorf("record a rejected send: %w", err)
+	}
+	return nil
+}
+
+// MatchAuto implements inbox.OutboundRepository.
+func (repository *InboxAdviceOutboundRepository) MatchAuto(ctx context.Context, chatID, messageID int64, text string) (bool, error) {
+	count, err := repository.count(ctx, `origin = 'auto' AND chat_id = ? AND (telegram_message_id = ? OR (status = 'pending' AND text = ?))`, chatID, messageID, text)
+	return count > 0, err
+}
+
+// AutoSentByAdvice implements inbox.AutoSendCounts.
+func (repository *InboxAdviceOutboundRepository) AutoSentByAdvice(ctx context.Context, adviceIDs []int64) (map[int64]int, error) {
+	counts := map[int64]int{}
+	if len(adviceIDs) == 0 {
+		return counts, nil
+	}
+	var rows []struct {
+		AdviceID int64
+		Sent     int
+	}
+	err := repository.db.WithContext(ctx).Raw(`SELECT advice_id, COUNT(*) AS sent FROM inbox_advice_outbound
+		WHERE origin = 'auto' AND status = 'sent' AND advice_id IN ? GROUP BY advice_id`, adviceIDs).Scan(&rows).Error
+	if err != nil {
+		return nil, fmt.Errorf("count the automatic sends of advice: %w", err)
+	}
+	for _, row := range rows {
+		counts[row.AdviceID] = row.Sent
+	}
+	return counts, nil
 }

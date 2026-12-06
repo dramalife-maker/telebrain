@@ -51,12 +51,12 @@ func buildStoredConfig() settingsdomain.Config {
 	config.Brain.Briefing = &briefing
 	config.Inbox.DigestTimes = []string{"09:00"}
 	config.Inbox.DMWhitelist = []settingsdomain.InboxWhitelistEntry{{ChatID: 5, Label: &label}}
-	config.Inbox.GroupWhitelist = []settingsdomain.InboxWhitelistEntry{{ChatID: -9}}
+	config.Inbox.GroupWhitelist = []settingsdomain.InboxWhitelistEntry{{ChatID: -9, AllowAutoAsk: true}}
 	config.Inbox.UserClientConfigured = true
 	config.Inbox.UserClientAPIID = &apiID
 	config.Inbox.UserClientAPIHash = "hash"
 	config.Inbox.AdviceEnabled = true
-	config.Features.TodoSync = true
+	config.Features.TodoSync, config.Features.AdviceAutoAsk = true, true
 	config.Heartbeat = settingsdomain.HeartbeatConfig{Enabled: true, IntervalMinutes: 15, ActiveHours: &activeHours}
 	config.Providers[0].Args = []string{"--x"}
 	config.Providers[0].Env = settingsdomain.EnvVars{"CLAUDE_CONFIG_DIR": `D:\claude-work`, "EMPTY": ""}

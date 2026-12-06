@@ -48,8 +48,12 @@ type AdviceBatch struct {
 	ProposalJSON        *string
 	AnswersJSON         *string
 	TodoRef             *string
-	CreatedAt           time.Time
-	UpdatedAt           time.Time
+	// AutoAskFingerprint is the content fingerprint an automatic question was last attempted for; OwnerActedAt is when the
+	// owner last changed the kind of the advice or adopted or kept a proposal.
+	AutoAskFingerprint *string
+	OwnerActedAt       *time.Time
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 	// PhotoPaths are the files of the photos the advice holds. They are no column: only the advice a discussion turn is
 	// given carries them.
 	PhotoPaths []string

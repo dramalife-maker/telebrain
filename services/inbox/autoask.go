@@ -1,0 +1,360 @@
+package inbox
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"pkg/taipei"
+	domain "telebrain/domain/inbox"
+	settingsdomain "telebrain/domain/settings"
+	"telebrain/domain/userclient"
+)
+
+// PauseAutoAskData is the callback data of the button that pauses automatic asking; it carries no parameter.
+const PauseAutoAskData = "autoask:pause"
+
+// Texts of the notices of automatic asking.
+const (
+	autoAskPausedAnswer  = "已暫停自動詢問"
+	autoAskRejectedText  = "⚠️ 這則沒有自動送出\n建議 #%d 重寫後的問題沒通過檢查（%s），已交給你處理，這張卡片不會再自動嘗試。"
+	autoAskFailedText    = "⚠️ 自動詢問沒有送出\n建議 #%d：%s。這張卡片不會再自動嘗試。"
+	autoAskLimitedText   = "⚠️ 自動詢問已暫停\nTelegram 限制了這個帳號發訊（%s）。自動詢問已關閉，確認沒問題後到設定重新打開。"
+	autoAskDigestHeader  = "🤖 自動詢問彙整（%s–%s）"
+	autoAskDigestTotal   = "今天已代問 %d/%d 則"
+	autoAskMaxStoredText = 4096
+)
+
+// QuestionWriter has the assistant write the one question of an automatic ask from the input snapshot of an advice, in a
+// session that holds nothing else; it returns the raw answer.
+type QuestionWriter interface {
+	Write(ctx context.Context, snapshot string) (string, error)
+}
+
+// AutoAskNotifier delivers a notice of automatic asking to the home; pause adds the button that pauses it.
+type AutoAskNotifier interface {
+	Notice(ctx context.Context, text string, pause bool)
+}
+
+// AutoAsker asks one short question from the owner's account about an advice the owner has left alone, in the chats
+// that allow it, under the checks and limits of domain.AutoAskVerdict, domain.CheckAutoQuestion and
+// domain.AutoAskLimitReached. Every attempt is marked before it is made and none is retried.
+type AutoAsker struct {
+	Facts    domain.AutoAskRepository
+	Advice   domain.AdviceRepository
+	Outbound domain.OutboundRepository
+	Counts   domain.AutoSendCounts
+	Sender   userclient.Sender
+	Writer   QuestionWriter
+	Store    *Store
+	Settings settingsdomain.Repository
+	// Now is the clock; time.Now in production.
+	Now func() time.Time
+
+	mutex sync.Mutex
+	// lastHour is the start of the hour the digest was last due for; zero until the first tick.
+	lastHour time.Time
+}
+
+// Tick does one step: the hourly digest when an hour has passed, then at most one automatic question. A failure of the
+// digest is logged and does not stop the question.
+func (asker *AutoAsker) Tick(ctx context.Context, config settingsdomain.Config, notifier AutoAskNotifier) error {
+	asker.mutex.Lock()
+	defer asker.mutex.Unlock()
+	now := asker.Now()
+	asker.digest(ctx, now, notifier)
+	if !config.Features.AdviceAutoAsk {
+		return nil
+	}
+	facts, err := asker.Facts.ListAutoAskFacts(ctx)
+	if err != nil {
+		return err
+	}
+	for _, fact := range facts {
+		c := domain.AutoAskCase{FeatureOn: true, ChatAllowed: autoAskAllowed(config.Inbox, fact.Batch.SourceChatID), Now: now, Facts: fact}
+		if domain.AutoAskVerdict(c) != "" {
+			continue
+		}
+		if c.OwnerSpokeAt, c.AssistantLoop, err = asker.chatSignals(fact); err != nil {
+			return err
+		}
+		if domain.AutoAskVerdict(c) != "" {
+			continue
+		}
+		limit, err := asker.limit(ctx, now, fact.Batch.SourceChatID)
+		if err != nil {
+			return err
+		}
+		switch limit {
+		case "":
+			return asker.ask(ctx, fact, notifier, now)
+		case "chat_hour":
+			continue
+		default:
+			return nil
+		}
+	}
+	return nil
+}
+
+// autoAskAllowed is whether the whitelist entry of the chat allows automatic asking.
+func autoAskAllowed(inbox settingsdomain.InboxConfig, chatID int64) bool {
+	for _, entry := range append(append([]settingsdomain.InboxWhitelistEntry{}, inbox.DMWhitelist...), inbox.GroupWhitelist...) {
+		if entry.ChatID == chatID {
+			return entry.AllowAutoAsk
+		}
+	}
+	return false
+}
+
+// chatSignals reads the captured chat: when the owner last spoke in it as themselves, and whether an input of the advice
+// starts with the prefix of an automatic question.
+func (asker *AutoAsker) chatSignals(fact domain.AutoAskFacts) (spoke *time.Time, loop bool, err error) {
+	records, err := asker.Store.Read(fact.Batch.SourceChatID)
+	if err != nil {
+		return nil, false, fmt.Errorf("read the chat of advice %d: %w", fact.Batch.ID, err)
+	}
+	inputs := map[int64]bool{}
+	for _, id := range fact.InputIDs {
+		inputs[id] = true
+	}
+	for _, record := range records {
+		at, parsed := time.Parse(time.RFC3339, record.Date)
+		if record.Direction == domain.Out && parsed == nil && (spoke == nil || at.After(*spoke)) {
+			latest := at
+			spoke = &latest
+		}
+		if inputs[record.MessageID] && record.Text != nil && strings.HasPrefix(*record.Text, domain.AutoAskPrefix) {
+			loop = true
+		}
+	}
+	return spoke, loop, nil
+}
+
+// limit names the limit that stops a send to the chat now; empty when none does.
+func (asker *AutoAsker) limit(ctx context.Context, now time.Time, chatID int64) (string, error) {
+	start := dayStart(now)
+	today, err := asker.Counts.AutoSentBetween(ctx, start, start.AddDate(0, 0, 1))
+	if err != nil {
+		return "", err
+	}
+	inChat, err := asker.Counts.AutoSentInChatSince(ctx, chatID, now.Add(-time.Hour))
+	if err != nil {
+		return "", err
+	}
+	var last *time.Time
+	if at, found, err := asker.Counts.LastAutoSentAt(ctx); err != nil {
+		return "", err
+	} else if found {
+		last = &at
+	}
+	return domain.AutoAskLimitReached(now, today, inChat, last), nil
+}
+
+// dayStart is 00:00 of the Taiwan day of now.
+func dayStart(now time.Time) time.Time {
+	local := taipei.In(now)
+	return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, taipei.Location)
+}
+
+// ask makes the attempt for the current content of the advice: it marks the attempt, has the question written, checks it
+// and sends it. Whatever happens, the content is not asked about again.
+func (asker *AutoAsker) ask(ctx context.Context, fact domain.AutoAskFacts, notifier AutoAskNotifier, now time.Time) error {
+	batch := fact.Batch
+	if err := asker.Facts.MarkAutoAskAttempt(ctx, batch.ID, domain.ContentFingerprint(batch.ResultJSON)); err != nil {
+		return err
+	}
+	send := domain.NewOutbound{AdviceID: batch.ID, Origin: domain.OutboundAuto, Kind: domain.OutboundQuestion, ChatID: batch.SourceChatID, ThreadKey: batch.SourceThreadKey}
+	if source, owned, err := asker.Advice.LatestOwnedInbound(ctx, batch.ID); err != nil {
+		return err
+	} else if owned {
+		send.ReplyToMessageID = &source.MessageID
+	}
+	raw, err := asker.Writer.Write(ctx, batch.InputSnapshot)
+	if err != nil {
+		slog.WarnContext(ctx, "the automatic question could not be written", "advice", batch.ID)
+		return asker.reject(ctx, send, "", "rewrite_failed", notifier, now)
+	}
+	question, code := domain.CheckAutoQuestion(raw)
+	if code != "" {
+		return asker.reject(ctx, send, raw, code, notifier, now)
+	}
+	// the owner may have paused it while the question was written
+	stored, err := asker.Settings.Load(ctx)
+	if err != nil {
+		return err
+	}
+	if stored.State != settingsdomain.LoadStateLoaded || !stored.Config.Features.AdviceAutoAsk {
+		return asker.reject(ctx, send, question, "paused", nil, now)
+	}
+	send.Text = domain.AutoAskPrefix + question
+	return asker.send(ctx, send, batch, notifier, now)
+}
+
+// reject records the question that was not sent and tells the owner once; notifier nil tells nobody.
+func (asker *AutoAsker) reject(ctx context.Context, send domain.NewOutbound, text, code string, notifier AutoAskNotifier, now time.Time) error {
+	send.Text = storedText(text)
+	if err := asker.Outbound.Reject(ctx, send, code, now); err != nil {
+		return err
+	}
+	slog.InfoContext(ctx, "an automatic question was not sent", "advice", send.AdviceID, "code", code)
+	if notifier != nil && code != "paused" {
+		notifier.Notice(ctx, fmt.Sprintf(autoAskRejectedText, send.AdviceID, code), true)
+	}
+	return nil
+}
+
+// storedText is the text of a rejected row: never empty, at most what a row may hold.
+func storedText(text string) string {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return "-"
+	}
+	if utf8.RuneCountInString(text) > autoAskMaxStoredText {
+		return string([]rune(text)[:autoAskMaxStoredText])
+	}
+	return text
+}
+
+func (asker *AutoAsker) send(ctx context.Context, send domain.NewOutbound, batch domain.AdviceBatch, notifier AutoAskNotifier, now time.Time) error {
+	id, _, err := asker.Outbound.Begin(ctx, send, now)
+	if err != nil {
+		return err
+	}
+	var topic *int
+	if batch.SourceThreadKey != "" {
+		var number int
+		if _, scanErr := fmt.Sscanf(batch.SourceThreadKey, "%d", &number); scanErr == nil {
+			topic = &number
+		}
+	}
+	var replyTo int64
+	if send.ReplyToMessageID != nil {
+		replyTo = *send.ReplyToMessageID
+	}
+	messageID, sendErr := asker.Sender.SendText(context.WithoutCancel(ctx), batch.SourceChatID, topic, replyTo, send.Text)
+	if sendErr == nil {
+		if err := asker.Outbound.MarkSent(ctx, id, messageID); err != nil {
+			slog.ErrorContext(ctx, "could not record an automatic question", "advice", batch.ID, "outbound", id, "error", err)
+		}
+		return nil
+	}
+	code, limited := domain.OutboundFailure(sendErr)
+	slog.WarnContext(ctx, "an automatic question was not sent", "advice", batch.ID, "code", code)
+	if err := asker.Outbound.MarkFailed(ctx, id, code); err != nil {
+		slog.ErrorContext(ctx, "could not record a failed automatic question", "advice", batch.ID, "outbound", id, "error", err)
+	}
+	if limited {
+		if err := asker.Pause(ctx); err != nil {
+			slog.ErrorContext(ctx, "could not pause automatic asking", "error", err)
+		}
+		if notifier != nil {
+			notifier.Notice(ctx, fmt.Sprintf(autoAskLimitedText, limitText(sendErr)), false)
+		}
+		return nil
+	}
+	if notifier != nil {
+		notifier.Notice(ctx, fmt.Sprintf(autoAskFailedText, batch.ID, failureWords(code)), true)
+	}
+	return nil
+}
+
+func limitText(err error) string {
+	var wait *userclient.FloodWaitError
+	if errors.As(err, &wait) {
+		return fmt.Sprintf("要求暫緩 %d 秒", wait.Seconds)
+	}
+	return "PEER_FLOOD"
+}
+
+func failureWords(code string) string {
+	if code == domain.OutboundCodeNotConnected {
+		return "個人帳號未連線"
+	}
+	return "送出失敗"
+}
+
+// Pause turns automatic asking off in the stored settings; it does nothing when it is off already. It is what the pause
+// button and a Telegram limit do.
+func (asker *AutoAsker) Pause(ctx context.Context) error {
+	stored, err := asker.Settings.Load(ctx)
+	if err != nil {
+		return fmt.Errorf("load the settings: %w", err)
+	}
+	if stored.State != settingsdomain.LoadStateLoaded || !stored.Config.Features.AdviceAutoAsk {
+		return nil
+	}
+	config := stored.Config
+	config.Features.AdviceAutoAsk = false
+	if err := asker.Settings.Save(ctx, config); err != nil {
+		return fmt.Errorf("save the settings: %w", err)
+	}
+	return nil
+}
+
+// PauseFrom is Pause for a press of the pause button: only the owner (chat.admin_id) may press it. It returns the answer to
+// show; ok is false for a press that changed nothing because the presser is not the owner.
+func (asker *AutoAsker) PauseFrom(ctx context.Context, presserID int64) (answer string, ok bool) {
+	stored, err := asker.Settings.Load(ctx)
+	if err != nil || stored.State != settingsdomain.LoadStateLoaded || presserID == 0 || presserID != stored.Config.Chat.AdminID {
+		return "", false
+	}
+	if err := asker.Pause(ctx); err != nil {
+		slog.ErrorContext(ctx, "could not pause automatic asking", "error", err)
+		return "", false
+	}
+	return autoAskPausedAnswer, true
+}
+
+// digest sends the message of the hour that just ended when it holds automatic sends. The first tick of the process only
+// notes the hour.
+func (asker *AutoAsker) digest(ctx context.Context, now time.Time, notifier AutoAskNotifier) {
+	local := taipei.In(now)
+	hour := time.Date(local.Year(), local.Month(), local.Day(), local.Hour(), 0, 0, 0, taipei.Location)
+	previous := asker.lastHour
+	asker.lastHour = hour
+	if previous.IsZero() || !hour.After(previous) || notifier == nil {
+		return
+	}
+	sends, err := asker.Counts.ListAutoSent(ctx, hour.Add(-time.Hour), hour)
+	if err != nil || len(sends) == 0 {
+		if err != nil {
+			slog.WarnContext(ctx, "could not list the automatic sends of the last hour", "error", err)
+		}
+		return
+	}
+	lines := []string{fmt.Sprintf(autoAskDigestHeader, hour.Add(-time.Hour).Format("15:04"), hour.Format("15:04"))}
+	for _, send := range sends {
+		lines = append(lines, asker.digestLine(ctx, send))
+	}
+	start := dayStart(now)
+	today, err := asker.Counts.AutoSentBetween(ctx, start, start.AddDate(0, 0, 1))
+	if err == nil {
+		lines = append(lines, "", fmt.Sprintf(autoAskDigestTotal, today, domain.AutoAskMaxPerDay))
+	}
+	notifier.Notice(ctx, strings.Join(lines, "\n"), true)
+}
+
+func (asker *AutoAsker) digestLine(ctx context.Context, send domain.OutboundRecord) string {
+	chat, count := fmt.Sprintf("Chat %d", send.ChatID), 0
+	question := strings.TrimPrefix(send.Text, domain.AutoAskPrefix)
+	if send.AdviceID == nil {
+		return fmt.Sprintf("• %s：%s", chat, question)
+	}
+	if batch, err := asker.Advice.Get(ctx, *send.AdviceID); err == nil && batch.SourceChatTitle != nil {
+		chat = *batch.SourceChatTitle
+	}
+	if records, err := asker.Outbound.ListForAdvice(ctx, *send.AdviceID); err == nil {
+		for _, record := range records {
+			if record.Origin == domain.OutboundAuto && record.Status == domain.OutboundSent && record.ID <= send.ID {
+				count++
+			}
+		}
+	}
+	return fmt.Sprintf("• %s：%s（建議 #%d，%d/%d）", chat, question, *send.AdviceID, count, domain.AutoAskMaxPerAdvice)
+}

@@ -60,6 +60,7 @@ function collectWhitelist(kind) {
     const label = row.querySelector('[data-f=label]').value.trim();
     const entry = { chat_id };
     if (label) entry.label = label;
+    if (row.dataset.autoAsk === '1') entry.allow_auto_ask = true;
     out.push(entry);
   }
   return out;
@@ -73,6 +74,7 @@ function fillWhitelist(kind, entries) {
     const label = entry && typeof entry === 'object' ? (entry.label || '') : '';
     const row = document.createElement('div');
     row.className = 'item-row';
+    row.dataset.autoAsk = entry && entry.allow_auto_ask ? '1' : '0';
     const idInput = document.createElement('input');
     idInput.dataset.f = 'chat-id';
     idInput.value = String(chatId);
@@ -88,7 +90,7 @@ function fillWhitelist(kind, entries) {
 function syncInboxCheckedFromForm() {
   const checked = new Map();
   for (const kind of ['dm', 'group']) {
-    for (const entry of collectWhitelist(kind)) checked.set(String(entry.chat_id), { kind, label: entry.label || '' });
+    for (const entry of collectWhitelist(kind)) checked.set(String(entry.chat_id), { kind, label: entry.label || '', autoAsk: !!entry.allow_auto_ask });
   }
   inboxWatch.checked = checked;
   inboxWatch.savedChecked = new Map([...checked].map(([id, entry]) => [id, { ...entry }]));
@@ -181,6 +183,27 @@ function inboxWatchMatches(item, query) {
   return !query || item.name.toLowerCase().includes(query) || item.id.includes(query);
 }
 
+// 自動詢問開著時才生效；關著時勾選呈灰色，但仍可以設定。
+function inboxAutoAskOn() {
+  return !!el('f-features.advice_auto_ask').checked;
+}
+
+// 已勾選監聽的對話下面的「允許自動詢問」：存在 inboxWatch.checked 的 autoAsk，隨監聽的勾選一起立即儲存。
+function inboxAutoAskControl(id, watched) {
+  const label = document.createElement('label');
+  label.className = 'inbox-watch-auto' + (inboxAutoAskOn() ? '' : ' off');
+  label.dataset.chatId = id;
+  const box = document.createElement('input');
+  box.type = 'checkbox';
+  box.checked = !!watched.autoAsk;
+  box.addEventListener('change', () => {
+    watched.autoAsk = box.checked;
+    saveInboxWatch();
+  });
+  label.append(box, document.createTextNode('允許自動詢問'));
+  return label;
+}
+
 function renderInboxWatch() {
   const query = inboxWatch.search.trim().toLowerCase();
   const items = inboxWatchItems(query);
@@ -205,14 +228,16 @@ function renderInboxWatch() {
       box.type = 'checkbox';
       box.checked = inboxWatch.checked.has(item.id);
       box.addEventListener('change', () => {
-        if (box.checked) inboxWatch.checked.set(item.id, { kind: item.kind, label: item.name === item.id ? '' : item.name });
+        if (box.checked) inboxWatch.checked.set(item.id, { kind: item.kind, label: item.name === item.id ? '' : item.name, autoAsk: false });
         else inboxWatch.checked.delete(item.id);
         renderInboxCounts();
+        renderInboxWatch();
         saveInboxWatch();
       });
       row.append(text, box);
-      return row;
-    });
+      const watched = inboxWatch.checked.get(item.id);
+      return watched ? [row, inboxAutoAskControl(item.id, watched)] : [row];
+    }).flat();
     if (!nodes.length) {
       const empty = document.createElement('p');
       empty.className = 'hint';
@@ -327,7 +352,7 @@ function addInboxManual() {
     return;
   }
   const kind = document.querySelector('input[name="inbox-manual-kind"]:checked').value;
-  inboxWatch.checked.set(id, { kind, label: el('inbox-manual-label').value.trim() });
+  inboxWatch.checked.set(id, { kind, label: el('inbox-manual-label').value.trim(), autoAsk: false });
   inboxWatch.search = '';
   el('inbox-watch-search').value = '';
   closeInboxManual();
@@ -371,25 +396,31 @@ async function refreshInboxWatch() {
 }
 
 function inboxWatchBody() {
+  // 允許自動詢問只在是（或要從是改成否）時帶；沒帶的伺服器保留原值
   const list = kind => [...inboxWatch.checked]
     .filter(([, entry]) => entry.kind === kind)
-    .map(([id, entry]) => entry.label ? { chat_id: Number(id), label: entry.label } : { chat_id: Number(id) });
+    .map(([id, entry]) => ({ chat_id: Number(id), ...(entry.label ? { label: entry.label } : {}), ...(entry.autoAsk || inboxWatch.savedChecked.get(id)?.autoAsk ? { allow_auto_ask: !!entry.autoAsk } : {}) }));
   return { dm_whitelist: list('dm'), group_whitelist: list('group'), advice_enabled: el('f-inbox.advice_enabled').checked };
 }
 
 // 存成功後，表單的鏡像、已存設定與基準都改成新值，其他欄位未儲存的修改不受影響。
+// 設定的 JSON 只帶 allow_auto_ask: true；存檔本文裡的 false 要拿掉，才和表單收出來的內容一樣。
+function plainWhitelist(entries) {
+  return (entries || []).map(({ allow_auto_ask: allowed, ...rest }) => (allowed ? { ...rest, allow_auto_ask: true } : rest));
+}
+
 function adoptSavedInbox(body) {
-  fillWhitelist('dm', body.dm_whitelist);
-  fillWhitelist('group', body.group_whitelist);
+  fillWhitelist('dm', plainWhitelist(body.dm_whitelist));
+  fillWhitelist('group', plainWhitelist(body.group_whitelist));
   el('f-inbox.advice_enabled').checked = body.advice_enabled;
   if (savedConfig && savedConfig.inbox) {
-    savedConfig.inbox.dm_whitelist = body.dm_whitelist;
-    savedConfig.inbox.group_whitelist = body.group_whitelist;
+    savedConfig.inbox.dm_whitelist = plainWhitelist(body.dm_whitelist);
+    savedConfig.inbox.group_whitelist = plainWhitelist(body.group_whitelist);
     savedConfig.inbox.advice_enabled = body.advice_enabled;
   }
   if (savedBaseline !== null) {
     const baseline = JSON.parse(savedBaseline);
-    baseline.inbox = { ...baseline.inbox, dm_whitelist: body.dm_whitelist, group_whitelist: body.group_whitelist, advice_enabled: body.advice_enabled };
+    baseline.inbox = { ...baseline.inbox, dm_whitelist: plainWhitelist(body.dm_whitelist), group_whitelist: plainWhitelist(body.group_whitelist), advice_enabled: body.advice_enabled };
     savedBaseline = JSON.stringify(baseline);
   }
   inboxWatch.savedChecked = new Map([...inboxWatch.checked].map(([id, entry]) => [id, { ...entry }]));
@@ -456,3 +487,6 @@ el('inbox-watch-refresh').addEventListener('click', () => refreshInboxWatch());
 el('user-client-account-btn').addEventListener('click', () => openInboxConnect(inboxAccount.credentialsStored ? 'relogin' : 'connect'));
 el('inbox-change-key').addEventListener('click', () => openInboxConnect('relogin', { showKey: true }));
 el('inbox-disconnected-relogin').addEventListener('click', () => openInboxConnect('relogin'));
+
+// 自動詢問開關一變，監聽清單裡的「允許自動詢問」就跟著灰掉或恢復。
+el('f-features.advice_auto_ask').addEventListener('change', () => { if (inboxOnWatchTab()) renderInboxWatch(); });

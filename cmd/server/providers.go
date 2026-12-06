@@ -144,10 +144,10 @@ func provideInboxRoot(workdir conversation.Workdir) inboxservice.Root {
 }
 
 // provideInboxCapture creates the consumer that stores the messages the inbox listens to.
-func provideInboxCapture(options environment.Options, settings settingsdomain.Repository, store *inboxservice.Store, feed InboxFeedURL) *inboxservice.Capture {
+func provideInboxCapture(options environment.Options, settings settingsdomain.Repository, store *inboxservice.Store, outbound inboxdomain.OutboundRepository, feed InboxFeedURL) *inboxservice.Capture {
 	return &inboxservice.Capture{
 		Settings: settings, Sessions: userclientservice.SessionFiles{}, SessionPath: userclientservice.SessionPath(options.DBPath),
-		FeedOverride: feed.URL != nil, Store: store,
+		FeedOverride: feed.URL != nil, Store: store, Auto: outbound,
 	}
 }
 
@@ -246,11 +246,17 @@ func provideAdvicePhotos(options environment.Options) *inboxservice.PhotoStore {
 }
 
 // provideAdviceRunner assembles the proactive advice; the bot it delivers through is attached when the bot is connected.
-func provideAdviceRunner(advice *repository.InboxAdviceRepository, store *inboxservice.Store, analyzer inboxservice.AdviceAnalyzer, gate inboxservice.Gate, hub *userclientdomain.Hub, photos *inboxservice.PhotoStore, outbound inboxdomain.OutboundRepository, now func() time.Time) *inboxservice.AdviceRunner {
-	return &inboxservice.AdviceRunner{Outbound: outbound,
+func provideAdviceRunner(advice *repository.InboxAdviceRepository, store *inboxservice.Store, analyzer inboxservice.AdviceAnalyzer, gate inboxservice.Gate, hub *userclientdomain.Hub, photos *inboxservice.PhotoStore, outbound inboxdomain.OutboundRepository, autoAsk *inboxservice.AutoAsker, now func() time.Time) *inboxservice.AdviceRunner {
+	return &inboxservice.AdviceRunner{Outbound: outbound, AutoAsk: autoAsk,
 		Repo: advice, Store: store, Analyzer: analyzer, Gate: gate, Topics: userclientservice.TopicTitles{Hub: hub}, Chats: inboxservice.HubTitles{Hub: hub},
 		Photos: photos, Account: userclientservice.PhotoDownloads{Hub: hub}, Now: now,
 	}
+}
+
+// provideAutoAsker assembles automatic asking. It reads the advice repository itself rather than the awaiting one, which waits
+// for the runner this is part of.
+func provideAutoAsker(advice *repository.InboxAdviceRepository, outbound *repository.InboxAdviceOutboundRepository, sender userclientdomain.Sender, writer inboxservice.QuestionWriter, store *inboxservice.Store, settings settingsdomain.Repository, now func() time.Time) *inboxservice.AutoAsker {
+	return &inboxservice.AutoAsker{Facts: advice, Advice: advice, Outbound: outbound, Counts: outbound, Sender: sender, Writer: writer, Store: store, Settings: settings, Now: now}
 }
 
 // provideTestTicks serves the routes that run one advice tick on demand when they are enabled.
@@ -319,8 +325,8 @@ func provideInboxService(digest *inboxservice.Digest, root inboxservice.Root, st
 }
 
 // provideInboxButtons answers the presses of the confirmation buttons.
-func provideInboxButtons(add *inboxcommand.AddCandidate, dismiss *inboxcommand.DismissCandidate, accept *inboxcommand.AcceptAdvice, advice inboxdomain.AdviceRepository) *inboxservice.Buttons {
-	return &inboxservice.Buttons{Add: add, Dismiss: dismiss, Advice: advice, AdviceAccept: accept}
+func provideInboxButtons(add *inboxcommand.AddCandidate, dismiss *inboxcommand.DismissCandidate, accept *inboxcommand.AcceptAdvice, advice inboxdomain.AdviceRepository, autoAsk *inboxservice.AutoAsker) *inboxservice.Buttons {
+	return &inboxservice.Buttons{Add: add, Dismiss: dismiss, Advice: advice, AdviceAccept: accept, AutoAsk: autoAsk}
 }
 
 // SendToken is the per-launch token the console page carries to send from the owner's account.
@@ -519,4 +525,9 @@ func provideMemoryCommands(
 	list *memoryquery.ListVisibleMemories,
 ) conversation.MemoryCommands {
 	return conversation.MemoryCommands{Add: add, Update: update, Remove: remove, List: list}
+}
+
+// provideListInbox is the inbox listing, with the automatic questions each advice got.
+func provideListInbox(settings settingsdomain.Repository, candidates inboxdomain.CandidateRepository, state inboxdomain.DigestStateRepository, advice inboxdomain.AdviceRepository, memories inboxquery.SavedMemories, outbound *repository.InboxAdviceOutboundRepository, now func() time.Time) *inboxquery.ListInbox {
+	return inboxquery.NewListInbox(settings, candidates, state, advice, memories, now).WithAutoCounts(outbound)
 }

@@ -15,7 +15,7 @@ var settingKeys = []string{
 	"brain.session_reset_after_hours", "brain.doc_download_retention_hours", "scheduler.poll_interval_seconds",
 	"scheduler.max_lateness_minutes", "inbox.digest_times", "inbox.raw_retention_days", "inbox.summary_retention_days",
 	"inbox.processed_retention_days", "heartbeat.enabled", "heartbeat.interval_minutes", "heartbeat.active_hours",
-	"inbox.user_client_api_id", "inbox.user_client_api_hash", "inbox.advice_enabled", "inbox.show_tab", "features.todo_sync", "features.advice_send", "miniapp.enabled", "miniapp.port", "miniapp.public_url",
+	"inbox.user_client_api_id", "inbox.user_client_api_hash", "inbox.advice_enabled", "inbox.show_tab", "features.todo_sync", "features.advice_send", "features.advice_auto_ask", "miniapp.enabled", "miniapp.port", "miniapp.public_url",
 	"state.inbox_user_client_configured", "state.onboarding_checklist_dismissed", "state.update_auto_check", "state.update_skipped_version",
 }
 
@@ -106,7 +106,7 @@ func Test_Registry_RowsRoundTripAConfig(t *testing.T) {
 	original.Inbox.DigestTimes, original.Inbox.RawRetentionDays, original.Inbox.SummaryRetentionDays, original.Inbox.ProcessedRetentionDays = []string{"09:00"}, 0, 90, 1
 	original.Inbox.UserClientAPIID, original.Inbox.UserClientAPIHash, original.Inbox.AdviceEnabled = &apiID, "hash", true
 	original.Inbox.UserClientConfigured = true
-	original.Features.TodoSync, original.Features.AdviceSend = true, true
+	original.Features.TodoSync, original.Features.AdviceSend, original.Features.AdviceAutoAsk = true, true, true
 	original.MiniApp = MiniAppConfig{Enabled: true, Port: 9200, PublicURL: "https://tb.example.com/app"}
 	original.Inbox.ShowTab = false
 	original.Heartbeat.Enabled, original.Heartbeat.IntervalMinutes, original.Heartbeat.ActiveHours = true, 15, &hours
@@ -162,7 +162,7 @@ func Test_Registry_EmptyValuesHaveNoRow(t *testing.T) {
 			t.Errorf("%s = %q, want %q", key, keys[key], want)
 		}
 	}
-	if err != nil || len(rows) != 21 || keys["features.advice_send"] != "false" {
+	if err != nil || len(rows) != 22 || keys["features.advice_send"] != "false" || keys["features.advice_auto_ask"] != "false" {
 		t.Fatalf("err %v, %d rows: %v", err, len(rows), keys)
 	}
 }

@@ -305,3 +305,13 @@ CREATE UNIQUE INDEX idx_inbox_advice_outbound_idem ON inbox_advice_outbound (ide
 - 先寫 `pending` 再送：成功改 `sent` 並填 `telegram_message_id`，失敗改 `failed`；啟動時超過 5 分鐘仍是 `pending` 的改 `failed`（`error = stale_pending`）。
 - `error` 只放錯誤代碼（`flood_wait_120`、`peer_flood`、`not_connected`、`send_failed`），不放訊息內容。
 - 同一個 `idempotency_key` 只能有一列；重複請求回第一次的結果。
+
+## 9. 自動詢問的欄位（advice-auto-ask）
+
+migration `1796540000` 只加欄位（`ensureColumns`，重跑無變化）：
+
+- `inbox_whitelist.allow_auto_ask INTEGER NOT NULL DEFAULT 0 CHECK (allow_auto_ask IN (0, 1))`：該聊天是否允許自動詢問。
+- `inbox_advice_batches.auto_ask_fingerprint TEXT`：最近一次自動詢問嘗試時的 `ContentFingerprint`；等於目前內容的指紋就不再嘗試。
+- `inbox_advice_batches.owner_acted_at TEXT`（`+08:00`，可為空）：擁有者最近一次改種類、採用或保留提議的時間，只由 `SetKind`、`AdoptDraft`、`ClearProposal` 寫入；其他擁有者介入各有自己的資料列（討論的 user 訊息、`origin='manual'` 的 outbound、`todo_ref`、`memories.source_advice_id`）。
+
+每張卡片的自動送出次數與各項上限都從 `inbox_advice_outbound`（`origin='auto' AND status='sent'`，走 `(origin, status, created_at)` 索引）算，不另存。`origin='auto'` 的 `rejected` 列存重寫結果與原因代碼（`digits`、`chars`、`numerals`、`question_mark`、`length`、`newline`、`rewrite_failed`、`paused`）。

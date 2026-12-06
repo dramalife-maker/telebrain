@@ -80,6 +80,7 @@ func saveInput(request dto.SaveConfigRequest) applicationdto.SaveConfigInput {
 		HasShowTab:       request.HasShowTab,
 		HasTodoSync:      request.HasTodoSync,
 		HasAdviceSend:    request.HasAdviceSend,
+		HasAdviceAutoAsk: request.HasAdviceAutoAsk,
 		HasMiniApp:       request.HasMiniApp,
 		HasAdviceEnabled: request.HasAdviceEnabled,
 		HasDisplayName:   request.HasDisplayName,

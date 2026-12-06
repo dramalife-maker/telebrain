@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -35,7 +36,10 @@ type InboxAdviceRepository struct {
 	db *gorm.DB
 }
 
-var _ inbox.AdviceRepository = (*InboxAdviceRepository)(nil)
+var (
+	_ inbox.AdviceRepository  = (*InboxAdviceRepository)(nil)
+	_ inbox.AutoAskRepository = (*InboxAdviceRepository)(nil)
+)
 
 // NewInboxAdviceRepository creates the repository on db.
 func NewInboxAdviceRepository(db *gorm.DB) *InboxAdviceRepository {
@@ -59,6 +63,7 @@ func adviceOf(row models.InboxAdviceBatch) inbox.AdviceBatch {
 		ResolvedAt: optional(row.ResolvedAt), ReevalWatermark: row.ReevalWatermark, ReevalAttempts: row.ReevalAttempts,
 		ReevalNextAttemptAt: optional(row.ReevalNextAttemptAt), ProposalJSON: nonBlankText(row.ProposalJSON),
 		AnswersJSON: nonBlankText(row.AnswersJSON), TodoRef: nonBlankText(row.TodoRef), CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time,
+		AutoAskFingerprint: nonBlankText(row.AutoAskFingerprint), OwnerActedAt: optional(row.OwnerActedAt),
 	}
 }
 
@@ -657,8 +662,8 @@ func (repository *InboxAdviceRepository) Dismiss(ctx context.Context, id int64, 
 
 // SetKind implements inbox.AdviceRepository.
 func (repository *InboxAdviceRepository) SetKind(ctx context.Context, id int64, kind inbox.AdviceKind, now time.Time) error {
-	changed, err := repository.changed(ctx, `UPDATE inbox_advice_batches SET `+setResultKind+`, updated_at = ? WHERE id = ? AND `+openPredicate,
-		kind, stamp(now), id)
+	changed, err := repository.changed(ctx, `UPDATE inbox_advice_batches SET `+setResultKind+`, updated_at = ?, owner_acted_at = ? WHERE id = ? AND `+openPredicate,
+		kind, stamp(now), stamp(now), id)
 	return repository.actionResult(ctx, id, changed, err)
 }
 
@@ -751,13 +756,13 @@ func (repository *InboxAdviceRepository) SetProposal(ctx context.Context, id int
 // AdoptDraft implements inbox.AdviceRepository.
 func (repository *InboxAdviceRepository) AdoptDraft(ctx context.Context, id int64, resultJSON string, clearAnswers bool, now time.Time) (bool, error) {
 	return repository.changed(ctx, `UPDATE inbox_advice_batches SET result_json = ?, proposal_json = NULL,
-		answers_json = CASE WHEN ? THEN NULL ELSE answers_json END, updated_at = ?
-		WHERE id = ? AND status = 'sent' AND proposal_json IS NOT NULL`, resultJSON, clearAnswers, stamp(now), id)
+		answers_json = CASE WHEN ? THEN NULL ELSE answers_json END, updated_at = ?, owner_acted_at = ?
+		WHERE id = ? AND status = 'sent' AND proposal_json IS NOT NULL`, resultJSON, clearAnswers, stamp(now), stamp(now), id)
 }
 
 // ClearProposal implements inbox.AdviceRepository.
 func (repository *InboxAdviceRepository) ClearProposal(ctx context.Context, id int64, now time.Time) (bool, error) {
-	return repository.changed(ctx, `UPDATE inbox_advice_batches SET proposal_json = NULL, updated_at = ? WHERE id = ? AND proposal_json IS NOT NULL`, stamp(now), id)
+	return repository.changed(ctx, `UPDATE inbox_advice_batches SET proposal_json = NULL, updated_at = ?, owner_acted_at = ? WHERE id = ? AND proposal_json IS NOT NULL`, stamp(now), stamp(now), id)
 }
 
 // trimmedOrNil is the text without surrounding blanks; nil for missing or blank text.
@@ -770,4 +775,66 @@ func trimmedOrNil(text *string) *string {
 		return nil
 	}
 	return &trimmed
+}
+
+// ListAutoAskFacts implements inbox.AutoAskRepository.
+func (repository *InboxAdviceRepository) ListAutoAskFacts(ctx context.Context) ([]inbox.AutoAskFacts, error) {
+	batches, err := repository.list(ctx, `SELECT * FROM inbox_advice_batches WHERE `+openPredicate+` ORDER BY id ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("list advice for automatic asking: %w", err)
+	}
+	facts := make([]inbox.AutoAskFacts, 0, len(batches))
+	for _, batch := range batches {
+		fact, err := repository.autoAskFactsOf(ctx, batch)
+		if err != nil {
+			return nil, err
+		}
+		facts = append(facts, fact)
+	}
+	return facts, nil
+}
+
+func (repository *InboxAdviceRepository) autoAskFactsOf(ctx context.Context, batch inbox.AdviceBatch) (inbox.AutoAskFacts, error) {
+	var row struct {
+		LatestInput *models.Time
+		LatestChat  *models.Time
+		Memories    int
+		AutoSent    int
+	}
+	err := repository.db.WithContext(ctx).Raw(`SELECT
+		(SELECT MAX(created_at) FROM inbox_advice_inputs WHERE batch_id = @id) AS latest_input,
+		(SELECT MAX(created_at) FROM (
+			SELECT created_at FROM inbox_advice_messages WHERE advice_id = @id AND role = 'user'
+			UNION ALL SELECT created_at FROM inbox_advice_outbound WHERE advice_id = @id AND origin = 'manual'
+			UNION ALL SELECT owner_acted_at FROM inbox_advice_batches WHERE id = @id AND owner_acted_at IS NOT NULL)) AS latest_chat,
+		(SELECT COUNT(*) FROM memories WHERE source_advice_id = @id) AS memories,
+		(SELECT COUNT(*) FROM inbox_advice_outbound WHERE advice_id = @id AND origin = 'auto' AND status = 'sent') AS auto_sent`,
+		sql.Named("id", batch.ID)).Scan(&row).Error
+	if err != nil {
+		return inbox.AutoAskFacts{}, fmt.Errorf("read the facts of advice %d: %w", batch.ID, err)
+	}
+	var inputs []int64
+	if err := repository.db.WithContext(ctx).Raw(`SELECT source_message_id FROM inbox_advice_inputs WHERE batch_id = ? ORDER BY source_message_id`, batch.ID).Scan(&inputs).Error; err != nil {
+		return inbox.AutoAskFacts{}, fmt.Errorf("read the inputs of advice %d: %w", batch.ID, err)
+	}
+	fact := inbox.AutoAskFacts{InputIDs: inputs, Batch: batch, ContentAt: batch.CreatedAt, HasMemory: row.Memories > 0, AutoSent: row.AutoSent}
+	if batch.SentAt != nil {
+		fact.ContentAt = *batch.SentAt
+	}
+	if row.LatestInput != nil && row.LatestInput.After(fact.ContentAt) {
+		fact.ContentAt = row.LatestInput.Time
+	}
+	if row.LatestChat != nil {
+		acted := row.LatestChat.Time
+		fact.OwnerActedAt = &acted
+	}
+	return fact, nil
+}
+
+// MarkAutoAskAttempt implements inbox.AutoAskRepository. The advice itself is not touched: updated_at stays.
+func (repository *InboxAdviceRepository) MarkAutoAskAttempt(ctx context.Context, id int64, fingerprint string) error {
+	if err := repository.db.WithContext(ctx).Exec(`UPDATE inbox_advice_batches SET auto_ask_fingerprint = ? WHERE id = ?`, fingerprint, id).Error; err != nil {
+		return fmt.Errorf("mark the automatic question of advice %d attempted: %w", id, err)
+	}
+	return nil
 }

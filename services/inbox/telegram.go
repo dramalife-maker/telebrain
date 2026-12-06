@@ -122,6 +122,14 @@ type Buttons struct {
 	// not running.
 	Advice       AdviceReader
 	AdviceAccept AdviceAcceptor
+	// AutoAsk answers the button that pauses automatic asking; without it that press is answered as not running.
+	AutoAsk AutoAskPauser
+}
+
+// AutoAskPauser pauses automatic asking for the owner.
+type AutoAskPauser interface {
+	// PauseFrom pauses it when presserID is the owner and returns the answer to show; ok is false for anyone else.
+	PauseFrom(ctx context.Context, presserID int64) (answer string, ok bool)
 }
 
 // reply is the answer to a press: the toast, whether it is a pop-up, and the label that replaces the pressed row ("" keeps it).
@@ -145,6 +153,10 @@ func (buttons *Buttons) Handle(ctx context.Context, bot BotAnswerer, allowlist *
 	}
 	if query.Message == nil || !allowlist.AdmitPresser(chatID, query.From.ID) {
 		answer(ctx, bot, query.ID, answerNotAllowed, false)
+		return
+	}
+	if query.Data == PauseAutoAskData {
+		buttons.handlePause(ctx, bot, query)
 		return
 	}
 	if strings.HasPrefix(query.Data, adviceDataPrefix) {
@@ -249,4 +261,18 @@ func threadKeyText(key string) string {
 		return noThreadKey
 	}
 	return key
+}
+
+// handlePause answers a press of the pause button: only the owner pauses; the answer is the same each time it is pressed.
+func (buttons *Buttons) handlePause(ctx context.Context, bot BotAnswerer, query telegram.CallbackQuery) {
+	if buttons.AutoAsk == nil {
+		answer(ctx, bot, query.ID, answerNotRunning, false)
+		return
+	}
+	text, ok := buttons.AutoAsk.PauseFrom(ctx, query.From.ID)
+	if !ok {
+		answer(ctx, bot, query.ID, answerNotAllowed, false)
+		return
+	}
+	answer(ctx, bot, query.ID, text, false)
 }

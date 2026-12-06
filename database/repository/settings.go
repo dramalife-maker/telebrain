@@ -190,7 +190,7 @@ func assembleConfig(chats []models.ChatAllowed, providers []models.Provider, whi
 		config.Chat.Allowed[chat.ChatID] = assembleChatAccess(chat)
 	}
 	for _, entry := range whitelist {
-		converted := settingsdomain.InboxWhitelistEntry{ChatID: entry.ChatID, Label: trimToNil(entry.Label)}
+		converted := settingsdomain.InboxWhitelistEntry{ChatID: entry.ChatID, Label: trimToNil(entry.Label), AllowAutoAsk: entry.AllowAutoAsk}
 		if entry.Kind == inboxKindGroup {
 			config.Inbox.GroupWhitelist = append(config.Inbox.GroupWhitelist, converted)
 		} else {
@@ -282,10 +282,10 @@ func buildChatAllowed(config settingsdomain.Config) []models.ChatAllowed {
 func buildWhitelist(config settingsdomain.Config) []models.InboxWhitelist {
 	var whitelist []models.InboxWhitelist
 	for _, entry := range config.Inbox.DMWhitelist {
-		whitelist = append(whitelist, models.InboxWhitelist{ChatID: entry.ChatID, Kind: inboxKindDM, Label: trimToNil(entry.Label)})
+		whitelist = append(whitelist, models.InboxWhitelist{ChatID: entry.ChatID, Kind: inboxKindDM, Label: trimToNil(entry.Label), AllowAutoAsk: entry.AllowAutoAsk})
 	}
 	for _, entry := range config.Inbox.GroupWhitelist {
-		whitelist = append(whitelist, models.InboxWhitelist{ChatID: entry.ChatID, Kind: inboxKindGroup, Label: trimToNil(entry.Label)})
+		whitelist = append(whitelist, models.InboxWhitelist{ChatID: entry.ChatID, Kind: inboxKindGroup, Label: trimToNil(entry.Label), AllowAutoAsk: entry.AllowAutoAsk})
 	}
 	return whitelist
 }

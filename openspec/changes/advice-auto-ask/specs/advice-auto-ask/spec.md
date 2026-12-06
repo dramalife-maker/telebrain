@@ -1,0 +1,137 @@
+## Purpose
+
+Experimental automatic clarification: the assistant asks one short question from the owner's account in chats the owner allowed, under strict content checks, limits, and automatic stopping.
+
+## ADDED Requirements
+
+### Requirement: Automatic asking is opt-in per feature and per chat
+
+The setting `features.advice_auto_ask` SHALL default to false, and each inbox whitelist entry SHALL carry `allow_auto_ask` defaulting to false. Automatic asking SHALL happen only while the feature is on and only in chats whose entry allows it. The settings page SHALL show the switch with a red warning that messages are sent in the owner's name, and each whitelist row SHALL offer `允許自動詢問`, greyed out while the feature is off.
+
+#### Scenario: Chat not allowed is never asked
+
+- **GIVEN** the feature is on and chat `部門群` has `allow_auto_ask = false`
+- **WHEN** an eligible Advice from `部門群` waits more than 10 minutes
+- **THEN** nothing is sent
+
+### Requirement: Eligibility for an automatic question
+
+An Advice SHALL be eligible only when it is sent, not dismissed or resolved, of kind `action`, has never been added to todos and has no memory saved from it (regardless of later re-evaluation; manual sending stays available), has at least one non-blank clarification question, has fewer than 3 automatic sends (counted from outbound rows with origin `auto` and status `sent`), whose latest counterpart message is not marked as from a bot and whose inputs contain no message starting with `（助理代問）`, has not been attempted for its current content fingerprint, its current content is more than 10 minutes old (the later of its send time and its last re-evaluation update), and since then the owner has neither acted on it (dismiss, add to todos, save memo, change kind, adopt or keep a proposal, discussion message, manual send) nor spoken in its source chat other than through automatic sends. At most one Advice SHALL be handled per tick, lowest id first.
+
+#### Scenario: Owner acted, so no automatic question
+
+- **GIVEN** an Advice whose content is 15 minutes old and the owner sent a discussion message 5 minutes ago
+- **WHEN** the tick runs
+- **THEN** the Advice is not asked
+
+#### Scenario: Advice added to todos is never auto-asked
+
+- **GIVEN** an Advice added to todos yesterday whose content was re-evaluated 15 minutes ago with new questions
+- **WHEN** the tick runs
+- **THEN** the Advice is not asked
+- **AND** the owner can still send a question manually with `代問`
+
+#### Scenario: Advice with a saved memory is never auto-asked
+
+- **GIVEN** an eligible-looking Advice from which memory 233 was saved
+- **WHEN** the tick runs
+- **THEN** the Advice is not asked
+
+#### Scenario: Too early
+
+- **GIVEN** an eligible Advice whose content is 9 minutes old
+- **WHEN** the tick runs
+- **THEN** nothing is sent
+
+### Requirement: Question is rewritten in isolation and strictly checked
+
+For an eligible Advice the system SHALL first record its current content fingerprint as attempted, then generate one question in a new isolated analysis turn whose prompt contains only that Advice's input snapshot (as untrusted reference data); the prompt SHALL NOT contain the analysis questions, the open suggestion list, memories, or any other chat. After NFKC normalisation and trimming the result SHALL pass all checks: 1 to 120 characters; only CJK characters, the full-width punctuation `，、。？！「」（）`, half-width spaces, and at most 20 Latin letters; no run of 3 or more Chinese numerals; exactly one question mark, at the end; and no line break. A result that fails, or a failed generation, SHALL be recorded as an outbound row with origin `auto` and status `rejected` with a reason code, SHALL NOT be sent, and SHALL be notified to the owner immediately once; logs SHALL NOT contain the text.
+
+#### Scenario: Question with a number run is rejected and not retried
+
+- **GIVEN** the generated question is `請問電話 0912345678 方便嗎？`
+- **WHEN** the tick runs
+- **THEN** nothing is sent, a `rejected` outbound row is stored, and the owner is notified once
+- **AND** later ticks do not attempt this Advice again while its content is unchanged
+
+#### Scenario: New counterpart message allows one more attempt
+
+- **GIVEN** an Advice attempted and rejected for its current content
+- **WHEN** a new counterpart message re-evaluates it and its content fingerprint changes, and 10 more minutes pass without owner action
+- **THEN** the Advice is attempted again
+
+##### Example: question checks
+
+| rewritten text | result |
+| -------------- | ------ |
+| 想確認一下，這次需要報價的數量大約多少呢？ | pass |
+| 數量多少？交期呢？ | reject (two question marks) |
+| 請看 example.com 可以嗎？ | reject (character outside allowlist) |
+| ＠Ben 數量多少？ | reject (character outside allowlist) |
+| 預算是 500 萬嗎？ | reject (character outside allowlist) |
+| 預算是五百萬嗎？ | reject (Chinese numeral run) |
+| 想確認數量 | reject (no question mark) |
+| 想確認​數量？ (zero-width space) | reject (character outside allowlist) |
+
+### Requirement: Automatic question is sent with limits
+
+Right before sending the system SHALL re-read `features.advice_auto_ask` and record a `rejected` row with reason `paused` instead of sending when it is off. A passing question SHALL be sent from the owner's account to the Advice source chat (and topic) replying to the counterpart's latest input message, with the text `（助理代問）` followed by the question, recorded as an outbound row with origin `auto` and status `sent`, and SHALL increase the Advice automatic count. Sending SHALL be skipped while any limit is reached: 3 automatic sends per Advice, 50 automatic sends per Taiwan day, 6 per chat in the last 60 minutes, or less than 60 seconds since the previous automatic send.
+
+#### Scenario: Successful automatic question
+
+- **GIVEN** an eligible Advice 215 from `業務群` whose rewrite passes as `想確認一下，這次需要報價的數量大約多少呢？`
+- **WHEN** the tick runs
+- **THEN** `（助理代問）想確認一下，這次需要報價的數量大約多少呢？` is sent to `業務群` as a reply to the counterpart's latest message
+- **AND** Advice 215 shows `已代問 1/3`
+
+#### Scenario: Daily limit stops sending
+
+- **GIVEN** 50 automatic sends already happened today
+- **WHEN** another eligible Advice is due
+- **THEN** nothing is sent and its content is not marked attempted
+
+### Requirement: Telegram limits stop the feature
+
+When an automatic send fails with a flood wait or a peer flood, the system SHALL record the failure, set `features.advice_auto_ask` to false through the normal settings save, and notify the owner immediately that automatic asking was paused. Other send failures SHALL be recorded and notified once. No failure SHALL be retried.
+
+#### Scenario: Flood wait pauses automatic asking
+
+- **GIVEN** the user client returns a flood wait
+- **WHEN** an automatic question is sent
+- **THEN** a `failed` outbound row is stored, `features.advice_auto_ask` becomes false, and the owner receives `自動詢問已暫停`
+
+### Requirement: Automatic sends are not the owner's own replies
+
+Inbox capture SHALL treat an owner message as an automatic send, not as the owner speaking, when it matches an outbound row with origin `auto` in the same chat by Telegram message id, or, before the id is known, a `pending` automatic row with the same text. Such messages SHALL NOT trigger re-evaluation and SHALL NOT count as owner action.
+
+#### Scenario: Update arriving before the send returns is still recognised
+
+- **GIVEN** an automatic send is pending and Telegram delivers the owner-account update before the send call returns
+- **WHEN** capture records the message
+- **THEN** it is not treated as the owner speaking and no re-evaluation starts
+
+### Requirement: Hourly digest and global pause
+
+At each hour in Taiwan time, when automatic sends happened in the previous hour, the system SHALL send one message to the operator home listing each send with chat name, question, Advice id, and count `n/3`, plus today's total `x/50`, with an inline button `暫停自動詢問`. The button SHALL carry a fixed action code without parameters; pressing it SHALL be accepted only when the presser is the owner, SHALL set `features.advice_auto_ask` to false idempotently, and SHALL reply `已暫停自動詢問`. Immediate notices for rejected questions and other send failures SHALL carry the same button. No digest SHALL be sent for an hour without automatic sends.
+
+#### Scenario: Owner pauses from Telegram
+
+- **GIVEN** an hourly digest with the pause button
+- **WHEN** the owner presses `暫停自動詢問`
+- **THEN** `features.advice_auto_ask` becomes false and the bot replies `已暫停自動詢問`
+- **AND** a press from another user changes nothing
+
+#### Scenario: Quiet hour sends no digest
+
+- **WHEN** no automatic send happened in the previous hour
+- **THEN** no digest is sent at the hour
+
+### Requirement: Automatic questions are visible on the Advice
+
+`GET /api/inbox` SHALL include each Advice's automatic send count; the console and Mini App SHALL show `已代問 n/3` on Advice with a positive count, and the discussion SHALL list automatic sends as `助理代問` and rejected attempts as `未自動送出：<原因>`.
+
+#### Scenario: Card shows the automatic count
+
+- **GIVEN** Advice 215 has one automatic send
+- **WHEN** the owner opens it on the desktop or the phone
+- **THEN** the heading shows `已代問 1/3` and the discussion lists the `助理代問` entry

@@ -89,6 +89,9 @@ func (command *SaveConfig) prepare(ctx context.Context, input dto.SaveConfigInpu
 		if !input.HasAdviceSend {
 			config.Features.AdviceSend = original.Features.AdviceSend
 		}
+		if !input.HasAdviceAutoAsk {
+			config.Features.AdviceAutoAsk = original.Features.AdviceAutoAsk
+		}
 		if !input.HasMiniApp {
 			config.MiniApp = original.MiniApp
 		}

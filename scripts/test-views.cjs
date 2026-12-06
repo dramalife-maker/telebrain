@@ -10016,6 +10016,80 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: advice-auto-ask / Automatic asking is opt-in per feature and per chat
+    await check('auto ask: the switch is off by default with a red warning, and the whitelist rows offer the permission, greyed while the switch is off', async () => {
+      const whitelistConfig = { ...config, inbox: { ...config.inbox, dm_whitelist: [{ chat_id: 111, label: '小美' }], group_whitelist: [{ chat_id: 222, label: '業務群', allow_auto_ask: true }] } };
+      const { context, page, calls } = await fixture(browser, { config: whitelistConfig, userClientConnected: true, recentDialogs: [{ chat_id: 111, title: '小美', is_group: false }] });
+      await page.locator('[data-tool="settings"]').click();
+      await page.locator('[data-section="features"]').click();
+      assert.equal(await page.locator('[id="f-features.advice_auto_ask"]').isChecked(), false);
+      assert.match(await page.locator('#advice-auto-ask-warning').innerText(), /以你的名義發言/);
+      const [red, green] = (await page.locator('#advice-auto-ask-warning').evaluate(node => getComputedStyle(node).color)).match(/\d+/g).map(Number);
+      assert(red > green + 60, 'the warning is red');
+
+      await page.locator('[data-section="inbox"]').click();
+      await page.locator('#tab-inbox-group').click();
+      const control = page.locator('#inbox-watch-groups .inbox-watch-auto[data-chat-id="222"]');
+      await control.waitFor();
+      assert.equal(await control.locator('input').isChecked(), true, 'the stored permission is shown');
+      assert.equal(await control.evaluate(node => node.classList.contains('off')), true, 'greyed while the feature is off');
+      assert.equal(await page.locator('#inbox-watch-groups .inbox-watch-auto').count(), 1, 'only a watched chat has the control');
+
+      await page.locator('[data-section="features"]').click();
+      await page.locator('[id="f-features.advice_auto_ask"]').check();
+      await page.locator('[data-section="inbox"]').click();
+      assert.equal(await control.evaluate(node => node.classList.contains('off')), false, 'live once the feature is on');
+
+      await control.locator('input').uncheck();
+      await page.waitForFunction(() => document.querySelector('.inbox-watch-auto input')?.checked === false);
+      await page.waitForTimeout(150);
+      const saves = calls.filter(call => call.path === '/settings/api/setup/inbox');
+      assert.deepEqual(saves.at(-1).body.group_whitelist, [{ chat_id: 222, label: '業務群', allow_auto_ask: false }], 'turning the permission off is said out loud');
+      assert.deepEqual(saves.at(-1).body.dm_whitelist, [{ chat_id: 111, label: '小美' }], 'a chat that was never allowed carries nothing');
+      await context.close();
+    });
+
+    // spectra-scenario: advice-auto-ask / Automatic asking is opt-in per feature and per chat
+    await check('auto ask: ticking the permission of a chat saves it at once and the main save carries it', async () => {
+      const whitelistConfig = { ...config, inbox: { ...config.inbox, group_whitelist: [{ chat_id: 222, label: '業務群' }] } };
+      const { context, page, calls } = await fixture(browser, { config: whitelistConfig, userClientConnected: true, recentDialogs: [] });
+      await page.locator('[data-tool="settings"]').click();
+      await page.locator('[data-section="inbox"]').click();
+      await page.locator('#tab-inbox-group').click();
+      await page.locator('#inbox-watch-groups .inbox-watch-auto[data-chat-id="222"] input').check();
+      await page.waitForFunction(() => document.querySelector('.inbox-watch-auto input')?.checked === true);
+      await page.waitForTimeout(150);
+      const saves = calls.filter(call => call.path === '/settings/api/setup/inbox');
+      assert.deepEqual(saves.at(-1).body.group_whitelist, [{ chat_id: 222, label: '業務群', allow_auto_ask: true }]);
+      assert.equal(await page.evaluate(() => settingsChanges().length), 0, 'the saved permission is no unsaved change');
+      assert.deepEqual(await page.evaluate(() => collect().inbox.group_whitelist), [{ chat_id: 222, label: '業務群', allow_auto_ask: true }], 'the settings form holds it too');
+      await context.close();
+    });
+
+    // spectra-scenario: advice-auto-ask / Card shows the automatic count
+    await check('auto ask: the advice heading shows the count and the discussion lists the assistant question and the one that was not sent', async () => {
+      const thread = { messages: [], proposal: null, answers: {}, reply_draft: '', busy: false, send: null, outbound: [
+        { id: 1, origin: 'auto', origin_kind: 'question', text: '（助理代問）數量大約多少呢？', status: 'sent', error: null, destination: '業務群', created_at: '2026-11-06 04:10:00' },
+        { id: 2, origin: 'auto', origin_kind: 'question', text: '電話 0912', status: 'rejected', error: '問題含數字', destination: '業務群', created_at: '2026-11-06 04:20:00' },
+      ] };
+      const { context, page } = await fixture(browser, {
+        thread,
+        inbox: { ok: true, enabled: true, pending_count: 1, candidates: [], advice: [
+          { id: 20, chat_title: '業務群', summary: '回覆 Ben', next_step: '先問', questions: ['數量？'], reply_draft: '', expired: false, auto_ask_count: 1 },
+          { id: 21, chat_title: '工作群', summary: '沒問過', next_step: '先問', questions: ['數量？'], reply_draft: '', expired: false, auto_ask_count: 0 },
+        ] },
+      });
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
+      await page.locator('#inbox-advice-asked').waitFor();
+      assert.equal(await page.locator('#inbox-advice-asked').innerText(), '已代問 1/3');
+      await page.locator('.inbox-thread-msg[data-role="auto-ask"]').first().waitFor();
+      const entries = await page.locator('#inbox-thread-list .inbox-thread-msg').evaluateAll(nodes => nodes.map(node => [node.dataset.role, node.querySelector('.inbox-thread-who').textContent, node.dataset.status, node.querySelector('.inbox-thread-send-error')?.textContent || '']));
+      assert.deepEqual(entries, [['auto-ask', '助理代問', 'sent', ''], ['auto-ask', '助理代問', 'rejected', '未送出：問題含數字']]);
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-21');
+      await page.locator('#inbox-advice-draft, #inbox-advice-questions').first().waitFor();
+      assert.equal(await page.locator('#inbox-advice-asked').count(), 0, 'no count without an automatic question');
+      await context.close();
+    });
     const mockTodoTypes = async (context, initial) => {
       const types = initial.map((t, i) => ({ id: t.id, name: t.name, sort_order: i, todo_count: t.todo_count || 0 }));
       const calls = [];

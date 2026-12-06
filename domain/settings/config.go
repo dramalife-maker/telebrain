@@ -119,6 +119,10 @@ type SchedulerConfig struct {
 type InboxWhitelistEntry struct {
 	ChatID int64   `json:"chat_id"`
 	Label  *string `json:"label,omitempty"`
+	// AllowAutoAsk lets the assistant ask in this chat while features.advice_auto_ask is on.
+	AllowAutoAsk bool `json:"allow_auto_ask,omitempty"`
+	// AutoAskSet is true when the JSON that was decoded carried allow_auto_ask; a save that omits it keeps the stored value.
+	AutoAskSet bool `json:"-"`
 }
 
 // InboxConfig describes the inbox secretary.
@@ -150,6 +154,8 @@ type FeaturesConfig struct {
 	TodoSync bool `json:"todo_sync"`
 	// AdviceSend lets the owner send an Advice reply draft or question from their own Telegram account.
 	AdviceSend bool `json:"advice_send"`
+	// AdviceAutoAsk lets the assistant ask one short question from the owner's account in the chats that allow it.
+	AdviceAutoAsk bool `json:"advice_auto_ask"`
 }
 
 // AgentConfig is one agent: a name for work, the provider it runs on and how it uses it.
@@ -480,6 +486,10 @@ func (entry *InboxWhitelistEntry) UnmarshalJSON(data []byte) error {
 	if err := requireFields(data, "chat_id"); err != nil {
 		return err
 	}
+	var fields map[string]json.RawMessage
+	_ = json.Unmarshal(data, &fields)
+	_, carried := fields["allow_auto_ask"]
 	*entry = InboxWhitelistEntry(decoded)
+	entry.AutoAskSet = carried
 	return nil
 }

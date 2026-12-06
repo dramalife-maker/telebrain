@@ -26,9 +26,10 @@ func (ChatAllowed) TableName() string { return "chat_allowed" }
 
 // InboxWhitelist is one watched inbox chat; Kind is "dm" or "group".
 type InboxWhitelist struct {
-	ChatID int64 `gorm:"primaryKey"`
-	Kind   string
-	Label  *string
+	ChatID       int64 `gorm:"primaryKey"`
+	Kind         string
+	Label        *string
+	AllowAutoAsk bool // 允許自動詢問
 }
 
 // TableName returns the table name.

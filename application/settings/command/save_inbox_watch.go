@@ -46,6 +46,7 @@ func (command *SaveInboxWatch) Handle(ctx context.Context, watch InboxWatch) err
 		return &dto.ValidationError{Fields: fields}
 	}
 	config := stored.Config
+	watch.DMs, watch.Groups = keepAutoAsk(watch.DMs, config.Inbox.DMWhitelist), keepAutoAsk(watch.Groups, config.Inbox.GroupWhitelist)
 	config.Inbox.DMWhitelist, config.Inbox.GroupWhitelist, config.Inbox.AdviceEnabled = watch.DMs, watch.Groups, watch.AdviceEnabled
 	if err := command.repository.Save(ctx, config); err != nil {
 		return fmt.Errorf("save settings: %w", err)
@@ -63,4 +64,21 @@ func checkWhitelist(field string, entries []settingsdomain.InboxWhitelistEntry) 
 		seen[entry.ChatID] = true
 	}
 	return nil
+}
+
+// keepAutoAsk keeps the automatic asking permission of the chats that are still watched unless the request carries it.
+func keepAutoAsk(entries, stored []settingsdomain.InboxWhitelistEntry) []settingsdomain.InboxWhitelistEntry {
+	allowed := map[int64]bool{}
+	for _, entry := range stored {
+		allowed[entry.ChatID] = entry.AllowAutoAsk
+	}
+	kept := make([]settingsdomain.InboxWhitelistEntry, 0, len(entries))
+	for _, entry := range entries {
+		if !entry.AutoAskSet {
+			entry.AllowAutoAsk = allowed[entry.ChatID]
+		}
+		entry.AutoAskSet = false
+		kept = append(kept, entry)
+	}
+	return kept
 }

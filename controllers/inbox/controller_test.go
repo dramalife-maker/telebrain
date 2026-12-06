@@ -116,7 +116,7 @@ func newFixture(t *testing.T) *fixture {
 	f.thread = command.NewGetAdviceThread(f.advice, f.port)
 	add := command.NewAddCandidate(f.repository, recordsFake{}, f.sink, clock)
 	f.controller = controller.NewController(
-		query.NewListInbox(f.settings, f.repository, f.repository, f.advice, f.memories, clock),
+		query.NewListInbox(f.settings, f.repository, f.repository, f.advice, f.memories, clock).WithAutoCounts(repository.NewInboxAdviceOutboundRepository(db)),
 		add,
 		command.NewDismissCandidate(f.repository, clock),
 		command.NewRestoreCandidate(f.repository, clock),

@@ -25,6 +25,7 @@ func Test_SaveConfigRequest_UnmarshalJSON_RecordsPresence_Table(t *testing.T) {
 		wantShowTab          bool
 		wantMiniApp          bool
 		wantAdviceSend       bool
+		wantAdviceAutoAsk    bool
 	}{
 		{name: "neither field", body: `{` + baseConfigJSON + `}`, wantHeartbeatMinutes: 30},
 		{name: "heartbeat only", body: `{` + baseConfigJSON + `,"heartbeat":{"interval_minutes":5}}`, wantHeartbeat: true, wantHeartbeatMinutes: 5},
@@ -33,6 +34,7 @@ func Test_SaveConfigRequest_UnmarshalJSON_RecordsPresence_Table(t *testing.T) {
 		{name: "show tab only", body: `{` + baseConfigJSON + `,"inbox":{"show_tab":false}}`, wantShowTab: true, wantHeartbeatMinutes: 30},
 		{name: "todo sync only", body: `{` + baseConfigJSON + `,"features":{"todo_sync":false}}`, wantTodoSync: true, wantHeartbeatMinutes: 30},
 		{name: "advice send only", body: `{` + baseConfigJSON + `,"features":{"advice_send":true}}`, wantAdviceSend: true, wantHeartbeatMinutes: 30},
+		{name: "advice auto ask only", body: `{` + baseConfigJSON + `,"features":{"advice_auto_ask":true}}`, wantAdviceAutoAsk: true, wantHeartbeatMinutes: 30},
 		{name: "features without todo sync", body: `{` + baseConfigJSON + `,"features":{}}`, wantHeartbeatMinutes: 30},
 		{name: "display name only", body: `{"chat":{"token":"t","allowed":{},"group_id":0,"admin_id":0},"mcp":{"token":"t"},"brain":{"display_name":""},"providers":[],"agents":{}}`, wantDisplayName: true, wantHeartbeatMinutes: 30},
 		{name: "miniapp block", body: `{` + baseConfigJSON + `,"miniapp":{"enabled":false}}`, wantMiniApp: true, wantHeartbeatMinutes: 30},
@@ -46,7 +48,7 @@ func Test_SaveConfigRequest_UnmarshalJSON_RecordsPresence_Table(t *testing.T) {
 				t.Fatalf("Unmarshal: %v", err)
 			}
 
-			if request.HasHeartbeat != testCase.wantHeartbeat || request.HasAdviceEnabled != testCase.wantAdviceEnabled || request.HasTodoSync != testCase.wantTodoSync || request.HasDisplayName != testCase.wantDisplayName || request.HasShowTab != testCase.wantShowTab || request.HasMiniApp != testCase.wantMiniApp || request.HasAdviceSend != testCase.wantAdviceSend || request.Config.Heartbeat.IntervalMinutes != testCase.wantHeartbeatMinutes {
+			if request.HasHeartbeat != testCase.wantHeartbeat || request.HasAdviceEnabled != testCase.wantAdviceEnabled || request.HasTodoSync != testCase.wantTodoSync || request.HasDisplayName != testCase.wantDisplayName || request.HasShowTab != testCase.wantShowTab || request.HasMiniApp != testCase.wantMiniApp || request.HasAdviceSend != testCase.wantAdviceSend || request.HasAdviceAutoAsk != testCase.wantAdviceAutoAsk || request.Config.Heartbeat.IntervalMinutes != testCase.wantHeartbeatMinutes {
 				t.Fatalf("request = %+v", request)
 			}
 		})

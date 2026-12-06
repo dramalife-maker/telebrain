@@ -28,6 +28,8 @@ type ListedAdvice struct {
 	Expired    bool
 	// Memories are the long-term memories saved from the advice, ids ascending.
 	Memories []memory.Memory
+	// AutoAsked is how many automatic questions were sent for the advice.
+	AutoAsked int
 }
 
 // SavedMemories finds the memories saved from advice.
@@ -55,7 +57,14 @@ type ListInbox struct {
 	state      inbox.DigestStateRepository
 	advice     inbox.AdviceRepository
 	memories   SavedMemories
+	autoCounts inbox.AutoSendCounts
 	now        func() time.Time
+}
+
+// WithAutoCounts makes the listing say how many automatic questions each advice got.
+func (query *ListInbox) WithAutoCounts(counts inbox.AutoSendCounts) *ListInbox {
+	query.autoCounts = counts
+	return query
 }
 
 // NewListInbox creates the query; now is time.Now in production.
@@ -128,6 +137,9 @@ func (query *ListInbox) Handle(ctx context.Context) (Listing, error) {
 	if err := query.attachMemories(ctx, listing.Advice); err != nil {
 		return Listing{}, err
 	}
+	if err := query.attachAutoAsked(ctx, listing.Advice); err != nil {
+		return Listing{}, err
+	}
 	return listing, nil
 }
 
@@ -147,6 +159,25 @@ func (query *ListInbox) attachMemories(ctx context.Context, listed []ListedAdvic
 	for _, one := range saved {
 		index := slices.Index(ids, *one.SourceAdviceID)
 		listed[index].Memories = append(listed[index].Memories, one)
+	}
+	return nil
+}
+
+// attachAutoAsked reads how many automatic questions each listed advice got, in one lookup.
+func (query *ListInbox) attachAutoAsked(ctx context.Context, listed []ListedAdvice) error {
+	if query.autoCounts == nil || len(listed) == 0 {
+		return nil
+	}
+	ids := make([]int64, len(listed))
+	for index, advice := range listed {
+		ids[index] = advice.ID
+	}
+	counts, err := query.autoCounts.AutoSentByAdvice(ctx, ids)
+	if err != nil {
+		return err
+	}
+	for index := range listed {
+		listed[index].AutoAsked = counts[listed[index].ID]
 	}
 	return nil
 }

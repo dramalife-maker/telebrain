@@ -128,7 +128,7 @@ async function prepareInboxSetup(request) {
     inboxSetup.whitelist = null;
     return true;
   }
-  const entries = (kind, list) => (list || []).map(entry => [String(entry.chat_id), { kind, label: entry.label || '' }]);
+  const entries = (kind, list) => (list || []).map(entry => [String(entry.chat_id), { kind, label: entry.label || '', autoAsk: !!entry.allow_auto_ask }]);
   inboxSetup.whitelist = new Map([...entries('dm', stored.inbox.dm_whitelist), ...entries('group', stored.inbox.group_whitelist)]);
   if (stored.inbox.user_client_api_id) el('inbox-setup-api-id').value = stored.inbox.user_client_api_id;
   if (stored.inbox.user_client_api_hash) el('inbox-setup-api-hash').value = stored.inbox.user_client_api_hash;
@@ -163,7 +163,7 @@ async function recentDialogs() {
 
 // 目前白名單先列出並勾選，再接上最近對話。
 function seedInboxPicks() {
-  inboxSetup.picks = new Map([...inboxSetup.whitelist].map(([id, entry]) => [id, { kind: entry.kind, name: entry.label || id, label: entry.label, checked: true }]));
+  inboxSetup.picks = new Map([...inboxSetup.whitelist].map(([id, entry]) => [id, { kind: entry.kind, name: entry.label || id, label: entry.label, autoAsk: entry.autoAsk, checked: true }]));
 }
 
 // 登入後收訊程式要連上才有清單，最多等 INBOX_POLL_ATTEMPTS 次。
@@ -343,7 +343,7 @@ async function saveInboxSetup() {
   if (inboxSetup.busy || inboxSetup.loading || !inboxSetup.whitelist) return;
   const list = kind => [...inboxSetup.picks]
     .filter(([, pick]) => pick.kind === kind && pick.checked)
-    .map(([id, pick]) => pick.label ? { chat_id: Number(id), label: pick.label } : { chat_id: Number(id) });
+    .map(([id, pick]) => ({ chat_id: Number(id), ...(pick.label ? { label: pick.label } : {}), ...(pick.autoAsk ? { allow_auto_ask: true } : {}) }));
   const advice = inboxSetup.advice;
   const body = {
     dm_whitelist: list('dm'),

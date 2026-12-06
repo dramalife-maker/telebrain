@@ -207,7 +207,8 @@ function miniDetailHead(advice) {
   const kind = miniButton(adviceKindLabel(advice.kind) + ' ⇄', 'pill ' + (isInformationalAdvice(advice) ? 'fyi' : 'todo'), () => miniToggleKind(advice));
   kind.id = 'mini-kind';
   kind.setAttribute('aria-label', '知會與待辦切換，目前是' + adviceKindLabel(advice.kind));
-  meta.append(kind, miniEl('span', null, miniAdviceSource(advice)));
+  const asked = advice.auto_ask_count > 0 ? [miniEl('span', 'pill asked', '已代問 ' + advice.auto_ask_count + '/3')] : [];
+  meta.append(kind, ...asked, miniEl('span', null, miniAdviceSource(advice)));
   card.append(meta, miniEl('h2', null, advice.summary || '建議 #' + advice.id));
   const facts = Array.isArray(advice.facts) ? advice.facts : advice.facts ? [advice.facts] : [];
   if (facts.length > 0) card.append(miniEl('h4', null, '事實'), miniEl('p', null, facts.join('\n')));

@@ -52,6 +52,7 @@ type SaveConfigRequest struct {
 	HasShowTab       bool
 	HasTodoSync      bool
 	HasAdviceSend    bool
+	HasAdviceAutoAsk bool
 	HasMiniApp       bool
 	HasDisplayName   bool
 }
@@ -87,6 +88,7 @@ func (request *SaveConfigRequest) UnmarshalJSON(data []byte) error {
 		if err := json.Unmarshal(rawFeatures, &featureFields); err == nil {
 			_, decoded.HasTodoSync = featureFields["todo_sync"]
 			_, decoded.HasAdviceSend = featureFields["advice_send"]
+			_, decoded.HasAdviceAutoAsk = featureFields["advice_auto_ask"]
 		}
 	}
 

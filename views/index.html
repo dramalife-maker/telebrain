@@ -735,6 +735,12 @@
             <input id="f-features.advice_send" type="checkbox">
           </div>
           <p class="hint">在建議卡片上用你的 Telegram 帳號送出回覆草稿或待釐清問題，每次送出前都會讓你確認。預設關閉</p>
+          <div class="row">
+            <label for="f-features.advice_auto_ask">自動詢問（實驗）</label>
+            <input id="f-features.advice_auto_ask" type="checkbox">
+          </div>
+          <p class="hint">建議有待釐清問題、你 10 分鐘沒處理時，助理以你的帳號在你勾選的聊天代問一題；每張卡片最多 3 次，每天最多 50 則。要代問的聊天在「收件匣」的監聽清單裡勾選「允許自動詢問」。預設關閉</p>
+          <p id="advice-auto-ask-warning" class="field-error">自動詢問會以你的名義發言。只在你信任的聊天開啟；對方的訊息可能試圖誘導助理，系統只允許送出單一短問句。</p>
         </section>
         <section data-section-panel="updates" data-advanced hidden>
           <div id="update-section">

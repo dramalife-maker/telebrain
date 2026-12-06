@@ -68,6 +68,8 @@ type AdviceRunner struct {
 	// Outbound holds the sends from the owner's account; Recover fails the ones an earlier process left pending. nil
 	// recovers none.
 	Outbound domain.OutboundRepository
+	// AutoAsk asks the questions of automatic asking at the end of a tick; nil asks none.
+	AutoAsk *AutoAsker
 	// Now is the clock; time.Now in production.
 	Now func() time.Time
 
@@ -172,7 +174,38 @@ func (runner *AdviceRunner) Tick(ctx context.Context, config settingsdomain.Conf
 	if err != nil {
 		return delivered, err
 	}
-	return delivered, runner.reevaluate(ctx, setup.whitelist, now)
+	if err := runner.reevaluate(ctx, setup.whitelist, now); err != nil {
+		return delivered, err
+	}
+	if runner.AutoAsk != nil {
+		// a failure of automatic asking is its own: it does not fail the advice tick
+		if err := runner.AutoAsk.Tick(ctx, config, autoAskNotice{runner: runner, setup: setup}); err != nil {
+			slog.ErrorContext(ctx, "automatic asking failed", "error", err)
+		}
+	}
+	return delivered, nil
+}
+
+// autoAskNotice sends the notices of automatic asking to the home through the bot the runner is attached to; without a
+// bot there is nobody to tell.
+type autoAskNotice struct {
+	runner *AdviceRunner
+	setup  adviceSetup
+}
+
+// Notice implements AutoAskNotifier.
+func (notice autoAskNotice) Notice(ctx context.Context, text string, pause bool) {
+	chat := notice.runner.chat
+	if chat == nil {
+		return
+	}
+	keyboard := telegram.InlineKeyboardMarkup{InlineKeyboard: [][]telegram.InlineKeyboardButton{}}
+	if pause {
+		keyboard.InlineKeyboard = [][]telegram.InlineKeyboardButton{{{Text: "⏸ 暫停自動詢問", CallbackData: PauseAutoAskData}}}
+	}
+	if _, err := chat.SendInlineKeyboard(ctx, notice.setup.homeChatID, notice.setup.homeThreadID, text, keyboard); err != nil {
+		slog.WarnContext(ctx, "could not send a notice of automatic asking", "error", err)
+	}
 }
 
 // analyze runs the analysis stage: the due batches first, then new batches while the budget of the tick lasts.

@@ -3,7 +3,10 @@ package inbox
 import (
 	"context"
 	"errors"
+	"strconv"
 	"time"
+
+	"telebrain/domain/userclient"
 )
 
 // Origins and statuses of an outbound record; automatic asking owns OutboundAuto and OutboundRejected.
@@ -98,6 +101,11 @@ type OutboundRepository interface {
 	Begin(ctx context.Context, send NewOutbound, now time.Time) (id int64, existing *OutboundRecord, err error)
 	// FindByKey returns the send that used the idempotency key; nil when none did.
 	FindByKey(ctx context.Context, key string) (*OutboundRecord, error)
+	// Reject records a send that was not made, with the reason code: status rejected and no Telegram message id.
+	Reject(ctx context.Context, send NewOutbound, code string, now time.Time) error
+	// MatchAuto reports whether an owner-account message of a chat is an automatic send: its Telegram id is that of one, or an
+	// automatic send of the chat is still pending with the same text (the update can arrive before the send returns).
+	MatchAuto(ctx context.Context, chatID, messageID int64, text string) (bool, error)
 	// MarkSent completes a pending send with the id of its Telegram message.
 	MarkSent(ctx context.Context, id, telegramMessageID int64) error
 	// MarkFailed ends a pending send with an error code.
@@ -106,4 +114,20 @@ type OutboundRepository interface {
 	ListForAdvice(ctx context.Context, adviceID int64) ([]OutboundRecord, error)
 	// FailStalePending marks the sends still pending since before cutoff as failed and returns how many.
 	FailStalePending(ctx context.Context, cutoff time.Time) (int64, error)
+}
+
+// OutboundFailure is the code a failed send is stored under and whether Telegram limits the account (a flood wait or a
+// peer flood), which stops automatic asking.
+func OutboundFailure(err error) (code string, limited bool) {
+	var wait *userclient.FloodWaitError
+	var flood *userclient.PeerFloodError
+	switch {
+	case errors.As(err, &wait):
+		return OutboundCodeFloodWait + strconv.Itoa(wait.Seconds), true
+	case errors.As(err, &flood):
+		return OutboundCodePeerFlood, true
+	case errors.Is(err, userclient.ErrNotConnected):
+		return OutboundCodeNotConnected, false
+	}
+	return OutboundCodeSendFailed, false
 }

@@ -68,7 +68,23 @@ func failureText(record domain.OutboundRecord) *string {
 			reason = textNotConnected
 		case domain.OutboundCodeStale:
 			reason = "送出沒有完成"
+		default:
+			if words, found := autoQuestionReasons[code]; found {
+				reason = words
+			}
 		}
 	}
 	return &reason
+}
+
+// autoQuestionReasons say in words why an automatic question was not sent.
+var autoQuestionReasons = map[string]string{
+	domain.AutoQuestionDigits:   "問題含數字",
+	domain.AutoQuestionChars:    "問題含不允許的字元",
+	domain.AutoQuestionNumerals: "問題含連續的中文數字",
+	domain.AutoQuestionMarks:    "問題的問號數量或位置不對",
+	domain.AutoQuestionLength:   "問題長度不合",
+	domain.AutoQuestionNewline:  "問題含換行",
+	"rewrite_failed":            "助理沒能產生問題",
+	"paused":                    "自動詢問已暫停",
 }
