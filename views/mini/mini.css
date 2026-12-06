@@ -152,7 +152,11 @@ mark { background: color-mix(in srgb, var(--warn) 25%, transparent); color: inhe
 .grab { width: 36px; height: 5px; border-radius: 3px; background: var(--sep); margin: 0 auto 10px; }
 .sheet h3 { margin: 0 0 10px; font-size: 16px; }
 .f { display: grid; gap: 4px; margin-bottom: 10px; font-size: 12px; color: var(--hint); }
-.f input, .f textarea, .f select { font: inherit; font-size: 15px; color: var(--text); background: var(--sec); border: 0; border-radius: 10px; padding: 10px; width: 100%; }
+.f input, .f textarea, .f select { font: inherit; font-size: 15px; color: var(--text); background: var(--sec); border: 0; border-radius: 10px; padding: 10px; width: 100%; min-width: 0; }
+.f input, .f select { min-height: 44px; }
+/* 日期欄位：手機 WebKit 的原生外觀有固定寬高，必須關掉才會和其他欄位等寬等高 */
+.f input[type="date"] { -webkit-appearance: none; appearance: none; display: block; text-align: left; }
+.f input[type="date"]::-webkit-date-and-time-value { text-align: left; }
 .quick { display: flex; gap: 6px; margin: -4px 0 10px; }
 .chipbtn { border: 0; background: var(--sec); color: var(--link); border-radius: 999px; padding: 4px 12px; font-size: 12px; cursor: pointer; }
 .full { display: block; width: 100%; border: 0; border-radius: 10px; background: var(--btn); color: var(--btnt); font-weight: 600; padding: 12px; cursor: pointer; margin-top: 4px; }
