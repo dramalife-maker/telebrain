@@ -296,7 +296,7 @@ async function goto(page, hash) {
       assert.equal(await page.locator('.grid .d[data-date="2026-12-12"] i').count(), 0);
       await page.locator('.grid .d[data-date="2026-12-11"]').click();
       assert.equal(await page.locator('.sec-title').innerText(), '12/11（五）');
-      assert.deepEqual(await page.locator('#mini-body .group .row').evaluateAll(rows => rows.map(row => row.innerText.replace(/\s+/g, ' ').trim())), ['14:00 部署前檢查', '18:00 v2.3 部署 排程']);
+      assert.deepEqual(await page.locator('#mini-body .group .row').evaluateAll(rows => rows.map(row => row.innerText.replace(/\s+/g, ' ').trim())), ['14:00 部署前檢查 未開始', '18:00 v2.3 部署 排程']);
       await shot(page, 'calendar');
       await page.locator('.seg button', { hasText: '週' }).click();
       await page.waitForFunction(() => document.querySelector('.calh b').textContent.includes('–'));
@@ -327,15 +327,69 @@ async function goto(page, hash) {
     const dayRows = (page, date) => page.locator('.grid .d[data-date="' + date + '"]').click()
       .then(() => page.locator('#mini-body .group .row').evaluateAll(rows => rows.map(row => row.innerText.replace(/\s+/g, ' ').trim())));
 
+    const statusTodos = () => [
+      todoRow({ id: 41, title: '寄出合約', status: 'done', due_at: '2026-12-03 08:00', completed_at: '2026-12-03 09:30:00+08:00' }),
+      todoRow({ id: 42, title: '整理預算表', status: 'open', due_at: '2026-12-03 10:00' }),
+      todoRow({ id: 43, title: '備 release note', status: 'doing', due_at: '2026-12-03 11:00' }),
+      todoRow({ id: 44, title: '回覆報價單', status: 'open', due_at: '2026-12-08 10:00' }),
+      todoRow({ id: 45, title: '寫測試', status: 'doing', due_at: '2026-12-08 11:00' }),
+      todoRow({ id: 46, title: '今天要做', status: 'open', due_at: '2026-12-06 15:00' }),
+    ];
+    const labelledRows = (page, date) => page.locator('.grid .d[data-date="' + date + '"]').click()
+      .then(() => page.locator('#mini-body .group .row').evaluateAll(rows => rows.map(row => row.innerText.replace(/\s+/g, ' ').trim())));
+
+    // spectra-scenario: mini-app-ui / Todos show their status labels
+    await check('mini calendar labels each todo with its status, a past due one as overdue and a schedule as a schedule', async () => {
+      const { context, page, errors } = await openMini(browser, { state: { today: '2026-12-06', todos: statusTodos(), schedules: [{ kind: 'schedule', id: 31, title: 'v2.3 部署', date: '2026-12-03', time: '18:00' }] } });
+      await goto(page, 'cal');
+      await page.locator('.grid .d').first().waitFor();
+      assert.deepEqual(await labelledRows(page, '2026-12-03'), ['09:30 ✓ 寄出合約 已完成', '10:00 整理預算表 逾期', '11:00 備 release note 逾期', '18:00 v2.3 部署 排程']);
+      assert.deepEqual(await page.locator('#mini-body .group .row .pill').evaluateAll(pills => pills.map(pill => pill.dataset.status || '')), ['done', 'late', 'late', ''], 'the status of each row is on its label');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: mini-app-ui / Future todos show not started or in progress
+    await check('mini calendar labels a future todo not started or in progress and one due today is not overdue', async () => {
+      const { context, page } = await openMini(browser, { state: { today: '2026-12-06', todos: statusTodos() } });
+      await goto(page, 'cal');
+      await page.locator('.grid .d').first().waitFor();
+      assert.deepEqual(await labelledRows(page, '2026-12-08'), ['10:00 回覆報價單 未開始', '11:00 寫測試 進行中']);
+      assert.deepEqual(await labelledRows(page, '2026-12-06'), ['15:00 今天要做 未開始'], 'due today is not before today');
+      await context.close();
+    });
+
+    await check('mini calendar status labels have four different colours in the light and the dark theme', async () => {
+      const colours = async scheme => {
+        const { context, page } = await openMini(browser, { scheme, state: { today: '2026-12-06', todos: [...statusTodos(), todoRow({ id: 47, title: '三日前', status: 'open', due_at: '2026-12-08 12:00' })] } });
+        await goto(page, 'cal');
+        await page.locator('.grid .d').first().waitFor();
+        await page.locator('.grid .d[data-date="2026-12-03"]').click();
+        const done = await page.locator('.pill[data-status="done"]').evaluate(node => getComputedStyle(node).backgroundColor + '|' + getComputedStyle(node).color);
+        const late = await page.locator('.pill[data-status="late"]').first().evaluate(node => getComputedStyle(node).backgroundColor + '|' + getComputedStyle(node).color);
+        await page.locator('.grid .d[data-date="2026-12-08"]').click();
+        const open = await page.locator('.pill[data-status="open"]').first().evaluate(node => getComputedStyle(node).backgroundColor + '|' + getComputedStyle(node).color);
+        const doing = await page.locator('.pill[data-status="doing"]').first().evaluate(node => getComputedStyle(node).backgroundColor + '|' + getComputedStyle(node).color);
+        if (scheme === 'dark') await shot(page, 'calendar-status-dark');
+        await context.close();
+        return [done, late, open, doing];
+      };
+      const light = await colours('light');
+      const dark = await colours('dark');
+      assert.equal(new Set(light).size, 4);
+      assert.equal(new Set(dark).size, 4);
+      assert.notDeepEqual(light, dark, 'the dark theme has its own colours');
+    });
+
     // spectra-scenario: mini-app-ui / Done todo moves to its completion day
     await check('mini calendar puts a done todo on its completion day with a tick and not on its due day', async () => {
       const { context, page, state, errors } = await openMini(browser, { state: { todos: calendarTodos() } });
       await goto(page, 'cal');
       await page.locator('.grid .d').first().waitFor();
       assert.deepEqual(apiCalls(state, 'GET', '/todos/completed').map(call => call.path), ['/todos/completed?from=2026-11-29&to=2027-01-02'], 'the same range as the calendar');
-      assert.deepEqual(await dayRows(page, '2026-12-06'), ['09:30 ✓ 部署報告']);
+      assert.deepEqual(await dayRows(page, '2026-12-06'), ['09:30 ✓ 部署報告 已完成']);
       assert.equal(await page.locator('#mini-body .row.done-cal').count(), 1, 'faded');
-      assert.deepEqual(await dayRows(page, '2026-12-11'), ['14:00 部署前檢查', '18:00 v2.3 部署 排程'], 'not on the due day');
+      assert.deepEqual(await dayRows(page, '2026-12-11'), ['14:00 部署前檢查 未開始', '18:00 v2.3 部署 排程'], 'not on the due day');
       assert.deepEqual(errors, []);
       await context.close();
     });
@@ -346,7 +400,7 @@ async function goto(page, hash) {
       await goto(page, 'cal');
       await page.locator('.grid .d').first().waitFor();
       assert.equal(await page.locator('.grid .d[data-date="2026-12-05"] i').count(), 1, 'the day is marked');
-      assert.deepEqual(await dayRows(page, '2026-12-05'), ['09:00 ✓ 寄出合約', '10:00 ✓ 無期限完成']);
+      assert.deepEqual(await dayRows(page, '2026-12-05'), ['09:00 ✓ 寄出合約 已完成', '10:00 ✓ 無期限完成 已完成']);
       await page.locator('#mini-body .row', { hasText: '無期限完成' }).click();
       await page.locator('#mini-sheet').waitFor({ state: 'visible' });
       assert.equal(await page.getByLabel('標題').inputValue(), '無期限完成', 'a done row still opens the edit sheet');
@@ -358,7 +412,7 @@ async function goto(page, hash) {
       const { context, page } = await openMini(browser, { state: { todos: calendarTodos() } });
       await goto(page, 'cal');
       await page.locator('.grid .d').first().waitFor();
-      assert.deepEqual(await dayRows(page, '2026-12-10'), ['全天 整理 Q4 預算表']);
+      assert.deepEqual(await dayRows(page, '2026-12-10'), ['全天 整理 Q4 預算表 未開始']);
       assert.equal(await page.locator('#mini-body', { hasText: '已取消的事' }).count(), 0);
       await context.close();
     });
@@ -373,7 +427,7 @@ async function goto(page, hash) {
       await page.locator('#mini-body .row', { hasText: '十一月底完成' }).waitFor();
       assert.equal(await page.locator('.calh b').innerText(), '2026 年 11 月');
       assert.equal(await page.locator('.grid .d.sel').getAttribute('data-date'), '2026-11-30', 'the tapped day is selected');
-      assert.deepEqual(await page.locator('#mini-body .group .row').evaluateAll(rows => rows.map(row => row.innerText.replace(/\s+/g, ' ').trim())), ['12:00 ✓ 十一月底完成'], 'the calendar knows the older completion');
+      assert.deepEqual(await page.locator('#mini-body .group .row').evaluateAll(rows => rows.map(row => row.innerText.replace(/\s+/g, ' ').trim())), ['12:00 ✓ 十一月底完成 已完成'], 'the calendar knows the older completion');
       await page.locator('.tabs [data-tab="todo"]').click();
       await page.locator('#mini-fab').waitFor({ state: 'visible' });
       await page.locator('.fold', { hasText: '已完成' }).click();

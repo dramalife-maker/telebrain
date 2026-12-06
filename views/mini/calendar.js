@@ -85,6 +85,16 @@ function miniCalendarItemsOn(date) {
   return miniCalendarEntries().filter(item => item.date === date)
     .sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
 }
+const MINI_CALENDAR_STATUS_LABELS = { done: '已完成', late: '逾期', doing: '進行中', open: '未開始' };
+
+// miniCalendarStatus 是待辦在行事曆列右邊的狀態：已完成、到期日早於台灣今天（日期字串比較）的逾期、進行中，其餘未開始。
+function miniCalendarStatus(record, today) {
+  if (!record) return 'open';
+  if (record.status === 'done') return 'done';
+  if (record.due_date && record.due_date < today) return 'late';
+  return record.status === 'doing' ? 'doing' : 'open';
+}
+
 function miniCalendarItemRow(item) {
   const isTodo = item.kind === 'todo';
   const record = isTodo ? todoRecord(item.id) : null;
@@ -94,6 +104,10 @@ function miniCalendarItemRow(item) {
   text.appendChild(miniEl('div', null, (item.isDone ? '✓ ' : '') + (record ? miniTodoTitle(record) : item.title)));
   row.appendChild(text);
   if (isTodo) {
+    const status = item.isDone ? 'done' : miniCalendarStatus(record, miniCalendar.today);
+    const label = miniEl('span', 'pill st-' + status, MINI_CALENDAR_STATUS_LABELS[status]);
+    label.dataset.status = status;
+    row.appendChild(label);
     row.classList.add('tap');
     row.tabIndex = 0;
     row.setAttribute('role', 'button');

@@ -197,3 +197,7 @@ mark { background: color-mix(in srgb, var(--warn) 25%, transparent); color: inhe
 .b.own.failed { background: var(--sec); color: var(--hint); border-color: var(--sep); }
 .b .who { font-size: 10.5px; font-weight: 700; opacity: .8; margin-bottom: 2px; }
 .b .send-error { font-size: 12px; color: var(--danger); margin-top: 2px; }
+.pill.st-done { background: color-mix(in srgb, var(--ok) 16%, var(--bg)); color: var(--ok); font-weight: 600; }
+.pill.st-late { background: color-mix(in srgb, var(--danger) 16%, var(--bg)); color: var(--danger); font-weight: 600; }
+.pill.st-doing { background: var(--doingbg); color: var(--doing); font-weight: 600; }
+.pill.st-open { background: var(--sec); color: var(--hint); font-weight: 600; }
