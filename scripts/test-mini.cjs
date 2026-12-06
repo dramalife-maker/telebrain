@@ -98,9 +98,15 @@ async function fakeApi(state, route) {
     return json(route, { ok: true, today: '2026-12-07', skipped_schedules: 0, items: [...items, ...state.schedules] });
   }
   if (method === 'GET' && apiPath === '/todos') return json(route, { ok: true, today: '2026-12-07', timezone: 'Asia/Taipei', todos: state.todos.filter(t => t.status === 'open' || t.status === 'doing') });
-  if (method === 'GET' && apiPath.startsWith('/todos/completed')) return json(route, { ok: true, todos: state.todos.filter(t => t.status === 'done').map(t => ({ ...t, completed_date: t.completed_at.slice(0, 10), completed_time: t.completed_at.slice(11, 16) })) });
+  if (method === 'GET' && apiPath.startsWith('/todos/completed')) {
+    const from = url.searchParams.get('from');
+    const to = url.searchParams.get('to');
+    const done = state.todos.filter(t => t.status === 'done').map(t => ({ ...t, completed_date: t.completed_at.slice(0, 10), completed_time: t.completed_at.slice(11, 16) }));
+    return json(route, { ok: true, todos: done.filter(t => (!from || t.completed_date >= from) && (!to || t.completed_date <= to)) });
+  }
   if (method === 'GET' && todoId) return json(route, { ok: true, todo: state.todos.find(t => t.id === Number(todoId)) });
   if (method === 'PATCH' && todoId) {
+    if (state.patchDelay) await new Promise(resolve => setTimeout(resolve, state.patchDelay));
     if (state.patchStatus !== 200) return json(route, { ok: false, error: '寫入待辦失敗' }, state.patchStatus);
     const todo = state.todos.find(t => t.id === Number(todoId));
     Object.assign(todo, body);
@@ -349,6 +355,128 @@ async function goto(page, hash) {
       await context.close();
     });
 
+    // today's group holds an open todo with a time and a todo in progress without one
+    const doingTodos = () => [...initialState().todos, todoRow({ id: 6, title: '備 v2.3 release note', status: 'doing', due_at: '2026-12-07' })];
+    const rowTexts = page => page.locator('#mini-body .group').first().locator('.row').evaluateAll(rows => rows.map(row => row.innerText.replace(/\s+/g, ' ').trim()));
+
+    // spectra-scenario: mini-app-ui / Todo in progress is marked and listed first
+    await check('mini todos lists a todo in progress first with a half-filled circle and a label', async () => {
+      const { context, page, errors } = await openMini(browser, { state: { todos: doingTodos() } });
+      await goto(page, 'todo');
+      await page.locator('#mini-body .row').first().waitFor();
+      assert.deepEqual(await rowTexts(page), ['備 v2.3 release note 進行中 今天', '回覆 Ben 報價單 今天 17:00']);
+      const first = page.locator('#mini-body .group').first().locator('.row').first();
+      assert.equal(await first.locator('.chk.doing').count(), 1, 'a half-filled circle');
+      assert.equal(await first.locator('.pill.doing').innerText(), '進行中');
+      assert.equal(await page.locator('#mini-body .chk.doing').count(), 1, 'only the todo in progress');
+      await shot(page, 'todos-doing');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('mini todos completes a todo in progress with the circle', async () => {
+      const { context, page, state } = await openMini(browser, { state: { todos: doingTodos() } });
+      await goto(page, 'todo');
+      await page.getByLabel('完成：備 v2.3 release note').click();
+      await page.waitForFunction(() => !document.body.innerText.includes('備 v2.3 release note'));
+      assert.deepEqual(apiCalls(state, 'PATCH', '/todos/6').map(call => call.body), [{ status: 'done' }]);
+      await context.close();
+    });
+
+    // spectra-scenario: mini-app-ui / Status changed from the sheet is saved at once
+    await check('mini todo sheet saves a tapped status at once and keeps the sheet open', async () => {
+      const { context, page, state, errors } = await openMini(browser, { state: { todos: doingTodos(), patchDelay: 400 } });
+      await goto(page, 'todo');
+      await page.locator('#mini-body .row', { hasText: '回覆 Ben 報價單' }).locator('.t').click();
+      await page.locator('#mini-sheet').waitFor({ state: 'visible' });
+      const control = page.locator('#mini-status');
+      assert.deepEqual(await control.locator('button').allInnerTexts(), ['未開始', '進行中', '已完成']);
+      assert.equal(await control.locator('button[aria-pressed="true"]').innerText(), '未開始', 'the current status is selected');
+      await control.getByRole('button', { name: '進行中' }).click();
+      assert.equal(await control.locator('button[aria-pressed="true"]').innerText(), '進行中', 'the selection moves at once');
+      await shot(page, 'todo-status-sheet');
+      assert.equal(await control.locator('button:disabled').count(), 3, 'disabled while saving');
+      await page.waitForFunction(() => document.querySelectorAll('#mini-status button:disabled').length === 0);
+      assert.deepEqual(apiCalls(state, 'PATCH', '/todos/1').map(call => call.body), [{ status: 'doing' }], 'no save press needed');
+      assert.equal(await page.locator('#mini-sheet').isVisible(), true, 'the sheet stays open');
+      assert.equal(await page.locator('#mini-body .row', { hasText: '回覆 Ben 報價單' }).locator('.pill.doing').innerText(), '進行中', 'the list behind shows the label');
+      assert.equal(await page.evaluate(() => window.__tg.haptics.length), 0, 'no haptic for in progress');
+      await control.getByRole('button', { name: '已完成' }).click();
+      await page.waitForFunction(() => document.querySelectorAll('#mini-status button:disabled').length === 0);
+      assert.deepEqual(apiCalls(state, 'PATCH', '/todos/1').map(call => call.body).at(-1), { status: 'done' });
+      assert.equal(await page.evaluate(() => window.__tg.haptics.join()), 'success');
+      assert.equal(await control.locator('button[aria-pressed="true"]').innerText(), '已完成');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: mini-app-ui / Failed status change reverts the control
+    await check('mini todo sheet reverts the status control and shows an error when the change fails', async () => {
+      const { context, page, state } = await openMini(browser, { state: { todos: doingTodos(), patchStatus: 500 } });
+      await goto(page, 'todo');
+      await page.locator('#mini-body .row', { hasText: '回覆 Ben 報價單' }).locator('.t').click();
+      await page.locator('#mini-status').waitFor();
+      await page.locator('#mini-status').getByRole('button', { name: '進行中' }).click();
+      await page.locator('#mini-sheet .form-error').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#mini-sheet .form-error').innerText(), '寫入待辦失敗');
+      assert.equal(await page.locator('#mini-status button[aria-pressed="true"]').innerText(), '未開始');
+      assert.equal(await page.locator('#mini-status button:disabled').count(), 0, 'usable again');
+      assert.equal(await page.locator('#mini-body .row', { hasText: '回覆 Ben 報價單' }).locator('.pill.doing').count(), 0);
+      assert.equal(apiCalls(state, 'PATCH', '/todos/1').length, 1);
+      await context.close();
+    });
+
+    // spectra-scenario: mini-app-ui / New todo has no status control
+    await check('mini add sheet has no status control and a cancelled todo has none either', async () => {
+      const cancelled = todoRow({ id: 7, title: '已取消的事', status: 'cancelled', due_at: '2026-12-11 09:00' });
+      const { context, page } = await openMini(browser, { state: { todos: [...initialState().todos, cancelled] } });
+      await goto(page, 'todo');
+      await page.locator('#mini-fab').waitFor({ state: 'visible' });
+      await page.locator('#mini-fab').click();
+      await page.locator('#mini-sheet').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#mini-status').count(), 0);
+      await page.evaluate(() => miniCloseSheet());
+      await page.evaluate(() => miniOpenTodo(7));
+      await page.locator('#mini-sheet').waitFor({ state: 'visible' });
+      assert.equal(await page.getByLabel('標題').inputValue(), '已取消的事');
+      assert.equal(await page.locator('#mini-status').count(), 0, 'a cancelled todo has no status control');
+      await context.close();
+    });
+    const doneRow = (id, title, completedAt) => todoRow({ id, title, status: 'done', completed_at: completedAt + '+08:00' });
+    const weeksOfDone = () => [
+      ...initialState().todos.filter(todo => todo.status !== 'done'),
+      doneRow(20, '今天完成的', '2026-12-07 09:00:00'), doneRow(21, '昨天完成的', '2026-12-06 20:00:00'), doneRow(22, '上週五完成的', '2026-12-04 08:30:00'),
+      doneRow(23, '更早的週六', '2026-11-28 10:00:00'), doneRow(24, '更早的週五', '2026-11-20 10:00:00'),
+    ];
+    const completedRequests = state => apiCalls(state, 'GET', '/todos/completed').map(call => call.path);
+
+    // spectra-scenario: mini-app-ui / Completed todos are grouped by day for the last week
+    // spectra-scenario: mini-app-ui / Show earlier appends the previous week
+    await check('mini completed todos load the last 7 days grouped by day and append earlier weeks', async () => {
+      const { context, page, state, errors } = await openMini(browser, { state: { todos: weeksOfDone() } });
+      await goto(page, 'todo');
+      await page.locator('#mini-body .row').first().waitFor();
+      assert.deepEqual(completedRequests(state), [], 'nothing is read while folded');
+      await page.locator('.fold', { hasText: '已完成' }).click();
+      await page.locator('#mini-body .row', { hasText: '上週五完成的' }).waitFor();
+      assert.deepEqual(completedRequests(state), ['/todos/completed?from=2026-12-01&to=2026-12-07']);
+      const titles = await page.locator('#mini-body .sec-title').allInnerTexts();
+      assert.deepEqual(titles.slice(-3), ['今天', '昨天', '12/4（五）'], 'newest first');
+      assert.equal(await page.locator('#mini-body .row', { hasText: '更早的週六' }).count(), 0);
+      assert.equal(await page.locator('.fold', { hasText: '顯示更早' }).count(), 1);
+
+      await page.locator('.fold', { hasText: '顯示更早' }).click();
+      await page.locator('#mini-body .row', { hasText: '更早的週六' }).waitFor();
+      assert.deepEqual(completedRequests(state).at(-1), '/todos/completed?from=2026-11-24&to=2026-11-30');
+      assert.deepEqual((await page.locator('#mini-body .sec-title').allInnerTexts()).slice(-4), ['今天', '昨天', '12/4（五）', '11/28（六）'], 'appended below');
+      assert.equal(await page.locator('#mini-body .row', { hasText: '更早的週五' }).count(), 0);
+
+      await page.locator('.fold', { hasText: '顯示更早' }).click();
+      await page.locator('#mini-body .row', { hasText: '更早的週五' }).waitFor();
+      assert.deepEqual(completedRequests(state).at(-1), '/todos/completed?from=2026-11-17&to=2026-11-23');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
     await check('mini todos adds, edits and cancels a todo from the sheet', async () => {
       const { context, page, state, errors } = await openMini(browser);
       await goto(page, 'todo');

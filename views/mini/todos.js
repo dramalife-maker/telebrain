@@ -1,10 +1,12 @@
 // 待辦頁籤與待辦編輯面板（行事曆也用這個面板）。待辦資料放在 shared/todo-store.js 的資料層。
-const MINI_COMPLETED_DAYS = 30;
+const MINI_COMPLETED_DAYS = 7;
 
 const miniTodos = {
   today: '',
   types: null,
   completedOpen: false,
+  // 已完成區目前讀到的最早一天（YYYY-MM-DD）；沒讀過是空字串
+  completedFrom: '',
   // 已送出完成、等伺服器回覆的待辦 id；畫面先當作已完成
   pending: new Set(),
 };
@@ -15,10 +17,11 @@ function miniDueText(todo, today) {
   return todo.due_time ? day + ' ' + todo.due_time : day;
 }
 
-// miniTodoGroups 把進行中的待辦依到期日分成今天（含逾期）、本週、之後、無期限；每組依到期時間排序。
+// miniTodoGroups 把進行中的待辦依到期日分成今天（含逾期）、本週、之後、無期限；每組內做中（doing）的在前，再依到期時間排序。
 function miniTodoGroups(todos, today) {
   const weekEnd = ymd(new Date(weekMonday(parseYmd(today)).getTime() + 6 * 86400000));
-  const sorted = [...todos].sort((a, b) => String(a.due_at || '9').localeCompare(String(b.due_at || '9')) || a.id - b.id);
+  const rank = todo => (todo.status === 'doing' ? 0 : 1);
+  const sorted = [...todos].sort((a, b) => rank(a) - rank(b) || String(a.due_at || '9').localeCompare(String(b.due_at || '9')) || a.id - b.id);
   const groups = [
     { name: '今天', todos: sorted.filter(todo => todo.due_date && todo.due_date <= today) },
     { name: '本週', todos: sorted.filter(todo => todo.due_date && todo.due_date > today && todo.due_date <= weekEnd) },
@@ -35,7 +38,8 @@ function miniTodoTitle(todo) {
 function miniTodoRow(todo) {
   const isDone = todo.status === 'done' || miniTodos.pending.has(todo.id);
   const row = miniEl('div', 'row');
-  const check = miniButton('', 'chk' + (isDone ? ' done' : ''), () => miniTodoSetStatus(todo.id, todo.status === 'done' ? 'open' : 'done'));
+  const isDoing = todo.status === 'doing' && !isDone;
+  const check = miniButton('', 'chk' + (isDone ? ' done' : isDoing ? ' doing' : ''), () => miniTodoSetStatus(todo.id, todo.status === 'done' ? 'open' : 'done'));
   check.setAttribute('aria-label', isDone ? '改回未完成：' + miniTodoTitle(todo) : '完成：' + miniTodoTitle(todo));
   check.disabled = miniTodos.pending.has(todo.id);
   if (isDone) check.appendChild(iconSvg('check'));
@@ -47,6 +51,7 @@ function miniTodoRow(todo) {
   text.addEventListener('click', open);
   text.addEventListener('keydown', event => { if (event.key === 'Enter') open(); });
   row.append(check, text);
+  if (isDoing) row.appendChild(miniEl('span', 'pill doing', '進行中'));
   const due = isDone ? '' : miniDueText(todo, miniTodos.today);
   if (due) row.appendChild(miniEl('span', 'pill due', due));
   return row;
@@ -71,20 +76,54 @@ function miniRenderTodos() {
   toggle.setAttribute('aria-expanded', String(miniTodos.completedOpen));
   nodes.push(toggle);
   if (miniTodos.completedOpen) {
-    const done = todoStoreRecords(todoStore.completedIds).filter(todo => todo.status === 'done')
-      .sort((a, b) => String(b.completed_date + (b.completed_time || '')).localeCompare(String(a.completed_date + (a.completed_time || ''))));
-    nodes.push(done.length > 0 ? miniTodoGroupNode('已完成', done) : miniEl('p', 'empty', '最近沒有完成的待辦'));
+    const done = todoStoreRecords(todoStore.completedIds).filter(todo => todo.status === 'done');
+    const groups = miniCompletedGroups(done, miniTodos.today);
+    for (const group of groups) nodes.push(miniTodoGroupNode(group.name, group.todos));
+    if (groups.length === 0) nodes.push(miniEl('p', 'empty', '這段時間沒有完成的待辦'));
+    nodes.push(miniButton('顯示更早', 'fold', miniShowEarlierCompleted));
   }
   body.replaceChildren(...nodes);
 }
 
-async function miniLoadCompleted() {
-  const to = miniTodos.today;
-  const from = ymd(new Date(parseYmd(to).getTime() - MINI_COMPLETED_DAYS * 86400000));
-  const data = await miniApi('GET', '/todos/completed?from=' + from + '&to=' + to);
-  todoStoreReplaceCompleted(data.todos || []);
+// miniCompletedGroups 把已完成的待辦依完成日期分組，新的在前：今天、昨天，其餘寫 M/D（週）。
+function miniCompletedGroups(todos, today) {
+  const days = [...new Set(todos.map(todo => todo.completed_date))].sort().reverse();
+  const yesterday = ymd(new Date(parseYmd(today).getTime() - 86400000));
+  return days.map(day => ({
+    name: day === today ? '今天' : day === yesterday ? '昨天' : (parseYmd(day).getMonth() + 1) + '/' + parseYmd(day).getDate() + '（' + MINI_WEEKDAYS[parseYmd(day).getDay()] + '）',
+    todos: todos.filter(todo => todo.completed_date === day).sort((a, b) => String(b.completed_time || '').localeCompare(String(a.completed_time || ''))),
+  }));
 }
 
+// miniFetchCompleted 讀 from 到 to（含）完成的待辦，併進資料層；回傳讀到的列。
+async function miniFetchCompleted(from, to) {
+  const data = await miniApi('GET', '/todos/completed?from=' + from + '&to=' + to);
+  const rows = data.todos || [];
+  for (const row of rows) todoStoreSet(row);
+  return rows;
+}
+
+// miniLoadCompleted 讀最近 7 天；已經按過「顯示更早」的，從讀到的最早一天讀到今天。
+async function miniLoadCompleted() {
+  const to = miniTodos.today;
+  const from = miniTodos.completedFrom || ymd(new Date(parseYmd(to).getTime() - (MINI_COMPLETED_DAYS - 1) * 86400000));
+  todoStore.completedIds = [];
+  await miniFetchCompleted(from, to);
+  miniTodos.completedFrom = from;
+}
+
+// miniShowEarlierCompleted 多讀前 7 天，接在下面。
+async function miniShowEarlierCompleted() {
+  const to = ymd(new Date(parseYmd(miniTodos.completedFrom).getTime() - 86400000));
+  const from = ymd(new Date(parseYmd(to).getTime() - (MINI_COMPLETED_DAYS - 1) * 86400000));
+  try {
+    await miniFetchCompleted(from, to);
+    miniTodos.completedFrom = from;
+  } catch (error) {
+    miniError(error);
+  }
+  miniRenderTodos();
+}
 async function miniToggleCompleted() {
   miniTodos.completedOpen = !miniTodos.completedOpen;
   if (miniTodos.completedOpen) {
@@ -149,6 +188,52 @@ async function miniOpenTodo(id) {
   }
 }
 
+const MINI_STATUSES = [['open', '未開始'], ['doing', '進行中'], ['done', '已完成']];
+
+// miniStatusControl 是編輯面板最上面的三段狀態：點了就送出，送出時停用，失敗還原並交給 fail 顯示錯誤。
+function miniStatusControl(todo, fail, clearError) {
+  let current = MINI_STATUSES.some(([status]) => status === todo.status) ? todo.status : 'open';
+  const group = miniEl('div', 'seg status');
+  group.id = 'mini-status';
+  group.setAttribute('role', 'group');
+  group.setAttribute('aria-label', '狀態');
+  const buttons = MINI_STATUSES.map(([status, label]) => {
+    const button = miniButton(label, 's-' + status, () => choose(status));
+    button.dataset.status = status;
+    return button;
+  });
+  const render = () => {
+    for (const button of buttons) {
+      const isOn = button.dataset.status === current;
+      button.classList.toggle('on', isOn);
+      button.setAttribute('aria-pressed', String(isOn));
+    }
+  };
+  const choose = async status => {
+    if (status === current) return;
+    const previous = current;
+    current = status;
+    render();
+    clearError();
+    for (const button of buttons) button.disabled = true;
+    try {
+      await miniApi('PATCH', '/todos/' + todo.id, { status });
+      todoStoreSet((await miniApi('GET', '/todos/' + todo.id)).todo);
+      if (status === 'done') miniHaptic();
+      miniRefreshTodoViews();
+    } catch (error) {
+      current = previous;
+      render();
+      fail(error.message);
+    } finally {
+      for (const button of buttons) button.disabled = false;
+    }
+  };
+  render();
+  group.append(...buttons);
+  return group;
+}
+
 // miniTodoSheet 開待辦面板：todo 為 null 時是新增。
 async function miniTodoSheet(todo) {
   if (!todo) {
@@ -184,10 +269,11 @@ async function miniTodoSheet(todo) {
   const body = miniEl('div');
   const due = miniEl('div', 'pair');
   due.append(miniField('到期日', date), miniField('時間', time));
+  const fail = message => { error.textContent = message; error.hidden = false; };
+  if (todo && todo.status !== 'cancelled') body.appendChild(miniStatusControl(todo, fail, () => { error.hidden = true; }));
   body.append(miniField('標題', title), due, miniField('類型', type), miniField('備註', content), error, save);
   const close = miniOpenSheet(todo ? '編輯待辦' : '新增待辦', body);
 
-  const fail = message => { error.textContent = message; error.hidden = false; };
   save.addEventListener('click', async () => {
     error.hidden = true;
     const text = title.value.trim();
