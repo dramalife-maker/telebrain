@@ -17,15 +17,15 @@ var settingKeys = []string{
 	"inbox.processed_retention_days", "heartbeat.enabled", "heartbeat.interval_minutes", "heartbeat.active_hours",
 	"heartbeat.check_due", "heartbeat.check_inbox", "heartbeat.check_stuck", "heartbeat.check_preview",
 	"inbox.user_client_api_id", "inbox.user_client_api_hash", "inbox.advice_enabled", "inbox.show_tab", "features.todo_sync", "features.advice_send", "features.advice_auto_ask", "miniapp.enabled", "miniapp.port", "miniapp.public_url",
-	"state.inbox_user_client_configured", "state.onboarding_checklist_dismissed", "state.update_auto_check", "state.update_skipped_version",
+	"state.inbox_user_client_configured", "state.onboarding_checklist_dismissed", "state.schedule_interest_feed_seeded", "state.update_auto_check", "state.update_skipped_version",
 }
 
 // Feature: 設定 key 的註冊表
 //
-//	Scenario: 註冊表恰好是設計對照表的 36 個 key，key 名稱是小寫，只有 state. 開頭的是狀態旗標（settings-sqlite-store: Application settings are stored as key-value rows）
+//	Scenario: 註冊表恰好是設計對照表的 key，key 名稱是小寫，只有 state. 開頭的是狀態旗標（settings-sqlite-store: Application settings are stored as key-value rows）
 //	  Given 註冊表
 //	  When 列出所有 key
-//	  Then 與對照表的 key 與順序相同；每個 key 是小寫；狀態旗標與更新偏好恰好是四個 state. key；查不到的 key 不在表內
+//	  Then 與對照表的 key 與順序相同；每個 key 是小寫；狀態旗標與更新偏好恰好是五個 state. key；查不到的 key 不在表內
 func Test_Registry_ListsTheDesignTable(t *testing.T) {
 	var keys, stateKeys []string
 	for _, setting := range Settings() {
@@ -39,7 +39,7 @@ func Test_Registry_ListsTheDesignTable(t *testing.T) {
 	}
 	_, isKnown := LookupSetting("future.option")
 
-	if !slices.Equal(keys, settingKeys) || !slices.Equal(stateKeys, []string{KeyUserClientConfigured, KeyOnboardingDismissed, KeyUpdateAutoCheck, KeyUpdateSkippedVersion}) || isKnown {
+	if !slices.Equal(keys, settingKeys) || !slices.Equal(stateKeys, []string{KeyUserClientConfigured, KeyOnboardingDismissed, KeyInterestFeedSeeded, KeyUpdateAutoCheck, KeyUpdateSkippedVersion}) || isKnown {
 		t.Fatalf("keys %v, state %v, future.option known %v", keys, stateKeys, isKnown)
 	}
 }

@@ -58,6 +58,11 @@ type InboxStarter interface {
 	Start(ctx context.Context, config settingsdomain.Config, client *telegram.Client) (stop func())
 }
 
+// InterestFeedSeeder creates the default interest feed schedule when it is due.
+type InterestFeedSeeder interface {
+	Handle(ctx context.Context, config settingsdomain.Config) error
+}
+
 // Dependencies are the collaborators of a Supervisor.
 type Dependencies struct {
 	Repository settingsdomain.Repository
@@ -74,6 +79,9 @@ type Dependencies struct {
 	UserClient UserClientStarter
 	// Inbox, when set, runs the inbox digest and sends its confirmation lists to the home chat.
 	Inbox InboxStarter
+	// InterestFeed, when set, is asked to create the default interest feed schedule each time running mode has started;
+	// that covers the start of the process and every apply of settings, which restarts running mode.
+	InterestFeed InterestFeedSeeder
 	// BrainInfo, when set, tells which agent the home conversation runs with for the greeting.
 	BrainInfo BrainInfo
 	// TelegramBaseURL is the Bot API base URL without a trailing slash.
@@ -233,6 +241,7 @@ func (supervisor *Supervisor) runRunning(ctx context.Context, config settingsdom
 	}
 
 	supervisor.State.completeStartup()
+	supervisor.seedInterestFeed(ctx, config)
 
 	// 7. 等套用請求或結束
 	for {
@@ -252,6 +261,17 @@ func (supervisor *Supervisor) runRunning(ctx context.Context, config settingsdom
 			sleepOrDone(ctx, applyReplyGrace)
 			return setupCause{}, nil
 		}
+	}
+}
+
+// seedInterestFeed creates the default interest feed schedule when it is due; a failure is only logged and the next start
+// tries again.
+func (supervisor *Supervisor) seedInterestFeed(ctx context.Context, config settingsdomain.Config) {
+	if supervisor.InterestFeed == nil {
+		return
+	}
+	if err := supervisor.InterestFeed.Handle(ctx, config); err != nil {
+		slog.WarnContext(ctx, "could not create the default interest feed schedule", "error", err)
 	}
 }
 

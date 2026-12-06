@@ -69,6 +69,9 @@ type Options struct {
 	MutateConfig func(config map[string]any)
 	// InboxFeed when set is wired as TELEBRAIN_INBOX_TEST_FEED_URL (loopback).
 	InboxFeed *FakeInboxFeed
+	// DefaultInterestFeed leaves the default interest feed schedule to be created at the first start; without it the
+	// instance records that it was created before the apply, so its schedule list starts empty.
+	DefaultInterestFeed bool
 	// SetupOnly leaves the instance in setup mode: Start returns once the setup
 	// address is known and Console talks to it; nothing is saved or applied.
 	SetupOnly bool
@@ -309,6 +312,11 @@ func (instance *Instance) configure(ctx context.Context, t *testing.T, opts Opti
 	// 設定 API 不寫 user_client_configured（狀態旗標，由登入寫入）：要求它的測試實例直接寫資料庫
 	if inbox, _ := config["inbox"].(map[string]any); inbox != nil && inbox["user_client_configured"] == true {
 		instance.SetUserClientConfigured(t, true)
+	}
+
+	if !opts.DefaultInterestFeed {
+		ExecSQL(t, instance, `INSERT INTO app_settings (key, value, updated_at) VALUES ('state.schedule_interest_feed_seeded', 'true', '2026-12-07 09:00:00+08:00')
+			ON CONFLICT(key) DO UPDATE SET value = 'true';`)
 	}
 
 	// 3. 套用設定

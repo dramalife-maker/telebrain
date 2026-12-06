@@ -16,6 +16,8 @@ import (
 const (
 	KeyUserClientConfigured = "state.inbox_user_client_configured"
 	KeyOnboardingDismissed  = "state.onboarding_checklist_dismissed"
+	// KeyInterestFeedSeeded is set once the default interest feed schedule was created.
+	KeyInterestFeedSeeded = "state.schedule_interest_feed_seeded"
 	// KeyUserClientAPIID and KeyUserClientAPIHash are the credentials of the user account, written by its login.
 	KeyUserClientAPIID   = "inbox.user_client_api_id"
 	KeyUserClientAPIHash = "inbox.user_client_api_hash"
@@ -468,6 +470,7 @@ var registry = []Setting{
 	stringSetting("miniapp.public_url", "", false, func(config *Config) *string { return &config.MiniApp.PublicURL }),
 	boolSetting(KeyUserClientConfigured, true, func(config *Config) *bool { return &config.Inbox.UserClientConfigured }),
 	flagOutsideConfig(KeyOnboardingDismissed),
+	flagOutsideConfig(KeyInterestFeedSeeded),
 	preference(KeyUpdateAutoCheck, "true", func(value json.RawMessage) error {
 		_, err := decodeBool(KeyUpdateAutoCheck, value)
 		return err
