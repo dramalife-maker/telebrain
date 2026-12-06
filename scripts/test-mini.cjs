@@ -94,11 +94,12 @@ async function fakeApi(state, route) {
 
   const todoId = (apiPath.match(/^\/todos\/(\d+)$/) || [])[1];
   if (method === 'GET' && apiPath.startsWith('/calendar')) {
-    const items = state.todos.filter(t => t.due_date && t.status === 'open').map(t => ({ ...t, kind: 'todo', title: t.title, date: t.due_date, time: t.due_time }));
+    const items = state.todos.filter(t => t.due_date && t.status !== 'done' || t.due_date && t.status === 'done' && t.completed_at).map(t => ({ ...t, kind: 'todo', title: t.title, date: t.due_date, time: t.due_time }));
     return json(route, { ok: true, today: '2026-12-07', skipped_schedules: 0, items: [...items, ...state.schedules] });
   }
   if (method === 'GET' && apiPath === '/todos') return json(route, { ok: true, today: '2026-12-07', timezone: 'Asia/Taipei', todos: state.todos.filter(t => t.status === 'open' || t.status === 'doing') });
   if (method === 'GET' && apiPath.startsWith('/todos/completed')) {
+    if (state.completedDelay) await new Promise(resolve => setTimeout(resolve, state.completedDelay));
     const from = url.searchParams.get('from');
     const to = url.searchParams.get('to');
     const done = state.todos.filter(t => t.status === 'done').map(t => ({ ...t, completed_date: t.completed_at.slice(0, 10), completed_time: t.completed_at.slice(11, 16) }));
@@ -310,6 +311,71 @@ async function goto(page, hash) {
       await context.close();
     });
 
+    const calendarTodos = () => [
+      ...initialState().todos,
+      todoRow({ id: 30, title: '部署報告', due_at: '2026-12-11 14:30', status: 'done', completed_at: '2026-12-06 09:30:00+08:00' }),
+      todoRow({ id: 31, title: '無期限完成', status: 'done', completed_at: '2026-12-05 10:00:00+08:00' }),
+      todoRow({ id: 32, title: '已取消的事', due_at: '2026-12-10 08:00', status: 'cancelled' }),
+      todoRow({ id: 33, title: '十一月底完成', status: 'done', completed_at: '2026-11-30 12:00:00+08:00' }),
+    ];
+    const dayRows = (page, date) => page.locator('.grid .d[data-date="' + date + '"]').click()
+      .then(() => page.locator('#mini-body .group .row').evaluateAll(rows => rows.map(row => row.innerText.replace(/\s+/g, ' ').trim())));
+
+    // spectra-scenario: mini-app-ui / Done todo moves to its completion day
+    await check('mini calendar puts a done todo on its completion day with a tick and not on its due day', async () => {
+      const { context, page, state, errors } = await openMini(browser, { state: { todos: calendarTodos() } });
+      await goto(page, 'cal');
+      await page.locator('.grid .d').first().waitFor();
+      assert.deepEqual(apiCalls(state, 'GET', '/todos/completed').map(call => call.path), ['/todos/completed?from=2026-11-29&to=2027-01-02'], 'the same range as the calendar');
+      assert.deepEqual(await dayRows(page, '2026-12-06'), ['09:30 ✓ 部署報告']);
+      assert.equal(await page.locator('#mini-body .row.done-cal').count(), 1, 'faded');
+      assert.deepEqual(await dayRows(page, '2026-12-11'), ['14:00 部署前檢查', '18:00 v2.3 部署 排程'], 'not on the due day');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: mini-app-ui / Done todo without due date appears on its completion day
+    await check('mini calendar lists a done todo without due date on its completion day and marks the day', async () => {
+      const { context, page } = await openMini(browser, { state: { todos: calendarTodos() } });
+      await goto(page, 'cal');
+      await page.locator('.grid .d').first().waitFor();
+      assert.equal(await page.locator('.grid .d[data-date="2026-12-05"] i').count(), 1, 'the day is marked');
+      assert.deepEqual(await dayRows(page, '2026-12-05'), ['09:00 ✓ 寄出合約', '10:00 ✓ 無期限完成']);
+      await page.locator('#mini-body .row', { hasText: '無期限完成' }).click();
+      await page.locator('#mini-sheet').waitFor({ state: 'visible' });
+      assert.equal(await page.getByLabel('標題').inputValue(), '無期限完成', 'a done row still opens the edit sheet');
+      await context.close();
+    });
+
+    // spectra-scenario: mini-app-ui / Cancelled todo is hidden
+    await check('mini calendar never lists a cancelled todo', async () => {
+      const { context, page } = await openMini(browser, { state: { todos: calendarTodos() } });
+      await goto(page, 'cal');
+      await page.locator('.grid .d').first().waitFor();
+      assert.deepEqual(await dayRows(page, '2026-12-10'), ['全天 整理 Q4 預算表']);
+      assert.equal(await page.locator('#mini-body', { hasText: '已取消的事' }).count(), 0);
+      await context.close();
+    });
+
+    await check('mini calendar loading does not change the completed list of the todos tab', async () => {
+      const { context, page, state } = await openMini(browser, { state: { todos: calendarTodos() } });
+      await goto(page, 'cal');
+      await page.locator('.grid .d').first().waitFor();
+      state.completedDelay = 400; // the November reload is slower than the click, as on a slow connection
+      // 11-30 is a day of the previous month: tapping it moves the calendar to November and reloads, so wait for that day's row
+      await page.locator('.grid .d[data-date="2026-11-30"]').click();
+      await page.locator('#mini-body .row', { hasText: '十一月底完成' }).waitFor();
+      assert.equal(await page.locator('.calh b').innerText(), '2026 年 11 月');
+      assert.equal(await page.locator('.grid .d.sel').getAttribute('data-date'), '2026-11-30', 'the tapped day is selected');
+      assert.deepEqual(await page.locator('#mini-body .group .row').evaluateAll(rows => rows.map(row => row.innerText.replace(/\s+/g, ' ').trim())), ['12:00 ✓ 十一月底完成'], 'the calendar knows the older completion');
+      await page.locator('.tabs [data-tab="todo"]').click();
+      await page.locator('#mini-fab').waitFor({ state: 'visible' });
+      await page.locator('.fold', { hasText: '已完成' }).click();
+      await page.locator('#mini-body .row', { hasText: '寄出合約' }).waitFor();
+      assert.equal(await page.locator('#mini-body .row', { hasText: '十一月底完成' }).count(), 0, 'outside the last 7 days');
+      assert.equal(await page.locator('#mini-body .row', { hasText: '部署報告' }).count(), 1);
+      await context.close();
+    });
     await check('mini calendar moves between months', async () => {
       const { context, page, state } = await openMini(browser);
       await goto(page, 'cal');

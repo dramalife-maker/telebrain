@@ -168,7 +168,7 @@ async function miniTodoSetStatus(id, status) {
 // 待辦變動後重畫目前在看的頁籤（待辦或行事曆）。
 function miniRefreshTodoViews() {
   if (miniCurrentTab === 'todo') miniRenderTodos();
-  else if (miniCurrentTab === 'cal') miniRenderCalendar();
+  else if (miniCurrentTab === 'cal') miniCalendarShow();
 }
 
 async function miniLoadTodoTypes() {

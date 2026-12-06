@@ -1,7 +1,8 @@
 // 行事曆頁籤：月或週格、有行程的日子標點、下方列出選到那天的待辦與排程。
 const MINI_WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
 
-const miniCalendar = { mode: 'month', selected: '', today: '', items: [] };
+// completed 是這個日期範圍內完成的待辦（記錄 id）；待辦頁的已完成清單（todoStore.completedIds）另存，兩邊不互相覆蓋。
+const miniCalendar = { mode: 'month', selected: '', today: '', items: [], completed: [] };
 
 function miniCalendarStart() {
   if (miniCalendar.selected) return;
@@ -29,13 +30,18 @@ function miniCalendarRange() {
 async function miniCalendarShow() {
   miniCalendarStart();
   const range = miniCalendarRange();
-  try {
-    const data = await miniApi('GET', '/calendar?from=' + range.from + '&to=' + range.to);
-    miniCalendar.today = data.today || miniCalendar.today;
-    miniCalendar.items = todoStoreFillCalendar(data.items || []);
-  } catch (error) {
-    miniError(error);
+  const [calendar, completed] = await Promise.allSettled([
+    miniApi('GET', '/calendar?from=' + range.from + '&to=' + range.to),
+    miniApi('GET', '/todos/completed?from=' + range.from + '&to=' + range.to),
+  ]);
+  if (calendar.status === 'fulfilled') {
+    miniCalendar.today = calendar.value.today || miniCalendar.today;
+    miniCalendar.items = todoStoreFillCalendar(calendar.value.items || []);
+  } else {
+    miniError(calendar.reason);
   }
+  if (completed.status === 'fulfilled') miniCalendar.completed = (completed.value.todos || []).map(row => todoStoreFill(row).id);
+  else if (calendar.status === 'fulfilled') miniError(completed.reason);
   miniRenderCalendar();
 }
 
@@ -57,18 +63,35 @@ function miniCalendarTitle(days) {
   return label(days[0]) + ' – ' + label(days[days.length - 1]);
 }
 
-function miniCalendarItemsOn(date) {
-  return miniCalendar.items.filter(item => item.date === date)
-    .sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
+// miniCalendarEntries 是行事曆上的全部項目：排程；還沒完成、沒取消的待辦在到期日；完成的待辦在完成日（時間是完成時間）。取消的待辦不出現。
+function miniCalendarEntries() {
+  const entries = [];
+  for (const item of miniCalendar.items) {
+    if (item.kind !== 'todo') {
+      entries.push(item);
+      continue;
+    }
+    const record = todoRecord(item.id);
+    if (record && (record.status === 'open' || record.status === 'doing')) entries.push(item);
+  }
+  for (const id of miniCalendar.completed) {
+    const record = todoRecord(id);
+    if (record && record.status === 'done' && record.completed_date) entries.push({ kind: 'todo', id, date: record.completed_date, time: record.completed_time || null, isDone: true });
+  }
+  return entries;
 }
 
+function miniCalendarItemsOn(date) {
+  return miniCalendarEntries().filter(item => item.date === date)
+    .sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
+}
 function miniCalendarItemRow(item) {
   const isTodo = item.kind === 'todo';
   const record = isTodo ? todoRecord(item.id) : null;
-  const row = miniEl('div', 'row');
+  const row = miniEl('div', 'row' + (item.isDone ? ' done-cal' : ''));
   row.appendChild(miniEl('span', 'time', item.time || '全天'));
   const text = miniEl('div', 't');
-  text.appendChild(miniEl('div', record && record.status === 'done' ? 'done-t' : '', record ? miniTodoTitle(record) : item.title));
+  text.appendChild(miniEl('div', null, (item.isDone ? '✓ ' : '') + (record ? miniTodoTitle(record) : item.title)));
   row.appendChild(text);
   if (isTodo) {
     row.classList.add('tap');
@@ -85,7 +108,7 @@ function miniCalendarItemRow(item) {
 function miniRenderCalendar() {
   const days = miniCalendarDays();
   const selected = parseYmd(miniCalendar.selected);
-  const marked = new Set(miniCalendar.items.map(item => item.date));
+  const marked = new Set(miniCalendarEntries().map(item => item.date));
 
   const segment = miniEl('div', 'seg');
   for (const [mode, label] of [['month', '月'], ['week', '週']]) {

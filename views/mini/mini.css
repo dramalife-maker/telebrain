@@ -178,3 +178,4 @@ mark { background: color-mix(in srgb, var(--warn) 25%, transparent); color: inhe
 .toast button { margin-left: auto; border: 0; background: none; color: #7cc4ff; cursor: pointer; }
 .fatal { position: fixed; inset: 0; z-index: 20; background: var(--sec); display: grid; align-content: center; justify-items: center; text-align: center; padding: 24px; }
 .fatal h2 { margin: 0 0 8px; }
+.row.done-cal { opacity: .6; }
