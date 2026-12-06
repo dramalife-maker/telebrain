@@ -46,6 +46,16 @@ type Response struct {
 	StartupComplete bool `json:"startup_complete"`
 	// UpdateAvailable is true while there is a newer version that was not skipped.
 	UpdateAvailable bool `json:"updateAvailable"`
+	// MiniApp is the listener of the Telegram Mini App: whether it is switched on, where it listens, why it did not start.
+	MiniApp MiniAppResponse `json:"miniapp"`
+}
+
+// MiniAppResponse is the Mini App part of the status.
+type MiniAppResponse struct {
+	Enabled bool   `json:"enabled"`
+	Running bool   `json:"running"`
+	Address string `json:"address"`
+	Error   string `json:"error"`
 }
 
 // Get returns the mode, version and uptime.
@@ -61,5 +71,6 @@ func (controller *Controller) Get(request *handler.EmptyRequest) (Response, erro
 		OccupiedPort:         snapshot.OccupiedPort,
 		StartupComplete:      snapshot.StartupComplete,
 		UpdateAvailable:      controller.updates != nil && controller.updates.Available(request.Ctx.Context()),
+		MiniApp:              MiniAppResponse{Enabled: snapshot.MiniApp.Enabled, Running: snapshot.MiniApp.Address != "", Address: snapshot.MiniApp.Address, Error: snapshot.MiniApp.Error},
 	}, nil
 }

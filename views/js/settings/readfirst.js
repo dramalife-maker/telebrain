@@ -1,6 +1,6 @@
-const settingsGroupNames = { 'ai-overview': 'AI 總覽', models: 'AI Provider', agents: 'Agent', brain: '助理', chat: '聊天', inbox: '收件匣', whitelist: '收件匣白名單', 'todo-types': '待辦類型', system: '連線與連接埠', scheduler: '排程器', logs: '日誌', features: '實驗功能', heartbeat: '心跳', updates: '更新' };
+const settingsGroupNames = { 'ai-overview': 'AI 總覽', models: 'AI Provider', agents: 'Agent', brain: '助理', chat: '聊天', inbox: '收件匣', miniapp: '手機 Mini App', whitelist: '收件匣白名單', 'todo-types': '待辦類型', system: '連線與連接埠', scheduler: '排程器', logs: '日誌', features: '實驗功能', heartbeat: '心跳', updates: '更新' };
 // 各區變更的生效時機：now 為立即生效，restart 為套用（重啟）後生效。
-const settingsEffects = { 'ai-overview': 'now', models: 'restart', agents: 'restart', brain: 'restart', chat: 'restart', inbox: 'restart', whitelist: 'restart', 'todo-types': 'now', system: 'restart', scheduler: 'restart', logs: 'now', features: 'now', updates: 'now' };
+const settingsEffects = { 'ai-overview': 'now', models: 'restart', agents: 'restart', brain: 'restart', chat: 'restart', inbox: 'restart', miniapp: 'restart', whitelist: 'restart', 'todo-types': 'now', system: 'restart', scheduler: 'restart', logs: 'now', features: 'now', updates: 'now' };
 const settingsEffectNotes = { models: '模型勾選即時生效；啟動設定要儲存並套用', agents: '套用後，下次開啟工作階段才用新設定' };
 const SETTINGS_EFFECT_TEXT = { now: '立即生效', restart: '重啟後生效' };
 let settingsSecretHints = {};
@@ -191,6 +191,7 @@ function renderSettingsGroups() {
   const summaries = config ? {
     chat: `主場 ${config.chat?.group_id} · ${Object.keys(config.chat?.allowed || {}).length} 個聊天`,
     inbox: `每天 ${config.inbox?.digest_times?.join('、') || '未設定'} · 保留 ${config.inbox?.raw_retention_days ?? 0} 天`,
+    miniapp: config.miniapp?.enabled ? `已啟用 · 127.0.0.1:${config.miniapp.port}` : '未啟用',
     whitelist: `${(config.inbox?.dm_whitelist || []).length} 個私訊 · ${(config.inbox?.group_whitelist || []).length} 個群組`,
     brain: `${config.brain?.agent || '未設定'} · ${config.brain?.model || '預設模型'}`,
     agents: `${Object.keys(config.agents || {}).length} 個 Agent`,

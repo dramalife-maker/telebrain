@@ -1,8 +1,10 @@
 package settings
 
 import (
+	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -43,6 +45,7 @@ func (config Config) ValidateForSave(options SaveOptions) []FieldError {
 	check("mcp.token", strings.TrimSpace(config.MCP.Token) == "", "MCP token 不得為空")
 	check("mcp.token", strings.HasPrefix(strings.TrimSpace(config.MCP.Token), ReservedTokenPrefix), "MCP token 不得以 "+ReservedTokenPrefix+" 開頭（保留給短命 agent 的執行 token）")
 	check("mcp.port", config.MCP.Port == 0, "port 不得為 0（0 表示由 OS 指派，不適用於固定服務）")
+	errors = append(errors, config.checkMiniApp()...)
 	check("scheduler.poll_interval_seconds", config.Scheduler.PollIntervalSeconds == 0, "poll_interval_seconds 不得為 0")
 	check("scheduler.max_lateness_minutes", config.Scheduler.MaxLatenessMinutes == 0, "max_lateness_minutes 不得為 0")
 	check("brain.session_reset_after_hours", config.Brain.SessionResetAfterHours == 0, "session_reset_after_hours 不得為 0")
@@ -67,6 +70,46 @@ func (config Config) ValidateForSave(options SaveOptions) []FieldError {
 		check("mcp.port", true, fmt.Sprintf("127.0.0.1:%d 目前無法綁定（可能被其他程式佔用）", config.MCP.Port))
 	}
 	return errors
+}
+
+// MiniAppEnableMessage is the refusal of enabling the Mini App before its public URL and the Telegram bot are set.
+const MiniAppEnableMessage = "啟用手機 Mini App 需要先設定對外網址與 Telegram bot"
+
+// minMiniAppPort is the lowest port the Mini App listener may use.
+const minMiniAppPort = 1024
+
+// checkMiniApp checks the miniapp block: the port, the public URL and, while enabled, what the listener needs.
+func (config Config) checkMiniApp() []FieldError {
+	var fieldErrors []FieldError
+	miniApp := config.MiniApp
+	if miniApp.Port < minMiniAppPort {
+		fieldErrors = append(fieldErrors, FieldError{Field: "miniapp.port", Message: fmt.Sprintf("port 必須在 %d 到 65535 之間", minMiniAppPort)})
+	} else if miniApp.Port == config.MCP.Port {
+		fieldErrors = append(fieldErrors, FieldError{Field: "miniapp.port", Message: "port 不得與 mcp.port 相同"})
+	}
+	if err := checkPublicURL(miniApp.PublicURL); err != nil {
+		fieldErrors = append(fieldErrors, FieldError{Field: "miniapp.public_url", Message: err.Error()})
+	}
+	isBotSet := strings.TrimSpace(config.Chat.Token) != "" && config.Chat.AdminID != 0
+	if miniApp.Enabled && (strings.TrimSpace(miniApp.PublicURL) == "" || !isBotSet) {
+		fieldErrors = append(fieldErrors, FieldError{Field: "miniapp.enabled", Message: MiniAppEnableMessage})
+	}
+	return fieldErrors
+}
+
+// checkPublicURL accepts a blank text or an https URL with a host and without credentials, query or fragment.
+func checkPublicURL(text string) error {
+	if strings.TrimSpace(text) == "" {
+		return nil
+	}
+	parsed, err := url.Parse(text)
+	if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" {
+		return errors.New("對外網址必須是 https:// 開頭的網址")
+	}
+	if parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" || strings.Contains(text, "#") {
+		return errors.New("對外網址不得帶帳密、查詢字串或片段")
+	}
+	return nil
 }
 
 // checkModelValues refuses a model or effort of the brain or of an agent that must not reach a command line. Only a

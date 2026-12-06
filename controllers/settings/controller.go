@@ -79,6 +79,7 @@ func saveInput(request dto.SaveConfigRequest) applicationdto.SaveConfigInput {
 		HasHeartbeat:     request.HasHeartbeat,
 		HasShowTab:       request.HasShowTab,
 		HasTodoSync:      request.HasTodoSync,
+		HasMiniApp:       request.HasMiniApp,
 		HasAdviceEnabled: request.HasAdviceEnabled,
 		HasDisplayName:   request.HasDisplayName,
 	}

@@ -44,11 +44,11 @@ func (command *UseFreePort) Handle(ctx context.Context) (uint16, error) {
 	if stored.State != settingsdomain.LoadStateLoaded {
 		return 0, ErrNoPortConflict
 	}
-	port, found := settingsdomain.FirstFreePort(command.runtime.IsPortAvailable)
+	config := stored.Config
+	port, found := settingsdomain.FirstFreePort(func(port uint16) bool { return port != config.MiniApp.Port && command.runtime.IsPortAvailable(port) })
 	if !found {
 		return 0, ErrNoFreePort
 	}
-	config := stored.Config
 	config.MCP.Port = port
 	if err := command.repository.Save(ctx, config); err != nil {
 		return 0, fmt.Errorf("save settings: %w", err)

@@ -64,6 +64,8 @@ type Dependencies struct {
 	State      *State
 	Gate       *ApplyGate
 	Console    *routers.Console
+	// MiniApp, when set, is the route set of the Mini App listener that running mode starts while the settings switch it on.
+	MiniApp *routers.MiniApp
 	// Conversation connects the allowed Telegram messages to the brain in running mode.
 	Conversation Conversation
 	// Sync, when set, runs next to the conversation for as long as running mode lasts, whether or not Telegram connects.
@@ -193,6 +195,8 @@ func (supervisor *Supervisor) runRunning(ctx context.Context, config settingsdom
 	supervisor.State.enterRunning(config.MCP.Port, config.MCP.Token)
 	slog.InfoContext(ctx, "running mode ready", "address", address, "brain_agent", config.Brain.Agent)
 
+	defer supervisor.startMiniApp(ctx, config)()
+
 	// 2. 待辦同步與 Telegram 無關，running 模式一開始就啟動
 	if supervisor.Sync != nil {
 		defer supervisor.Sync.Start(ctx, todosyncservice.Options{})()
@@ -206,6 +210,7 @@ func (supervisor *Supervisor) runRunning(ctx context.Context, config settingsdom
 	}
 	stopConversation := supervisor.Conversation.Start(ctx, config, client, botUsername)
 	defer stopConversation()
+	syncMenuButton(ctx, client, config)
 
 	// 4. 使用者帳號收訊；失效告警送主場
 	if supervisor.UserClient != nil {

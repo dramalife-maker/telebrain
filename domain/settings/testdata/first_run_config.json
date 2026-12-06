@@ -49,6 +49,11 @@
   "features": {
     "todo_sync": false
   },
+  "miniapp": {
+    "enabled": false,
+    "port": 8767,
+    "public_url": ""
+  },
   "providers": [
     { "id": 1, "kind": "claude-code", "name": "Claude Code", "command": "", "args": null, "env": {} },
     { "id": 2, "kind": "cursor", "name": "Cursor", "command": "", "args": null, "env": {} },

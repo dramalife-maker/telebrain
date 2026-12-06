@@ -95,6 +95,7 @@ func provideSupervisorDependencies(
 	state *supervisor.State,
 	gate *supervisor.ApplyGate,
 	console *routers.Console,
+	miniApp *routers.MiniApp,
 	conversationService supervisor.Conversation,
 	sync supervisor.SyncStarter,
 	userClient supervisor.UserClientStarter,
@@ -108,6 +109,7 @@ func provideSupervisorDependencies(
 		State:           state,
 		Gate:            gate,
 		Console:         console,
+		MiniApp:         miniApp,
 		Conversation:    conversationService,
 		Sync:            sync,
 		UserClient:      userClient,
@@ -343,6 +345,11 @@ func provideUserClientService(
 // provideLogs reads the log files beside the database.
 func provideLogs(options environment.Options) *logsctrl.Controller {
 	return logsctrl.NewController(environment.LogsDirectory(options.DBPath), taipei.Now)
+}
+
+// provideMiniApp is the route set of the Mini App listener over the embedded front end.
+func provideMiniApp(console *routers.Console) *routers.MiniApp {
+	return routers.NewMiniApp(console, views.FS)
 }
 
 // provideViews serves the embedded console front end.

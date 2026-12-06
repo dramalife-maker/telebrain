@@ -56,6 +56,35 @@ func Test_Controller_Get_ReportsRunningStatus(t *testing.T) {
 
 // Feature: 狀態 API
 //
+//	Scenario: 手機 Mini App 的狀態：未啟用、執行中的位址、啟動失敗的原因（telegram-mini-app: Settings page section for the Mini App）
+//	  Given 三種 Mini App 狀態
+//	  When GET /api/status
+//	  Then miniapp 帶 enabled、running、address、error；位址為空就不是執行中
+//
+// spectra-scenario: telegram-mini-app / Section shows the running state
+func Test_Controller_Get_ReportsTheMiniAppState(t *testing.T) {
+	tests := []struct {
+		name   string
+		status runtimedomain.MiniAppStatus
+		want   statusctrl.MiniAppResponse
+	}{
+		{name: "off", want: statusctrl.MiniAppResponse{}},
+		{name: "running", status: runtimedomain.MiniAppStatus{Enabled: true, Address: "127.0.0.1:8767"}, want: statusctrl.MiniAppResponse{Enabled: true, Running: true, Address: "127.0.0.1:8767"}},
+		{name: "failed", status: runtimedomain.MiniAppStatus{Enabled: true, Error: "address in use"}, want: statusctrl.MiniAppResponse{Enabled: true, Error: "address in use"}},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			_, body := getStatus(t, runtimedomain.Snapshot{Mode: entity.ModeRunning, MiniApp: testCase.status})
+
+			if body.MiniApp != testCase.want {
+				t.Fatalf("miniapp = %+v, want %+v", body.MiniApp, testCase.want)
+			}
+		})
+	}
+}
+
+// Feature: 狀態 API
+//
 //	Scenario: setup 模式帶原因
 //	  Given setup 模式與原因
 //	  When GET /api/status

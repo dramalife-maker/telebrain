@@ -50,6 +50,7 @@ type Config struct {
 	Inbox     InboxConfig            `json:"inbox"`
 	Heartbeat HeartbeatConfig        `json:"heartbeat"`
 	Features  FeaturesConfig         `json:"features"`
+	MiniApp   MiniAppConfig          `json:"miniapp"`
 	Providers []ProviderConfig       `json:"providers"`
 	Agents    map[string]AgentConfig `json:"agents"`
 }
@@ -164,6 +165,17 @@ type AgentConfig struct {
 	Projects *[]int64 `json:"projects,omitempty"`
 }
 
+// MiniAppConfig describes the Telegram Mini App listener: a second HTTP server on 127.0.0.1:Port that a tunnel
+// publishes at PublicURL.
+type MiniAppConfig struct {
+	Enabled   bool   `json:"enabled"`
+	Port      uint16 `json:"port"`
+	PublicURL string `json:"public_url"`
+}
+
+// DefaultMiniAppPort is the port of the Mini App listener until the operator changes it.
+const DefaultMiniAppPort uint16 = 8767
+
 var defaultDigestTimes = []string{"12:30", "20:00"}
 
 // NewFirstRunConfig returns the template shown before any settings exist.
@@ -175,6 +187,7 @@ func NewFirstRunConfig() Config {
 		Scheduler: newDefaultScheduler(),
 		Inbox:     newDefaultInbox(),
 		Heartbeat: newDefaultHeartbeat(),
+		MiniApp:   newDefaultMiniApp(),
 		Providers: DefaultProviders(),
 		Agents: map[string]AgentConfig{
 			"claude-code": {ProviderID: 1, Enabled: true},
@@ -209,6 +222,8 @@ func newDefaultInbox() InboxConfig {
 }
 
 func newDefaultHeartbeat() HeartbeatConfig { return HeartbeatConfig{IntervalMinutes: 30} }
+
+func newDefaultMiniApp() MiniAppConfig { return MiniAppConfig{Port: DefaultMiniAppPort} }
 
 // NormalizeDigestTimes trims entries and falls back to the defaults when none remain.
 func NormalizeDigestTimes(times []string) []string {
@@ -313,7 +328,7 @@ func (config *Config) UnmarshalJSON(data []byte) error {
 	type plain Config
 	decoded := plain{
 		Chat: newDefaultChat(), MCP: newDefaultMCP(), Brain: newDefaultBrain(),
-		Scheduler: newDefaultScheduler(), Inbox: newDefaultInbox(), Heartbeat: newDefaultHeartbeat(),
+		Scheduler: newDefaultScheduler(), Inbox: newDefaultInbox(), Heartbeat: newDefaultHeartbeat(), MiniApp: newDefaultMiniApp(),
 	}
 	if err := decodeStrict(data, &decoded); err != nil {
 		return err
@@ -394,6 +409,17 @@ func (heartbeat *HeartbeatConfig) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*heartbeat = HeartbeatConfig(decoded)
+	return nil
+}
+
+// UnmarshalJSON decodes strictly, taking defaults for omitted fields.
+func (miniApp *MiniAppConfig) UnmarshalJSON(data []byte) error {
+	type plain MiniAppConfig
+	decoded := plain(newDefaultMiniApp())
+	if err := decodeStrict(data, &decoded); err != nil {
+		return err
+	}
+	*miniApp = MiniAppConfig(decoded)
 	return nil
 }
 

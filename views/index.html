@@ -325,9 +325,10 @@
     <button type="button" data-section="models">AI Provider</button>
     <button type="button" data-section="agents">Agent</button>
     <button type="button" data-section="brain">助理</button>
-    <div class="settings-group-heading" data-groups="chat inbox">Telegram</div>
+    <div class="settings-group-heading" data-groups="chat inbox miniapp">Telegram</div>
     <button type="button" data-section="chat" class="active">聊天</button>
     <button type="button" data-section="inbox">收件匣</button>
+    <button type="button" data-section="miniapp" data-advanced>手機 Mini App</button>
     <div class="settings-group-heading" data-groups="todo-types">待辦</div>
     <button type="button" data-section="todo-types" data-advanced>待辦類型</button>
     <div class="settings-group-heading" data-groups="system scheduler logs features updates">系統</div>
@@ -703,6 +704,24 @@
             <label for="f-scheduler.max_lateness_minutes">最大延遲（分鐘）</label>
             <input id="f-scheduler.max_lateness_minutes" type="number" min="1">
           </div>
+        </section>
+        <section data-section-panel="miniapp" data-advanced hidden>
+          <p class="hint" id="miniapp-warning">開啟後可以從網路上存取待辦與收件匣；只有你的 Telegram 帳號能登入。</p>
+          <div class="row">
+            <label for="f-miniapp.enabled">啟用手機 Mini App</label>
+            <input id="f-miniapp.enabled" type="checkbox">
+          </div>
+          <div class="row">
+            <label for="f-miniapp.port">本機連接埠</label>
+            <input id="f-miniapp.port" type="number" min="1024" max="65535">
+          </div>
+          <div class="row">
+            <label for="f-miniapp.public_url">對外網址</label>
+            <input id="f-miniapp.public_url" type="url" placeholder="https://tb.example.com" autocomplete="off">
+          </div>
+          <div class="row"><span class="update-label">狀態</span><span id="miniapp-status" role="status"></span></div>
+          <h3 class="provider-models-title">Cloudflare Tunnel 設定</h3>
+          <div id="miniapp-steps"></div>
         </section>
         <section data-section-panel="features" data-advanced hidden>
           <div class="row">
@@ -1198,6 +1217,7 @@
 <script src="/static/js/settings/brain-guides.js"></script>
 <script src="/static/js/settings/brain-setup.js"></script>
 <script src="/static/js/settings/providers.js"></script>
+<script src="/static/js/settings/miniapp.js"></script>
 <script src="/static/js/settings/ai-overview.js"></script>
 <script src="/static/js/settings/updates.js"></script>
   <script src="/static/js/settings/setup.js"></script>

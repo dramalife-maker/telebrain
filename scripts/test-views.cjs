@@ -3320,8 +3320,8 @@ async function check(name, body) {
         }
       });
       assert.deepEqual(await page.locator('.settings-group-heading').allTextContents(), ['AI', 'Telegram', '待辦', '系統']);
-      assert.deepEqual(await page.locator('#view-settings nav.side [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['ai-overview', 'models', 'agents', 'brain', 'chat', 'inbox', 'todo-types', 'system', 'scheduler', 'logs', 'features', 'updates']);
-      assert.deepEqual(await page.locator('#view-settings nav.side [data-section]').allInnerTexts().then(texts => texts.map(text => text.split('\n')[0].replace(/\s*未套用\s*$/, ''))), ['AI 總覽', 'AI Provider', 'Agent', '助理', '聊天', '收件匣', '待辦類型', '連線與連接埠', '排程器', '日誌', '實驗功能', '更新']);
+      assert.deepEqual(await page.locator('#view-settings nav.side [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['ai-overview', 'models', 'agents', 'brain', 'chat', 'inbox', 'miniapp', 'todo-types', 'system', 'scheduler', 'logs', 'features', 'updates']);
+      assert.deepEqual(await page.locator('#view-settings nav.side [data-section]').allInnerTexts().then(texts => texts.map(text => text.split('\n')[0].replace(/\s*未套用\s*$/, ''))), ['AI 總覽', 'AI Provider', 'Agent', '助理', '聊天', '收件匣', '手機 Mini App', '待辦類型', '連線與連接埠', '排程器', '日誌', '實驗功能', '更新']);
       assert.match(await page.locator('[data-section="chat"] .settings-summary').textContent(), /主場 -456/);
       assert.match(await page.locator('[data-section="system"] .settings-summary').textContent(), /127\.0\.0\.1:8765/);
       assert.match(await page.locator('[data-section="scheduler"] .settings-summary').textContent(), /秒輪詢 · 台灣時間/);
@@ -3345,7 +3345,7 @@ async function check(name, body) {
       assert.deepEqual(await page.locator('#view-settings nav.side [data-section]:visible').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['agents']);
 
       await page.locator('#settings-search').fill('');
-      assert.equal(await page.locator('#view-settings nav.side [data-section]:visible').count(), 12);
+      assert.equal(await page.locator('#view-settings nav.side [data-section]:visible').count(), 13);
       await page.locator('[data-section="models"]').click();
       assert.equal(await page.locator('#settings-effect').textContent(), '重啟後生效');
       assert.equal(await page.locator('#settings-effect-note').textContent(), '模型勾選即時生效；啟動設定要儲存並套用');
@@ -7132,8 +7132,8 @@ async function check(name, body) {
       }
       await page.setViewportSize({ width: 1280, height: 800 });
       assert.deepEqual(await page.locator('nav.tools [data-tool]').evaluateAll(nodes => nodes.map(e => e.dataset.tool)), ['overview', 'calendar', 'inbox', 'schedule', 'data', 'settings']);
-      assert.deepEqual(await page.locator('#view-settings [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['ai-overview', 'models', 'agents', 'brain', 'chat', 'inbox', 'todo-types', 'system', 'scheduler', 'logs', 'features', 'updates']);
-      for (const section of ['ai-overview', 'models', 'agents', 'brain', 'chat', 'inbox', 'todo-types', 'system', 'scheduler', 'logs', 'features', 'updates']) {
+      assert.deepEqual(await page.locator('#view-settings [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['ai-overview', 'models', 'agents', 'brain', 'chat', 'inbox', 'miniapp', 'todo-types', 'system', 'scheduler', 'logs', 'features', 'updates']);
+      for (const section of ['ai-overview', 'models', 'agents', 'brain', 'chat', 'inbox', 'miniapp', 'todo-types', 'system', 'scheduler', 'logs', 'features', 'updates']) {
         await page.locator(`[data-section="${section}"]`).click();
         await page.waitForTimeout(100);
         const missing = await page.locator('input:visible,textarea:visible,select:visible').evaluateAll(nodes => nodes.filter(e => !e.labels?.length && !e.getAttribute('aria-label') && !e.getAttribute('aria-labelledby')).map(e => e.id));
@@ -9961,6 +9961,57 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: telegram-mini-app / Section shows the running state
+    await check('settings Mini App section shows the listener state, the warning and tunnel steps that follow the port', async () => {
+      const stored = { ...config, miniapp: { enabled: true, port: 8767, public_url: 'https://tb.example.com' } };
+      let miniapp = { enabled: true, running: true, address: '127.0.0.1:8767', error: '' };
+      const { context, page, calls, errors } = await fixture(browser, {
+        storedConfig: () => stored,
+        status: () => ({ ok: true, mode: 'running', startup_complete: true, version: 'review fixture', uptime_seconds: 3600, settings_pending_apply: false, miniapp }),
+      });
+
+      await page.goto('http://telebrain.test/?view=settings&section=miniapp');
+      await page.locator('#miniapp-status').waitFor({ state: 'visible' });
+      await page.waitForFunction(() => document.getElementById('miniapp-status').textContent.startsWith('執行中'));
+      assert.equal(await page.locator('#miniapp-status').innerText(), '執行中（127.0.0.1:8767）');
+      assert.equal(await page.locator('#settings-detail-title').innerText(), '手機 Mini App');
+      assert.match(await page.locator('#miniapp-warning').innerText(), /開啟後可以從網路上存取待辦與收件匣；只有你的 Telegram 帳號能登入。/);
+      assert.equal(await page.getByLabel('啟用手機 Mini App').isChecked(), true);
+      assert.equal(await page.getByLabel('本機連接埠').inputValue(), '8767');
+      assert.equal(await page.getByLabel('對外網址').inputValue(), 'https://tb.example.com');
+      const steps = await page.locator('#miniapp-steps li').allInnerTexts();
+      assert.equal(steps.length, 5);
+      const commands = await page.locator('#miniapp-steps code').allInnerTexts();
+      assert.deepEqual(commands, ['cloudflared tunnel login', 'cloudflared tunnel create telebrain', 'cloudflared tunnel route dns telebrain tb.example.com', 'service: http://127.0.0.1:8767', 'cloudflared service install']);
+      assert.equal(await page.locator('#miniapp-steps button').count(), 5, 'every step has a copy button');
+
+      await page.getByLabel('本機連接埠').fill('8800');
+      await page.getByLabel('對外網址').fill('https://phone.example.org');
+      assert.deepEqual((await page.locator('#miniapp-steps code').allInnerTexts()).slice(2, 4), ['cloudflared tunnel route dns telebrain phone.example.org', 'service: http://127.0.0.1:8800']);
+      await page.getByLabel('對外網址').fill('');
+      assert.match((await page.locator('#miniapp-steps code').allInnerTexts())[2], /<子網域>$/, 'the placeholder stays until a URL is typed');
+
+      await page.locator('#settings-search').fill('對外網址');
+      assert.equal(await page.locator('#view-settings nav.side [data-section="miniapp"]').isVisible(), true, 'the search finds the section by a field');
+      assert.equal(await page.locator('#view-settings nav.side [data-section="chat"]').isVisible(), false);
+      await page.locator('#settings-search').fill('');
+
+      miniapp = { enabled: true, running: false, address: '', error: 'listen tcp 127.0.0.1:8767: bind: address already in use' };
+      await page.evaluate(() => refreshStatus());
+      assert.equal(await page.locator('#miniapp-status').innerText(), '啟動失敗：listen tcp 127.0.0.1:8767: bind: address already in use');
+      miniapp = { enabled: false, running: false, address: '', error: '' };
+      await page.evaluate(() => refreshStatus());
+      assert.equal(await page.locator('#miniapp-status').innerText(), '未啟用');
+
+      await page.getByLabel('啟用手機 Mini App').uncheck();
+      await page.getByLabel('本機連接埠').fill('8801');
+      await page.getByLabel('對外網址').fill('https://tb.example.com');
+      await page.locator('#save-only').click();
+      await page.waitForFunction(() => document.getElementById('settings-state').textContent.includes('待套用'));
+      assert.deepEqual(calls.filter(call => call.path === '/settings/api/config').at(-1).body.miniapp, { enabled: false, port: 8801, public_url: 'https://tb.example.com' });
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
     await check('settings todo types keeps the typed name and shows the error next to the field when a name is rejected', async () => {
       const { context, page } = await fixture(browser, {});
       await mockTodoTypes(context, [{ id: 1, name: '工作' }, { id: 2, name: '生活' }]);

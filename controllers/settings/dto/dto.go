@@ -42,14 +42,15 @@ type StartResponse struct {
 	MCPPort uint16 `json:"mcp_port,omitempty"`
 }
 
-// SaveConfigRequest is the body of PUT /settings/api/config. HasHeartbeat, HasAdviceEnabled, HasShowTab, HasTodoSync
-// and HasDisplayName tell whether the body carried those fields; the read-only "defaults" key is ignored.
+// SaveConfigRequest is the body of PUT /settings/api/config. HasHeartbeat, HasAdviceEnabled, HasShowTab, HasTodoSync,
+// HasMiniApp and HasDisplayName tell whether the body carried those fields; the read-only "defaults" key is ignored.
 type SaveConfigRequest struct {
 	Config           settingsdomain.Config
 	HasHeartbeat     bool
 	HasAdviceEnabled bool
 	HasShowTab       bool
 	HasTodoSync      bool
+	HasMiniApp       bool
 	HasDisplayName   bool
 }
 
@@ -63,6 +64,7 @@ func (request *SaveConfigRequest) UnmarshalJSON(data []byte) error {
 
 	var decoded SaveConfigRequest
 	_, decoded.HasHeartbeat = sections["heartbeat"]
+	_, decoded.HasMiniApp = sections["miniapp"]
 	if rawInbox, hasInbox := sections["inbox"]; hasInbox {
 		var inboxFields map[string]json.RawMessage
 		if err := json.Unmarshal(rawInbox, &inboxFields); err == nil {

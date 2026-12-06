@@ -127,6 +127,37 @@ func Test_SaveConfig_Handle_KeepsTheTodoSyncSwitch_WhenOmitted(t *testing.T) {
 
 // Feature: 儲存設定
 //
+//	Scenario: 請求沒帶 miniapp 區塊時保留原值，帶了就用帶的值
+//	  Given 已存了啟用 Mini App 的設定
+//	  When 儲存一份沒帶 miniapp 的設定，再儲存一份帶關閉的 miniapp 的設定
+//	  Then 前者仍是啟用，後者關閉；啟用卻沒有對外網址的設定被拒
+//
+// spectra-scenario: telegram-mini-app / Enabling without a public URL is rejected
+func Test_SaveConfig_Handle_KeepsTheMiniAppBlock_WhenOmitted(t *testing.T) {
+	stored := buildValidConfig()
+	stored.MiniApp = settingsdomain.MiniAppConfig{Enabled: true, Port: 8767, PublicURL: "https://tb.example.com"}
+	repository := &memoryRepository{result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: stored}}
+	handler := command.NewSaveConfig(repository, &fakeRuntime{isPortFree: true})
+	enabledWithoutURL := buildValidConfig()
+	enabledWithoutURL.MiniApp.Enabled = true
+
+	omittedErr := handler.Handle(context.Background(), dto.SaveConfigInput{Config: buildValidConfig()})
+	omitted := repository.saved.MiniApp
+	givenErr := handler.Handle(context.Background(), dto.SaveConfigInput{Config: buildValidConfig(), HasMiniApp: true})
+	given := repository.saved.MiniApp
+	rejectedErr := handler.Handle(context.Background(), dto.SaveConfigInput{Config: enabledWithoutURL, HasMiniApp: true})
+
+	var validation *dto.ValidationError
+	if omittedErr != nil || givenErr != nil || omitted != stored.MiniApp || given.Enabled {
+		t.Fatalf("omitted kept %+v, given %+v (errors %v %v)", omitted, given, omittedErr, givenErr)
+	}
+	if !errors.As(rejectedErr, &validation) || len(validation.Fields) != 1 || validation.Fields[0].Field != "miniapp.enabled" {
+		t.Fatalf("rejected err = %v", rejectedErr)
+	}
+}
+
+// Feature: 儲存設定
+//
 //	Scenario: 首次儲存時 mcp.token 為遮罩值就產生新的
 //	  Given 資料庫沒有設定
 //	  When 儲存的 mcp.token 是遮罩值

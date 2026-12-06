@@ -186,6 +186,7 @@ async function refreshStatus() {
     updateSettingsState();
   }
   updatePortConflict(res);
+  if (typeof renderMiniAppStatus === 'function') renderMiniAppStatus(res.miniapp);
   if (waitingForApply) settleApplyNotice(waitingForApply, res);
   setText('runtime-info', 'v' + res.version + ' · 已運行 ' + formatUptime(res.uptime_seconds) + (res.updateAvailable ? ' · 有新版' : ''));
   if (res.updateAvailable) refreshUpdatePill();

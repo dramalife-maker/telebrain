@@ -15,13 +15,13 @@ var settingKeys = []string{
 	"brain.session_reset_after_hours", "brain.doc_download_retention_hours", "scheduler.poll_interval_seconds",
 	"scheduler.max_lateness_minutes", "inbox.digest_times", "inbox.raw_retention_days", "inbox.summary_retention_days",
 	"inbox.processed_retention_days", "heartbeat.enabled", "heartbeat.interval_minutes", "heartbeat.active_hours",
-	"inbox.user_client_api_id", "inbox.user_client_api_hash", "inbox.advice_enabled", "inbox.show_tab", "features.todo_sync",
+	"inbox.user_client_api_id", "inbox.user_client_api_hash", "inbox.advice_enabled", "inbox.show_tab", "features.todo_sync", "miniapp.enabled", "miniapp.port", "miniapp.public_url",
 	"state.inbox_user_client_configured", "state.onboarding_checklist_dismissed", "state.update_auto_check", "state.update_skipped_version",
 }
 
 // Feature: 設定 key 的註冊表
 //
-//	Scenario: 註冊表恰好是設計對照表的 33 個 key，key 名稱是小寫，只有 state. 開頭的是狀態旗標（settings-sqlite-store: Application settings are stored as key-value rows）
+//	Scenario: 註冊表恰好是設計對照表的 36 個 key，key 名稱是小寫，只有 state. 開頭的是狀態旗標（settings-sqlite-store: Application settings are stored as key-value rows）
 //	  Given 註冊表
 //	  When 列出所有 key
 //	  Then 與對照表的 key 與順序相同；每個 key 是小寫；狀態旗標與更新偏好恰好是四個 state. key；查不到的 key 不在表內
@@ -53,6 +53,7 @@ func Test_Registry_ListsTheDesignTable(t *testing.T) {
 // spectra-scenario: settings-sqlite-store / Missing key reads its default
 // spectra-scenario: todo-sync-feature-toggle / Default is off
 // spectra-scenario: settings-web-ui / Default shows the tab
+// spectra-scenario: telegram-mini-app / Disabled by default
 func Test_Registry_DefaultsMatchTheFirstRunTemplate(t *testing.T) {
 	var config Config
 
@@ -66,7 +67,7 @@ func Test_Registry_DefaultsMatchTheFirstRunTemplate(t *testing.T) {
 		"chat": {config.Chat.Token + "|" + string(rune(config.Chat.GroupID)), template.Chat.Token + "|" + string(rune(template.Chat.GroupID))},
 		"mcp":  {config.MCP, template.MCP}, "brain": {config.Brain, template.Brain}, "scheduler": {config.Scheduler, template.Scheduler},
 		"inbox": {config.Inbox, template.Inbox}, "heartbeat": {config.Heartbeat, template.Heartbeat},
-		"features": {config.Features, FeaturesConfig{}},
+		"features": {config.Features, FeaturesConfig{}}, "miniapp": {config.MiniApp, template.MiniApp},
 	} {
 		got, want := pair[0], pair[1]
 		if name == "inbox" {
@@ -106,6 +107,7 @@ func Test_Registry_RowsRoundTripAConfig(t *testing.T) {
 	original.Inbox.UserClientAPIID, original.Inbox.UserClientAPIHash, original.Inbox.AdviceEnabled = &apiID, "hash", true
 	original.Inbox.UserClientConfigured = true
 	original.Features.TodoSync = true
+	original.MiniApp = MiniAppConfig{Enabled: true, Port: 9200, PublicURL: "https://tb.example.com/app"}
 	original.Inbox.ShowTab = false
 	original.Heartbeat.Enabled, original.Heartbeat.IntervalMinutes, original.Heartbeat.ActiveHours = true, 15, &hours
 
@@ -155,12 +157,12 @@ func Test_Registry_EmptyValuesHaveNoRow(t *testing.T) {
 			t.Errorf("%s has a row: %s", key, keys[key])
 		}
 	}
-	for key, want := range map[string]string{"mcp.port": "8765", "chat.group_id": "0", "brain.agent": `"claude-code"`, "brain.display_name": `"助理"`, "heartbeat.enabled": "false", "inbox.digest_times": `["12:30","20:00"]`} {
+	for key, want := range map[string]string{"mcp.port": "8765", "chat.group_id": "0", "brain.agent": `"claude-code"`, "brain.display_name": `"助理"`, "heartbeat.enabled": "false", "inbox.digest_times": `["12:30","20:00"]`, "miniapp.enabled": "false", "miniapp.port": "8767"} {
 		if keys[key] != want {
 			t.Errorf("%s = %q, want %q", key, keys[key], want)
 		}
 	}
-	if err != nil || len(rows) != 18 {
+	if err != nil || len(rows) != 20 {
 		t.Fatalf("err %v, %d rows: %v", err, len(rows), keys)
 	}
 }

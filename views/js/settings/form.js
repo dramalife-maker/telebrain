@@ -8,7 +8,7 @@ function loadBrainBriefingDefault() {
   updateSettingsState();
 }
 // 逐鍵覆蓋的區塊；其餘的值（providers、agents）整個以畫面為準。
-const SETTINGS_SECTIONS = ['chat', 'mcp', 'brain', 'heartbeat', 'scheduler', 'inbox', 'features'];
+const SETTINGS_SECTIONS = ['chat', 'mcp', 'brain', 'heartbeat', 'scheduler', 'inbox', 'features', 'miniapp'];
 
 // collect 是要送出的整份設定：以 savedConfig（最近一次讀到或存成功的整份設定）的深複製為底，再蓋上畫面欄位，
 // 沒有畫面欄位的鍵必須原樣送回。區塊裡的清單與對照表（allowed、白名單）整個以畫面為準。
@@ -84,6 +84,11 @@ function collectFields() {
     features: {
       todo_sync: el('f-features.todo_sync').checked,
     },
+    miniapp: {
+      enabled: el('f-miniapp.enabled').checked,
+      port: num('f-miniapp.port'),
+      public_url: val('f-miniapp.public_url').trim(),
+    },
     providers: collectProviders(),
     agents: collectAgents(),
   };
@@ -132,6 +137,11 @@ function fillForm(config) {
   setVal('f-heartbeat.active_hours', heartbeat.active_hours || '');
   if (typeof renderHeartbeatSummary === 'function') renderHeartbeatSummary();
   el('f-features.todo_sync').checked = !!config.features?.todo_sync;
+  const miniapp = config.miniapp || {};
+  el('f-miniapp.enabled').checked = !!miniapp.enabled;
+  setVal('f-miniapp.port', miniapp.port ?? 8767);
+  setVal('f-miniapp.public_url', miniapp.public_url || '');
+  renderMiniAppSection();
   setVal('f-scheduler.poll_interval_seconds', config.scheduler && config.scheduler.poll_interval_seconds);
   setVal('f-scheduler.max_lateness_minutes', config.scheduler && config.scheduler.max_lateness_minutes);
 
@@ -160,6 +170,7 @@ function sectionFor(field) {
   if (field.startsWith('brain.')) return 'brain';
   if (field.startsWith('heartbeat.')) return 'heartbeat';
   if (field.startsWith('features.')) return 'features';
+  if (field.startsWith('miniapp.')) return 'miniapp';
   if (field.startsWith('agents')) return 'agents';
   if (field.startsWith('providers')) return 'models';
   return null;

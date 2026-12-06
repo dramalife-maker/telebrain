@@ -510,6 +510,7 @@ var (
 	RouteSet = wire.NewSet(
 		provideStatusController,
 		provideViews,
+		provideMiniApp,
 		provideLogs,
 		routers.NewConsole,
 	)

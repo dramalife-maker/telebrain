@@ -44,10 +44,11 @@ func (response Response) DecodeObject(t testing.TB) map[string]any {
 	return object
 }
 
-// RequestOpts overrides the Host header and adds an Origin header.
+// RequestOpts overrides the Host header and adds an Origin or Authorization header.
 type RequestOpts struct {
-	Host   string
-	Origin string
+	Host          string
+	Origin        string
+	Authorization string
 }
 
 // Do sends method path with an optional JSON body.
@@ -74,6 +75,9 @@ func (console *Console) Do(ctx context.Context, method, path string, body any, o
 		}
 		if opt.Origin != "" {
 			request.Header.Set("Origin", opt.Origin)
+		}
+		if opt.Authorization != "" {
+			request.Header.Set("Authorization", opt.Authorization)
 		}
 	}
 

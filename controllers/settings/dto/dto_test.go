@@ -23,6 +23,7 @@ func Test_SaveConfigRequest_UnmarshalJSON_RecordsPresence_Table(t *testing.T) {
 		wantTodoSync         bool
 		wantDisplayName      bool
 		wantShowTab          bool
+		wantMiniApp          bool
 	}{
 		{name: "neither field", body: `{` + baseConfigJSON + `}`, wantHeartbeatMinutes: 30},
 		{name: "heartbeat only", body: `{` + baseConfigJSON + `,"heartbeat":{"interval_minutes":5}}`, wantHeartbeat: true, wantHeartbeatMinutes: 5},
@@ -32,6 +33,7 @@ func Test_SaveConfigRequest_UnmarshalJSON_RecordsPresence_Table(t *testing.T) {
 		{name: "todo sync only", body: `{` + baseConfigJSON + `,"features":{"todo_sync":false}}`, wantTodoSync: true, wantHeartbeatMinutes: 30},
 		{name: "features without todo sync", body: `{` + baseConfigJSON + `,"features":{}}`, wantHeartbeatMinutes: 30},
 		{name: "display name only", body: `{"chat":{"token":"t","allowed":{},"group_id":0,"admin_id":0},"mcp":{"token":"t"},"brain":{"display_name":""},"providers":[],"agents":{}}`, wantDisplayName: true, wantHeartbeatMinutes: 30},
+		{name: "miniapp block", body: `{` + baseConfigJSON + `,"miniapp":{"enabled":false}}`, wantMiniApp: true, wantHeartbeatMinutes: 30},
 		{name: "defaults key is ignored", body: `{` + baseConfigJSON + `,"defaults":{"brain_briefing":"x"}}`, wantHeartbeatMinutes: 30},
 	}
 	for _, testCase := range tests {
@@ -42,7 +44,7 @@ func Test_SaveConfigRequest_UnmarshalJSON_RecordsPresence_Table(t *testing.T) {
 				t.Fatalf("Unmarshal: %v", err)
 			}
 
-			if request.HasHeartbeat != testCase.wantHeartbeat || request.HasAdviceEnabled != testCase.wantAdviceEnabled || request.HasTodoSync != testCase.wantTodoSync || request.HasDisplayName != testCase.wantDisplayName || request.HasShowTab != testCase.wantShowTab || request.Config.Heartbeat.IntervalMinutes != testCase.wantHeartbeatMinutes {
+			if request.HasHeartbeat != testCase.wantHeartbeat || request.HasAdviceEnabled != testCase.wantAdviceEnabled || request.HasTodoSync != testCase.wantTodoSync || request.HasDisplayName != testCase.wantDisplayName || request.HasShowTab != testCase.wantShowTab || request.HasMiniApp != testCase.wantMiniApp || request.Config.Heartbeat.IntervalMinutes != testCase.wantHeartbeatMinutes {
 				t.Fatalf("request = %+v", request)
 			}
 		})

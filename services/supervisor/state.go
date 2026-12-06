@@ -25,6 +25,7 @@ type State struct {
 	// occupied is the port that kept the running mode from starting, nil unless that is why setup mode is on.
 	occupied   *uint16
 	mcpToken   string
+	miniApp    runtimedomain.MiniAppStatus
 	address    string
 	onSetup    func(url string)
 	onStarted  func()
@@ -47,6 +48,7 @@ func (state *State) Snapshot() runtimedomain.Snapshot {
 		SettingsPendingApply: state.hasPending.Load(),
 		OccupiedPort:         state.occupied,
 		StartupComplete:      state.started,
+		MiniApp:              state.miniApp,
 	}
 }
 
@@ -124,7 +126,14 @@ func (state *State) enterSetup(cause setupCause, address string) {
 	defer state.mutex.Unlock()
 	state.mode, state.reason, state.boundPort, state.mcpToken, state.startedAt = entity.ModeSetup, &cause.reason, nil, "", time.Now()
 	state.address, state.occupied = address, cause.occupiedPort
-	state.started = false
+	state.started, state.miniApp = false, runtimedomain.MiniAppStatus{}
+}
+
+// setMiniApp records the state of the Mini App listener.
+func (state *State) setMiniApp(status runtimedomain.MiniAppStatus) {
+	state.mutex.Lock()
+	defer state.mutex.Unlock()
+	state.miniApp = status
 }
 
 // completeStartup records that running mode has finished starting and tells the OnStarted listener.
@@ -143,6 +152,6 @@ func (state *State) enterRunning(port uint16, mcpToken string) {
 	defer state.mutex.Unlock()
 	state.mode, state.reason, state.boundPort, state.mcpToken, state.startedAt = entity.ModeRunning, nil, &port, mcpToken, time.Now()
 	state.address, state.occupied = net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port))), nil
-	state.started = false
+	state.started, state.miniApp = false, runtimedomain.MiniAppStatus{}
 	state.hasPending.Store(false)
 }

@@ -370,6 +370,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	selfupdateController := selfupdate.NewController(manager)
 	extras := provideConsoleExtras(followupController, calendarController, changelogController, modelsController, brainController, portcheckController, scheduledraftController, setupController, onboardingController, featureSwitch, hometopicsController, agenthomeController, selfupdateController)
 	console := routers.NewConsole(controller, statusController, eventsController, todoController, todotypeController, todosyncController, memoryController, projectController, scheduleController, sessionController, mcpController, viewsController, logsController, userclientController, inboxController, testticksController, extras, state)
+	miniApp := provideMiniApp(console)
 	supervisorConversation := provideConversation(conversationService, turnLog, topicRecord)
 	todosyncDependencies := provideTodoSyncDependencies(syncRepository, syncRepository, todoTypeRepository, syncRepository, remote, hub, optionsFetcher, featureSwitch)
 	todosyncService := todosync.NewService(todosyncDependencies, runner)
@@ -378,7 +379,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	userclientService := provideUserClientService(options, settingsRepository, userclientHub, disableUserClient, capture, inboxFeed)
 	inboxService := provideInboxService(digest, root, inboxCandidateRepository, adviceRunner)
 	writer := provideOutput()
-	supervisorDependencies := provideSupervisorDependencies(settingsRepository, state, applyGate, console, supervisorConversation, todosyncService, userclientService, inboxService, getBrainInfo, telegramBaseURL, writer)
+	supervisorDependencies := provideSupervisorDependencies(settingsRepository, state, applyGate, console, miniApp, supervisorConversation, todosyncService, userclientService, inboxService, getBrainInfo, telegramBaseURL, writer)
 	supervisorSupervisor := provideSupervisor(supervisorDependencies)
 	watcher := provideEventWatcher(hub, state, brainController, onboardingController, manager, options)
 	app := NewApp(supervisorSupervisor, state, watcher, manager)
@@ -470,6 +471,7 @@ var (
 	RouteSet = wire.NewSet(
 		provideStatusController,
 		provideViews,
+		provideMiniApp,
 		provideLogs, routers.NewConsole,
 	)
 )

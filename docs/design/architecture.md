@@ -8,6 +8,7 @@
 - 對外只開一個 HTTP listener，固定綁 `127.0.0.1`，port 為設定的 `mcp.port`（預設 8765）。同一個 Fiber 應用同時提供：
   - 大腦使用的 MCP 端點（Streamable HTTP，需 token）。
   - 控制台頁面、`/api/*`、`/settings/api/*` 與 `/api/events`（SSE）。
+- 手機 Mini App 開啟時（`miniapp.enabled`，預設關閉）另有第二個 HTTP listener，只綁 `127.0.0.1:<miniapp.port>`（預設 8767），由 Cloudflare Tunnel 接到公開的 HTTPS 網址；它只提供 Mini App 的靜態檔（`views/mini/`、`views/js/shared/`）與 `/mini/api/*` 白名單 API，其餘路徑一律 404（見第 7 節）。
 - 執行模式：設定完整時為 running；設定缺漏、無效或啟動失敗時退回 setup 模式，只提供設定頁（`services/supervisor`）。預設在前景執行；Windows 的系統匣版（`make build-desktop`）不帶旗標或以 `--tray` 啟動系統匣常駐模式，資料庫預設在執行檔旁，視窗由 Wails v3（WebView2）承載同一個 HTTP 介面。
 - 資料目錄（與資料庫同層）：`.brain/`（`HEARTBEAT.md`、收件匣 JSONL、分類器與待辦 sink 的 agent 工作目錄、暫存檔）、`logs/`（系統匣模式的每日日誌，保留 7 天）。
 
@@ -53,7 +54,7 @@
 
 1. 開啟 SQLite（執行 `cmd/rdbms/migrate` 的遷移；事件中心建立時以 `rdbms.Observe` 註冊資料表寫入觀察）、載入設定。
 2. 建立 Telegram client、使用者帳號 hub、MCP 工具與 relay、大腦、主動建議 runner（依賴由 Wire 組裝，見 `cmd/server/wire.go`）。
-3. 綁定 HTTP listener，合併 MCP 與控制台路由後開始服務。
+3. 綁定 HTTP listener，合併 MCP 與控制台路由後開始服務；`miniapp.enabled` 時再啟動 Mini App 的 listener（啟動失敗只寫進狀態與日誌，不影響其他部分）並設定 bot 的選單按鈕。
 4. 大腦就緒後註冊 Telegram callback 處理器（收件匣按鈕、建議按鈕），啟動背景任務。
 
 ### 4.2 背景任務
@@ -61,6 +62,7 @@
 | 任務 | 週期 | 做什麼 |
 |---|---|---|
 | HTTP server | 常駐 | MCP、控制台、SSE |
+| Mini App server | 常駐（`miniapp.enabled` 時，隨套用設定啟停） | 手機 Mini App 的頁面與 `/mini/api/*`（`services/supervisor/miniapp.go`） |
 | Telegram dispatcher | 常駐 | 收 Bot 訊息與 callback，分派到大腦或對應 session |
 | 排程器 | 每 `scheduler.poll_interval_seconds`（預設 30 秒） | 找到期排程並以 agent 執行 |
 | 心跳 | 依設定的分鐘間隔與活動時段 | 喚醒主對話 agent |
@@ -132,6 +134,7 @@
 ## 7. 安全邊界
 
 - HTTP 只綁 loopback，API 檢查同源與 Host。
+- Mini App listener 是唯一可能被公開網址連到的入口：預設關閉；`Host` 必須是 `miniapp.public_url` 的主機（否則 421）；只有擁有者的 Telegram 帳號能取得通行證（`initData` 簽章、5 分鐘內、`user.id` 等於 `chat.admin_id`），通行證 1 小時、只存雜湊在記憶體、續期最多從登入起 8 小時；`/mini/api/*` 只有白名單內的控制台路由（`routers/miniapp.go`），設定、MCP、Agent、排程、記憶寫入與自我更新都不存在於該 listener；請求有頻率限制、5xx 內容遮蔽與存取日誌。
 - Telegram：只處理允許名單內使用者的訊息與按鈕；建議按鈕需與通知訊息相符。
 - 收件匣內容視為不可信：分類、分析、再判斷都在無工具、拒絕權限的獨立 session 執行，輸入以不可信區塊包住。
 - 大腦讀檔限制在已啟用的專案目錄內（權限閘）。

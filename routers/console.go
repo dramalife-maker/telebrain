@@ -117,6 +117,39 @@ func NewConsole(
 	return &Console{settings: settings, status: status, events: events, todos: todos, todoTypes: todoTypes, todoSync: todoSync, memories: memories, projects: projects, schedules: schedules, sessions: sessions, mcp: mcp, views: views, logs: logs, userClient: userClient, inbox: inbox, ticks: ticks, extras: extras, runtime: runtime}
 }
 
+// registerInboxRoutes installs the inbox routes under router; the Mini App serves the same set under its own prefix.
+func (console *Console) registerInboxRoutes(router fiber.Router) {
+	router.Get("/inbox", handler.ResponseHandler(console.inbox.List))
+	router.Post("/inbox/candidates/:id/accept", handler.EmptyHandler(console.inbox.Accept))
+	router.Post("/inbox/candidates/:id/dismiss", handler.EmptyHandler(console.inbox.Dismiss))
+	router.Post("/inbox/candidates/:id/restore", handler.EmptyHandler(console.inbox.Restore))
+	router.Post("/inbox/advice/:id/accept", handler.EmptyHandler(console.inbox.AcceptAdvice))
+	router.Post("/inbox/advice/:id/dismiss", handler.EmptyHandler(console.inbox.DismissAdvice))
+	router.Post("/inbox/advice/:id/restore", handler.EmptyHandler(console.inbox.RestoreAdvice))
+	router.Get("/inbox/advice/:id/thread", handler.EmptyHandler(console.inbox.Thread))
+	router.Get("/inbox/advice/:id", handler.EmptyHandler(console.inbox.Advice))
+	router.Get("/inbox/advice/:id/images/:message_id", handler.EmptyHandler(console.inbox.Image))
+	router.Post("/inbox/advice/:id/messages", handler.EmptyHandler(console.inbox.SendMessage))
+	router.Post("/inbox/advice/:id/proposal/adopt", handler.EmptyHandler(console.inbox.AdoptProposal))
+	router.Post("/inbox/advice/:id/proposal/discard", handler.EmptyHandler(console.inbox.DiscardProposal))
+	router.Post("/inbox/advice/:id/session/reset", handler.EmptyHandler(console.inbox.ResetSession))
+	router.Post("/inbox/advice/:id/memo", handler.EmptyHandler(console.inbox.SaveMemo))
+	router.Post("/inbox/advice/:id/kind", handler.EmptyHandler(console.inbox.SetKind))
+	router.Get("/inbox/advice/:id/related", handler.EmptyHandler(console.inbox.Related))
+}
+
+// registerTodoRoutes installs the todo routes under router; the Mini App serves the same set under its own prefix.
+func (console *Console) registerTodoRoutes(router fiber.Router) {
+	todos := router.Group("/todos", middleware.RequireRunning(console.runtime, todosUnavailableMessage))
+	{
+		todos.Get("", handler.ResponseHandler(console.todos.List))
+		todos.Post("", handler.BodyHandler(console.todos.Create, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+		todos.Get("/completed", handler.QueryHandler(console.todos.ListCompleted))
+		todos.Get("/:id", handler.ResponseHandler(console.todos.Get))
+		todos.Patch("/:id", handler.BodyHandler(console.todos.Update, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+	}
+}
+
 // Register installs every route on app; the same-origin guard covers the pages, /static, /api and /settings/api,
 // and /mcp carries its own token check.
 func (console *Console) Register(app *fiber.App) {
@@ -135,32 +168,8 @@ func (console *Console) Register(app *fiber.App) {
 		api.Get("/events", console.events.Get)
 		api.Get("/logs", handler.ResponseHandler(console.logs.Get))
 
-		api.Get("/inbox", handler.ResponseHandler(console.inbox.List))
-		api.Post("/inbox/candidates/:id/accept", handler.EmptyHandler(console.inbox.Accept))
-		api.Post("/inbox/candidates/:id/dismiss", handler.EmptyHandler(console.inbox.Dismiss))
-		api.Post("/inbox/candidates/:id/restore", handler.EmptyHandler(console.inbox.Restore))
-		api.Post("/inbox/advice/:id/accept", handler.EmptyHandler(console.inbox.AcceptAdvice))
-		api.Post("/inbox/advice/:id/dismiss", handler.EmptyHandler(console.inbox.DismissAdvice))
-		api.Post("/inbox/advice/:id/restore", handler.EmptyHandler(console.inbox.RestoreAdvice))
-		api.Get("/inbox/advice/:id/thread", handler.EmptyHandler(console.inbox.Thread))
-		api.Get("/inbox/advice/:id", handler.EmptyHandler(console.inbox.Advice))
-		api.Get("/inbox/advice/:id/images/:message_id", handler.EmptyHandler(console.inbox.Image))
-		api.Post("/inbox/advice/:id/messages", handler.EmptyHandler(console.inbox.SendMessage))
-		api.Post("/inbox/advice/:id/proposal/adopt", handler.EmptyHandler(console.inbox.AdoptProposal))
-		api.Post("/inbox/advice/:id/proposal/discard", handler.EmptyHandler(console.inbox.DiscardProposal))
-		api.Post("/inbox/advice/:id/session/reset", handler.EmptyHandler(console.inbox.ResetSession))
-		api.Post("/inbox/advice/:id/memo", handler.EmptyHandler(console.inbox.SaveMemo))
-		api.Post("/inbox/advice/:id/kind", handler.EmptyHandler(console.inbox.SetKind))
-		api.Get("/inbox/advice/:id/related", handler.EmptyHandler(console.inbox.Related))
-
-		todos := api.Group("/todos", middleware.RequireRunning(console.runtime, todosUnavailableMessage))
-		{
-			todos.Get("", handler.ResponseHandler(console.todos.List))
-			todos.Post("", handler.BodyHandler(console.todos.Create, handler.WithUnmarshalMessage(requestUnparsableMessage)))
-			todos.Get("/completed", handler.QueryHandler(console.todos.ListCompleted))
-			todos.Get("/:id", handler.ResponseHandler(console.todos.Get))
-			todos.Patch("/:id", handler.BodyHandler(console.todos.Update, handler.WithUnmarshalMessage(requestUnparsableMessage)))
-		}
+		console.registerInboxRoutes(api)
+		console.registerTodoRoutes(api)
 
 		todoTypes := api.Group("/todo-types", middleware.RequireRunning(console.runtime, typesUnavailableMessage))
 		{

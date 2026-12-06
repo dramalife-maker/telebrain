@@ -35,7 +35,7 @@ func Test_SaveConfig_Handle_PicksAFreePort_FirstStart(t *testing.T) {
 	}{
 		{name: "default free", state: settingsdomain.LoadStateEmpty, requested: 8765, want: 8765},
 		{name: "default taken", state: settingsdomain.LoadStateEmpty, requested: 8765, busy: map[uint16]bool{8765: true}, want: 8766},
-		{name: "two taken", state: settingsdomain.LoadStateEmpty, requested: 8765, busy: map[uint16]bool{8765: true, 8766: true}, want: 8767},
+		{name: "two taken, 8767 is the Mini App port", state: settingsdomain.LoadStateEmpty, requested: 8765, busy: map[uint16]bool{8765: true, 8766: true}, want: 8768},
 		{name: "invalid stored settings", state: settingsdomain.LoadStateInvalid, requested: 8765, busy: map[uint16]bool{8765: true}, want: 8766},
 		{name: "another port taken", state: settingsdomain.LoadStateEmpty, requested: 9100, busy: map[uint16]bool{9100: true}, want: 8765},
 		{name: "another port free", state: settingsdomain.LoadStateEmpty, requested: 9100, want: 9100},

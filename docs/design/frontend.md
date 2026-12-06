@@ -11,6 +11,7 @@ views/
 │   ├── tokens.css      # 色彩、狀態色票、圓角、字級、等寬字型等 CSS 自訂屬性與全域 body 基礎設定
 │   ├── shell.css       # 外層 shell 版面、頂部導覽列、頁面操作標題列、狀態膠囊、焦點樣式、日期／時間欄位空白提示、按鈕動態偏好過渡
 │   └── pages.css       # 各工具面板專屬樣式（overview, calendar, schedule, data, settings）、工具側欄導覽（nav.side）
+├── mini/               # 手機 Mini App 的頁面（由第二個 listener 的 `/` 與 `/mini/*` 提供，不屬於控制台；目前是佔位頁 index.html 與 placeholder.js，不得有行內 script／style，CSP 不允許）
 └── js/
     ├── core/           # 基礎 DOM 工具、跨檔全域狀態、全域 banner、即時事件
     │   ├── dom.js      # el, setText, val, setVal, num, optStr, optNum, parseIdList, parseThreadList, formatThreadList, escapeHtml
@@ -66,6 +67,7 @@ views/
     │   ├── todo-sync.js  # 外部同步（顯示在自動化工具的「外部同步」區塊，不在設定頁）：間隔、預設連接器、連接器卡片（上次同步、套用的類型、參數選項、待重試與缺參數待辦），以及置中對話框裡的三步連接器編輯器（連線、對應欄位、試推與儲存；原始範本文字框是欄位對照表的唯一資料來源）
     │   ├── brain-guides.js # 各 AI Provider 的安裝與登入教學（install／login 步驟、可複製指令、官方連結）
     │   ├── brain-setup.js # 精靈的「選擇 AI Provider」步驟（startBrainSetup）與共用的教學節點（brainGuideNodes）、握手（handshakeResult）
+    │   ├── miniapp.js  # 手機 Mini App 區：監聽狀態（`GET /api/status` 的 `miniapp`，由 status.js 呼叫 renderMiniAppStatus）與隨連接埠、對外網址更新的 Cloudflare Tunnel 步驟（用 brain-setup.js 的 brainStepList）
     │   ├── providers.js # AI Provider 區所選分頁：安裝狀態、重新檢查、教學、限制、各 Provider 的指令／參數／環境變數編輯與建立 Agent（collectProviders, defaultProviderId, validateProviderInputs, markProvidersSaved）；agent 列的 Provider 選項由它提供
     │   ├── setup.js    # 首次設定精靈：步驟列與一次一步、token 格式檢查、對話偵測（POST /settings/api/setup/detect）、續填 cookie、啟動前摘要、儲存並啟動（submitFirstStart，POST /settings/api/setup/start）、啟動步驟（轉到執行中控制台並等啟動完成）與完成畫面（refreshSetupSteps, enterSetupMode, showSetupStarting, awaitStartup, showCompletionView）
     │   ├── port-conflict.js # 設定模式因 port 被占用時的頁面與「改用空的 port」（POST /settings/api/setup/use-free-port）
@@ -97,7 +99,7 @@ views/
 
 ## 3. 內嵌與建置
 
-`views/views.go` 以 `//go:embed index.html css js` 在編譯期把檔案內嵌進執行檔，執行時不讀磁碟：
+`views/views.go` 以 `//go:embed index.html css js mini` 在編譯期把檔案內嵌進執行檔，執行時不讀磁碟：
 
 - 修改 HTML、CSS 或 JS 後必須重新建置（`go run .` 或 `make build`）才會生效；執行中的執行檔不受檔案變更影響。
 - 執行檔自帶前端檔案，可以複製到任何機器獨立執行，不依賴原始碼目錄。

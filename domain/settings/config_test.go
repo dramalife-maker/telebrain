@@ -180,7 +180,7 @@ func Test_Config_UnmarshalJSON_UsesRustErrorText_Table(t *testing.T) {
 		{
 			name:      "unknown top-level field",
 			overrides: map[string]any{"surprise": 1},
-			want:      "unknown field `surprise`, expected one of `chat`, `mcp`, `brain`, `scheduler`, `inbox`, `heartbeat`, `features`, `providers`, `agents`",
+			want:      "unknown field `surprise`, expected one of `chat`, `mcp`, `brain`, `scheduler`, `inbox`, `heartbeat`, `features`, `miniapp`, `providers`, `agents`",
 		},
 		{
 			name:      "unknown mcp field",
