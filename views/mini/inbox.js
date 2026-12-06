@@ -7,6 +7,8 @@ const miniInbox = {
   // 建議 id → 圖片的 blob: 網址；詳情關閉時全部釋放
   photos: new Map(),
   memoStates: new Map(),
+  // 已記下的記憶全文：記憶 id → GET /memories 的一列；null 是讀過但已不存在（被刪除），沒有這個 id 是還沒讀到
+  savedRows: new Map(),
   busy: new Set(),
   closeDetail: null,
 };
@@ -174,6 +176,7 @@ async function miniInboxOpen(id) {
   miniLoadPhotos(advice);
   miniLoadDetailThread(advice);
   miniLoadRelated(advice);
+  miniLoadSavedMemories(advice);
 }
 
 function miniInboxClose() {
@@ -306,16 +309,82 @@ function miniProposalBox(advice) {
   return box;
 }
 
+function miniOwnMemoryIds(advice) {
+  return new Set((advice.memories || []).map(memory => memory.id));
+}
+
+// miniSimilarChoices 是記憶草稿旁的新增／取代單選；這則建議自己存過的記憶不列。
+function miniSimilarChoices(advice, state) {
+  const own = miniOwnMemoryIds(advice);
+  const related = ((miniInbox.related && miniInbox.related.memories) || []).filter(memory => !own.has(memory.id));
+  if (related.length === 0) return null;
+  const choices = miniEl('fieldset', 'sim');
+  choices.appendChild(miniEl('legend', null, '相似的記憶'));
+  const options = [[null, '新增一筆'], ...related.map(memory => [memory.id, '取代 #' + memory.id + ' ' + memory.display_title + (memory.expired ? '（已過期）' : '')])];
+  for (const [value, label] of options) {
+    const row = miniEl('label');
+    const radio = miniEl('input');
+    radio.type = 'radio';
+    radio.name = 'mini-memo-replace';
+    radio.checked = state.replaceId === value;
+    radio.addEventListener('change', () => { state.replaceId = value; });
+    row.append(radio, miniEl('span', null, label));
+    choices.appendChild(row);
+  }
+  return choices;
+}
+
+function miniMemoExpiry(row) {
+  if (!row.expires_at) return '永久';
+  return row.expired ? memoryDayLabel(row.expires_at) + ' 已過期' : '有效到 ' + memoryDayLabel(row.expires_at);
+}
+
+// miniSavedCard 是一筆已記下的記憶：實際存進去的標題、內容、標籤與有效期；isLast 的那張帶「再記一筆」。
+function miniSavedCard(advice, memory, isLast) {
+  const row = miniInbox.savedRows.get(memory.id);
+  const card = miniEl('div', 'saved');
+  card.dataset.id = String(memory.id);
+  const head = miniEl('div', 'hd');
+  head.appendChild(iconSvg('check'));
+  head.appendChild(document.createTextNode(row === null ? '已記下 #' + memory.id + '（這筆記憶已刪除）' : '已記下 #' + memory.id));
+  card.appendChild(head);
+  if (row !== null) card.appendChild(miniEl('div', 'mt', row ? row.title || row.display_title : memory.display_title));
+  if (row) card.appendChild(miniEl('p', 'mc', row.content || ''));
+  const foot = miniEl('div', 'foot');
+  const chips = miniEl('div', 'chips');
+  if (row && row.tag) chips.appendChild(miniEl('span', 'chip', '# ' + row.tag));
+  if (row) chips.appendChild(miniEl('span', 'chip' + (row.expired ? ' exp' : ''), miniMemoExpiry(row)));
+  foot.appendChild(chips);
+  if (isLast) {
+    const more = miniButton('再記一筆', 'more', () => miniMemoSheet(advice, true));
+    more.id = 'mini-memo-more';
+    more.prepend(iconSvg('plus'));
+    foot.appendChild(more);
+  }
+  card.appendChild(foot);
+  return card;
+}
+
+// miniMemoCards 是詳情裡的記憶區：記下過就是每筆一張綠色「已記下」卡（依 id），否則是紫色草稿卡。
+function miniMemoCards(advice) {
+  const saved = advice.memories || [];
+  if (saved.length > 0) {
+    const memories = [...saved].sort((a, b) => a.id - b.id);
+    return memories.map((memory, index) => miniSavedCard(advice, memory, index === memories.length - 1));
+  }
+  const card = miniMemoCard(advice);
+  return card ? [card] : [];
+}
+
 function miniMemoCard(advice) {
   const state = miniMemoState(advice);
-  const saved = advice.memories || [];
-  if (!advice.memo && !state.open && saved.length === 0) return null;
+  if (!advice.memo && !state.open) return null;
   const card = miniEl('div', 'memo');
   card.id = 'mini-memo';
   const head = miniEl('div', 'hd');
   head.appendChild(iconSvg('bookmark'));
   head.appendChild(document.createTextNode('記憶草稿'));
-  const edit = miniButton('', 'ed', () => miniMemoSheet(advice));
+  const edit = miniButton('', 'ed', () => miniMemoSheet(advice, false));
   edit.setAttribute('aria-label', '編輯記憶草稿');
   edit.appendChild(iconSvg('pencil'));
   head.appendChild(edit);
@@ -324,24 +393,8 @@ function miniMemoCard(advice) {
   if (draft.tag) chips.appendChild(miniEl('span', 'chip', '# ' + draft.tag));
   chips.appendChild(miniEl('span', 'chip' + (draft.expires_at ? ' exp' : ''), draft.expires_at ? '有效到 ' + memoryDayLabel(draft.expires_at) : '永久'));
   card.append(head, miniEl('div', 'mt', draft.title), miniEl('p', 'mc', draft.content), chips);
-  const related = (miniInbox.related && miniInbox.related.memories) || [];
-  if (related.length > 0) {
-    const choices = miniEl('fieldset', 'sim');
-    choices.appendChild(miniEl('legend', null, '相似的記憶'));
-    const options = [[null, '新增一筆'], ...related.map(memory => [memory.id, '取代 #' + memory.id + ' ' + memory.display_title + (memory.expired ? '（已過期）' : '')])];
-    for (const [value, label] of options) {
-      const row = miniEl('label');
-      const radio = miniEl('input');
-      radio.type = 'radio';
-      radio.name = 'mini-memo-replace';
-      radio.checked = state.replaceId === value;
-      radio.addEventListener('change', () => { state.replaceId = value; });
-      row.append(radio, miniEl('span', null, label));
-      choices.appendChild(row);
-    }
-    card.appendChild(choices);
-  }
-  if (saved.length > 0) card.appendChild(miniEl('p', 'note', '已記下：' + saved.map(memory => '#' + memory.id + ' ' + memory.display_title).join('、')));
+  const choices = miniSimilarChoices(advice, state);
+  if (choices) card.appendChild(choices);
   card.appendChild(miniEl('p', 'note', '內容來自收件匣，存之前請確認'));
   if (state.error) {
     const error = miniEl('p', 'form-error', state.error);
@@ -350,7 +403,6 @@ function miniMemoCard(advice) {
   }
   return card;
 }
-
 function miniRelatedCard() {
   const related = miniInbox.related;
   if (!related) return null;
@@ -402,6 +454,7 @@ function miniActionBar(advice) {
   const discuss = miniButton('', 'g', () => miniThreadOpen(advice));
   discuss.setAttribute('aria-label', '討論');
   discuss.appendChild(iconSvg('chat'));
+  const hasSaved = (advice.memories || []).length > 0;
   const memo = miniButton('記下來', '', () => miniMemoPrimary(advice));
   memo.id = 'mini-memo-save';
   memo.disabled = miniMemoState(advice).saving;
@@ -411,19 +464,23 @@ function miniActionBar(advice) {
   const dismiss = miniButton('', 'r', () => miniDismissAdvice(advice));
   dismiss.setAttribute('aria-label', '略過');
   dismiss.appendChild(iconSvg('x'));
-  const primary = isInformationalAdvice(advice) ? memo : accept;
-  const secondary = primary === memo ? accept : memo;
-  primary.classList.add('p');
-  secondary.classList.add('g');
+  // 記下過的建議沒有「記下來」（再記一筆在已記下卡上），主按鈕是「加入待辦」
   if (advice.todo_ref) {
     const done = miniEl('span', 'done-ref', '已加入待辦 ' + advice.todo_ref);
     done.id = 'mini-todo-ref';
-    memo.classList.remove('p');
     memo.classList.add('g');
-    bar.append(discuss, done, memo, dismiss);
-  } else {
-    bar.append(discuss, primary, secondary, dismiss);
+    bar.append(discuss, done, ...(hasSaved ? [] : [memo]), dismiss);
+    return bar;
   }
+  const primary = isInformationalAdvice(advice) && !hasSaved ? memo : accept;
+  primary.classList.add('p');
+  if (hasSaved) {
+    bar.append(discuss, accept, dismiss);
+    return bar;
+  }
+  const secondary = primary === memo ? accept : memo;
+  secondary.classList.add('g');
+  bar.append(discuss, primary, secondary, dismiss);
   return bar;
 }
 
@@ -444,7 +501,7 @@ function miniRenderDetail() {
     photos.appendChild(image);
   }
   if (photos.children.length > 0) nodes.push(photos);
-  nodes.push(...[miniReplyDraft(advice), miniProposalBox(advice), miniMemoCard(advice), miniRelatedCard()].filter(Boolean));
+  nodes.push(...[miniReplyDraft(advice), miniProposalBox(advice), ...miniMemoCards(advice), miniRelatedCard()].filter(Boolean));
   nodes.push(miniActionBar(advice));
   page.replaceChildren(...nodes);
   page.scrollTop = scroll;
@@ -480,6 +537,19 @@ async function miniLoadDetailThread(advice) {
   } catch (_) {
     return;
   }
+  if (miniInbox.current && miniInbox.current.id === advice.id) miniRenderDetail();
+}
+
+// miniLoadSavedMemories 讀這則建議存過的記憶全文；已經被刪除的記為 null。
+async function miniLoadSavedMemories(advice) {
+  if ((advice.memories || []).length === 0) return;
+  let rows;
+  try {
+    rows = (await miniApi('GET', '/memories')).memories || [];
+  } catch (_) {
+    return;
+  }
+  for (const memory of advice.memories) miniInbox.savedRows.set(memory.id, rows.find(row => row.id === memory.id) || null);
   if (miniInbox.current && miniInbox.current.id === advice.id) miniRenderDetail();
 }
 
@@ -556,12 +626,13 @@ function miniMemoPrimary(advice) {
   const state = miniMemoState(advice);
   const savedBefore = (advice.memories || []).length > 0;
   if (state.open || (advice.memo && !savedBefore)) miniSaveMemo(advice);
-  else miniMemoSheet(advice);
+  else miniMemoSheet(advice, false);
 }
 
-async function miniSaveMemo(advice) {
+// miniSaveMemo 送出記憶草稿；成功回 true。onError 給了就把錯誤交給它（面板裡顯示），否則顯示在草稿卡。
+async function miniSaveMemo(advice, onError) {
   const state = miniMemoState(advice);
-  if (state.saving) return;
+  if (state.saving) return false;
   const draft = { title: state.draft.title.trim(), content: state.draft.content, tag: state.draft.tag.trim(), expires_at: state.draft.expires_at };
   const body = state.replaceId == null ? draft : { ...draft, replace_id: state.replaceId };
   state.saving = true;
@@ -572,23 +643,27 @@ async function miniSaveMemo(advice) {
     data = await miniApi('POST', '/inbox/advice/' + advice.id + '/memo', body);
   } catch (error) {
     state.saving = false;
-    state.error = error.message;
+    if (onError) onError(error.message);
+    else state.error = error.message;
     miniRenderDetail();
-    return;
+    return false;
   }
   miniInbox.memoStates.delete(advice.id);
   miniHaptic();
   if (data.dismissed) {
     miniLeaveAdvice(advice, '已記下 #' + data.memory_id + ' · 卡片已收進已處理');
-    return;
+    return true;
   }
   const memory = { id: data.memory_id, display_title: draft.title || Array.from(draft.content).slice(0, 30).join('') };
   advice.memories = [...(advice.memories || []).filter(entry => entry.id !== memory.id), memory];
   miniToast('已記下 #' + memory.id);
   miniRenderDetail();
+  miniLoadSavedMemories(advice);
+  return true;
 }
 
-async function miniMemoSheet(advice) {
+// miniMemoSheet 開記憶草稿的編輯面板；saving 為真（已有記下的記憶、再記一筆）時主按鈕是「記下來」，直接送出。
+async function miniMemoSheet(advice, saving) {
   const state = miniMemoState(advice);
   state.open = true;
   const draft = state.draft;
@@ -620,10 +695,24 @@ async function miniMemoSheet(advice) {
   for (const [label, next] of [['+1 週', () => memoryExtended(expires.value, 7, 0)], ['+1 月', () => memoryExtended(expires.value, 0, 1)], ['永久', () => '']]) {
     quick.appendChild(miniButton(label, 'chipbtn', () => { expires.value = next(); }));
   }
-  const done = miniButton('完成編輯', 'full', () => close());
+  const error = miniEl('p', 'form-error');
+  error.hidden = true;
+  const done = miniButton(saving ? '記下來' : '完成編輯', 'full', async () => {
+    if (!saving) return close();
+    draft.title = title.value;
+    draft.tag = tag.value;
+    draft.content = content.value;
+    draft.expires_at = expires.value;
+    done.disabled = true;
+    error.hidden = true;
+    const saved = await miniSaveMemo(advice, message => { error.textContent = message; error.hidden = false; });
+    if (saved) close();
+    else done.disabled = false;
+  });
   const body = miniEl('div');
-  body.append(miniField('標題', title), miniField('標籤', tag), miniField('內容', content), miniField('有效到', expires), quick, suggestions, done);
-  const close = miniOpenSheet('編輯記憶草稿', body, () => {
+  const choices = saving ? miniSimilarChoices(advice, state) : null;
+  body.append(miniField('標題', title), miniField('標籤', tag), miniField('內容', content), miniField('有效到', expires), quick, suggestions, ...(choices ? [choices] : []), error, done);
+  const close = miniOpenSheet(saving ? '再記一筆' : '編輯記憶草稿', body, () => {
     draft.title = title.value;
     draft.tag = tag.value;
     draft.content = content.value;

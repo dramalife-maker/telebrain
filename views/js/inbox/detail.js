@@ -19,15 +19,15 @@ function renderAdviceTodoAction(advice, mainCol) {
   const wrap = document.createElement('div');
   wrap.className = 'inbox-actions-row';
   const dismissBtn = adviceDismissButton(advice);
-  // 知會卡以「記下來」為主要按鈕，待辦卡以「加入待辦」為主
+  // 知會卡以「記下來」為主要按鈕，待辦卡以「加入待辦」為主；已經記下過的建議沒有「記下來」，主按鈕是「加入待辦」
   const informational = isInformationalAdvice(advice);
-  const memoBtn = adviceMemoButton(advice, informational && !advice.todo_ref);
+  const memoBtn = adviceHasSavedMemory(advice) ? null : adviceMemoButton(advice, informational && !advice.todo_ref);
   if (advice.todo_ref) {
     const done = document.createElement('span');
     done.id = 'inbox-advice-todo';
     done.className = 'inbox-advice-todo';
     done.textContent = '已加入待辦 ' + advice.todo_ref;
-    wrap.append(done, memoBtn, dismissBtn);
+    wrap.append(done, ...(memoBtn ? [memoBtn] : []), dismissBtn);
     mainCol.appendChild(wrap);
     return;
   }
@@ -47,7 +47,7 @@ function renderAdviceTodoAction(advice, mainCol) {
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.id = 'inbox-advice-accept';
-  btn.className = informational ? 'inbox-btn-secondary' : 'inbox-btn-primary';
+  btn.className = informational && memoBtn ? 'inbox-btn-secondary' : 'inbox-btn-primary';
   btn.disabled = busy;
   if (busy) btn.textContent = '加入中…';
   else decorateButton(btn, { icon: 'plus', label: '加入待辦', withText: true });
@@ -59,7 +59,7 @@ function renderAdviceTodoAction(advice, mainCol) {
   hint.hidden = !busy;
 
   btn.addEventListener('click', () => { handleAcceptAdvice(advice); });
-  wrap.append(...(informational ? [memoBtn, btn] : [btn, memoBtn]), dismissBtn, hint);
+  wrap.append(...(!memoBtn ? [btn] : informational ? [memoBtn, btn] : [btn, memoBtn]), dismissBtn, hint);
   mainCol.append(errBox, wrap);
 }
 
@@ -882,6 +882,7 @@ function renderAdviceDetail(advice, container, tz) {
   relatedRoot.id = 'inbox-related-root';
   mainCol.appendChild(relatedRoot);
   loadAdviceRelated(advice);
+  loadSavedMemories(advice);
   restoreMemoFocus();
 
   copyBtn.addEventListener('click', async () => {

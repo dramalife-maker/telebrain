@@ -3028,7 +3028,16 @@
   .inbox-memo-similar legend { float: left; width: 100%; padding: 0; font-size: var(--font-small); font-weight: 600; color: var(--subtle); }
   .inbox-memo-choice { display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; cursor: pointer; }
   .inbox-memo-link { min-height: 24px; padding: 0; border: 0; background: transparent; color: var(--accent); font: inherit; text-align: left; text-decoration: underline; cursor: pointer; }
-  .inbox-related { display: flex; flex-direction: column; gap: 2px; max-width: 760px; margin-top: 8px; padding-top: 12px; border-top: 1px solid var(--border); }
+  .inbox-saved-card { display: flex; flex-direction: column; gap: 6px; max-width: 760px; margin-bottom: 8px; padding: 12px 16px; border: 1px solid var(--success-line); border-radius: var(--radius-panel); background: var(--success-hover); }
+  .inbox-saved-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 24px; font-size: var(--font-small); font-weight: 600; }
+  .inbox-saved-mark { display: inline-flex; align-items: center; gap: 6px; color: var(--success-text); }
+  .inbox-saved-link { min-height: 24px; padding: 0; border: 0; background: transparent; color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; }
+  .inbox-saved-title, .inbox-saved-content { margin: 0; overflow-wrap: anywhere; }
+  .inbox-saved-title { font-weight: 600; }
+  .inbox-saved-content { white-space: pre-wrap; color: var(--muted); line-height: 1.7; }
+  .inbox-saved-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .inbox-saved-more { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; margin-left: auto; padding: 0; border: 0; background: transparent; color: var(--subtle); font: inherit; font-size: var(--font-small); cursor: pointer; }
+  .inbox-saved-more:hover { color: var(--accent); }  .inbox-related { display: flex; flex-direction: column; gap: 2px; max-width: 760px; margin-top: 8px; padding-top: 12px; border-top: 1px solid var(--border); }
   .inbox-related h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
   .inbox-related-why { font-weight: 400; color: var(--subtle); }
   .inbox-related-item { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: 0; border-radius: var(--radius-input); background: transparent; color: var(--text); font: inherit; font-size: var(--font-secondary); text-align: left; cursor: pointer; }

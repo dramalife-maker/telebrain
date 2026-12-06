@@ -127,7 +127,10 @@ async function fakeApi(state, route) {
     if (method === 'POST' && action === '/kind') { item.kind = body.kind; return json(route, { ok: true }); }
     if (method === 'POST' && action === '/memo') {
       if (item.kind === 'fyi') { state.advice = state.advice.filter(a => a.id !== id); state.dismissed = item; return json(route, { ok: true, memory_id: 231, dismissed: true }); }
-      return json(route, { ok: true, memory_id: 232 });
+      const memoryId = Math.max(231, ...item.memories.map(memory => memory.id)) + 1;
+      item.memories.push({ id: memoryId, display_title: body.title });
+      state.memories.push({ id: memoryId, title: body.title, display_title: body.title, content: body.content, tag: body.tag || null, expires_at: body.expires_at || null, expired: false });
+      return json(route, { ok: true, memory_id: memoryId });
     }
     if (method === 'POST' && action === '/dismiss') { state.advice = state.advice.filter(a => a.id !== id); state.dismissed = item; return json(route, { ok: true }); }
     if (method === 'POST' && action === '/restore') { state.advice.unshift(state.dismissed); return json(route, { ok: true }); }
@@ -431,6 +434,57 @@ async function goto(page, hash) {
       await context.close();
     });
 
+    const savedFixture = more => {
+      const state = initialState();
+      const advice = state.advice.map(entry => entry.id === 213 ? { ...entry, memo: { title: 'ACME 採購窗口改為 Cathy', content: '窗口由 Ben 改為 Cathy', tag: 'ACME', expires_at: null }, memories: [{ id: 233, display_title: 'ACME 採購窗口改為 Cathy' }], ...more } : entry);
+      return {
+        advice,
+        memories: [{ id: 233, title: 'ACME 採購窗口改為 Cathy', display_title: 'ACME 採購窗口改為 Cathy', content: '窗口由 Ben 改為 Cathy（cathy@acme.example）', tag: 'ACME', expires_at: null, expired: false }],
+        related: { memories: [{ id: 233, display_title: 'ACME 採購窗口改為 Cathy', reason: '同標籤', expired: false }, { id: 17, display_title: 'ACME 舊窗口', reason: '同標籤', expired: true }], advice: [] },
+      };
+    };
+
+    // spectra-scenario: mini-app-ui / Saved memory replaces the draft on the phone
+    await check('mini shows the saved memory card instead of the draft and the memo button, and saves another one', async () => {
+      const { context, page, state, errors } = await openMini(browser, { state: savedFixture() });
+      await goto(page, 'inbox/213');
+      await page.locator('.saved .mt').waitFor();
+      assert.equal(await page.locator('.saved').count(), 1);
+      assert.equal(await page.locator('.saved .hd').innerText(), '已記下 #233');
+      assert.equal(await page.locator('.saved .mt').innerText(), 'ACME 採購窗口改為 Cathy');
+      assert.equal(await page.locator('.saved .mc').innerText(), '窗口由 Ben 改為 Cathy（cathy@acme.example）');
+      assert.deepEqual(await page.locator('.saved .chip').allInnerTexts(), ['# ACME', '永久']);
+      assert.equal(await page.locator('#mini-memo').count(), 0, 'no draft card');
+      assert.equal(await page.locator('#mini-memo-save').count(), 0, 'no 記下來 in the bottom bar');
+      assert.equal(await page.locator('#mini-actions .p').innerText(), '加入待辦');
+      assert.equal(await page.locator('.saved a').count(), 0, 'no link to the context page on the phone');
+      await shot(page, 'saved');
+
+      await page.locator('#mini-memo-more').click();
+      await page.locator('#mini-sheet').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#mini-sheet-title').innerText(), '再記一筆');
+      assert.equal(await page.getByLabel('標題').inputValue(), 'ACME 採購窗口改為 Cathy', 'prefilled from the draft');
+      assert.deepEqual(await page.locator('#mini-sheet .sim label').allInnerTexts(), ['新增一筆', '取代 #17 ACME 舊窗口（已過期）'], 'the memory saved from this advice is not offered');
+      await page.getByLabel('標題').fill('ACME 第二筆');
+      await page.locator('#mini-sheet-body .full', { hasText: '記下來' }).click();
+      await page.locator('#mini-sheet').waitFor({ state: 'hidden' });
+      await page.locator('.saved[data-id="234"]').waitFor();
+      assert.deepEqual(apiCalls(state, 'POST', '/inbox/advice/213/memo').map(call => call.body), [{ title: 'ACME 第二筆', content: '窗口由 Ben 改為 Cathy', tag: 'ACME', expires_at: '' }]);
+      assert.deepEqual(await page.locator('.saved').evaluateAll(nodes => nodes.map(node => node.dataset.id)), ['233', '234']);
+      assert.equal(await page.locator('.saved[data-id="233"] #mini-memo-more').count(), 0, 'only the last card offers another');
+      assert.equal(await page.locator('.saved[data-id="234"] .mt').innerText(), 'ACME 第二筆');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('mini shows a deleted saved memory as deleted', async () => {
+      const { context, page } = await openMini(browser, { state: { ...savedFixture(), memories: [] } });
+      await goto(page, 'inbox/213');
+      await page.locator('.saved .hd', { hasText: '這筆記憶已刪除' }).waitFor();
+      assert.equal(await page.locator('.saved .hd').innerText(), '已記下 #233（這筆記憶已刪除）');
+      assert.equal(await page.locator('.saved .mt').count(), 0);
+      await context.close();
+    });
     // spectra-scenario: mini-app-ui / Kind label switches the bottom bar
     await check('mini kind label switches the primary action of the bottom bar', async () => {
       const { context, page, state } = await openMini(browser);

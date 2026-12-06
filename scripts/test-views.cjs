@@ -9431,7 +9431,7 @@ async function check(name, body) {
       assert.deepEqual(await actionRow(page), ['inbox-advice-todo', 'inbox-advice-memo-save', 'inbox-advice-dismiss']);
 
       await page.locator('#inbox-advice-memo-save').click();
-      await page.locator('.inbox-memo-saved').waitFor();
+      await page.locator('.inbox-saved-card').waitFor();
       assert.equal(await page.locator('#inbox-list-items [data-section="advice-212"]').count(), 1);
       assert.deepEqual(errors, []);
       await context.close();
@@ -9516,15 +9516,82 @@ async function check(name, body) {
       assert.equal(calls.length, 0, 'the first press only opens the form');
 
       await page.locator('#inbox-advice-memo-save').click();
-      await page.locator('.inbox-memo-saved', { hasText: '已記下 #232' }).waitFor();
+      await page.locator('.inbox-saved-card', { hasText: '已記下 #232' }).waitFor();
       assert.deepEqual(calls.at(-1).body, { title: summary.slice(0, 60), content: summary + '\n事實一\n事實二', tag: '部署', expires_at: '' });
       assert.equal(await page.locator('#inbox-list-items [data-section="advice-215"]').count(), 1);
-      await page.locator('.inbox-memo-saved button', { hasText: '#232' }).click();
+      await page.locator('.inbox-saved-card button', { hasText: '在情境頁查看' }).click();
       await page.waitForFunction(() => new URL(location.href).searchParams.get('view') === 'data' && document.activeElement?.dataset.id === '232');
       assert.deepEqual(errors, []);
       await context.close();
     });
 
+    const savedMemory = (id, more) => ({
+      id, title: 'ACME 採購窗口改為 Cathy', display_title: 'ACME 採購窗口改為 Cathy', content: 'ACME 採購窗口由 Ben 改為 Cathy（cathy@acme.example）。', tag: 'ACME',
+      expires_at: null, expired: false, chat_id: null, is_global: true, source_advice_id: 215, ...more,
+    });
+    const savedAdvice = (more) => memoAdvice(215, { kind: 'action', next_step: '回覆', memories: [{ id: 233, display_title: 'ACME 採購窗口改為 Cathy' }], ...more });
+
+    // spectra-scenario: inbox-console / Saved action Advice shows the stored memory
+    await check('an advice with a saved memory shows the green saved card instead of the draft and the memo button', async () => {
+      const related = { '/api/inbox/advice/215/related': { memories: [
+        { id: 233, display_title: 'ACME 採購窗口改為 Cathy', tag: 'ACME', expired: false, reason: '同標籤' },
+        { id: 17, display_title: 'ACME 舊窗口', tag: 'ACME', expired: true, reason: '同標籤' },
+      ] } };
+      const { context, page, calls, errors } = await openAdvice('advice-215', [savedAdvice()], { memories: [savedMemory(233, { expires_at: '2999-12-12' })], related, memoryTags: ['ACME'] });
+      const card = page.locator('.inbox-saved-card');
+      await card.locator('.inbox-saved-title').waitFor();
+      assert.equal(await card.count(), 1);
+      assert.equal(await card.locator('.inbox-saved-head').innerText().then(text => text.replace(/\s+/g, ' ').trim()), '已記下 #233 在情境頁查看');
+      assert.equal(await card.locator('.inbox-saved-title').textContent(), 'ACME 採購窗口改為 Cathy');
+      assert.equal(await card.locator('.inbox-saved-content').textContent(), 'ACME 採購窗口由 Ben 改為 Cathy（cathy@acme.example）。');
+      assert.deepEqual(await card.locator('.inbox-memo-chip').allTextContents(), ['# ACME', '有效到 2999/12/12']);
+      assert.equal(await page.locator('#inbox-memo-card').count(), 0, 'no draft card');
+      assert.deepEqual(await actionRow(page), ['inbox-advice-accept primary', 'inbox-advice-dismiss'], 'no 記下來 in the action row');
+      assert.equal(await page.getByText('內容來自收件匣，存之前請確認').count(), 0);
+      await page.screenshot({ path: path.join(output, 'inbox-memo-saved-1280.png'), fullPage: true });
+
+      await page.locator('#inbox-memo-more').click();
+      const form = page.locator('#inbox-memo-card');
+      assert.equal(await form.locator('.inbox-memo-input-title').inputValue(), 'ProjectX v2.3 部署時間', 'prefilled from the draft');
+      assert.deepEqual(await form.locator('.inbox-memo-choice').allTextContents(), ['新增一筆', '取代 #17 ACME 舊窗口（已過期）'], 'the memory saved from this advice is not offered for replacing');
+      await page.locator('.inbox-saved-card button', { hasText: '在情境頁查看' }).click();
+      await page.waitForFunction(() => new URL(location.href).searchParams.get('view') === 'data');
+      assert.equal(calls.some(call => call.method === 'POST'), false);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: inbox-console / Saving another memory adds a card
+    await check('saving another memory from the saved card adds a second card', async () => {
+      const { context, page, calls, errors } = await openAdvice('advice-215', [savedAdvice()], { memories: [savedMemory(233)], write: memoReply({ memory_id: 234 }) });
+      await page.locator('.inbox-saved-card .inbox-saved-title').waitFor();
+      assert.equal(await page.locator('#inbox-memo-more').count(), 1);
+      await page.locator('#inbox-memo-more').click();
+      await page.locator('#inbox-memo-card .inbox-memo-input-title').fill('ACME 第二筆');
+      assert.equal(await page.locator('#inbox-memo-more').count(), 0, 'the button gives way to the form');
+      await page.locator('#inbox-memo-card button', { hasText: '記下來' }).click();
+      await page.locator('.inbox-saved-card[data-id="234"]').waitFor();
+      assert.deepEqual(calls.at(-1), { path: '/api/inbox/advice/215/memo', method: 'POST', body: { title: 'ACME 第二筆', content: '2026-12-11 18:00 部署', tag: 'ProjectX', expires_at: '2999-12-12' } });
+      assert.deepEqual(await page.locator('.inbox-saved-card').evaluateAll(nodes => nodes.map(node => node.dataset.id)), ['233', '234'], 'in id order');
+      assert.equal(await page.locator('#inbox-memo-card').count(), 0, 'the form is closed');
+      assert.equal(await page.locator('.inbox-saved-card[data-id="233"] #inbox-memo-more').count(), 0, 'only the last card offers another');
+      assert.equal(await page.locator('.inbox-saved-card[data-id="234"] #inbox-memo-more').count(), 1);
+      await page.locator('#inbox-memo-more').click();
+      await page.locator('#inbox-memo-card button', { hasText: '取消' }).click();
+      assert.equal(await page.locator('#inbox-memo-card').count(), 0);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: inbox-console / Deleted saved memory
+    await check('a saved memory that was deleted is shown as deleted', async () => {
+      const { context, page, errors } = await openAdvice('advice-215', [savedAdvice()], { memories: [] });
+      await page.locator('.inbox-saved-card', { hasText: '這筆記憶已刪除' }).waitFor();
+      assert.equal(await page.locator('.inbox-saved-card').innerText().then(text => text.replace(/\s+/g, ' ').trim()), '已記下 #233（這筆記憶已刪除） 再記一筆');
+      assert.equal(await page.locator('.inbox-saved-card button', { hasText: '在情境頁查看' }).count(), 0);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
     // spectra-scenario: inbox-console / Related section expands a memory
     await check('the related section expands a memory and selects an open advice', async () => {
       const related = { '/api/inbox/advice/212/related': {

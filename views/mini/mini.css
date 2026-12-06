@@ -104,6 +104,14 @@ mark { background: color-mix(in srgb, var(--warn) 25%, transparent); color: inhe
 .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
 .chip { font-size: 12px; border-radius: 999px; padding: 2px 9px; background: var(--card); }
 .chip.exp { background: var(--warnbg); color: var(--warn); }
+.saved { background: color-mix(in srgb, var(--ok) 12%, var(--bg)); border: 1px solid color-mix(in srgb, var(--ok) 30%, transparent); border-radius: 12px; padding: 12px; margin-bottom: 10px; }
+.saved .hd { display: flex; align-items: center; gap: 6px; color: var(--ok); font-size: 12px; font-weight: 600; }
+.saved .mt { font-weight: 600; margin: 6px 0 2px; }
+.saved .mc { margin: 0; font-size: 13px; white-space: pre-line; overflow-wrap: anywhere; }
+.saved .foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 8px; }
+.saved .chips { margin-top: 0; }
+.saved .more { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; border: 0; background: none; color: var(--hint); font-size: 12.5px; padding: 0; cursor: pointer; }
+.saved .more .icon { width: 13px; height: 13px; }
 .note { font-size: 11.5px; color: var(--warn); margin-top: 8px; }
 .sim { margin: 8px 0 0; padding: 0; border: 0; font-size: 13px; }
 .sim legend { padding: 0; color: var(--hint); font-size: 12px; }
