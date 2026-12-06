@@ -104,7 +104,7 @@ Every `/mini/api/*` route other than the session route SHALL require `Authorizat
 
 ### Requirement: Telegram menu button opens the Mini App
 
-While the Mini App is enabled with a public URL, the system SHALL set the bot menu button of the owner's private chat to a `web_app` button labelled `telebrain` opening the public URL; when disabled or the URL is cleared it SHALL set that chat's menu button back to default. A failure SHALL be logged and SHALL NOT block saving settings.
+While the Mini App is enabled with a public URL, the system SHALL set the bot menu button of the owner's private chat to a `web_app` button labelled `miniapp` opening the public URL; when disabled or the URL is cleared it SHALL set that chat's menu button back to default. A failure SHALL be logged and SHALL NOT block saving settings.
 
 #### Scenario: Enabling sets the menu button
 

@@ -122,7 +122,7 @@
 
 ### Telegram 選單入口
 
-- 開關打開且 `public_url` 有值時，呼叫 Bot API `setChatMenuButton`：`chat_id` 是 `admin_id`，`menu_button` 是 `{type:"web_app", text:"telebrain", web_app:{url: public_url}}`。
+- 開關打開且 `public_url` 有值時，呼叫 Bot API `setChatMenuButton`：`chat_id` 是 `admin_id`，`menu_button` 是 `{type:"web_app", text:"miniapp", web_app:{url: public_url}}`。
 - 關閉或清空網址時，對同一個 chat 設回 `{type:"default"}`。
 - 呼叫失敗只記日誌，不擋設定儲存。
 

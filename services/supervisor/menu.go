@@ -10,7 +10,7 @@ import (
 )
 
 // menuButtonLabel is the text of the menu button that opens the Mini App.
-const menuButtonLabel = "telebrain"
+const menuButtonLabel = "miniapp"
 
 // menuSetter sets the menu button of a chat.
 type menuSetter interface {

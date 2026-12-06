@@ -47,7 +47,7 @@ func Test_MenuButton_EnabledSetsTheWebAppButton(t *testing.T) {
 
 	menu.apply(t.Context(), recorder, menuConfig(true, "https://tb.example.com"))
 
-	want := []recordedMenuCall{{chatID: menuOwnerID, button: telegram.WebAppMenuButton("telebrain", "https://tb.example.com")}}
+	want := []recordedMenuCall{{chatID: menuOwnerID, button: telegram.WebAppMenuButton("miniapp", "https://tb.example.com")}}
 	if !reflect.DeepEqual(recorder.calls, want) {
 		t.Fatalf("calls = %+v, want %+v", recorder.calls, want)
 	}
@@ -90,7 +90,7 @@ func Test_MenuButton_DisablingAfterEnablingRestoresTheDefault(t *testing.T) {
 		menu.apply(t.Context(), recorder, after)
 
 		want := []recordedMenuCall{
-			{chatID: menuOwnerID, button: telegram.WebAppMenuButton("telebrain", "https://tb.example.com")},
+			{chatID: menuOwnerID, button: telegram.WebAppMenuButton("miniapp", "https://tb.example.com")},
 			{chatID: menuOwnerID, button: telegram.DefaultMenuButton()},
 		}
 		if !reflect.DeepEqual(recorder.calls, want) {
