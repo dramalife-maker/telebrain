@@ -3577,3 +3577,24 @@ button[data-tip-align="start"]:hover::after, button[data-tip-align="start"]:focu
 @media (max-width: 640px) {
   button.btn-icon, button.btn-icon.boxed { width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
 }
+
+/* 建議一鍵代發：確認框、草稿旁的送出與代問、討論裡的代發紀錄 */
+#advice-send-overlay { position: fixed; inset: 0; z-index: 200; display: flex; align-items: center; justify-content: center; padding: 16px; background: var(--dialog-backdrop); }
+#advice-send-overlay[hidden] { display: none; }
+#advice-send-dialog { box-sizing: border-box; width: 100%; max-width: 480px; max-height: calc(100vh - 32px); overflow: auto; border-radius: var(--radius-dialog); padding: 22px 24px; display: flex; flex-direction: column; gap: 12px; background: var(--surface); color: var(--text); }
+#advice-send-dialog h2 { font-size: 17px; margin: 0; }
+#advice-send-dialog p { margin: 0; overflow-wrap: anywhere; }
+#advice-send-dialog .actions { justify-content: flex-end; }
+#advice-send-dest { background: #FFFBEB; border: 1px solid #FDE68A; border-radius: var(--radius-panel); padding: 8px 10px; font-size: var(--font-secondary); line-height: 1.7; color: #78350F; overflow-wrap: anywhere; }
+#advice-send-dest b { color: #451A03; }
+.advice-send-quote { border-left: 3px solid #E4E4E7; padding-left: 8px; margin-top: 4px; color: #52525B; }
+#advice-send-text { box-sizing: border-box; width: 100%; min-height: 110px; padding: 8px 10px; border: 1px solid var(--input-border); border-radius: var(--radius-input); background: var(--input); color: var(--text); font: inherit; resize: vertical; }
+#advice-send-problem { min-height: 1.2em; color: #92400E; font-size: var(--font-secondary); }
+.advice-send-hint { margin: 0; font-size: 12px; color: #92400E; }
+.inbox-questions-list li .advice-send-control { margin-left: 8px; vertical-align: baseline; }
+.inbox-thread-msg[data-role="owner-send"], .inbox-thread-msg[data-role="auto-ask"] { align-self: flex-end; align-items: flex-end; }
+.inbox-thread-msg[data-role="owner-send"] .inbox-thread-bubble, .inbox-thread-msg[data-role="auto-ask"] .inbox-thread-bubble { background: #ECFEFF; color: #18181B; border: 1px solid #A5F3FC; }
+.inbox-thread-msg[data-status="failed"] .inbox-thread-bubble, .inbox-thread-msg[data-status="rejected"] .inbox-thread-bubble { background: #F4F4F5; border-color: #E4E4E7; color: #52525B; }
+.inbox-thread-who { font-size: 11px; font-weight: 700; padding: 0 6px; border-radius: 6px; background: #F4F4F5; color: #3F3F46; }
+.inbox-thread-msg[data-role="auto-ask"] .inbox-thread-who { background: #ECFEFF; color: #0E7490; }
+.inbox-thread-send-error { font-size: 12px; color: var(--danger-text); overflow-wrap: anywhere; }

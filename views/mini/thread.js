@@ -14,8 +14,20 @@ function miniThreadTime(text) {
   return local ? local.slice(5) : '';
 }
 
+// miniOutboundBubble 是討論裡一則擁有者代發（或助理代問）的訊息，失敗的另寫原因。
+function miniOutboundBubble(record) {
+  const bubble = miniEl('div', 'b me own' + (record.status === 'failed' || record.status === 'rejected' ? ' failed' : ''));
+  bubble.dataset.status = record.status;
+  bubble.append(miniEl('div', 'who', adviceOutboundLabel(record)), miniEl('div', null, record.text));
+  if (record.status === 'failed' || record.status === 'rejected') bubble.appendChild(miniEl('div', 'send-error', '未送出：' + (record.error || '送出失敗')));
+  const time = miniThreadTime(record.created_at);
+  const where = record.status === 'sent' && record.destination ? ' · 已發到 ' + record.destination : record.status === 'pending' ? ' · 送出中' : '';
+  if (time) bubble.appendChild(miniEl('small', null, time + where));
+  return bubble;
+}
+
 async function miniThreadOpen(advice) {
-  const thread = { messages: [], busy: false, localThinking: false, baseline: 0, timer: null, fetching: false };
+  const thread = { messages: [], outbound: [], busy: false, localThinking: false, baseline: 0, timer: null, fetching: false };
   const list = miniEl('div', 'chat');
   list.id = 'mini-thread';
   const thinking = miniEl('div', 'thinking', '助理思考中…');
@@ -42,8 +54,14 @@ async function miniThreadOpen(advice) {
 
   const render = () => {
     const nodes = [];
-    if (thread.messages.length === 0) nodes.push(miniEl('p', 'empty', '還沒有討論。回答問題或要求改草稿，助理會提議新版草稿。'));
-    for (const message of thread.messages) {
+    const entries = adviceThreadEntries({ messages: thread.messages, outbound: thread.outbound });
+    if (entries.length === 0) nodes.push(miniEl('p', 'empty', '還沒有討論。回答問題或要求改草稿，助理會提議新版草稿。'));
+    for (const entry of entries) {
+      if (entry.type === 'outbound') {
+        nodes.push(miniOutboundBubble(entry.item));
+        continue;
+      }
+      const message = entry.item;
       const bubble = miniEl('div', 'b ' + (message.role === 'user' ? 'me' : 'a'));
       bubble.appendChild(miniEl('div', null, message.text));
       const time = miniThreadTime(message.created_at);
@@ -63,6 +81,7 @@ async function miniThreadOpen(advice) {
       const data = await miniApi('GET', '/inbox/advice/' + advice.id + '/thread');
       if (!thread.closed) {
         thread.messages = data.messages || [];
+        thread.outbound = data.outbound || [];
         thread.busy = !!data.busy;
         if (thread.localThinking && thread.messages.some(message => message.role === 'brain' && message.id > thread.baseline)) thread.localThinking = false;
         render();

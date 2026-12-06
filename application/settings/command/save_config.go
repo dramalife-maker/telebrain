@@ -86,6 +86,9 @@ func (command *SaveConfig) prepare(ctx context.Context, input dto.SaveConfigInpu
 		if !input.HasTodoSync {
 			config.Features.TodoSync = original.Features.TodoSync
 		}
+		if !input.HasAdviceSend {
+			config.Features.AdviceSend = original.Features.AdviceSend
+		}
 		if !input.HasMiniApp {
 			config.MiniApp = original.MiniApp
 		}

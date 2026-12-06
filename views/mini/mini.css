@@ -182,3 +182,18 @@ mark { background: color-mix(in srgb, var(--warn) 25%, transparent); color: inhe
 .fatal { position: fixed; inset: 0; z-index: 20; background: var(--sec); display: grid; align-content: center; justify-items: center; text-align: center; padding: 24px; }
 .fatal h2 { margin: 0 0 8px; }
 .row.done-cal { opacity: .6; }
+.draft-actions { display: flex; gap: 6px; align-items: center; }
+.askbtn { display: inline-flex; align-items: center; gap: 4px; border: 0; background: var(--sec); color: var(--link); border-radius: 8px; padding: 4px 8px; font-size: 12px; cursor: pointer; margin-left: 8px; }
+.draft-actions .askbtn { margin-left: 0; }
+.askbtn .icon { width: 14px; height: 14px; }
+.askbtn.go { background: var(--btn); color: var(--btnt); }
+.askbtn:disabled { opacity: .5; }
+.sendbox .dest { background: var(--warnbg); color: var(--warn); border-radius: 10px; padding: 8px 10px; font-size: 12.5px; line-height: 1.6; overflow-wrap: anywhere; margin-bottom: 10px; }
+.sendbox .dest b { color: var(--text); }
+.sendbox .quote { border-left: 3px solid var(--sep); padding-left: 8px; margin-top: 4px; color: var(--hint); }
+.sendbox textarea { display: block; font: inherit; font-size: 15px; color: var(--text); background: var(--sec); border: 0; border-radius: 10px; padding: 10px; width: 100%; min-width: 0; box-sizing: border-box; }
+.sendbox .note { min-height: 1.2em; margin-top: 6px; }
+.b.own { background: color-mix(in srgb, var(--doing) 14%, var(--bg)); color: var(--text); border: 1px solid color-mix(in srgb, var(--doing) 35%, transparent); }
+.b.own.failed { background: var(--sec); color: var(--hint); border-color: var(--sep); }
+.b .who { font-size: 10.5px; font-weight: 700; opacity: .8; margin-bottom: 2px; }
+.b .send-error { font-size: 12px; color: var(--danger); margin-top: 2px; }

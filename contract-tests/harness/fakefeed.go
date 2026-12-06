@@ -48,6 +48,70 @@ type FakeInboxFeed struct {
 	queue    []ObservedMessage
 	offset   int64
 	polls    int
+	sent     []FeedSend
+	nextID   int64
+	failNext *feedFailure
+}
+
+// FeedSend is a message the product handed to the feed instead of the owner's Telegram account.
+type FeedSend struct {
+	ChatID  int64  `json:"chat_id"`
+	TopicID *int   `json:"topic_id"`
+	ReplyTo int64  `json:"reply_to"`
+	Text    string `json:"text"`
+}
+
+// feedFailure is the Telegram error the next send simulates.
+type feedFailure struct {
+	floodWaitSeconds int
+	peerFlood        bool
+}
+
+// Sent lists the messages the product sent through the feed, oldest first.
+func (feed *FakeInboxFeed) Sent() []FeedSend {
+	feed.mutex.Lock()
+	defer feed.mutex.Unlock()
+	return append([]FeedSend(nil), feed.sent...)
+}
+
+// FailNextSendWithFloodWait makes the next send answer a flood wait of seconds; nothing reaches Telegram in any case.
+func (feed *FakeInboxFeed) FailNextSendWithFloodWait(seconds int) {
+	feed.mutex.Lock()
+	defer feed.mutex.Unlock()
+	feed.failNext = &feedFailure{floodWaitSeconds: seconds}
+}
+
+// FailNextSendWithPeerFlood makes the next send answer PEER_FLOOD.
+func (feed *FakeInboxFeed) FailNextSendWithPeerFlood() {
+	feed.mutex.Lock()
+	defer feed.mutex.Unlock()
+	feed.failNext = &feedFailure{peerFlood: true}
+}
+
+func (feed *FakeInboxFeed) serveSend(writer http.ResponseWriter, request *http.Request) {
+	var send FeedSend
+	if err := json.NewDecoder(request.Body).Decode(&send); err != nil {
+		http.Error(writer, err.Error(), http.StatusBadRequest)
+		return
+	}
+	feed.mutex.Lock()
+	failure := feed.failNext
+	feed.failNext = nil
+	if failure == nil {
+		feed.sent = append(feed.sent, send)
+		feed.nextID++
+	}
+	id := 8000 + feed.nextID
+	feed.mutex.Unlock()
+	switch {
+	case failure != nil && failure.peerFlood:
+		writer.WriteHeader(http.StatusBadRequest)
+		writeJSON(writer, map[string]any{"error": "peer_flood"})
+	case failure != nil:
+		writeJSON(writer, map[string]any{"flood_wait_seconds": failure.floodWaitSeconds})
+	default:
+		writeJSON(writer, map[string]any{"message_id": id})
+	}
 }
 
 // NewFakeInboxFeed starts the feed and stops it when the test ends.
@@ -113,6 +177,8 @@ func (feed *FakeInboxFeed) serveHTTP(writer http.ResponseWriter, request *http.R
 		writeJSON(writer, op)
 	case "/v1/updates":
 		feed.serveUpdates(writer, request)
+	case "/v1/send":
+		feed.serveSend(writer, request)
 	default:
 		http.NotFound(writer, request)
 	}

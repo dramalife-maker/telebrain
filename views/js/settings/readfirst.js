@@ -201,7 +201,7 @@ function renderSettingsGroups() {
     'ai-overview': '',
     'todo-types': typeof todoTypeSummary === 'function' ? todoTypeSummary() : '',
     logs: '每 3 秒更新',
-    features: config.features?.todo_sync ? '已開啟 1 項' : '全部關閉',
+    features: [config.features?.todo_sync, config.features?.advice_send].filter(Boolean).length ? `已開啟 ${[config.features?.todo_sync, config.features?.advice_send].filter(Boolean).length} 項` : '全部關閉',
     updates: '新版檢查與套用',
   } : {};
   for (const name of Object.keys(settingsGroupNames)) {

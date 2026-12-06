@@ -13,6 +13,7 @@ var tableTopics = map[string][]event.Topic{
 	"inbox_advice_batches":  {event.TopicInbox, event.TopicAdviceThread},
 	"inbox_advice_inputs":   {event.TopicInbox},
 	"inbox_advice_messages": {event.TopicAdviceThread},
+	"inbox_advice_outbound": {event.TopicAdviceThread},
 	"app_settings":          {event.TopicSettings},
 	"agents":                {event.TopicSettings},
 	"providers":             {event.TopicSettings},

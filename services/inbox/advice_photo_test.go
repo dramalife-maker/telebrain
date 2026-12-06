@@ -322,6 +322,37 @@ func Test_Discussion_Resolve_CarriesThePhotos(t *testing.T) {
 	}
 }
 
+// Feature: 建議一鍵代發
+//
+//	Scenario: 回覆建議通知時，帶出擁有者最近代發成功的內容，失敗的不帶、只帶最近 5 則
+//	  Given 已送出的建議有 6 則成功代發與 1 則失敗的送出
+//	  When 使用者回覆它的通知
+//	  Then 解析出的建議帶最近 5 則成功的文字（舊到新），不含最早一則與失敗的那則
+//
+// spectra-scenario: advice-send / Discussion lists a manual send
+func Test_Discussion_Resolve_CarriesWhatTheOwnerSent(t *testing.T) {
+	fixture := newAdviceFixture(t)
+	fixture.capture(t, domain.In, 1, 30, "請報價")
+	fixture.tick(t)
+	id := fixture.active(t)[0].ID
+	for index := range 6 {
+		sent, _, err := fixture.outbound.Begin(t.Context(), domain.NewOutbound{AdviceID: id, Origin: domain.OutboundManual, Kind: domain.OutboundQuestion, Text: fmt.Sprint("問題", index), ChatID: adviceChatID}, fixture.now)
+		if err != nil || fixture.outbound.MarkSent(t.Context(), sent, int64(7000+index)) != nil {
+			t.Fatal(err)
+		}
+	}
+	failed, _, _ := fixture.outbound.Begin(t.Context(), domain.NewOutbound{AdviceID: id, Origin: domain.OutboundManual, Kind: domain.OutboundDraft, Text: "沒送出", ChatID: adviceChatID}, fixture.now)
+	_ = fixture.outbound.MarkFailed(t.Context(), failed, "send_failed")
+	notice := fixture.chat.notices()[0]
+	discussion := &inbox.Discussion{Repo: fixture.repository, Outbound: fixture.outbound, Now: func() time.Time { return fixture.now }}
+
+	batch, found := discussion.Resolve(t.Context(), replyTo(fmt.Sprint(notice.id), nil, "5000", "他回了嗎"))
+
+	if !found || !slices.Equal(batch.SentByOwner, []string{"問題1", "問題2", "問題3", "問題4", "問題5"}) {
+		t.Fatalf("found %v, sent %v", found, batch.SentByOwner)
+	}
+}
+
 // Feature: 清理建議的照片
 //
 //	Scenario: 被清掉的建議同一輪刪掉照片資料夾，還在的保留（inbox-advice-images: Advice photos are removed with their advice）

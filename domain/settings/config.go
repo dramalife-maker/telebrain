@@ -148,6 +148,8 @@ type HeartbeatConfig struct {
 type FeaturesConfig struct {
 	// TodoSync makes the external todo sync available.
 	TodoSync bool `json:"todo_sync"`
+	// AdviceSend lets the owner send an Advice reply draft or question from their own Telegram account.
+	AdviceSend bool `json:"advice_send"`
 }
 
 // AgentConfig is one agent: a name for work, the provider it runs on and how it uses it.

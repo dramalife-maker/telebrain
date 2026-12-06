@@ -61,6 +61,7 @@ type Controller struct {
 	saveMemo      *command.SaveAdviceMemo
 	setKind       *command.SetAdviceKind
 	related       *query.RelatedAdvice
+	sendAs        *command.SendAdviceOutbound
 	runtime       runtimedomain.StatusProvider
 	// AcceptTimeout bounds an accept; zero is DefaultAcceptTimeout.
 	AcceptTimeout time.Duration
@@ -441,13 +442,15 @@ func (controller *Controller) Thread(req *handler.EmptyRequest) error {
 		messages = append(messages, MessageResponse{ID: entry.ID, Role: entry.Role, Text: entry.Text, Via: entry.Via, CreatedAt: utcText(entry.CreatedAt)})
 	}
 	return ctx.JSON(struct {
-		OK         bool              `json:"ok"`
-		Messages   []MessageResponse `json:"messages"`
-		Proposal   json.RawMessage   `json:"proposal"`
-		Answers    json.RawMessage   `json:"answers"`
-		ReplyDraft *string           `json:"reply_draft"`
-		Busy       bool              `json:"busy"`
-	}{true, messages, nullable(thread.Proposal), thread.Answers, thread.ReplyDraft, thread.Busy})
+		OK         bool                `json:"ok"`
+		Messages   []MessageResponse   `json:"messages"`
+		Proposal   json.RawMessage     `json:"proposal"`
+		Answers    json.RawMessage     `json:"answers"`
+		ReplyDraft *string             `json:"reply_draft"`
+		Busy       bool                `json:"busy"`
+		Outbound   []OutboundResponse  `json:"outbound"`
+		Send       *SendTargetResponse `json:"send"`
+	}{true, messages, nullable(thread.Proposal), thread.Answers, thread.ReplyDraft, thread.Busy, outboundResponses(thread), sendTargetResponse(thread.Send)})
 }
 
 // nullable is the JSON null for a missing value.

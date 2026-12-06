@@ -457,6 +457,7 @@ var registry = []Setting{
 	boolSetting("inbox.advice_enabled", false, func(config *Config) *bool { return &config.Inbox.AdviceEnabled }),
 	onByDefault(boolSetting("inbox.show_tab", false, func(config *Config) *bool { return &config.Inbox.ShowTab })),
 	boolSetting("features.todo_sync", false, func(config *Config) *bool { return &config.Features.TodoSync }),
+	boolSetting("features.advice_send", false, func(config *Config) *bool { return &config.Features.AdviceSend }),
 	boolSetting("miniapp.enabled", false, func(config *Config) *bool { return &config.MiniApp.Enabled }),
 	integerSetting("miniapp.port", DefaultMiniAppPort, 1, math.MaxUint16, func(config *Config) *uint16 { return &config.MiniApp.Port }),
 	stringSetting("miniapp.public_url", "", false, func(config *Config) *string { return &config.MiniApp.PublicURL }),

@@ -69,6 +69,7 @@ func stubAPI(router fiber.Router) {
 	router.Post("/todos", func(ctx fiber.Ctx) error { return ctx.JSON(fiber.Map{"ok": true, "length": len(ctx.Body())}) })
 	router.Post("/inbox/advice/:id/messages", func(ctx fiber.Ctx) error { return ctx.JSON(fiber.Map{"ok": true}) })
 	router.Post("/inbox/advice/:id/session/reset", func(ctx fiber.Ctx) error { return ctx.JSON(fiber.Map{"ok": true}) })
+	router.Post("/inbox/advice/:id/send", func(ctx fiber.Ctx) error { return ctx.JSON(fiber.Map{"ok": true}) })
 	router.Get("/boom", func(fiber.Ctx) error { return errors.New("database password is hunter2") })
 	router.Get("/five", func(ctx fiber.Ctx) error { return ctx.Status(500).SendString("stack trace with hunter2") })
 	router.Get("/panic", func(fiber.Ctx) error { panic("nil map in secret handler hunter2") })
@@ -387,6 +388,34 @@ func Test_API_RateLimitsPerToken(t *testing.T) {
 	}
 	if slices.Contains(plain, 429) || lastAllowed != 200 || overLimit != 429 {
 		t.Fatalf("plain statuses %v, last allowed %d, over limit %d", slices.Compact(plain), lastAllowed, overLimit)
+	}
+}
+
+// Feature: Mini App 閘道
+//
+//	Scenario: 代發路由與 AI 路由共用每張通行證每分鐘 10 次
+//	  Given 一張有效通行證
+//	  When 連續送 10 次 /send，再送第 11 次，再送 /messages
+//	  Then 前 10 次到達處理函式，第 11 次 429，/messages 也因共用額度而 429；沒有通行證是 401
+//
+// spectra-scenario: telegram-mini-app / Send route is allowlisted and rate limited
+func Test_API_SendRouteSharesTheAIRateLimit(t *testing.T) {
+	instance := newFixture(t)
+	token := instance.login(t)
+	send := func(token string) int {
+		return instance.do(t, http.MethodPost, "/mini/api/inbox/advice/215/send", `{}`, bearer(token)).status
+	}
+
+	var allowed []int
+	for range 10 {
+		allowed = append(allowed, send(token))
+	}
+	eleventh := send(token)
+	shared := instance.do(t, http.MethodPost, "/mini/api/inbox/advice/215/messages", `{}`, bearer(token)).status
+	anonymous := instance.do(t, http.MethodPost, "/mini/api/inbox/advice/215/send", `{}`, nil).status
+
+	if slices.Contains(allowed, 429) || slices.Contains(allowed, 401) || eleventh != 429 || shared != 429 || anonymous != 401 {
+		t.Fatalf("allowed %v, eleventh %d, shared %d, anonymous %d", allowed, eleventh, shared, anonymous)
 	}
 }
 

@@ -49,6 +49,8 @@ type RequestOpts struct {
 	Host          string
 	Origin        string
 	Authorization string
+	// Headers are set as they are.
+	Headers map[string]string
 }
 
 // Do sends method path with an optional JSON body.
@@ -78,6 +80,9 @@ func (console *Console) Do(ctx context.Context, method, path string, body any, o
 		}
 		if opt.Authorization != "" {
 			request.Header.Set("Authorization", opt.Authorization)
+		}
+		for name, value := range opt.Headers {
+			request.Header.Set(name, value)
 		}
 	}
 

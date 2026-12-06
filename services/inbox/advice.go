@@ -65,6 +65,9 @@ type AdviceRunner struct {
 	Photos *PhotoStore
 	// Account downloads those photos; nil downloads none.
 	Account domain.PhotoDownloader
+	// Outbound holds the sends from the owner's account; Recover fails the ones an earlier process left pending. nil
+	// recovers none.
+	Outbound domain.OutboundRepository
 	// Now is the clock; time.Now in production.
 	Now func() time.Time
 
@@ -105,6 +108,14 @@ func (runner *AdviceRunner) setChat(chat AdviceChat) {
 func (runner *AdviceRunner) Recover(ctx context.Context) {
 	runner.mutex.Lock()
 	defer runner.mutex.Unlock()
+	if runner.Outbound != nil {
+		failed, err := runner.Outbound.FailStalePending(ctx, runner.Now().Add(-domain.OutboundStaleAfter))
+		if err != nil {
+			slog.ErrorContext(ctx, "could not end the pending sends of the previous run", "error", err)
+		} else if failed > 0 {
+			slog.InfoContext(ctx, "ended the pending sends of the previous run", "sends", failed)
+		}
+	}
 	released, err := runner.Repo.ReleaseReservations(ctx, runner.Now())
 	if err != nil {
 		slog.ErrorContext(ctx, "could not release the advice reservations of the previous run", "error", err)

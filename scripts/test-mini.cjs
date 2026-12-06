@@ -55,7 +55,7 @@ function initialState() {
       },
     ],
     images: { 213: [501] },
-    thread: { messages: [], proposal: null, answers: null, reply_draft: null, busy: false },
+    thread: { messages: [], outbound: [], send: null, proposal: null, answers: null, reply_draft: null, busy: false },
     related: { memories: [{ id: 198, display_title: 'ProjectX 測試環境網址', reason: '同標籤', expired: false }], advice: [{ id: 213, summary: '回覆 Ben 報價單', reason: '同群組', status: '待處理' }] },
     memories: [{ id: 198, content: 'https://test.example.com' }],
     calls: [],
@@ -146,6 +146,12 @@ async function fakeApi(state, route) {
       state.thread.messages.push({ id: state.thread.messages.length + 1, role: 'user', text: body.text, via: 'console', created_at: '2026-12-07 02:00:00' });
       state.thread.busy = true;
       return json(route, { ok: true, message_id: 888 }, 202);
+    }
+    if (method === 'POST' && action === '/send') {
+      const answer = (state.sendAnswers || []).shift();
+      if (answer) return json(route, answer.body, answer.status);
+      state.thread.outbound = [...(state.thread.outbound || []), { id: state.thread.outbound.length + 1, origin: 'manual', origin_kind: body.origin_kind, text: body.text, status: 'sent', error: null, destination: item.chat_title, created_at: '2026-12-07 02:10:00' }];
+      return json(route, { ok: true, message_id: 7001 });
     }
     if (method === 'POST' && action === '/session/reset') return json(route, { ok: true });
     if (method === 'POST' && action.startsWith('/proposal/')) { state.thread.proposal = null; return json(route, { ok: true }); }
@@ -854,6 +860,93 @@ async function goto(page, hash) {
       await page.locator('#mini-sheet .note').waitFor({ state: 'visible' });
       assert.equal(apiCalls(state, 'POST', '/inbox/advice/213/session/reset').length, 1);
       assert.equal(apiCalls(state, 'POST', '/inbox/advice/213/messages').length, 0, 'a command is not sent as a message');
+      await context.close();
+    });
+
+    // 建議一鍵代發：討論串帶 send 時才有按鈕
+    const sendTarget = { chat_id: -100777, chat_title: '業務群', thread_title: null, reply_to_text: '麻煩給我一份報價單，謝謝' };
+
+    // spectra-scenario: advice-send / Disabled by default
+    await check('mini advice send buttons are not shown while the discussion has no send target', async () => {
+      const { context, page } = await openMini(browser);
+      await goto(page, 'inbox/213');
+      await page.locator('#mini-actions').waitFor();
+      await page.waitForTimeout(200);
+      assert.equal(await page.locator('#mini-send, #mini-ask-0').count(), 0);
+      await context.close();
+    });
+
+    // spectra-scenario: advice-send / Owner edits and sends a question
+    // spectra-scenario: advice-send / Discussion lists a manual send
+    await check('mini advice send: the owner edits a question in the bottom sheet, sends it once and the discussion lists it as sent by the owner', async () => {
+      const { context, page, state, errors } = await openMini(browser, { state: { thread: { ...initialState().thread, send: sendTarget } } });
+      await goto(page, 'inbox/213');
+      await page.locator('#mini-ask-0').waitFor();
+      await page.locator('#mini-ask-0').click();
+      await page.locator('#mini-sheet').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#mini-sheet-title').innerText(), '代問這一題');
+      const destination = await page.locator('#mini-sheet .dest').innerText();
+      assert(destination.includes('你的帳號') && destination.includes('業務群') && destination.includes('chat id -100777') && destination.includes('麻煩給我一份報價單，謝謝'), destination);
+      assert.equal(await page.locator('#mini-send-text').inputValue(), '要報哪個方案？');
+      assert.equal(apiCalls(state, 'POST', '/inbox/advice/213/send').length, 0, 'nothing is sent before the confirmation');
+      await shot(page, 'send-sheet');
+
+      await page.locator('#mini-send-text').fill('想確認一下，要報哪個方案呢？');
+      await page.locator('#mini-send-confirm').click();
+      await page.locator('#mini-sheet').waitFor({ state: 'hidden' });
+      const sends = apiCalls(state, 'POST', '/inbox/advice/213/send');
+      assert.equal(sends.length, 1);
+      assert.deepEqual({ ...sends[0].body, idempotency_key: typeof sends[0].body.idempotency_key }, { text: '想確認一下，要報哪個方案呢？', origin_kind: 'question', question_index: 0, idempotency_key: 'string' });
+      assert.equal(await page.locator('#mini-toast-text').innerText(), '已送出');
+      assert.equal(await page.evaluate(() => window.__tg.haptics.length), 1);
+
+      await page.locator('#mini-actions [aria-label="討論"]').click();
+      await page.locator('.chat .b.own').waitFor();
+      assert.equal(await page.locator('.chat .b.own .who').innerText(), '你代發');
+      assert.match(await page.locator('.chat .b.own').innerText(), /想確認一下，要報哪個方案呢？/);
+      assert.match(await page.locator('.chat .b.own small').innerText(), /已發到 業務群/);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: advice-send / Draft with placeholder cannot be sent
+    await check('mini advice send: a draft with an unfilled placeholder disables the send button and says how many', async () => {
+      const { context, page, state } = await openMini(browser, { state: { thread: { ...initialState().thread, send: sendTarget } } });
+      await goto(page, 'inbox/213');
+      await page.locator('#mini-send').waitFor();
+      assert.equal(await page.locator('#mini-send').isDisabled(), true);
+      assert.equal(await page.locator('.card .note').innerText(), '有 1 處 [請填入…] 還沒填，填好才能送出');
+      assert.equal(await page.locator('#mini-ask-0').isEnabled(), true);
+      assert.equal(apiCalls(state, 'POST', '/inbox/advice/213/send').length, 0);
+      await context.close();
+    });
+
+    await check('mini advice send: the sheet refuses a placeholder, shows the Telegram refusal with the text kept and sends the retry as a new attempt', async () => {
+      const sendAnswers = [{ status: 429, body: { ok: false, error: 'Telegram 要求暫緩 120 秒再送' } }];
+      const { context, page, state } = await openMini(browser, { state: { sendAnswers, thread: { ...initialState().thread, send: sendTarget } } });
+      state.advice.find(entry => entry.id === 213).reply_draft = '你好，方案 A 報價 100 元';
+      await goto(page, 'inbox/213');
+      await page.locator('#mini-send').click();
+      assert.equal(await page.locator('#mini-sheet-title').innerText(), '送出回覆');
+      assert.equal(await page.locator('#mini-send-text').inputValue(), '你好，方案 A 報價 100 元');
+      const confirm = page.locator('#mini-send-confirm');
+
+      await page.locator('#mini-send-text').fill('報價 [請填入金額] 元');
+      assert.equal(await confirm.isDisabled(), true);
+      assert.match(await page.locator('#mini-send-problem').innerText(), /有 1 處 \[請填入…\] 還沒填/);
+      await page.locator('#mini-send-text').fill('你好，方案 A 報價 120 元');
+      await confirm.click();
+      await page.locator('#mini-send-error').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#mini-send-error').innerText(), 'Telegram 要求暫緩 120 秒再送');
+      assert.equal(await page.locator('#mini-sheet').isVisible(), true, 'the sheet stays open');
+      assert.equal(await page.locator('#mini-send-text').inputValue(), '你好，方案 A 報價 120 元', 'the text is kept');
+
+      await confirm.click();
+      await page.locator('#mini-sheet').waitFor({ state: 'hidden' });
+      const sends = apiCalls(state, 'POST', '/inbox/advice/213/send');
+      assert.equal(sends.length, 2);
+      assert.notEqual(sends[0].body.idempotency_key, sends[1].body.idempotency_key, 'a retry after a refusal is a new attempt');
+      assert.deepEqual(sends.map(call => call.body.origin_kind), ['draft', 'draft']);
       await context.close();
     });
 

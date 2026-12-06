@@ -217,7 +217,12 @@ function miniDetailHead(advice) {
   if (questions.length > 0) {
     card.appendChild(miniEl('h4', null, '待釐清問題 · ' + questions.length));
     const list = miniEl('ol', 'questions');
-    for (const question of questions) list.appendChild(miniEl('li', null, question));
+    const send = miniSendTarget();
+    questions.forEach((question, index) => {
+      const item = miniEl('li', null, question);
+      if (send) item.appendChild(miniAskButton(advice, index, question, send));
+      list.appendChild(item);
+    });
     card.appendChild(list);
   }
   return [back, card];
@@ -239,7 +244,12 @@ function miniReplyDraft(advice) {
     }
   });
   copy.prepend(iconSvg('copy'));
-  head.appendChild(copy);
+  const actions = miniEl('div', 'draft-actions');
+  actions.appendChild(copy);
+  const send = miniSendTarget();
+  const sending = send && draft.trim() ? miniDraftSendControls(advice, draft, send) : null;
+  if (sending) actions.appendChild(sending.button);
+  head.appendChild(actions);
   const body = miniEl('p', 'draft');
   for (const part of draft.split(/(\[請填入[^\]]*\])/g)) {
     if (!part) continue;
@@ -247,6 +257,7 @@ function miniReplyDraft(advice) {
     else body.appendChild(document.createTextNode(part));
   }
   card.append(head, body);
+  if (sending && sending.hint) card.appendChild(sending.hint);
   return card;
 }
 

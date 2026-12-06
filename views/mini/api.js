@@ -117,7 +117,8 @@ async function miniApi(method, path, body) {
   const response = await miniFetch('/mini/api' + path, options);
   const data = await response.json().catch(() => ({}));
   if (!response.ok || data.ok === false) {
-    if (response.status === 429) throw new MiniApiError(MINI_RATE_LIMITED_TEXT, 429);
+    // Telegram 要求暫緩的 429 有自己的說明；其餘的 429 是這裡的頻率限制
+    if (response.status === 429 && !String(data.error || '').startsWith('Telegram')) throw new MiniApiError(MINI_RATE_LIMITED_TEXT, 429);
     throw new MiniApiError(data.error || '操作失敗（HTTP ' + response.status + '）', response.status);
   }
   return data;

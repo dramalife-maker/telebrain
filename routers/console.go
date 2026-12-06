@@ -32,6 +32,7 @@ import (
 	todotypectrl "telebrain/controllers/todotype"
 	userclientctrl "telebrain/controllers/userclient"
 	viewsctrl "telebrain/controllers/views"
+	inboxdomain "telebrain/domain/inbox"
 	runtimedomain "telebrain/domain/runtime"
 	todosyncdomain "telebrain/domain/todosync"
 
@@ -56,7 +57,11 @@ const (
 // Extras are the controllers of the console routes that need nothing of the others; a nil one is not served.
 type Extras struct {
 	// SyncSwitch decides whether the todo sync routes are served; nil refuses them.
-	SyncSwitch    todosyncdomain.FeatureSwitch
+	SyncSwitch todosyncdomain.FeatureSwitch
+	// SendSwitch tells whether sending from the owner's account is on; nil is off. SendToken is the token of this launch
+	// that the console page must carry to send; empty admits no send.
+	SendSwitch    inboxdomain.AdviceSendSwitch
+	SendToken     string
 	Followups     *followupctrl.Controller
 	Calendar      *calendarctrl.Controller
 	Changelog     *changelogctrl.Controller
@@ -118,7 +123,15 @@ func NewConsole(
 }
 
 // registerInboxRoutes installs the inbox routes under router; the Mini App serves the same set under its own prefix.
-func (console *Console) registerInboxRoutes(router fiber.Router) {
+// sendGuards run before the route that sends from the owner's account: the console passes its token guard, the Mini App
+// has its own pass check.
+func (console *Console) registerInboxRoutes(router fiber.Router, sendGuards ...fiber.Handler) {
+	send := make([]any, 0, len(sendGuards)+1)
+	for _, guard := range sendGuards {
+		send = append(send, guard)
+	}
+	send = append(send, handler.EmptyHandler(console.inbox.SendAsOwner))
+	router.Post("/inbox/advice/:id/send", send[0], send[1:]...)
 	router.Get("/inbox", handler.ResponseHandler(console.inbox.List))
 	router.Post("/inbox/candidates/:id/accept", handler.EmptyHandler(console.inbox.Accept))
 	router.Post("/inbox/candidates/:id/dismiss", handler.EmptyHandler(console.inbox.Dismiss))
@@ -136,6 +149,23 @@ func (console *Console) registerInboxRoutes(router fiber.Router) {
 	router.Post("/inbox/advice/:id/memo", handler.EmptyHandler(console.inbox.SaveMemo))
 	router.Post("/inbox/advice/:id/kind", handler.EmptyHandler(console.inbox.SetKind))
 	router.Get("/inbox/advice/:id/related", handler.EmptyHandler(console.inbox.Related))
+}
+
+// sendToken is GET /api/inbox/send-token: the token the console page carries to send from the owner's account, handed
+// out only while that feature is on. The Mini App has no such route.
+func (console *Console) sendToken(req *handler.EmptyRequest) error {
+	ctx := req.Ctx
+	enabled := false
+	if console.extras.SendSwitch != nil {
+		var err error
+		if enabled, err = console.extras.SendSwitch.Enabled(ctx.Context()); err != nil {
+			return ctx.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"ok": false, "error": err.Error()})
+		}
+	}
+	if !enabled {
+		return ctx.Status(fiber.StatusForbidden).JSON(fiber.Map{"ok": false, "error": inboxdomain.ErrAdviceSendDisabled.Error()})
+	}
+	return ctx.JSON(fiber.Map{"ok": true, "token": console.extras.SendToken})
 }
 
 // registerTodoRoutes installs the todo routes under router; the Mini App serves the same set under its own prefix.
@@ -168,7 +198,8 @@ func (console *Console) Register(app *fiber.App) {
 		api.Get("/events", console.events.Get)
 		api.Get("/logs", handler.ResponseHandler(console.logs.Get))
 
-		console.registerInboxRoutes(api)
+		console.registerInboxRoutes(api, middleware.RequireSendToken(console.extras.SendToken))
+		api.Get("/inbox/send-token", handler.EmptyHandler(console.sendToken))
 		console.registerTodoRoutes(api)
 
 		todoTypes := api.Group("/todo-types", middleware.RequireRunning(console.runtime, typesUnavailableMessage))

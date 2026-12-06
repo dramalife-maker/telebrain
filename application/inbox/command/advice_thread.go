@@ -301,17 +301,45 @@ type AdviceThread struct {
 	ReplyDraft *string
 	// Busy is true while the session of this advice is answering.
 	Busy bool
+	// Outbound are the messages sent from the owner's account for the advice, oldest first; empty without a record.
+	Outbound []inbox.OutboundRecord
+	// Send says where a send would go; nil while sending from the owner's account is off.
+	Send *AdviceSendTarget
+	// Destination names the source chat and topic the sends of the advice went to.
+	Destination string
 }
+
+// AdviceSendTarget is what the owner confirms before a message goes out: the chat with its id, the topic and the start of
+// the message the send replies to.
+type AdviceSendTarget struct {
+	ChatID      int64
+	ChatTitle   string
+	ThreadTitle *string
+	// ReplyToText is the start of the counterpart's latest message; nil when there is none or it is no longer kept.
+	ReplyToText *string
+}
+
+// replyQuoteChars is how many characters of the replied-to message the confirmation shows.
+const replyQuoteChars = 60
 
 // GetAdviceThread reads the discussion of an advice.
 type GetAdviceThread struct {
-	advice inbox.AdviceRepository
-	port   inbox.DiscussionPort
+	advice   inbox.AdviceRepository
+	port     inbox.DiscussionPort
+	feature  inbox.AdviceSendSwitch
+	outbound inbox.OutboundRepository
+	records  inbox.RecordFinder
 }
 
 // NewGetAdviceThread creates the query; port may report the brain as not running.
 func NewGetAdviceThread(advice inbox.AdviceRepository, port inbox.DiscussionPort) *GetAdviceThread {
 	return &GetAdviceThread{advice: advice, port: port}
+}
+
+// WithSend makes the thread carry the sends from the owner's account and, while feature is on, where a send would go.
+func (query *GetAdviceThread) WithSend(feature inbox.AdviceSendSwitch, outbound inbox.OutboundRepository, records inbox.RecordFinder) *GetAdviceThread {
+	query.feature, query.outbound, query.records = feature, outbound, records
+	return query
 }
 
 // Handle returns the thread; inbox.ErrAdviceNotFound when the advice does not exist.
@@ -340,7 +368,55 @@ func (query *GetAdviceThread) Handle(ctx context.Context, id int64) (AdviceThrea
 		}
 	}
 	thread.Busy = query.port.Busy(batch.ID)
+	if err := query.addSends(ctx, batch, &thread); err != nil {
+		return AdviceThread{}, err
+	}
 	return thread, nil
+}
+
+// addSends fills the sends of the advice and the target of the next one.
+func (query *GetAdviceThread) addSends(ctx context.Context, batch inbox.AdviceBatch, thread *AdviceThread) error {
+	if query.outbound == nil {
+		return nil
+	}
+	records, err := query.outbound.ListForAdvice(ctx, batch.ID)
+	if err != nil {
+		return err
+	}
+	thread.Outbound = records
+	chatTitle := fmt.Sprintf("Chat %d", batch.SourceChatID)
+	if batch.SourceChatTitle != nil {
+		chatTitle = *batch.SourceChatTitle
+	}
+	thread.Destination = chatTitle
+	if batch.SourceThreadTitle != nil && *batch.SourceThreadTitle != "" {
+		thread.Destination += " / " + *batch.SourceThreadTitle
+	}
+	enabled, err := query.feature.Enabled(ctx)
+	if err != nil || !enabled {
+		return err
+	}
+	thread.Send = &AdviceSendTarget{ChatID: batch.SourceChatID, ChatTitle: chatTitle, ThreadTitle: batch.SourceThreadTitle}
+	source, owned, err := query.advice.LatestOwnedInbound(ctx, batch.ID)
+	if err != nil || !owned || query.records == nil {
+		return err
+	}
+	var topic *string
+	if source.ThreadKey != "" {
+		topic = &source.ThreadKey
+	}
+	record, found, err := query.records.Find(source.ChatID, topic, source.MessageID)
+	if err != nil {
+		slog.WarnContext(ctx, "could not read the message a send replies to", "advice", batch.ID, "error", err)
+		return nil
+	}
+	if !found || record.Text == nil {
+		return nil
+	}
+	runes := []rune(strings.TrimSpace(*record.Text))
+	quote := string(runes[:min(len(runes), replyQuoteChars)])
+	thread.Send.ReplyToText = &quote
+	return nil
 }
 
 // shownProposal is the stored proposal with stale telling whether the content changed since it was made.

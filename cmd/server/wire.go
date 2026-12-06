@@ -51,7 +51,6 @@ import (
 	calendarctrl "telebrain/controllers/calendar"
 	followupctrl "telebrain/controllers/followup"
 	hometopicsctrl "telebrain/controllers/hometopics"
-	inboxctrl "telebrain/controllers/inbox"
 	mcpctrl "telebrain/controllers/mcp"
 	memoryctrl "telebrain/controllers/memory"
 	modelsctrl "telebrain/controllers/models"
@@ -392,6 +391,13 @@ var (
 		provideInboxCapture,
 		repository.NewInboxCandidateRepository,
 		repository.NewInboxAdviceRepository,
+		repository.NewInboxAdviceOutboundRepository,
+		wire.Bind(new(inboxdomain.OutboundRepository), new(*repository.InboxAdviceOutboundRepository)),
+		inboxquery.NewAdviceSendFeature,
+		wire.Bind(new(inboxdomain.AdviceSendSwitch), new(*inboxquery.AdviceSendFeature)),
+		provideOwnerSender,
+		provideSendToken,
+		inboxcommand.NewSendAdviceOutbound,
 		provideAwaitingAdvice,
 		wire.Bind(new(inboxdomain.AdviceRepository), new(*inboxservice.AwaitingAdvice)),
 		wire.Bind(new(inboxservice.SurfacedSources), new(*repository.InboxAdviceRepository)),
@@ -414,7 +420,7 @@ var (
 		wire.Bind(new(inboxdomain.MemoStore), new(*repository.InboxAdviceRepository)),
 		wire.Bind(new(inboxcommand.AdviceNotices), new(*inboxservice.AdviceRunner)),
 		inboxcommand.NewDiscardAdviceProposal,
-		inboxcommand.NewGetAdviceThread,
+		provideAdviceThread,
 		inboxcommand.NewSendAdviceMessage,
 		inboxcommand.NewResetAdviceSession,
 		wire.Bind(new(inboxdomain.AdviceSessionEraser), new(*repository.InboxAdviceRepository)),
@@ -442,7 +448,7 @@ var (
 		wire.Bind(new(supervisor.InboxStarter), new(*inboxservice.Service)),
 		provideInboxButtons,
 		wire.Bind(new(conversation.ButtonHandler), new(*inboxservice.Buttons)),
-		inboxctrl.NewController,
+		provideInboxController,
 	)
 
 	// RuntimeSet provides the process state, the apply gate and the supervisor.

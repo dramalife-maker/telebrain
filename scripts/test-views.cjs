@@ -385,6 +385,7 @@ async function fixture(browser, options = {}) {
     if (url.pathname === '/api/schedules/1') body.schedule = options.scheduleDetail || schedule;
     if (url.pathname === '/api/schedule-templates') body.templates = [];
     if (url.pathname === '/api/inbox') body = options.inbox || { ok: true, enabled: true, pending_count: 0, candidates: [], advice: [] };
+    if (url.pathname === '/api/inbox/send-token') body = { ok: true, token: options.sendToken || 'send-token' };
     if (url.pathname.startsWith('/api/inbox/advice/') && url.pathname.endsWith('/thread')) {
       const threadData = (options.threads && options.threads[url.pathname]) || options.thread;
       body = threadData ? { ok: true, ...threadData } : {
@@ -9846,6 +9847,175 @@ async function check(name, body) {
       await context.close();
     });
 
+    // 建議一鍵代發的假伺服器：討論串帶 send 時才有按鈕；送出請求記下標頭與內容，依序回腳本裡的答案
+    const adviceSendServer = ({ send = { chat_id: -100777, chat_title: '業務群', thread_title: null, reply_to_text: '麻煩給我一份報價單，謝謝' }, draft = 'Ben 你好，報價單我這兩天整理給你。', answers = [] } = {}) => {
+      const thread = { messages: [], outbound: [], proposal: null, answers: {}, reply_draft: draft, busy: false, send };
+      const sends = [];
+      const options = {
+        sendToken: 'tok-1',
+        thread,
+        inbox: {
+          ok: true, enabled: true, pending_count: 1, candidates: [],
+          advice: [{ id: 20, chat_title: '業務群', summary: '回覆 Ben 報價單', next_step: '先問數量', questions: ['需要報價的數量大約多少？', '希望的交期是什麼時候？'], reply_draft: draft, expired: false }]
+        },
+        write: async route => {
+          const request = route.request();
+          if (!request.url().endsWith('/api/inbox/advice/20/send')) return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
+          sends.push({ token: request.headers()['x-telebrain-send-token'], body: request.postDataJSON() });
+          const answer = answers.shift() || { status: 200, body: { ok: true, message_id: 7001 } };
+          if (answer.status === 200) {
+            thread.outbound = [...thread.outbound, { id: sends.length, origin: 'manual', origin_kind: sends.at(-1).body.origin_kind, text: sends.at(-1).body.text, status: 'sent', error: null, destination: '業務群', created_at: '2026-11-06 04:10:00' }];
+          }
+          return route.fulfill({ status: answer.status, contentType: 'application/json', body: JSON.stringify(answer.body) });
+        },
+      };
+      return { thread, sends, options };
+    };
+
+    // spectra-scenario: advice-send / Disabled by default
+    await check('advice send buttons are not shown while the discussion has no send target', async () => {
+      const server = adviceSendServer({ send: null });
+      const { context, page } = await fixture(browser, server.options);
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
+      await page.waitForFunction(() => document.getElementById('inbox-thread-count') && document.getElementById('inbox-advice-draft'));
+      await page.waitForTimeout(150);
+      assert.equal(await page.locator('#inbox-advice-send, [id^="inbox-advice-ask-"]').count(), 0);
+      await context.close();
+    });
+
+    // spectra-scenario: advice-send / Owner edits and sends a question
+    // spectra-scenario: advice-send / Discussion lists a manual send
+    await check('advice send: the owner edits a question in the confirmation, sends it once, and the discussion lists it as sent by the owner', async () => {
+      const server = adviceSendServer();
+      const { context, page } = await fixture(browser, server.options);
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
+      await page.locator('#inbox-advice-ask-0').waitFor();
+      assert.equal(await page.locator('[id^="inbox-advice-ask-"]').count(), 2);
+      assert.equal(await page.locator('#inbox-advice-send').isEnabled(), true);
+
+      await page.locator('#inbox-advice-ask-0').click();
+      assert.equal(await page.locator('#advice-send-overlay').isVisible(), true);
+      assert.equal(await page.locator('#advice-send-title').innerText(), '代問這一題');
+      const destination = await page.locator('#advice-send-dest').innerText();
+      assert(destination.includes('你的帳號') && destination.includes('業務群') && destination.includes('chat id -100777') && destination.includes('麻煩給我一份報價單，謝謝'), destination);
+      assert.equal(await page.locator('#advice-send-text').inputValue(), '需要報價的數量大約多少？');
+      assert.equal(server.sends.length, 0, 'nothing is sent before the confirmation');
+      await page.screenshot({ path: path.join(output, 'advice-send-confirm.png') });
+
+      await page.locator('#advice-send-text').fill('想確認一下，這次需要報價的數量大約多少呢？');
+      await page.locator('#advice-send-confirm').click();
+      await page.waitForFunction(() => document.getElementById('advice-send-overlay').hidden);
+
+      assert.equal(server.sends.length, 1);
+      assert.equal(server.sends[0].token, 'tok-1');
+      assert.deepEqual({ ...server.sends[0].body, idempotency_key: typeof server.sends[0].body.idempotency_key }, { text: '想確認一下，這次需要報價的數量大約多少呢？', origin_kind: 'question', question_index: 0, idempotency_key: 'string' });
+      assert(server.sends[0].body.idempotency_key.length > 0);
+      await page.locator('.inbox-thread-msg[data-role="owner-send"]').waitFor();
+      const entry = page.locator('.inbox-thread-msg[data-role="owner-send"]');
+      assert.equal(await entry.locator('.inbox-thread-who').innerText(), '你代發');
+      assert.equal(await entry.locator('.inbox-thread-bubble').innerText(), '想確認一下，這次需要報價的數量大約多少呢？');
+      assert.match(await entry.locator('.inbox-thread-meta').innerText(), /12:10 · 已發到 業務群/);
+      await page.screenshot({ path: path.join(output, 'advice-send-detail.png') });
+      await context.close();
+    });
+
+    // spectra-scenario: advice-send / Draft with placeholder cannot be sent
+    await check('advice send: a draft with an unfilled placeholder disables the send button and says how many', async () => {
+      const server = adviceSendServer({ draft: '好的，我們的報價是 [請填入單價]，交期約兩週。' });
+      const { context, page } = await fixture(browser, server.options);
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
+      await page.locator('#inbox-advice-send').waitFor();
+      assert.equal(await page.locator('#inbox-advice-send').isDisabled(), true);
+      assert.equal(await page.locator('#inbox-advice-send-hint').innerText(), '有 1 處 [請填入…] 還沒填，填好才能送出');
+      assert.equal(await page.locator('#inbox-advice-ask-0').isEnabled(), true, 'a question has no placeholder to fill');
+      assert.equal(server.sends.length, 0);
+      await context.close();
+    });
+
+    await check('advice send: the confirmation refuses blank text and a placeholder, keeps the text on a failure and sends the retry as a new attempt', async () => {
+      const server = adviceSendServer({ answers: [{ status: 429, body: { ok: false, error: 'Telegram 要求暫緩 120 秒再送' } }] });
+      const { context, page } = await fixture(browser, server.options);
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
+      await page.locator('#inbox-advice-send').click();
+      assert.equal(await page.locator('#advice-send-title').innerText(), '送出回覆');
+      assert.equal(await page.locator('#advice-send-text').inputValue(), 'Ben 你好，報價單我這兩天整理給你。');
+      const confirm = page.locator('#advice-send-confirm');
+
+      await page.locator('#advice-send-text').fill('單價 [請填入單價] 元');
+      assert.equal(await confirm.isDisabled(), true);
+      assert.match(await page.locator('#advice-send-problem').innerText(), /有 1 處 \[請填入…\] 還沒填/);
+      await page.locator('#advice-send-text').fill('   ');
+      assert.equal(await confirm.isDisabled(), true);
+      assert.equal(await page.locator('#advice-send-problem').innerText(), '內容不可為空');
+
+      await page.locator('#advice-send-text').fill('單價 100 元');
+      assert.equal(await confirm.isEnabled(), true);
+      await confirm.click();
+      await page.locator('#advice-send-error').waitFor();
+      assert.equal(await page.locator('#advice-send-error').innerText(), 'Telegram 要求暫緩 120 秒再送');
+      assert.equal(await page.locator('#advice-send-overlay').isVisible(), true, 'the confirmation stays open');
+      assert.equal(await page.locator('#advice-send-text').inputValue(), '單價 100 元', 'the text is kept');
+
+      await confirm.click();
+      await page.waitForFunction(() => document.getElementById('advice-send-overlay').hidden);
+      assert.equal(server.sends.length, 2);
+      assert.notEqual(server.sends[0].body.idempotency_key, server.sends[1].body.idempotency_key, 'a retry after a refusal is a new attempt');
+      await context.close();
+    });
+
+    await check('advice send: Escape and cancel close the confirmation without sending', async () => {
+      const server = adviceSendServer();
+      const { context, page } = await fixture(browser, server.options);
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
+      await page.locator('#inbox-advice-ask-1').click();
+      assert.equal(await page.locator('#advice-send-text').inputValue(), '希望的交期是什麼時候？');
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('#advice-send-overlay').isHidden(), true);
+      await page.locator('#inbox-advice-send').click();
+      await page.locator('#advice-send-cancel').click();
+      assert.equal(await page.locator('#advice-send-overlay').isHidden(), true);
+      assert.equal(server.sends.length, 0);
+      await context.close();
+    });
+
+    await check('advice discussion merges the owner sends by time and shows a failed one with its reason', async () => {
+      const server = adviceSendServer();
+      server.thread.messages = [
+        { id: 1, role: 'brain', text: '建議先問數量', via: 'telegram', created_at: '2026-11-06 03:50:00' },
+        { id: 2, role: 'user', text: '好，我來問', via: 'console', created_at: '2026-11-06 04:20:00' },
+      ];
+      server.thread.outbound = [
+        { id: 5, origin: 'manual', origin_kind: 'question', text: '數量大約多少？', status: 'sent', error: null, destination: '業務群', created_at: '2026-11-06 04:10:00' },
+        { id: 6, origin: 'manual', origin_kind: 'question', text: '交期呢？', status: 'failed', error: 'Telegram 要求暫緩 120 秒再送', destination: '業務群', created_at: '2026-11-06 04:30:00' },
+      ];
+      const { context, page } = await fixture(browser, server.options);
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
+      await page.locator('.inbox-thread-msg[data-role="owner-send"]').first().waitFor();
+      const roles = await page.locator('#inbox-thread-list .inbox-thread-msg').evaluateAll(nodes => nodes.map(node => node.dataset.role + ':' + node.querySelector('.inbox-thread-bubble').textContent));
+      assert.deepEqual(roles, ['brain:建議先問數量', 'owner-send:數量大約多少？', 'user:好，我來問', 'owner-send:交期呢？']);
+      assert.equal(await page.locator('#inbox-thread-count').innerText(), '4 則');
+      const failed = page.locator('.inbox-thread-msg[data-status="failed"]');
+      assert.equal(await failed.locator('.inbox-thread-send-error').innerText(), '未送出：Telegram 要求暫緩 120 秒再送');
+      assert.equal(await failed.locator('.inbox-thread-who').innerText(), '你代發');
+      await context.close();
+    });
+
+    // spectra-scenario: advice-send / Advice sending is an opt-in experiment
+    await check('settings: the advice send switch is off by default, saved with the experimental features and shown in their summary', async () => {
+      const { context, page, calls } = await fixture(browser);
+      await page.goto('http://telebrain.test/?view=settings&section=features');
+      await page.waitForFunction(() => savedBaseline !== null);
+      assert.equal(await page.locator('#f-features\\.advice_send').isChecked(), false);
+      assert.match(await page.locator('[data-section-panel="features"]').innerText(), /建議一鍵代發（實驗）/);
+      await page.locator('#f-features\\.advice_send').click();
+      await page.locator('#save-only').click();
+      await page.waitForFunction(() => document.getElementById('settings-change-count').textContent.startsWith('已儲存的變更尚未套用'));
+      const saved = calls.filter(call => call.path === '/settings/api/config').at(-1).body;
+      assert.equal(saved.features.advice_send, true);
+      assert.equal(await page.locator('#settings-summary-features').innerText(), '已開啟 2 項');
+      await context.close();
+    });
+
     const mockTodoTypes = async (context, initial) => {
       const types = initial.map((t, i) => ({ id: t.id, name: t.name, sort_order: i, todo_count: t.todo_count || 0 }));
       const calls = [];
@@ -10035,9 +10205,9 @@ async function check(name, body) {
       await page.locator('#schedule-nav, nav.tools').first().waitFor();
       const order = await page.evaluate(() => [...document.scripts].map(script => new URL(script.src).pathname).filter(Boolean));
       const shared = order.filter(name => name.startsWith('/static/js/shared/'));
-      assert.deepEqual(shared, ['timezone', 'date', 'icons', 'todo-store', 'draft-diff', 'advice-memo'].map(name => `/static/js/shared/${name}.js`));
+      assert.deepEqual(shared, ['timezone', 'date', 'icons', 'todo-store', 'draft-diff', 'advice-memo', 'advice-send'].map(name => `/static/js/shared/${name}.js`));
       assert.deepEqual(order.slice(0, shared.length), shared, 'the shared files come first');
-      const missing = await page.evaluate(() => ['scheduleTimeText', 'ymd', 'parseYmd', 'monthGridWeeks', 'monthRange', 'weekDays', 'memoryToday', 'memoryExtended', 'iconSvg', 'decorateButton', 'todoRecord', 'todoStoreSet', 'todoStoreReload', 'diffDraftProposal', 'memoDraftOf', 'adviceKindLabel', 'isInformationalAdvice']
+      const missing = await page.evaluate(() => ['scheduleTimeText', 'ymd', 'parseYmd', 'monthGridWeeks', 'monthRange', 'weekDays', 'memoryToday', 'memoryExtended', 'iconSvg', 'decorateButton', 'todoRecord', 'todoStoreSet', 'todoStoreReload', 'diffDraftProposal', 'memoDraftOf', 'adviceKindLabel', 'isInformationalAdvice', 'advicePlaceholderCount', 'adviceSendProblem', 'adviceThreadEntries']
         .filter(name => typeof window[name] !== 'function').concat(typeof TAIWAN_TIMEZONE === 'string' && TAIWAN_TIMEZONE === 'Asia/Taipei' ? [] : ['TAIWAN_TIMEZONE']));
       assert.deepEqual(missing, []);
       assert.deepEqual(errors, []);

@@ -80,6 +80,7 @@ type fixture struct {
 	sink       *sinkFake
 	port       *portFake
 	controller *controller.Controller
+	thread     *command.GetAdviceThread
 	now        time.Time
 	// media is the photo folder of the advice.
 	media string
@@ -112,6 +113,7 @@ func newFixture(t *testing.T) *fixture {
 		media:      filepath.Join(t.TempDir(), "inbox-media"),
 	}
 	clock := func() time.Time { return f.now }
+	f.thread = command.NewGetAdviceThread(f.advice, f.port)
 	add := command.NewAddCandidate(f.repository, recordsFake{}, f.sink, clock)
 	f.controller = controller.NewController(
 		query.NewListInbox(f.settings, f.repository, f.repository, f.advice, f.memories, clock),
@@ -121,7 +123,7 @@ func newFixture(t *testing.T) *fixture {
 		command.NewAcceptAdvice(f.advice, f.repository, recordsFake{}, add, clock),
 		command.NewDismissAdvice(f.advice, clock),
 		command.NewRestoreAdvice(f.advice, clock),
-		command.NewGetAdviceThread(f.advice, f.port),
+		f.thread,
 		command.NewSendAdviceMessage(f.advice, f.port, clock),
 		command.NewAdoptAdviceDraft(f.advice, &services.AdviceRunner{}, clock),
 		command.NewDiscardAdviceProposal(f.advice, clock),

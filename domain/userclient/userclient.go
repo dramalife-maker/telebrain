@@ -191,6 +191,23 @@ func (err *FloodWaitError) Error() string {
 	return fmt.Sprintf("Telegram 要求等待 %d 秒後再試", err.Seconds)
 }
 
+// PeerFloodError is Telegram's PEER_FLOOD: the account may not start conversations or send to others for now.
+type PeerFloodError struct{}
+
+// Error implements error.
+func (*PeerFloodError) Error() string { return "Telegram 暫時限制這個帳號發訊" }
+
+// ErrNotConnected is a request that needs the live connection of the user account while there is none.
+var ErrNotConnected = errors.New("the user client is not connected")
+
+// Sender sends messages from the user account.
+type Sender interface {
+	// SendText sends text from the account to dialog chatID (a Bot API dialog id), into forum topic topicID when it is
+	// not nil, as a reply to message replyTo (0 is no reply), and returns the id of the new message. A flood wait is a
+	// *FloodWaitError, PEER_FLOOD a *PeerFloodError and a missing connection ErrNotConnected.
+	SendText(ctx context.Context, chatID int64, topicID *int, replyTo int64, text string) (int64, error)
+}
+
 // DialogPager reads all the dialogs of the account, a page at a time; a Live connection may implement it.
 type DialogPager interface {
 	// DialogPage reads at most limit dialogs after cursor, or from the newest when cursor is nil. A flood wait is a

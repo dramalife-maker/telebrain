@@ -14,7 +14,7 @@ import (
 const DefaultTopicLookupTimeout = 5 * time.Second
 
 var (
-	errNoLive      = errors.New("the user client is not connected")
+	errNoLive      = userclient.ErrNotConnected
 	errNoBotUserID = errors.New("the bot account is not known yet")
 )
 

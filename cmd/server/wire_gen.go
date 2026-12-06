@@ -49,7 +49,6 @@ import (
 	"telebrain/controllers/calendar"
 	"telebrain/controllers/followup"
 	"telebrain/controllers/hometopics"
-	inbox2 "telebrain/controllers/inbox"
 	mcp2 "telebrain/controllers/mcp"
 	"telebrain/controllers/memory"
 	"telebrain/controllers/models"
@@ -73,7 +72,7 @@ import (
 	"telebrain/domain/audit"
 	"telebrain/domain/event"
 	followup2 "telebrain/domain/followup"
-	inbox3 "telebrain/domain/inbox"
+	inbox2 "telebrain/domain/inbox"
 	memory2 "telebrain/domain/memory"
 	modelcatalog2 "telebrain/domain/modelcatalog"
 	onboarding3 "telebrain/domain/onboarding"
@@ -197,11 +196,12 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	agentAdviceAnalyzer := provideAdviceAnalyzer(resolver, settingsRepository)
 	gate := provideInboxGate(options, inboxFeed)
 	photoStore := provideAdvicePhotos(options)
-	adviceRunner := provideAdviceRunner(inboxAdviceRepository, store, agentAdviceAnalyzer, gate, userclientHub, photoStore, v)
+	inboxAdviceOutboundRepository := repository.NewInboxAdviceOutboundRepository(db)
+	adviceRunner := provideAdviceRunner(inboxAdviceRepository, store, agentAdviceAnalyzer, gate, userclientHub, photoStore, inboxAdviceOutboundRepository, v)
 	awaitingAdvice := provideAwaitingAdvice(inboxAdviceRepository, adviceRunner)
 	acceptAdvice := command10.NewAcceptAdvice(awaitingAdvice, inboxCandidateRepository, store, addCandidate, v)
 	buttons := provideInboxButtons(addCandidate, dismissCandidate, acceptAdvice, awaitingAdvice)
-	discussion := provideDiscussion(awaitingAdvice, inboxAdviceRepository, adviceRunner, photoStore, runRegistry, v)
+	discussion := provideDiscussion(awaitingAdvice, inboxAdviceRepository, adviceRunner, photoStore, inboxAdviceOutboundRepository, runRegistry, v)
 	handle := heartbeat.NewHandle()
 	heartbeatSetup := provideHeartbeatSetup(settingsRepository, handle)
 	listPendingNotices := query6.NewListPendingNotices(followupRepository)
@@ -315,7 +315,8 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	listInbox := query13.NewListInbox(settingsRepository, inboxCandidateRepository, inboxCandidateRepository, awaitingAdvice, memoryRepository, v)
 	restoreCandidate := command10.NewRestoreCandidate(inboxCandidateRepository, v)
 	restoreAdvice := command10.NewRestoreAdvice(awaitingAdvice, v)
-	getAdviceThread := command10.NewGetAdviceThread(awaitingAdvice, discussion)
+	adviceSendFeature := query13.NewAdviceSendFeature(settingsRepository)
+	getAdviceThread := provideAdviceThread(awaitingAdvice, discussion, adviceSendFeature, inboxAdviceOutboundRepository, store)
 	sendAdviceMessage := command10.NewSendAdviceMessage(awaitingAdvice, discussion, v)
 	discardAdviceProposal := command10.NewDiscardAdviceProposal(awaitingAdvice, v)
 	resetAdviceSession := command10.NewResetAdviceSession(awaitingAdvice, inboxAdviceRepository, discussion)
@@ -323,7 +324,9 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	saveAdviceMemo := command10.NewSaveAdviceMemo(inboxAdviceRepository, hub, memoryNotifier, v)
 	setAdviceKind := command10.NewSetAdviceKind(awaitingAdvice, v)
 	relatedAdvice := query13.NewRelatedAdvice(awaitingAdvice, memoryRepository, v)
-	inboxController := inbox2.NewController(listInbox, addCandidate, dismissCandidate, restoreCandidate, acceptAdvice, dismissAdvice, restoreAdvice, getAdviceThread, sendAdviceMessage, adoptAdviceDraft, discardAdviceProposal, resetAdviceSession, advicePhotos, saveAdviceMemo, setAdviceKind, relatedAdvice, state)
+	sender := provideOwnerSender(userclientHub)
+	sendAdviceOutbound := command10.NewSendAdviceOutbound(adviceSendFeature, awaitingAdvice, inboxAdviceOutboundRepository, sender, v)
+	inboxController := provideInboxController(listInbox, addCandidate, dismissCandidate, restoreCandidate, acceptAdvice, dismissAdvice, restoreAdvice, getAdviceThread, sendAdviceMessage, adoptAdviceDraft, discardAdviceProposal, resetAdviceSession, advicePhotos, saveAdviceMemo, setAdviceKind, relatedAdvice, state, sendAdviceOutbound)
 	testticksController := provideTestTicks(tickTriggers, adviceRunner, handle, settingsRepository, state)
 	followupController := followup.NewController(listFollowups)
 	getCalendar := query14.NewGetCalendar(todoRepository, scheduleRepository, v)
@@ -368,7 +371,13 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	manageSkills := command15.NewManageSkills(agents, files)
 	agenthomeController := agenthome2.NewController(agents, saveMemory, manageSkills)
 	selfupdateController := selfupdate.NewController(manager)
-	extras := provideConsoleExtras(followupController, calendarController, changelogController, modelsController, brainController, portcheckController, scheduledraftController, setupController, onboardingController, featureSwitch, hometopicsController, agenthomeController, selfupdateController)
+	sendToken, err := provideSendToken()
+	if err != nil {
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	extras := provideConsoleExtras(followupController, calendarController, changelogController, modelsController, brainController, portcheckController, scheduledraftController, setupController, onboardingController, featureSwitch, hometopicsController, agenthomeController, selfupdateController, adviceSendFeature, sendToken)
 	console := routers.NewConsole(controller, statusController, eventsController, todoController, todotypeController, todosyncController, memoryController, projectController, scheduleController, sessionController, mcpController, viewsController, logsController, userclientController, inboxController, testticksController, extras, state)
 	miniApp := provideMiniApp(console)
 	supervisorConversation := provideConversation(conversationService, turnLog, topicRecord)
@@ -394,7 +403,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 var (
 	// DatabaseSet provides the SQLite connection and the repositories on it.
 	DatabaseSet = wire.NewSet(
-		provideDatabase, repository.NewSettingsRepository, wire.Bind(new(settings2.Repository), new(*repository.SettingsRepository)), wire.Bind(new(settings2.UserClientStore), new(*repository.SettingsRepository)), repository.NewTodoRepository, wire.Bind(new(todo2.Repository), new(*repository.TodoRepository)), wire.Bind(new(inbox3.TodoFinder), new(*repository.TodoRepository)), repository.NewTodoTypeRepository, wire.Bind(new(todo2.TypeRepository), new(*repository.TodoTypeRepository)), repository.NewConnectorRepository, wire.Bind(new(todo2.ConnectorReader), new(*repository.ConnectorRepository)), repository.NewMemoryRepository, wire.Bind(new(query13.SavedMemories), new(*repository.MemoryRepository)), wire.Bind(new(query13.AllMemories), new(*repository.MemoryRepository)), wire.Bind(new(memory2.Repository), new(*repository.MemoryRepository)), repository.NewScheduleRepository, wire.Bind(new(schedule2.Repository), new(*repository.ScheduleRepository)), repository.NewFollowupRepository, repository.NewModelCatalogRepository, wire.Bind(new(modelcatalog2.Repository), new(*repository.ModelCatalogRepository)), wire.Bind(new(followup2.Repository), new(*repository.FollowupRepository)), repository.NewSyncRepository, wire.Bind(new(todosync3.ConnectorStore), new(*repository.SyncRepository)), wire.Bind(new(todosync3.SettingsStore), new(*repository.SyncRepository)), wire.Bind(new(todosync3.LinkStore), new(*repository.SyncRepository)), wire.Bind(new(todosync3.OptionStore), new(*repository.SyncRepository)), repository.NewDownloadRepository, wire.Bind(new(attachment.Repository), new(*repository.DownloadRepository)), repository.NewAuditRepository, wire.Bind(new(audit.Repository), new(*repository.AuditRepository)), repository.NewProjectRepository, wire.Bind(new(project2.Repository), new(*repository.ProjectRepository)), repository.NewSessionRepository, wire.Bind(new(session2.Repository), new(*repository.SessionRepository)),
+		provideDatabase, repository.NewSettingsRepository, wire.Bind(new(settings2.Repository), new(*repository.SettingsRepository)), wire.Bind(new(settings2.UserClientStore), new(*repository.SettingsRepository)), repository.NewTodoRepository, wire.Bind(new(todo2.Repository), new(*repository.TodoRepository)), wire.Bind(new(inbox2.TodoFinder), new(*repository.TodoRepository)), repository.NewTodoTypeRepository, wire.Bind(new(todo2.TypeRepository), new(*repository.TodoTypeRepository)), repository.NewConnectorRepository, wire.Bind(new(todo2.ConnectorReader), new(*repository.ConnectorRepository)), repository.NewMemoryRepository, wire.Bind(new(query13.SavedMemories), new(*repository.MemoryRepository)), wire.Bind(new(query13.AllMemories), new(*repository.MemoryRepository)), wire.Bind(new(memory2.Repository), new(*repository.MemoryRepository)), repository.NewScheduleRepository, wire.Bind(new(schedule2.Repository), new(*repository.ScheduleRepository)), repository.NewFollowupRepository, repository.NewModelCatalogRepository, wire.Bind(new(modelcatalog2.Repository), new(*repository.ModelCatalogRepository)), wire.Bind(new(followup2.Repository), new(*repository.FollowupRepository)), repository.NewSyncRepository, wire.Bind(new(todosync3.ConnectorStore), new(*repository.SyncRepository)), wire.Bind(new(todosync3.SettingsStore), new(*repository.SyncRepository)), wire.Bind(new(todosync3.LinkStore), new(*repository.SyncRepository)), wire.Bind(new(todosync3.OptionStore), new(*repository.SyncRepository)), repository.NewDownloadRepository, wire.Bind(new(attachment.Repository), new(*repository.DownloadRepository)), repository.NewAuditRepository, wire.Bind(new(audit.Repository), new(*repository.AuditRepository)), repository.NewProjectRepository, wire.Bind(new(project2.Repository), new(*repository.ProjectRepository)), repository.NewSessionRepository, wire.Bind(new(session2.Repository), new(*repository.SessionRepository)),
 	)
 
 	// MemorySet provides the long-term memory use cases and their controller.
@@ -444,12 +453,13 @@ var (
 	// InboxSet provides the inbox: the candidates, the digest and its background task, the todo destination, the console
 	// listing and the confirmation buttons.
 	InboxSet = wire.NewSet(
-		provideInboxRoot, inbox.NewStore, provideInboxCapture, repository.NewInboxCandidateRepository, repository.NewInboxAdviceRepository, provideAwaitingAdvice, wire.Bind(new(inbox3.AdviceRepository), new(*inbox.AwaitingAdvice)), wire.Bind(new(inbox.SurfacedSources), new(*repository.InboxAdviceRepository)), wire.Bind(new(inbox3.CandidateRepository), new(*repository.InboxCandidateRepository)), wire.Bind(new(inbox3.DigestStateRepository), new(*repository.InboxCandidateRepository)), wire.Bind(new(inbox3.ProcessedRepository), new(*repository.InboxCandidateRepository)), wire.Bind(new(inbox3.RecordFinder), new(*inbox.Store)), inbox.NewMytodoSink, wire.Bind(new(inbox3.TodoSink), new(*inbox.MytodoSink)), command10.NewAddCandidate, command10.NewDismissCandidate, command10.NewRestoreCandidate, command10.NewAcceptAdvice, command10.NewDismissAdvice, command10.NewRestoreAdvice, command10.NewProposeAdvice, command10.NewAdoptAdviceDraft, command10.NewSaveAdviceMemo, command10.NewSetAdviceKind, wire.Bind(new(inbox3.MemoStore), new(*repository.InboxAdviceRepository)), wire.Bind(new(command10.AdviceNotices), new(*inbox.AdviceRunner)), command10.NewDiscardAdviceProposal, command10.NewGetAdviceThread, command10.NewSendAdviceMessage, command10.NewResetAdviceSession, wire.Bind(new(inbox3.AdviceSessionEraser), new(*repository.InboxAdviceRepository)), provideDiscussion, wire.Bind(new(inbox3.DiscussionPort), new(*conversation.Discussion)), query13.NewAdvicePhotos, query13.NewListInbox, query13.NewRelatedAdvice, provideInboxGate,
+		provideInboxRoot, inbox.NewStore, provideInboxCapture, repository.NewInboxCandidateRepository, repository.NewInboxAdviceRepository, repository.NewInboxAdviceOutboundRepository, wire.Bind(new(inbox2.OutboundRepository), new(*repository.InboxAdviceOutboundRepository)), query13.NewAdviceSendFeature, wire.Bind(new(inbox2.AdviceSendSwitch), new(*query13.AdviceSendFeature)), provideOwnerSender,
+		provideSendToken, command10.NewSendAdviceOutbound, provideAwaitingAdvice, wire.Bind(new(inbox2.AdviceRepository), new(*inbox.AwaitingAdvice)), wire.Bind(new(inbox.SurfacedSources), new(*repository.InboxAdviceRepository)), wire.Bind(new(inbox2.CandidateRepository), new(*repository.InboxCandidateRepository)), wire.Bind(new(inbox2.DigestStateRepository), new(*repository.InboxCandidateRepository)), wire.Bind(new(inbox2.ProcessedRepository), new(*repository.InboxCandidateRepository)), wire.Bind(new(inbox2.RecordFinder), new(*inbox.Store)), inbox.NewMytodoSink, wire.Bind(new(inbox2.TodoSink), new(*inbox.MytodoSink)), command10.NewAddCandidate, command10.NewDismissCandidate, command10.NewRestoreCandidate, command10.NewAcceptAdvice, command10.NewDismissAdvice, command10.NewRestoreAdvice, command10.NewProposeAdvice, command10.NewAdoptAdviceDraft, command10.NewSaveAdviceMemo, command10.NewSetAdviceKind, wire.Bind(new(inbox2.MemoStore), new(*repository.InboxAdviceRepository)), wire.Bind(new(command10.AdviceNotices), new(*inbox.AdviceRunner)), command10.NewDiscardAdviceProposal, provideAdviceThread, command10.NewSendAdviceMessage, command10.NewResetAdviceSession, wire.Bind(new(inbox2.AdviceSessionEraser), new(*repository.InboxAdviceRepository)), provideDiscussion, wire.Bind(new(inbox2.DiscussionPort), new(*conversation.Discussion)), query13.NewAdvicePhotos, query13.NewListInbox, query13.NewRelatedAdvice, provideInboxGate,
 		provideInboxClassifier, wire.Bind(new(inbox.Classifier), new(*inbox.AgentClassifier)), provideInboxTitles,
 		provideAdviceAnalyzer, wire.Bind(new(inbox.AdviceAnalyzer), new(*inbox.AgentAdviceAnalyzer)), provideAdviceRunner,
-		provideAdvicePhotos, wire.Bind(new(inbox3.PhotoReader), new(*inbox.PhotoStore)), provideTestTicks,
+		provideAdvicePhotos, wire.Bind(new(inbox2.PhotoReader), new(*inbox.PhotoStore)), provideTestTicks,
 		provideDigest, wire.Bind(new(mcp.DigestRunner), new(*inbox.Digest)), inbox.NewSummaries, wire.Bind(new(mcp.SummaryReader), new(*inbox.Summaries)), provideInboxTools,
-		provideInboxService, wire.Bind(new(supervisor.InboxStarter), new(*inbox.Service)), provideInboxButtons, wire.Bind(new(conversation.ButtonHandler), new(*inbox.Buttons)), inbox2.NewController,
+		provideInboxService, wire.Bind(new(supervisor.InboxStarter), new(*inbox.Service)), provideInboxButtons, wire.Bind(new(conversation.ButtonHandler), new(*inbox.Buttons)), provideInboxController,
 	)
 
 	// RuntimeSet provides the process state, the apply gate and the supervisor.

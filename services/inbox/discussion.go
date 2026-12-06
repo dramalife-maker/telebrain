@@ -21,6 +21,8 @@ type Discussion struct {
 	Delivery interface{ AwaitDelivery() }
 	// Photos are the photos of the advice; nil gives a discussion none.
 	Photos domain.PhotoReader
+	// Outbound holds the messages sent from the owner's account; nil tells a discussion of none.
+	Outbound domain.OutboundRepository
 	// Now is the clock; time.Now in production.
 	Now func() time.Time
 }
@@ -62,7 +64,27 @@ func (discussion *Discussion) Resolve(ctx context.Context, message chat.Incoming
 		AdviceID: id, Role: "user", Text: message.Text, Via: "telegram", ChatID: chatID, ThreadID: threadNumber(message.ThreadID), TelegramMessageID: messageID,
 	}, discussion.Now())
 	logFailure(ctx, "could not record the discussion message of the user", err)
-	return discussion.withPhotos(ctx, batch), true
+	return discussion.withSent(ctx, discussion.withPhotos(ctx, batch)), true
+}
+
+// recentSentMessages is how many of the owner's latest sends a discussion turn is told about.
+const recentSentMessages = 5
+
+// withSent gives the advice the messages the owner most recently sent for it, so the brain knows what was already asked.
+func (discussion *Discussion) withSent(ctx context.Context, batch domain.AdviceBatch) domain.AdviceBatch {
+	if discussion.Outbound == nil {
+		return batch
+	}
+	records, err := discussion.Outbound.ListForAdvice(ctx, batch.ID)
+	logFailure(ctx, "could not list the messages sent for the advice", err)
+	var sent []string
+	for _, record := range records {
+		if record.Status == domain.OutboundSent {
+			sent = append(sent, record.Text)
+		}
+	}
+	batch.SentByOwner = sent[max(len(sent)-recentSentMessages, 0):]
+	return batch
 }
 
 // withPhotos gives the advice the files of its photos.

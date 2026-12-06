@@ -47,6 +47,7 @@ func Test_TopicsOfTables_MapsEachTable(t *testing.T) {
 		{"batches publish both", []string{"inbox_advice_batches"}, []event.Topic{event.TopicAdviceThread, event.TopicInbox}},
 		{"inputs", []string{"inbox_advice_inputs"}, []event.Topic{event.TopicInbox}},
 		{"messages", []string{"inbox_advice_messages"}, []event.Topic{event.TopicAdviceThread}},
+		{"outbound sends", []string{"inbox_advice_outbound"}, []event.Topic{event.TopicAdviceThread}},
 		{"app_settings", []string{"app_settings"}, []event.Topic{event.TopicSettings}},
 		{"agents", []string{"agents"}, []event.Topic{event.TopicSettings}},
 		{"providers", []string{"providers"}, []event.Topic{event.TopicSettings}},

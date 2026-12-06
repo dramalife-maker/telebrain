@@ -271,3 +271,37 @@ M-B 的 `DependsOn` 設為 M-A。兩者都要驗證：Rust 格式的舊資料轉
 ## 7. 建議討論（go-inbox-advice-thread）
 
 - 討論訊息以 `(chat_id, telegram_message_id)` 唯一，寫入用 `ON CONFLICT DO NOTHING`；查詢改 `WHERE chat_id=? AND telegram_message_id=?`；回覆目標解析不需要 `thread_id` 條件。
+
+## 8. 建議代發紀錄（advice-send）
+
+migration `1796520000` 新增 `inbox_advice_outbound`，每次代發（成功或失敗）一列；`schema.sql` 不改。
+
+```sql
+CREATE TABLE inbox_advice_outbound (
+  id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+  advice_id           INTEGER REFERENCES inbox_advice_batches(id) ON DELETE SET NULL,
+  origin              TEXT    NOT NULL CHECK (origin IN ('manual','auto')),
+  origin_kind         TEXT    NOT NULL CHECK (origin_kind IN ('draft','question')),
+  text                TEXT    NOT NULL CHECK (length(text) BETWEEN 1 AND 4096),
+  chat_id             INTEGER NOT NULL,
+  thread_key          TEXT    NOT NULL DEFAULT '',
+  reply_to_message_id INTEGER,
+  telegram_message_id INTEGER,
+  status              TEXT    NOT NULL CHECK (status IN ('pending','sent','failed','rejected')),
+  error               TEXT,
+  idempotency_key     TEXT,
+  created_at          TEXT    NOT NULL CHECK (length(created_at)=25 AND created_at LIKE '____-__-__ __:__:__+08:00'),
+  CHECK (status <> 'sent' OR telegram_message_id IS NOT NULL)
+);
+CREATE INDEX idx_inbox_advice_outbound_advice ON inbox_advice_outbound (advice_id, id);
+CREATE INDEX idx_inbox_advice_outbound_rate   ON inbox_advice_outbound (origin, status, created_at);
+CREATE INDEX idx_inbox_advice_outbound_chat   ON inbox_advice_outbound (chat_id, telegram_message_id);
+CREATE UNIQUE INDEX idx_inbox_advice_outbound_idem ON inbox_advice_outbound (idempotency_key) WHERE idempotency_key IS NOT NULL;
+```
+
+- `created_at` 由程式以 `stamp(now)` 寫入（`+08:00`），沒有 DEFAULT；字串比較等於時間比較。
+- `advice_id` 用 `ON DELETE SET NULL`：建議被保留期清掉後，紀錄仍留作限流計數與稽核。
+- 本變更只寫 `origin='manual'` 與 `pending`／`sent`／`failed`；`auto`、`rejected` 留給自動詢問。
+- 先寫 `pending` 再送：成功改 `sent` 並填 `telegram_message_id`，失敗改 `failed`；啟動時超過 5 分鐘仍是 `pending` 的改 `failed`（`error = stale_pending`）。
+- `error` 只放錯誤代碼（`flood_wait_120`、`peer_flood`、`not_connected`、`send_failed`），不放訊息內容。
+- 同一個 `idempotency_key` 只能有一列；重複請求回第一次的結果。

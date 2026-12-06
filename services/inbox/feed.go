@@ -2,6 +2,7 @@
 package inbox
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -183,3 +184,64 @@ func (source *feedSource) fillMention(message *userclient.Observed) {
 }
 
 func (source *feedSource) Close() {}
+
+var (
+	_ userclient.Live   = (*feedSource)(nil)
+	_ userclient.Sender = (*feedSource)(nil)
+)
+
+// FetchDocument implements userclient.Live; the feed has no documents.
+func (source *feedSource) FetchDocument(context.Context, userclient.DocumentRef, string) error {
+	return errFeedUnavailable
+}
+
+// TopicTitle implements userclient.Live; the feed names no topics.
+func (source *feedSource) TopicTitle(context.Context, int64, int) (string, bool, error) {
+	return "", false, nil
+}
+
+// feedSend is the body of POST /v1/send of the test feed: what the owner's account would send.
+type feedSend struct {
+	ChatID  int64  `json:"chat_id"`
+	TopicID *int   `json:"topic_id,omitempty"`
+	ReplyTo int64  `json:"reply_to"`
+	Text    string `json:"text"`
+}
+
+// feedSendAnswer is the answer of the feed to a send: the new message id, or the Telegram error to simulate.
+type feedSendAnswer struct {
+	MessageID        int64  `json:"message_id"`
+	Error            string `json:"error"`
+	FloodWaitSeconds int    `json:"flood_wait_seconds"`
+}
+
+// SendText implements userclient.Sender by handing the message to the test feed, never to Telegram.
+func (source *feedSource) SendText(ctx context.Context, chatID int64, topicID *int, replyTo int64, text string) (int64, error) {
+	encoded, err := json.Marshal(feedSend{ChatID: chatID, TopicID: topicID, ReplyTo: replyTo, Text: text})
+	if err != nil {
+		return 0, fmt.Errorf("feed send JSON: %w", err)
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, source.address("v1/send"), bytes.NewReader(encoded))
+	if err != nil {
+		return 0, fmt.Errorf("feed send request: %w", err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	response, err := source.options.HTTP.Do(request)
+	if err != nil {
+		return 0, fmt.Errorf("feed send: %w", err)
+	}
+	defer response.Body.Close()
+	var answer feedSendAnswer
+	if err := json.NewDecoder(response.Body).Decode(&answer); err != nil {
+		return 0, fmt.Errorf("feed send answer JSON: %w", err)
+	}
+	switch {
+	case answer.FloodWaitSeconds > 0:
+		return 0, &userclient.FloodWaitError{Seconds: answer.FloodWaitSeconds}
+	case answer.Error == "peer_flood":
+		return 0, &userclient.PeerFloodError{}
+	case response.StatusCode != http.StatusOK || answer.MessageID == 0:
+		return 0, fmt.Errorf("feed send: HTTP %d", response.StatusCode)
+	}
+	return answer.MessageID, nil
+}

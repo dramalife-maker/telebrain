@@ -215,7 +215,7 @@ func (controller *Controller) limit(ctx fiber.Ctx) error {
 
 func isAgentRoute(ctx fiber.Ctx) bool {
 	path := ctx.Path()
-	return ctx.Method() == fiber.MethodPost && (strings.HasSuffix(path, "/messages") || strings.HasSuffix(path, "/session/reset"))
+	return ctx.Method() == fiber.MethodPost && (strings.HasSuffix(path, "/messages") || strings.HasSuffix(path, "/session/reset") || strings.HasSuffix(path, "/send"))
 }
 
 type loginBody struct {

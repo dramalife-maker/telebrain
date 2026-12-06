@@ -401,7 +401,7 @@ async function refreshAdviceThread() {
     if (!data || !data.ok || currentId !== activeThreadAdviceId) return;
 
     currentThreadData = data;
-    renderThreadMessages(data.messages || [], wasAtBottom, prevScrollTop);
+    renderThreadMessages(adviceThreadEntries(data), wasAtBottom, prevScrollTop);
 
     // Thinking state
     let isThinking = !!data.busy;
@@ -426,6 +426,9 @@ async function refreshAdviceThread() {
     if (typeof updateAdviceDetailAnswers === 'function') {
       updateAdviceDetailAnswers(data.answers);
     }
+    if (typeof updateAdviceSendControls === 'function') {
+      updateAdviceSendControls(data);
+    }
   } catch (err) {
     console.error('[thread.js] error in refreshAdviceThread:', err);
   } finally {
@@ -433,7 +436,38 @@ async function refreshAdviceThread() {
   }
 }
 
-function renderThreadMessages(messages, wasAtBottom, prevScrollTop) {
+// 代發紀錄的一則：標明「你代發」或「助理代問」，失敗的另寫原因。
+function outboundThreadMessage(record, tz) {
+  const msgWrap = document.createElement('div');
+  msgWrap.className = 'inbox-thread-msg';
+  msgWrap.dataset.role = record.origin === 'auto' ? 'auto-ask' : 'owner-send';
+  msgWrap.dataset.status = record.status;
+
+  const who = document.createElement('span');
+  who.className = 'inbox-thread-who';
+  who.textContent = adviceOutboundLabel(record);
+
+  const bubble = document.createElement('p');
+  bubble.className = 'inbox-thread-bubble';
+  bubble.textContent = record.text;
+
+  const meta = document.createElement('span');
+  meta.className = 'inbox-thread-meta';
+  const time = (getLocalDateParts(record.created_at, tz) || {}).time || '';
+  meta.textContent = time + (record.status === 'sent' && record.destination ? ' · 已發到 ' + record.destination : record.status === 'pending' ? ' · 送出中' : '');
+
+  msgWrap.append(who, bubble);
+  if (record.status === 'failed' || record.status === 'rejected') {
+    const failure = document.createElement('span');
+    failure.className = 'inbox-thread-send-error';
+    failure.textContent = '未送出：' + (record.error || '送出失敗');
+    msgWrap.appendChild(failure);
+  }
+  msgWrap.appendChild(meta);
+  return msgWrap;
+}
+
+function renderThreadMessages(entries, wasAtBottom, prevScrollTop) {
   const listContainer = el('inbox-thread-list');
   const countEl = el('inbox-thread-count');
   const messagesArea = el('inbox-thread-messages');
@@ -441,14 +475,14 @@ function renderThreadMessages(messages, wasAtBottom, prevScrollTop) {
   if (!listContainer) return;
 
   if (countEl) {
-    countEl.textContent = `${messages.length} 則`;
+    countEl.textContent = `${entries.length} 則`;
   }
 
   try {
   const prevCount = listContainer.querySelectorAll('.inbox-thread-msg').length;
   listContainer.replaceChildren();
 
-  if (messages.length === 0) {
+  if (entries.length === 0) {
     const emptyP = document.createElement('p');
     emptyP.className = 'inbox-thread-empty';
     setNamedText(emptyP, '還沒有討論。回答左邊的問題或要求改草稿，{assistant}會提議新版草稿；在 Telegram 回覆那則訊息也會出現在這裡。');
@@ -460,7 +494,8 @@ function renderThreadMessages(messages, wasAtBottom, prevScrollTop) {
   const tz = TAIWAN_TIMEZONE;
   let lastSep = null;
 
-  for (const m of messages) {
+  for (const entry of entries) {
+    const m = entry.item;
     const sepText = formatThreadDateSeparator(m.created_at, tz);
     if (sepText && sepText !== lastSep) {
       lastSep = sepText;
@@ -479,6 +514,11 @@ function renderThreadMessages(messages, wasAtBottom, prevScrollTop) {
 
       sep.append(lineLeft, textSpan, lineRight);
       listContainer.appendChild(sep);
+    }
+
+    if (entry.type === 'outbound') {
+      listContainer.appendChild(outboundThreadMessage(m, tz));
+      continue;
     }
 
     const msgWrap = document.createElement('div');
@@ -509,7 +549,7 @@ function renderThreadMessages(messages, wasAtBottom, prevScrollTop) {
       if (typeof prevScrollTop === 'number') {
         messagesArea.scrollTop = prevScrollTop;
       }
-      if (messages.length > prevCount && prevCount > 0) {
+      if (entries.length > prevCount && prevCount > 0) {
         if (newMsgBtn) newMsgBtn.hidden = false;
       }
     }

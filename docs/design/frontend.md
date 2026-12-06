@@ -19,7 +19,8 @@ views/
 │   ├── calendar.js     # 行事曆頁籤（月／週格、當天行程）
 │   ├── todos.js        # 待辦頁籤與待辦編輯／新增面板
 │   ├── inbox.js        # 收件匣頁籤、建議詳情（記憶草稿、相關、提議、底部按鈕列）
-│   ├── thread.js       # 建議討論面板（開著才每 3 秒輪詢）
+│   ├── thread.js       # 建議討論面板（開著才每 3 秒輪詢）；討論裡併入代發紀錄（你代發）
+│   ├── send.js         # 建議一鍵代發：回覆草稿旁的「送出」、每題的「代問」與從下方滑出的確認面板（`POST /mini/api/inbox/advice/{id}/send`，通行證即授權）
 │   └── app.js          # 入口：頁籤、hash 路由、主題、回到前景時重抓
 └── js/
     ├── shared/         # 控制台與手機版共用的純邏輯：不讀頁面狀態，函式名稱與行為不變，最先載入
@@ -28,7 +29,8 @@ views/
     │   ├── icons.js    # 按鈕圖示：iconSvg、decorateButton、iconButton、setButtonLabel、setButtonIcon、setButtonTone；圖示集是頁面自己的 <symbol id="i-…">
     │   ├── todo-store.js # 待辦資料層：記錄、清單與日曆項目（todoRecord、todoStoreSet、todoStoreFillCalendar…）；不含讀 API 的 todoStoreReload（控制台在 planning/todo-store.js）
     │   ├── draft-diff.js # diffDraftProposal：兩段草稿的差異
-    │   └── advice-memo.js # isInformationalAdvice、adviceKindLabel、memoDraftOf（建議的記憶草稿預填）
+    │   ├── advice-memo.js # isInformationalAdvice、adviceKindLabel、memoDraftOf（建議的記憶草稿預填）
+    │   └── advice-send.js # 建議一鍵代發的共用邏輯：advicePlaceholderCount、adviceSendProblem（空白、超過 4096 字、還有 [請填入…]）、newAdviceSendKey、adviceThreadEntries（討論與代發紀錄依時間合併）、adviceOutboundLabel、adviceSendTargetParts、adviceSendFailureText
     ├── core/           # 基礎 DOM 工具、跨檔全域狀態、全域 banner、即時事件
     │   ├── dom.js      # el, setText, val, setVal, num, optStr, optNum, parseIdList, parseThreadList, formatThreadList, escapeHtml
     │   ├── assistant-name.js # 助理顯示名稱：applyAssistantName（讀設定與儲存後呼叫，就地重填標記節點）、setNamedText、setNamedAttribute、assistantNameNode、withAssistantName。畫面上指稱助理的文字一律用它，不寫死
@@ -61,7 +63,8 @@ views/
     │   ├── photos.js   # 建議詳情的圖片縮圖（GET /api/inbox/advice/{id}）與放大對話框（原生 dialog，Escape 關閉）
     │   ├── detail.js   # 候選詳情與加入待辦（處理中狀態）、建議詳情各段、草稿占位標示與複製、略過與復原
     │   ├── memo.js     # 建議的知會／待辦標籤切換、記憶草稿卡（就地編輯、取代舊記憶、記下來）與詳情底部的相關區
-    │   └── thread.js   # 建議討論面板（和大腦討論）、輸入與送出、思考中狀態、草稿提議差異與採用/保留、已回答標示連動
+    │   ├── thread.js   # 建議討論面板（和大腦討論）、輸入與送出、思考中狀態、草稿提議差異與採用/保留、已回答標示連動；討論裡併入代發紀錄（你代發、未送出：原因）
+    │   └── send.js     # 建議一鍵代發（實驗功能，`features.advice_send`）：討論串帶 `send` 才在回覆草稿旁畫「送出」、每題旁畫「代問」；確認框（#advice-send-overlay，在 .shell 外）寫明聊天名稱與 chat id、話題與被回覆那句，可改字；送出前讀 `GET /api/inbox/send-token`，帶 `X-Telebrain-Send-Token` 與每次打開確認框換新的 idempotency_key
     ├── data/           # 情境工具（URL `view=data`）
     │   ├── nav.js      # 情境狀態與載入、左欄（總覽、全域、專案、聊天）與搜尋、標題區、情境選取（showDataSection, selectContext）、共用 DOM 與請求工具（ctxEl, ctxSend）
     │   ├── memory.js   # 全域／聊天／總覽的記憶清單、新增（範圍即目前情境）、先讀後改編輯與刪除確認
@@ -104,9 +107,9 @@ views/
 - **不使用模組語法**：所有腳本不得使用 `import`、`export` 陳述式。
 - **不使用非同步屬性**：所有 `<script>` 標籤一律置於 `</body>` 之前，不得加上 `async`、`defer` 或 `type="module"` 屬性。
 - **依賴順序載入**：瀏覽器依 HTML 標籤順序同步解析並執行。
-  1. `js/shared/` 最先載入：控制台與手機版共用的純邏輯，只依賴同在 `shared/` 的檔案（`timezone.js → date.js → icons.js → todo-store.js → draft-diff.js → advice-memo.js`），不讀頁面狀態，也不呼叫 API；新增共用函式必須符合這一條。
+  1. `js/shared/` 最先載入：控制台與手機版共用的純邏輯，只依賴同在 `shared/` 的檔案（`timezone.js → date.js → icons.js → todo-store.js → draft-diff.js → advice-memo.js → advice-send.js`），不讀頁面狀態，也不呼叫 API；新增共用函式必須符合這一條。
   2. `js/core/` 緊接在後：包含基礎工具（`el()`）、頂層狀態宣告與 `events.js`（`onLiveEvent`／`startLiveEvents`）。
-  3. 各功能工具腳本：頂層程式碼僅能存取 `shared/`、`core/` 與所屬檔案內的識別字；跨工具呼叫必須延遲至函式或事件回呼中。其中自動化工具腳本依 `rule.js → list.js → automation.js → rule-editor.js → detail.js → create.js` 依序載入；收件匣工具依 `list.js → photos.js → detail.js → memo.js → thread.js` 依序載入。
+  3. 各功能工具腳本：頂層程式碼僅能存取 `shared/`、`core/` 與所屬檔案內的識別字；跨工具呼叫必須延遲至函式或事件回呼中。其中自動化工具腳本依 `rule.js → list.js → automation.js → rule-editor.js → detail.js → create.js` 依序載入；收件匣工具依 `list.js → photos.js → detail.js → memo.js → thread.js → send.js` 依序載入。
   4. `js/app.js` 必須最後載入：註冊頁首／日誌等即時事件、呼叫 `startLiveEvents()`、初次 `refreshShell` 以及初始資料載入。
 - **按鈕圖示**：圖示一律取自 `index.html` 開頭的圖示集；腳本用 `iconButton`／`decorateButton`，靜態 HTML 寫同樣的 class（`btn-icon` 或 `btn-icon-text`＋`btn-label`、`tone-*`）與 `<use href="#i-…">`。
 - **無行內程式**：`index.html` 不得包含行內 `<style>` 或不含 `src` 的 `<script>` 區塊。

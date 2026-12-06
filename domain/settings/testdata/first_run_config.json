@@ -47,7 +47,8 @@
     "interval_minutes": 30
   },
   "features": {
-    "todo_sync": false
+    "todo_sync": false,
+    "advice_send": false
   },
   "miniapp": {
     "enabled": false,

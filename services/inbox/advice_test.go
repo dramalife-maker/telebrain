@@ -138,6 +138,7 @@ type adviceFixture struct {
 	repository *repository.InboxAdviceRepository
 	store      *inbox.Store
 	runner     *inbox.AdviceRunner
+	outbound   *repository.InboxAdviceOutboundRepository
 	script     *adviceScript
 	chat       *adviceChat
 	config     settingsdomain.Config
@@ -162,6 +163,7 @@ func newAdviceFixture(t *testing.T) *adviceFixture {
 	config.Inbox.AdviceEnabled = true
 	config.Inbox.GroupWhitelist = []settingsdomain.InboxWhitelistEntry{{ChatID: adviceChatID}}
 	fixture := &adviceFixture{
+		outbound:   repository.NewInboxAdviceOutboundRepository(db),
 		repository: repository.NewInboxAdviceRepository(db),
 		store:      inbox.NewStore(inbox.Root(t.TempDir())),
 		script:     &adviceScript{},

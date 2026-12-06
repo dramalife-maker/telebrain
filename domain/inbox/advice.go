@@ -53,6 +53,9 @@ type AdviceBatch struct {
 	// PhotoPaths are the files of the photos the advice holds. They are no column: only the advice a discussion turn is
 	// given carries them.
 	PhotoPaths []string
+	// SentByOwner are the messages the owner most recently sent from their own account for the advice, oldest first. They
+	// are no column either: only the advice a discussion turn is given carries them.
+	SentByOwner []string
 }
 
 // Open reports whether the advice was delivered and is neither dismissed nor resolved.

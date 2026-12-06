@@ -15,6 +15,7 @@ import (
 	followupcommand "telebrain/application/followup/command"
 	followupquery "telebrain/application/followup/query"
 	inboxcommand "telebrain/application/inbox/command"
+	inboxquery "telebrain/application/inbox/query"
 	memorycommand "telebrain/application/memory/command"
 	memoryquery "telebrain/application/memory/query"
 	projectcommand "telebrain/application/project/command"
@@ -32,7 +33,9 @@ import (
 	eventsctrl "telebrain/controllers/events"
 	followupctrl "telebrain/controllers/followup"
 	hometopicsctrl "telebrain/controllers/hometopics"
+	inboxctrl "telebrain/controllers/inbox"
 	logsctrl "telebrain/controllers/logs"
+	"telebrain/controllers/middleware"
 	modelsctrl "telebrain/controllers/models"
 	onboardingctrl "telebrain/controllers/onboarding"
 	portcheckctrl "telebrain/controllers/portcheck"
@@ -187,8 +190,8 @@ func provideChangelogController() *changelogctrl.Controller {
 }
 
 // provideConsoleExtras gathers the controllers of the console routes that stand alone.
-func provideConsoleExtras(followups *followupctrl.Controller, calendar *calendarctrl.Controller, changelog *changelogctrl.Controller, models *modelsctrl.Controller, brain *brainctrl.Controller, ports *portcheckctrl.Controller, draft *scheduledraftctrl.Controller, setup *setupctrl.Controller, onboarding *onboardingctrl.Controller, feature todosyncdomain.FeatureSwitch, topics *hometopicsctrl.Controller, agents *agenthomectrl.Controller, updates *selfupdatectrl.Controller) routers.Extras {
-	return routers.Extras{Followups: followups, Calendar: calendar, Changelog: changelog, Models: models, Brain: brain, PortCheck: ports, ScheduleDraft: draft, Setup: setup, Onboarding: onboarding, SyncSwitch: feature, HomeTopics: topics, Agents: agents, Updates: updates}
+func provideConsoleExtras(followups *followupctrl.Controller, calendar *calendarctrl.Controller, changelog *changelogctrl.Controller, models *modelsctrl.Controller, brain *brainctrl.Controller, ports *portcheckctrl.Controller, draft *scheduledraftctrl.Controller, setup *setupctrl.Controller, onboarding *onboardingctrl.Controller, feature todosyncdomain.FeatureSwitch, topics *hometopicsctrl.Controller, agents *agenthomectrl.Controller, updates *selfupdatectrl.Controller, sendSwitch inboxdomain.AdviceSendSwitch, sendToken SendToken) routers.Extras {
+	return routers.Extras{SendSwitch: sendSwitch, SendToken: string(sendToken), Followups: followups, Calendar: calendar, Changelog: changelog, Models: models, Brain: brain, PortCheck: ports, ScheduleDraft: draft, Setup: setup, Onboarding: onboarding, SyncSwitch: feature, HomeTopics: topics, Agents: agents, Updates: updates}
 }
 
 // provideUpdates is the update of this build, disabled until the tray enables it; running work holds a restart back.
@@ -243,8 +246,8 @@ func provideAdvicePhotos(options environment.Options) *inboxservice.PhotoStore {
 }
 
 // provideAdviceRunner assembles the proactive advice; the bot it delivers through is attached when the bot is connected.
-func provideAdviceRunner(advice *repository.InboxAdviceRepository, store *inboxservice.Store, analyzer inboxservice.AdviceAnalyzer, gate inboxservice.Gate, hub *userclientdomain.Hub, photos *inboxservice.PhotoStore, now func() time.Time) *inboxservice.AdviceRunner {
-	return &inboxservice.AdviceRunner{
+func provideAdviceRunner(advice *repository.InboxAdviceRepository, store *inboxservice.Store, analyzer inboxservice.AdviceAnalyzer, gate inboxservice.Gate, hub *userclientdomain.Hub, photos *inboxservice.PhotoStore, outbound inboxdomain.OutboundRepository, now func() time.Time) *inboxservice.AdviceRunner {
+	return &inboxservice.AdviceRunner{Outbound: outbound,
 		Repo: advice, Store: store, Analyzer: analyzer, Gate: gate, Topics: userclientservice.TopicTitles{Hub: hub}, Chats: inboxservice.HubTitles{Hub: hub},
 		Photos: photos, Account: userclientservice.PhotoDownloads{Hub: hub}, Now: now,
 	}
@@ -276,8 +279,13 @@ func provideInboxTools(
 
 // provideDiscussion is the running brain as the advice discussion sees it; the brain finds the advice a reply belongs
 // to through the repository.
-func provideDiscussion(advice inboxdomain.AdviceRepository, sessions *repository.InboxAdviceRepository, runner *inboxservice.AdviceRunner, photos *inboxservice.PhotoStore, runs *mcp.RunRegistry, now func() time.Time) *conversation.Discussion {
-	return &conversation.Discussion{Advice: &inboxservice.Discussion{Repo: advice, Sessions: sessions, Delivery: runner, Photos: photos, Now: now}, Tokens: runs}
+func provideDiscussion(advice inboxdomain.AdviceRepository, sessions *repository.InboxAdviceRepository, runner *inboxservice.AdviceRunner, photos *inboxservice.PhotoStore, outbound inboxdomain.OutboundRepository, runs *mcp.RunRegistry, now func() time.Time) *conversation.Discussion {
+	return &conversation.Discussion{Advice: &inboxservice.Discussion{Repo: advice, Sessions: sessions, Delivery: runner, Photos: photos, Outbound: outbound, Now: now}, Tokens: runs}
+}
+
+// provideAdviceThread reads the discussion of an advice with the sends from the owner's account.
+func provideAdviceThread(advice inboxdomain.AdviceRepository, port inboxdomain.DiscussionPort, feature inboxdomain.AdviceSendSwitch, outbound inboxdomain.OutboundRepository, records inboxdomain.RecordFinder) *inboxcommand.GetAdviceThread {
+	return inboxcommand.NewGetAdviceThread(advice, port).WithSend(feature, outbound, records)
 }
 
 // provideInboxTitles resolves chat titles from the dialogs of the user client.
@@ -313,6 +321,32 @@ func provideInboxService(digest *inboxservice.Digest, root inboxservice.Root, st
 // provideInboxButtons answers the presses of the confirmation buttons.
 func provideInboxButtons(add *inboxcommand.AddCandidate, dismiss *inboxcommand.DismissCandidate, accept *inboxcommand.AcceptAdvice, advice inboxdomain.AdviceRepository) *inboxservice.Buttons {
 	return &inboxservice.Buttons{Add: add, Dismiss: dismiss, Advice: advice, AdviceAccept: accept}
+}
+
+// SendToken is the per-launch token the console page carries to send from the owner's account.
+type SendToken string
+
+// provideSendToken draws the token of this launch; it is handed only to the console page, never to an agent.
+func provideSendToken() (SendToken, error) {
+	token, err := middleware.NewSendToken()
+	return SendToken(token), err
+}
+
+// provideOwnerSender sends from the account of the live user-client connection.
+func provideOwnerSender(hub *userclientdomain.Hub) userclientdomain.Sender {
+	return userclientservice.Sender{Hub: hub}
+}
+
+// provideInboxController serves the inbox routes, with the send from the owner's account.
+func provideInboxController(
+	list *inboxquery.ListInbox,
+	add *inboxcommand.AddCandidate, dismiss *inboxcommand.DismissCandidate, restore *inboxcommand.RestoreCandidate,
+	acceptAdvice *inboxcommand.AcceptAdvice, dismissAdvice *inboxcommand.DismissAdvice, restoreAdvice *inboxcommand.RestoreAdvice,
+	thread *inboxcommand.GetAdviceThread, send *inboxcommand.SendAdviceMessage, adopt *inboxcommand.AdoptAdviceDraft, discard *inboxcommand.DiscardAdviceProposal,
+	reset *inboxcommand.ResetAdviceSession, photos *inboxquery.AdvicePhotos, saveMemo *inboxcommand.SaveAdviceMemo, setKind *inboxcommand.SetAdviceKind, related *inboxquery.RelatedAdvice, runtime runtimedomain.StatusProvider,
+	sendAsOwner *inboxcommand.SendAdviceOutbound,
+) *inboxctrl.Controller {
+	return inboxctrl.NewController(list, add, dismiss, restore, acceptAdvice, dismissAdvice, restoreAdvice, thread, send, adopt, discard, reset, photos, saveMemo, setKind, related, runtime).WithAdviceSend(sendAsOwner)
 }
 
 // provideUserClientService creates the receive task of the user account: over MTProto, or over the inbox test feed when
