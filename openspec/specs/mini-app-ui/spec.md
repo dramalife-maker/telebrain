@@ -129,7 +129,7 @@ tests:
 ---
 ### Requirement: Mini App calendar tab
 
-The calendar tab SHALL show a month or week grid switchable by a segmented control, mark days with items, and list the selected day's todos and schedules with time and title from `/mini/api/calendar`; tapping a todo SHALL open its edit sheet and schedules SHALL be read-only.
+The calendar tab SHALL show a month or week grid switchable by a segmented control, mark days with items, and list the selected day's todos and schedules with time and title. Schedules and todos that are neither done nor cancelled SHALL come from `/mini/api/calendar` on their dates; done todos SHALL instead come from `/mini/api/todos/completed` for the same date range and appear on their completion date at their completion time (or all day), marked with ✓; done and cancelled todos SHALL NOT appear on their due dates, and cancelled todos SHALL NOT appear at all. Days with any of these items SHALL be marked. Loading the calendar's completed todos SHALL NOT change the completed list of the todos tab. Tapping a todo SHALL open its edit sheet and schedules SHALL be read-only.
 
 #### Scenario: Selecting a day lists its items
 
@@ -137,55 +137,41 @@ The calendar tab SHALL show a month or week grid switchable by a segmented contr
 - **WHEN** the owner taps 11 in the December month grid
 - **THEN** the list under the grid shows both items in time order
 
+#### Scenario: Done todo moves to its completion day
+
+- **GIVEN** a todo due 2026-12-11 that was completed on 2026-12-06 at 09:30
+- **WHEN** the owner views December
+- **THEN** 12/6 lists it at 09:30 with ✓
+- **AND** 12/11 does not list it
+
+#### Scenario: Done todo without due date appears on its completion day
+
+- **GIVEN** a todo without due date completed on 2026-12-05
+- **WHEN** the owner selects 12/5
+- **THEN** it is listed with ✓ and 12/5 is marked
+
+#### Scenario: Cancelled todo is hidden
+
+- **GIVEN** the calendar API returns a todo on 2026-12-10 whose status is cancelled
+- **WHEN** the owner selects 12/10
+- **THEN** that todo is not listed
+
 
 <!-- @trace
-source: mini-app-ui
+source: mini-calendar-done
 updated: 2026-12-06
 code:
-  - AGENTS.md
   - CHANGELOG.md
-  - docs/design/frontend.md
   - scripts/test-mini.cjs
-  - scripts/test-views.cjs
-  - services/supervisor/menu.go
-  - services/supervisor/supervisor.go
-  - views/css/pages.css
-  - views/index.html
-  - views/js/core/state.js
-  - views/js/data/memory.js
-  - views/js/inbox/detail.js
-  - views/js/inbox/memo.js
-  - views/js/planning/date.js
-  - views/js/planning/todo-store.js
-  - views/js/schedule/rule.js
-  - views/js/shared/advice-memo.js
-  - views/js/shared/date.js
-  - views/js/shared/draft-diff.js
-  - views/js/shared/icons.js
-  - views/js/shared/timezone.js
-  - views/js/shared/todo-store.js
-  - views/js/shell/icons.js
-  - views/mini/api.js
-  - views/mini/app.js
   - views/mini/calendar.js
-  - views/mini/inbox.js
-  - views/mini/index.html
   - views/mini/mini.css
-  - views/mini/placeholder.js
-  - views/mini/sheet.js
-  - views/mini/thread.js
   - views/mini/todos.js
-tests:
-  - contract-tests/miniapp_test.go
-  - services/supervisor/menu_internal_test.go
-  - services/supervisor/miniapp_test.go
-  - views/mini_embed_test.go
 -->
 
 ---
 ### Requirement: Mini App todos tab
 
-The todos tab SHALL group open todos by due date (today, this week, later, no due date) with completed todos collapsed until opened; opened, the completed section SHALL load the last 7 days through `/mini/api/todos/completed`, group them by completion date (`今天`, `昨天`, then `M/D（週）`) newest first, and end with `顯示更早` which loads the previous 7 days and appends them; within a group, todos in progress (`doing`) SHALL come first and show a half-filled circle and a `進行中` label. Tapping the circle SHALL complete a todo (from not started or in progress) through `PATCH /mini/api/todos/:id` and restore it with an error on failure; tapping a row SHALL open an edit sheet for title, due date and time, type, and notes with a confirmed cancel action; for an existing todo that is not cancelled the sheet SHALL show a status control `未開始`／`進行中`／`已完成` whose selection SHALL be saved immediately through `PATCH /mini/api/todos/:id`, stay disabled while saving, update the list on success, and revert with an error in the sheet on failure; a floating add button SHALL open the same sheet for a new todo without the status control.
+The todos tab SHALL group open todos by due date (today, this week, later, no due date) with completed todos collapsed until opened; opened, the completed section SHALL load the last 7 days through `/mini/api/todos/completed`, group them by completion date (`今天`, `昨天`, then `M/D（週）`) newest first, and end with `顯示更早` which loads the previous 7 days and appends them; within a group, todos in progress (`doing`) SHALL come first and show a half-filled circle and a `進行中` label. Tapping the circle SHALL complete a todo (from not started or in progress) through `PATCH /mini/api/todos/:id` and restore it with an error on failure; tapping a row SHALL open an edit sheet for title, due date (date only, no time field, like the desktop editor), type, and notes with a confirmed cancel action; saving SHALL send `due_at` only when the date changed, so an existing due time is kept; for an existing todo that is not cancelled the sheet SHALL show a status control `未開始`／`進行中`／`已完成` whose selection SHALL be saved immediately through `PATCH /mini/api/todos/:id`, stay disabled while saving, update the list on success, and revert with an error in the sheet on failure; a floating add button SHALL open the same sheet for a new todo without the status control.
 
 #### Scenario: Completing a todo
 
@@ -234,18 +220,22 @@ The todos tab SHALL group open todos by due date (today, this week, later, no du
 - **WHEN** the owner opens the add sheet
 - **THEN** the sheet has no status control
 
+#### Scenario: Edit sheet has no due time field
+
+- **GIVEN** a todo due 2026-12-08 at 17:00
+- **WHEN** the owner opens its edit sheet, changes only the title, and saves
+- **THEN** the sheet shows the due date without a time field
+- **AND** the PATCH carries the new title and no `due_at`
+
 
 <!-- @trace
-source: mini-todo-status
+source: mini-todo-date-only
 updated: 2026-12-06
 code:
   - CHANGELOG.md
   - scripts/test-mini.cjs
-  - services/desktop/selfupdate/schedule.go
   - views/mini/mini.css
   - views/mini/todos.js
-tests:
-  - services/desktop/selfupdate/schedule_test.go
 -->
 
 ---
