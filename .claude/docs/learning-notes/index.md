@@ -27,6 +27,6 @@
 | 2026-11-25 | [race-condition: rename over an open file on Windows](./2026-11-25/race-condition.md) | Windows 上 rename 覆寫被他行程開著的檔案會 Access is denied；要重試並以開著檔案的決定性測試驗證 |
 | 2026-11-26 | [knowledge-gap: ACP upgrade changed permission titles](./2026-11-26/knowledge-gap.md) | 升級 ACP 轉接器後權限 title 格式會變；精確比對的閘門要補新格式並跑一次真排程 |
 | 2026-11-30 | [knowledge-gap: double-click via Explorer and cobra mousetrap](./2026-11-30/knowledge-gap.md) | 驗收點兩下要用 explorer.exe 啟動；cobra 的 GUI 程式要清空 MousetrapHelpText |
-| 2026-12-02 | [shared-worktree-commit-and-build](./2026-12-02/shared-worktree-commit-and-build.md) | 共用工作樹：只 stage 完工回報清單；正式建置從 git archive HEAD 的乾淨副本做 |
+| 2026-12-02 | [shared-worktree-commit-and-build](./2026-12-02/shared-worktree-commit-and-build.md) | 共用工作樹：只 stage 完工回報清單；正式建置從 git archive HEAD 的乾淨副本做；commit 前腳本自動比對驗收時的 tree，不同就停 |
 | 2026-12-03 | [powershell-backtick-escapes-in-docs](./2026-12-03/powershell-backtick-escapes-in-docs.md) | PowerShell 雙引號字串會把 Markdown 反引號當跳脫（`b `t `r 變控制字元）；用 Write/Edit 或單引號 here-string，驗收掃控制字元 |
 | 2026-12-04 | [self-update-e2e-check](./2026-12-04/self-update-e2e-check.md) | 自動更新端到端驗證步驟（updatetest 建置＋假 GitHub）；Wails helper 只在新版裝不上或啟動不了時還原，成功後刪 .bak；根目錄勿跑 build-desktop |

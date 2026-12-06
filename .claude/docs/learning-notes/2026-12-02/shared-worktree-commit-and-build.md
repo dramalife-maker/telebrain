@@ -21,3 +21,4 @@
   1. `git write-tree` 取得 stage 內容的 tree。
   2. `git archive` 那個 tree，在暫存資料夾解開。
   3. 跑 `go build ./...`，編過才 commit。
+- commit 前再跑一次 `git write-tree`，和驗收時記下的 tree 比對；不同就停下，先 `git diff <驗收 tree> <目前 tree>` 查是誰改了什麼，不要 commit，更不要部署。2026-12-07 advice-auto-ask 驗收途中，有人把 migration 1796540000 的 CHECK 改掉並 `git add`。腳本雖然印出了 tree，卻沒有比對就直接 commit、停機、跑 migration，正式環境跑的是沒驗收過的版本（事後補測才確認沒問題）。比對要寫在腳本裡（不同就 `return`），不能靠人看輸出。
