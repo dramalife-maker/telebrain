@@ -440,3 +440,94 @@ tests:
   - services/supervisor/miniapp_test.go
   - services/telegram/menu_test.go
 -->
+
+---
+### Requirement: Mini App can send Advice messages
+
+The Mini App listener SHALL additionally serve `POST /mini/api/inbox/advice/:id/send` with the same handler and behavior as the console route, behind the Mini App token, limited to 10 requests per minute per token like the routes that start AI work. The route allowlist test SHALL include it.
+
+#### Scenario: Send route is allowlisted and rate limited
+
+- **GIVEN** a valid Mini App token
+- **WHEN** `POST /mini/api/inbox/advice/215/send` is called 11 times within one minute
+- **THEN** the first calls reach the send handler and the eleventh answers 429
+
+<!-- @trace
+source: advice-send
+updated: 2026-12-07
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - application/inbox/command/advice_outbound.go
+  - application/inbox/command/advice_thread.go
+  - application/inbox/query/advice_send_feature.go
+  - application/settings/command/save_config.go
+  - application/settings/dto/dto.go
+  - cmd/rdbms/migrate/files/1796520000_create_advice_outbound.go
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/providers.go
+  - cmd/server/wire.go
+  - cmd/server/wire_gen.go
+  - contract-tests/harness/console.go
+  - contract-tests/harness/fakefeed.go
+  - controllers/inbox/advice_outbound.go
+  - controllers/inbox/advice_send.go
+  - controllers/inbox/controller.go
+  - controllers/middleware/send_guard.go
+  - controllers/miniapp/controller.go
+  - controllers/settings/controller.go
+  - controllers/settings/dto/dto.go
+  - database/repository/inbox_advice_outbound.go
+  - docs/design/frontend.md
+  - docs/design/go-inbox-db.md
+  - domain/inbox/advice.go
+  - domain/inbox/advice_discussion.go
+  - domain/inbox/advice_outbound.go
+  - domain/settings/config.go
+  - domain/settings/registry.go
+  - domain/settings/testdata/first_run_config.json
+  - domain/userclient/userclient.go
+  - routers/console.go
+  - scripts/test-mini.cjs
+  - scripts/test-views.cjs
+  - services/events/tables.go
+  - services/inbox/advice.go
+  - services/inbox/discussion.go
+  - services/inbox/feed.go
+  - services/userclient/live.go
+  - services/userclient/send.go
+  - views/css/pages.css
+  - views/index.html
+  - views/js/inbox/send.js
+  - views/js/inbox/thread.js
+  - views/js/settings/form.js
+  - views/js/settings/readfirst.js
+  - views/js/shared/advice-send.js
+  - views/mini/api.js
+  - views/mini/inbox.js
+  - views/mini/index.html
+  - views/mini/mini.css
+  - views/mini/send.js
+  - views/mini/thread.js
+tests:
+  - application/inbox/query/advice_send_feature_test.go
+  - application/settings/unit_test/command/save_config_test.go
+  - cmd/rdbms/migrate/advice_outbound_test.go
+  - contract-tests/inbox_advice_send_test.go
+  - controllers/inbox/advice_send_test.go
+  - controllers/inbox/controller_test.go
+  - controllers/middleware/send_guard_test.go
+  - controllers/miniapp/controller_test.go
+  - controllers/settings/dto/dto_test.go
+  - database/repository/inbox_advice_outbound_test.go
+  - database/repository/inbox_advice_send_command_test.go
+  - domain/inbox/advice_discussion_test.go
+  - domain/settings/registry_test.go
+  - routers/miniapp_test.go
+  - services/events/tables_test.go
+  - services/inbox/advice_outbound_recover_test.go
+  - services/inbox/advice_photo_test.go
+  - services/inbox/advice_test.go
+  - services/inbox/feed_send_test.go
+  - services/userclient/send_test.go
+-->
