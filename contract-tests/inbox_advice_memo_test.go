@@ -9,7 +9,7 @@ import (
 	"telebrain/contract-tests/harness"
 )
 
-const adviceFYIReply = `{"decision":"suggest","kind":"fyi","summary":"Amy 同步 v2.3 部署時間","facts":[],"questions":[],"next_step":"","reply_draft":null,"memo":{"title":"ProjectX v2.3 部署時間","content":"2026-12-11 18:00 部署","tag":null,"expires_at":"2999-12-12"}}`
+const adviceFYIReply = `{"decision":"suggest","title":"部署時間","kind":"fyi","summary":"Amy 同步 v2.3 部署時間","facts":[],"questions":[],"next_step":"","reply_draft":null,"memo":{"title":"ProjectX v2.3 部署時間","content":"2026-12-11 18:00 部署","tag":null,"expires_at":"2999-12-12"}}`
 
 // startInformationalAdvice delivers one advice of kind fyi and returns its notice text and listed entry.
 func startInformationalAdvice(t *testing.T) (context.Context, *harness.Instance, string, map[string]any) {

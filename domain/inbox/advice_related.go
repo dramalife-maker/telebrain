@@ -21,7 +21,9 @@ const minimumCardScore = 2
 
 // RelatedCard is another advice that has something to do with one, and why.
 type RelatedCard struct {
-	ID      int64
+	ID int64
+	// Title is the displayed title of the advice: its title, or its summary when it has none.
+	Title   string
 	Summary string
 	Status  string
 	Reason  string
@@ -36,6 +38,18 @@ func SummaryOf(batch AdviceBatch) string {
 		_ = json.Unmarshal([]byte(*batch.ResultJSON), &result)
 	}
 	return result.Summary
+}
+
+// headingOf is the displayed title of a stored result; empty when there is none to read.
+func headingOf(batch AdviceBatch) string {
+	var result AdviceAnalysisResult
+	return result.WithStoredTitle(batch.ResultJSON).orSummary(SummaryOf(batch))
+}
+
+// orSummary is the title of the result, or summary when it has none.
+func (r AdviceAnalysisResult) orSummary(summary string) string {
+	r.Summary = summary
+	return r.Heading()
 }
 
 // RelatedCards returns up to limit of the others related to target, by score and then id, both descending. The same
@@ -74,7 +88,7 @@ func RelatedCards(target AdviceBatch, others []AdviceBatch, limit int) []Related
 		case other.TodoRef != nil:
 			status = cardInTodos
 		}
-		found = append(found, scored{RelatedCard{ID: other.ID, Summary: otherSummary, Status: status, Reason: strings.Join(reasons, "、")}, score})
+		found = append(found, scored{RelatedCard{ID: other.ID, Title: headingOf(other), Summary: otherSummary, Status: status, Reason: strings.Join(reasons, "、")}, score})
 	}
 	slices.SortFunc(found, func(left, right scored) int {
 		return cmp.Or(cmp.Compare(right.score, left.score), cmp.Compare(right.card.ID, left.card.ID))

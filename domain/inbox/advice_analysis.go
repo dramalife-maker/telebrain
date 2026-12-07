@@ -28,6 +28,8 @@ const (
 	// MaxAttempts is the attempt limit of analysis, delivery and re-evaluation.
 	MaxAttempts      = 3
 	MaxReevalPerTick = 3
+	// MaxTitleChars is the rune limit of the title of an advice; a longer one is cut.
+	MaxTitleChars = 20
 	// ProgressSummaryLimit is the rune limit of the summary in a progress reply.
 	ProgressSummaryLimit = 200
 )
@@ -44,11 +46,13 @@ const (
 
 // AdviceAnalysisResult is the structured output of an advice analysis. It is stored as result_json.
 type AdviceAnalysisResult struct {
-	Decision  AdviceDecision `json:"decision"`
-	Summary   string         `json:"summary"`
-	Facts     []string       `json:"facts"`
-	Questions []string       `json:"questions"`
-	NextStep  string         `json:"next_step"`
+	Decision AdviceDecision `json:"decision"`
+	// Title is the short name of the matter, at most MaxTitleChars; empty on a result stored without one.
+	Title     string   `json:"title,omitempty"`
+	Summary   string   `json:"summary"`
+	Facts     []string `json:"facts"`
+	Questions []string `json:"questions"`
+	NextStep  string   `json:"next_step"`
 	// ReplyDraft is omitted from the JSON while nil.
 	ReplyDraft *string `json:"reply_draft,omitempty"`
 	// DuplicateOf is the id of the open suggestion a duplicate decision points at; omitted from the JSON while nil.
@@ -120,6 +124,16 @@ func decodeAdvice(data []byte, forceSuggest bool) (AdviceAnalysisResult, error) 
 		}
 	}
 	var err error
+	title, err := readOptional[string](fields, "title")
+	if err != nil {
+		return AdviceAnalysisResult{}, err
+	}
+	if title != nil {
+		var length int
+		if result.Title, length = cleanTitle(*title); length > MaxTitleChars {
+			result.Trimmed = append(result.Trimmed, TrimmedList{Name: "title", Count: length})
+		}
+	}
 	if err = readRequired(fields, "summary", &result.Summary); err != nil {
 		return AdviceAnalysisResult{}, err
 	}
@@ -147,6 +161,31 @@ func decodeAdvice(data []byte, forceSuggest bool) (AdviceAnalysisResult, error) 
 		return AdviceAnalysisResult{}, err
 	}
 	return result, nil
+}
+
+// cleanTitle is a title as one line cut to MaxTitleChars, and its length before the cut.
+func cleanTitle(title string) (string, int) {
+	line := strings.Join(strings.Fields(title), " ")
+	return strings.TrimSpace(takeRunes(line, MaxTitleChars)), runeCount(line)
+}
+
+// Heading is the displayed title of a result: its title, or its summary when it has none.
+func (r AdviceAnalysisResult) Heading() string {
+	if !blank(r.Title) {
+		return r.Title
+	}
+	return r.Summary
+}
+
+// WithStoredTitle is the result with the title of the stored result_json when it has none of its own.
+func (r AdviceAnalysisResult) WithStoredTitle(resultJSON *string) AdviceAnalysisResult {
+	var stored struct {
+		Title string `json:"title"`
+	}
+	if blank(r.Title) && resultJSON != nil && json.Unmarshal([]byte(*resultJSON), &stored) == nil {
+		r.Title = stored.Title
+	}
+	return r
 }
 
 // readKind is the kind of a suggestion, action when absent or null; other decisions have none.
@@ -266,7 +305,7 @@ func takeRunes(text string, limit int) string {
 
 // Validate checks the length, item-count and required-field rules of the result.
 func (r AdviceAnalysisResult) Validate() error {
-	total := runeCount(r.Summary) + runeCount(r.NextStep)
+	total := runeCount(r.Title) + runeCount(r.Summary) + runeCount(r.NextStep)
 	for _, fact := range r.Facts {
 		total += runeCount(fact)
 	}
@@ -367,6 +406,13 @@ func ParseAndValidateAdvice(raw string, allowedDuplicateIDs map[int64]struct{}) 
 	if err := parsed.Validate(); err != nil {
 		return AdviceAnalysisResult{}, err
 	}
+	if parsed.Decision == DecisionSuggest {
+		if parsed.Title == "" {
+			return AdviceAnalysisResult{}, errors.New("suggest 必須具備非空 title")
+		}
+	} else if parsed.Title != "" {
+		return AdviceAnalysisResult{}, errors.New("只有 suggest 可以帶 title")
+	}
 	if parsed.Memo != nil {
 		cleaned, err := parsed.Memo.Clean()
 		if err != nil {
@@ -408,6 +454,7 @@ IMPORTANT SECURITY RULES:
 "kind": "action" | "fyi",
 "memo": {"title": "one sentence stating the point", "content": "what to remember", "tag": "project or topic, or null", "expires_at": "YYYY-MM-DD, or null"},
 "duplicate_of": "an id from the open suggestion list, or null",
+"title": "short phrase naming the matter, at most 20 characters",
 "summary": "1-2 sentence overview of the discussion/request",
 "facts": ["known fact 1", "known fact 2"],
 "questions": ["clarification question 1"],
@@ -416,6 +463,8 @@ IMPORTANT SECURITY RULES:
 }
 
 CONSTRAINTS:
+- For "suggest", title is required: a Traditional Chinese (繁體中文) noun phrase of at most 20 characters naming the matter, without a final period.
+- For "skip" and "duplicate", set title to "".
 - For "skip", set summary and next_step to "", facts and questions to [], reply_draft to null, and duplicate_of to null.
 - For "suggest" of kind "action", summary and next_step must be non-empty, and either questions must have >=1 item or reply_draft must be non-null and non-empty. duplicate_of must be null.
 - For kind "fyi", summary and memo (title and content) must be non-empty; next_step may be "", questions [] and reply_draft null.

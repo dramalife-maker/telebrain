@@ -220,9 +220,10 @@ func registerInboxTools(server *toolServer, tools *InboxTools) {
 		return
 	}
 	adviceID := property{"advice_id", integerSchema("建議編號。")}
-	register(server, "inbox_advice_propose", "為 Inbox 主動建議提議修改（回覆草稿、摘要、已知事實、下一步、待釐清問題、記憶草稿、卡片類型）或標記已回答的問題；提議要使用者在控制台採用才生效。advice_id 為建議編號，其餘可選但至少一項；帶內容欄位時整份取代待處理的提議，沒帶的欄位採用時維持原樣。questions 與 answers 不可同時帶。使用者說要記下或修改記憶內容時用 memo 提議（採用只改草稿，不會寫入長期記憶）。",
+	register(server, "inbox_advice_propose", "為 Inbox 主動建議提議修改（標題、回覆草稿、摘要、已知事實、下一步、待釐清問題、記憶草稿、卡片類型）或標記已回答的問題；提議要使用者在控制台採用才生效。advice_id 為建議編號，其餘可選但至少一項；帶內容欄位時整份取代待處理的提議，沒帶的欄位採用時維持原樣。questions 與 answers 不可同時帶。使用者說要記下或修改記憶內容時用 memo 提議（採用只改草稿，不會寫入長期記憶）。",
 		objectSchema([]string{"advice_id"}, adviceID,
 			property{"reply_draft", stringSchema("提議的回覆草稿。")},
+			property{"title", stringSchema("提議的短標題（20 字以內，事情沒有轉向就不要帶）。")},
 			property{"summary", stringSchema("提議的摘要。")},
 			property{"facts", textListSchema("提議的已知事實，整份取代；最多 5 項。")},
 			property{"next_step", stringSchema("提議的下一步。")},

@@ -15,6 +15,7 @@ const miniInbox = {
 
 // 提議可改的欄位，依詳情頁的順序；list 欄位是字串陣列。
 const MINI_PROPOSAL_FIELDS = [
+  { key: 'title', label: '標題' },
   { key: 'summary', label: '摘要' },
   { key: 'facts', label: '已知事實', list: true },
   { key: 'next_step', label: '下一步建議' },
@@ -121,7 +122,7 @@ function miniRenderInboxList() {
       row.setAttribute('role', 'button');
       row.dataset.id = String(advice.id);
       const text = miniEl('div', 't');
-      text.append(miniEl('div', 'ttl', advice.summary || '建議 #' + advice.id), miniEl('div', 'sub', miniAdviceSource(advice)));
+      text.append(miniEl('div', 'ttl', adviceHeading(advice) || '建議 #' + advice.id), miniEl('div', 'sub', miniAdviceSource(advice)));
       row.append(text, advice.todo_ref ? miniEl('span', 'pill todo', advice.todo_ref) : miniKindPill(advice));
       const open = () => miniInboxOpen(advice.id);
       row.addEventListener('click', open);
@@ -209,7 +210,9 @@ function miniDetailHead(advice) {
   kind.setAttribute('aria-label', '知會與待辦切換，目前是' + adviceKindLabel(advice.kind));
   const asked = advice.auto_ask_count > 0 ? [miniEl('span', 'pill asked', '已代問 ' + advice.auto_ask_count + '/3')] : [];
   meta.append(kind, ...asked, miniEl('span', null, miniAdviceSource(advice)));
-  card.append(meta, miniEl('h2', null, advice.summary || '建議 #' + advice.id));
+  card.append(meta, miniEl('h2', null, adviceHeading(advice) || '建議 #' + advice.id));
+  // 有自己的標題時，摘要放在內文
+  if (advice.summary && advice.summary !== adviceHeading(advice)) card.appendChild(miniEl('p', 'summary', advice.summary));
   const facts = Array.isArray(advice.facts) ? advice.facts : advice.facts ? [advice.facts] : [];
   if (facts.length > 0) card.append(miniEl('h4', null, '事實'), miniEl('p', null, facts.join('\n')));
   const sparse = isInformationalAdvice(advice) || !advice.next_step;
@@ -307,7 +310,9 @@ function miniProposalBox(advice) {
     done();
   };
   adopt.addEventListener('click', () => decide('adopt', () => {
+    const title = adoptedAdviceTitle(advice, proposal);
     for (const field of changes) advice[field.key] = proposal[field.key];
+    advice.title = title;
     miniInbox.threadData = { ...miniInbox.threadData, proposal: null };
     miniInbox.memoStates.delete(advice.id);
     miniHaptic();
@@ -452,7 +457,7 @@ function miniRelatedCard() {
     }));
   }
   for (const entry of related.advice) {
-    add('卡片', false, '#' + entry.id + ' ' + entry.summary, entry.reason + ' · ' + entry.status, entry.status === '已處理', peek => {
+    add('卡片', false, '#' + entry.id + ' ' + adviceHeading(entry), entry.reason + ' · ' + entry.status, entry.status === '已處理', peek => {
       if (miniAdviceList().some(listed => listed.id === entry.id)) miniInboxOpen(entry.id);
       else toggle(peek, async () => entry.summary);
     });

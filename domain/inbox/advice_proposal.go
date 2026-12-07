@@ -8,6 +8,7 @@ import (
 
 // AdviceProposal is the pending change of an advice, stored as proposal_json; a nil field leaves the content as it is.
 type AdviceProposal struct {
+	Title    *string   `json:"title,omitempty"`
 	Summary  *string   `json:"summary,omitempty"`
 	Facts    *[]string `json:"facts,omitempty"`
 	NextStep *string   `json:"next_step,omitempty"`
@@ -24,12 +25,15 @@ type AdviceProposal struct {
 
 // HasContent reports whether the proposal changes any field.
 func (proposal AdviceProposal) HasContent() bool {
-	return proposal.Summary != nil || proposal.Facts != nil || proposal.NextStep != nil || proposal.Questions != nil || proposal.ReplyDraft != nil ||
+	return proposal.Title != nil || proposal.Summary != nil || proposal.Facts != nil || proposal.NextStep != nil || proposal.Questions != nil || proposal.ReplyDraft != nil ||
 		proposal.Memo != nil || proposal.Kind != nil
 }
 
 // Apply writes the fields the proposal carries into content, the decoded result_json.
 func (proposal AdviceProposal) Apply(content map[string]any) {
+	if proposal.Title != nil {
+		content["title"] = *proposal.Title
+	}
 	if proposal.Summary != nil {
 		content["summary"] = *proposal.Summary
 	}
@@ -53,10 +57,11 @@ func (proposal AdviceProposal) Apply(content map[string]any) {
 	}
 }
 
-// ContentFingerprint identifies what the operator reads in a result_json: summary, facts, next step, questions, reply
-// draft, memo and kind. Two results with the same of these have the same fingerprint; no kind is the kind action.
+// ContentFingerprint identifies what the operator reads in a result_json: title, summary, facts, next step, questions,
+// reply draft, memo and kind. Two results with the same of these have the same fingerprint; no kind is the kind action.
 func ContentFingerprint(resultJSON *string) string {
 	var content struct {
+		Title      any `json:"title,omitempty"`
 		Summary    any `json:"summary"`
 		Facts      any `json:"facts"`
 		NextStep   any `json:"next_step"`
@@ -80,4 +85,10 @@ func ContentFingerprint(resultJSON *string) string {
 	}
 	sum := sha256.Sum256(encoded)
 	return hex.EncodeToString(sum[:8])
+}
+
+// CleanTitle is a proposed title as one line cut to MaxTitleChars; ok is false when it is blank.
+func CleanTitle(title string) (string, bool) {
+	cleaned, _ := cleanTitle(title)
+	return cleaned, cleaned != ""
 }

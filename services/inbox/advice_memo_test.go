@@ -11,7 +11,7 @@ import (
 	domain "telebrain/domain/inbox"
 )
 
-const fyiJSON = `{"decision":"suggest","kind":"fyi","summary":"Amy 同步 v2.3 部署時間","facts":[],"questions":[],"next_step":"","reply_draft":null,
+const fyiJSON = `{"decision":"suggest","title":"部署時間","kind":"fyi","summary":"Amy 同步 v2.3 部署時間","facts":[],"questions":[],"next_step":"","reply_draft":null,
 	"memo":{"title":"ProjectX v2.3 部署時間","content":"2026-12-11 18:00 部署","tag":null,"expires_at":"2026-12-12"}}`
 
 func storedResult(t *testing.T, fixture *adviceFixture, id int64) domain.AdviceAnalysisResult {

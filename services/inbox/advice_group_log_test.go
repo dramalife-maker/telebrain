@@ -53,7 +53,7 @@ func groupFailureEntries(t *testing.T, raw string) (entries []map[string]any, ad
 func Test_AdviceRunner_TrimsExtraFactsAndWarnsWithoutContent(t *testing.T) {
 	fixture := newAdviceFixture(t)
 	fixture.script.analyze = func(context.Context, string, []domain.OpenSuggestion) (string, error) {
-		return `{"decision":"suggest","summary":"對方請確認範圍","facts":["事實甲","事實乙","事實丙","事實丁","事實戊","事實己"],"questions":["範圍是什麼？"],"next_step":"回覆釐清","reply_draft":null}`, nil
+		return `{"decision":"suggest","title":"確認活動範圍","summary":"對方請確認範圍","facts":["事實甲","事實乙","事實丙","事實丁","事實戊","事實己"],"questions":["範圍是什麼？"],"next_step":"回覆釐清","reply_draft":null}`, nil
 	}
 	fixture.capture(t, domain.In, 500, 30, "@alice 請確認活動名單範圍")
 	var logs bytes.Buffer

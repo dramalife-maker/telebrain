@@ -49,6 +49,7 @@ type AdviceAnswer struct {
 type AdviceProposeArguments struct {
 	AdviceID   int64          `json:"advice_id"`
 	ReplyDraft *string        `json:"reply_draft"`
+	Title      *string        `json:"title"`
 	Summary    *string        `json:"summary"`
 	Facts      *[]string      `json:"facts"`
 	NextStep   *string        `json:"next_step"`
@@ -79,7 +80,7 @@ func (tools *AdviceTools) AdvicePropose(ctx context.Context, arguments AdvicePro
 		answers = append(answers, command.QuestionAnswer{Index: answer.Index, Answer: answer.Answer})
 	}
 	input := command.ProposeAdviceInput{
-		AdviceID: arguments.AdviceID, ReplyDraft: arguments.ReplyDraft, Summary: arguments.Summary, Facts: arguments.Facts,
+		AdviceID: arguments.AdviceID, ReplyDraft: arguments.ReplyDraft, Title: arguments.Title, Summary: arguments.Summary, Facts: arguments.Facts,
 		NextStep: arguments.NextStep, Questions: arguments.Questions, Answers: answers,
 	}
 	if memo := arguments.Memo; memo != nil {

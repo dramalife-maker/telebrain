@@ -339,7 +339,9 @@ func (f *fixture) sentAdvice(t *testing.T) int64 {
 //	Scenario: GET /api/inbox 列出已送出的建議與它的結構化內容；建議持有來源的候選不列出（go-inbox-advice: The digest excludes advice-owned sources）
 //	  Given 一則已送出的建議持有訊息 7，另有訊息 7 與 8 的候選
 //	  When GET /api/inbox
-//	  Then advice 有一筆：id／chat_title／thread_title／summary／facts／next_step／questions／reply_draft／sent_at（UTC）／todo_ref／expired；只列出訊息 8 的候選；pending_count 為 2
+//	  Then advice 有一筆：id／chat_title／thread_title／summary／facts／next_step／questions／reply_draft／sent_at（UTC）／todo_ref／expired；沒有標題的舊資料以 summary 當 title；只列出訊息 8 的候選；pending_count 為 2
+//
+// spectra-scenario: inbox-proactive-advice / Old Advice without a title shows its summary
 func Test_List_IncludesAdviceAndHidesItsSources(t *testing.T) {
 	f := newFixture(t)
 	f.seed(t, f.now, 7, 8)
@@ -354,7 +356,7 @@ func Test_List_IncludesAdviceAndHidesItsSources(t *testing.T) {
 	}
 	item, _ := advice[0].(map[string]any)
 	facts, _ := item["facts"].([]any)
-	if item["id"] != float64(id) || item["chat_title"] != "工作群" || item["thread_title"] != nil || item["summary"] != "對方請確認範圍" || item["next_step"] != "回覆釐清" || len(facts) != 1 ||
+	if item["id"] != float64(id) || item["chat_title"] != "工作群" || item["thread_title"] != nil || item["title"] != "對方請確認範圍" || item["summary"] != "對方請確認範圍" || item["next_step"] != "回覆釐清" || len(facts) != 1 ||
 		item["reply_draft"] != "請問細部範圍？" || item["sent_at"] != "2026-11-22 06:20:00" || item["todo_ref"] != nil || item["expired"] != false {
 		t.Fatalf("advice %v", item)
 	}
@@ -721,7 +723,7 @@ func Test_Related_API(t *testing.T) {
 	missing, _ := f.call(t, http.MethodGet, "/api/inbox/advice/999/related")
 
 	encoded, _ := json.Marshal(body)
-	want := `{"advice":[{"id":` + itoa(older) + `,"reason":"同話題","status":"已處理","summary":"對方請確認範圍"}],"memories":[{"display_title":"測試環境網址","expired":true,"id":1,"reason":"同標籤","tag":"工作群"}],"ok":true}`
+	want := `{"advice":[{"id":` + itoa(older) + `,"reason":"同話題","status":"已處理","summary":"對方請確認範圍","title":"對方請確認範圍"}],"memories":[{"display_title":"測試環境網址","expired":true,"id":1,"reason":"同標籤","tag":"工作群"}],"ok":true}`
 	if status != 200 || string(encoded) != want || missing != 404 {
 		t.Fatalf("related %d %s, missing %d", status, encoded, missing)
 	}

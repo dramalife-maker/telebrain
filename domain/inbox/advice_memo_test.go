@@ -8,7 +8,7 @@ import (
 	"telebrain/domain/inbox"
 )
 
-const fyiResult = `{"decision":"suggest","kind":"fyi","summary":"Amy 同步 v2.3 部署時間","facts":[],"questions":[],"next_step":"","reply_draft":null,
+const fyiResult = `{"decision":"suggest","title":"部署時間","kind":"fyi","summary":"Amy 同步 v2.3 部署時間","facts":[],"questions":[],"next_step":"","reply_draft":null,
 	"memo":{"title":" ProjectX v2.3 部署時間 ","content":"2026-12-11 18:00 部署","tag":null,"expires_at":"2026-12-12"}}`
 
 // Feature: 知會建議與記憶草稿
@@ -22,7 +22,7 @@ const fyiResult = `{"decision":"suggest","kind":"fyi","summary":"Amy 同步 v2.3
 // spectra-scenario: inbox-proactive-advice / Result without kind is an action
 func Test_ParseAndValidateAdvice_Kinds(t *testing.T) {
 	informational, informationalErr := inbox.ParseAndValidateAdvice(fyiResult, nil)
-	plain, plainErr := inbox.ParseAndValidateAdvice(`{"decision":"suggest","summary":"s","next_step":"n","questions":["q"]}`, nil)
+	plain, plainErr := inbox.ParseAndValidateAdvice(`{"decision":"suggest","title":"t","summary":"s","next_step":"n","questions":["q"]}`, nil)
 
 	if informationalErr != nil || plainErr != nil {
 		t.Fatal(informationalErr, plainErr)

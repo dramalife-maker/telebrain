@@ -84,17 +84,19 @@ func NewController(
 
 // AdviceResponse is one delivered advice of the listing.
 type AdviceResponse struct {
-	ID          int64    `json:"id"`
-	ChatTitle   string   `json:"chat_title"`
-	ThreadTitle *string  `json:"thread_title"`
-	Summary     string   `json:"summary"`
-	Facts       []string `json:"facts"`
-	NextStep    string   `json:"next_step"`
-	Questions   []string `json:"questions"`
-	ReplyDraft  *string  `json:"reply_draft"`
-	SentAt      *string  `json:"sent_at"`
-	TodoRef     *string  `json:"todo_ref"`
-	Expired     bool     `json:"expired"`
+	ID          int64   `json:"id"`
+	ChatTitle   string  `json:"chat_title"`
+	ThreadTitle *string `json:"thread_title"`
+	// Title is the displayed title: the title of the advice, or its summary when it has none.
+	Title      string   `json:"title"`
+	Summary    string   `json:"summary"`
+	Facts      []string `json:"facts"`
+	NextStep   string   `json:"next_step"`
+	Questions  []string `json:"questions"`
+	ReplyDraft *string  `json:"reply_draft"`
+	SentAt     *string  `json:"sent_at"`
+	TodoRef    *string  `json:"todo_ref"`
+	Expired    bool     `json:"expired"`
 	// Kind is action or fyi; Memo is null when the advice proposes none; MemoTag is the tag a memo of the advice takes
 	// when it has none.
 	Kind    domain.AdviceKind  `json:"kind"`
@@ -122,7 +124,7 @@ func adviceResponse(listed query.ListedAdvice) AdviceResponse {
 		memories = append(memories, SavedMemoryResponse{ID: saved.ID, DisplayTitle: saved.DisplayTitle()})
 	}
 	return AdviceResponse{
-		ID: listed.ID, ChatTitle: chatTitle, ThreadTitle: listed.SourceThreadTitle, Summary: listed.Suggestion.Summary,
+		ID: listed.ID, ChatTitle: chatTitle, ThreadTitle: listed.SourceThreadTitle, Title: listed.Suggestion.Heading(), Summary: listed.Suggestion.Summary,
 		Facts: nonNil(listed.Suggestion.Facts), NextStep: listed.Suggestion.NextStep, Questions: nonNil(listed.Suggestion.Questions),
 		ReplyDraft: listed.Suggestion.ReplyDraft, SentAt: optionalUTC(listed.SentAt), TodoRef: listed.TodoRef, Expired: listed.Expired,
 		Kind: cmp.Or(listed.Suggestion.Kind, domain.KindAction), Memo: listed.Suggestion.Memo, MemoTag: listed.MemoTag(), Memories: memories, AutoAskCount: listed.AutoAsked,
@@ -665,6 +667,7 @@ type RelatedMemoryResponse struct {
 // RelatedCardResponse is another advice related to an advice.
 type RelatedCardResponse struct {
 	ID      int64  `json:"id"`
+	Title   string `json:"title"`
 	Summary string `json:"summary"`
 	Status  string `json:"status"`
 	Reason  string `json:"reason"`

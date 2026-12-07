@@ -917,6 +917,20 @@ async function goto(page, hash) {
       await context.close();
     });
 
+    // spectra-scenario: inbox-proactive-advice / New Advice shows its title
+    await check('mini advice shows its short title in the list and the detail heading and keeps the summary in the body', async () => {
+      const { context, page, state, errors } = await openMini(browser);
+      const advice = state.advice.find(entry => entry.id === 213);
+      advice.title = 'Ben 要報價單';
+      await goto(page, 'inbox');
+      await page.locator('.ttl', { hasText: 'Ben 要報價單' }).waitFor();
+      await goto(page, 'inbox/213');
+      await page.locator('#mini-detail h2').waitFor();
+      assert.equal(await page.locator('#mini-detail h2').innerText(), 'Ben 要報價單');
+      assert.equal(await page.locator('#mini-detail p.summary').innerText(), advice.summary);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
     // 建議一鍵代發：討論串帶 send 時才有按鈕
     const sendTarget = { chat_id: -100777, chat_title: '業務群', thread_title: null, reply_to_text: '麻煩給我一份報價單，謝謝' };
 

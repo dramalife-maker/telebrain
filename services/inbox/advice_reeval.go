@@ -267,7 +267,8 @@ func (runner *AdviceRunner) runGroup(ctx context.Context, members []domain.Advic
 				return runner.failGroup(ctx, members, triggers, raw, err, now)
 			}
 			commit.Updates = append(commit.Updates, domain.GroupMemberUpdate{AdviceID: outcome.AdviceID, ResultJSON: string(encoded)})
-			changed[outcome.AdviceID] = *outcome.Update
+			// the write keeps the stored title; the notice must show it too
+			changed[outcome.AdviceID] = outcome.Update.WithStoredTitle(member.ResultJSON)
 			pinged[outcome.AdviceID] = runner.assignedInbound(parsed.Assignments, triggers, outcome.AdviceID)
 		}
 	}
@@ -385,7 +386,7 @@ func (runner *AdviceRunner) runSingle(ctx context.Context, batch domain.AdviceBa
 		if err != nil || !committed {
 			return err
 		}
-		runner.editNotice(ctx, batch, domain.FormatInboxAdviceNotification(batch, *outcome.Update, noticeLimit))
+		runner.editNotice(ctx, batch, domain.FormatInboxAdviceNotification(batch, outcome.Update.WithStoredTitle(batch.ResultJSON), noticeLimit))
 	case domain.ReevalSeparate:
 		_, err := runner.Repo.CommitReevalSeparate(ctx, batch.ID, highest, runner.Now())
 		return err

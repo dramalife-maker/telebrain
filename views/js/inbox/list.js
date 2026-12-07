@@ -274,7 +274,7 @@ function renderInboxList({ activeCand, activeAdv, followed, expItems }, selected
     for (const a of activeAdv) {
       const sec = 'advice-' + a.id;
       const src = formatInboxSource(a.chat_title, a.thread_title, a.sent_at, tz);
-      const title = '#' + a.id + ' ' + (a.summary || '');
+      const title = '#' + a.id + ' ' + adviceHeading(a);
       container.appendChild(markInformationalItem(createInboxItemButton(sec, title, src, selected === sec, false), a));
     }
   }
@@ -289,7 +289,7 @@ function renderInboxList({ activeCand, activeAdv, followed, expItems }, selected
     for (const a of followed) {
       const sec = 'advice-' + a.id;
       const src = formatInboxSource(a.chat_title, a.thread_title, a.sent_at, tz);
-      const item = createInboxItemButton(sec, '#' + a.id + ' ' + (a.summary || ''), src, selected === sec, false);
+      const item = createInboxItemButton(sec, '#' + a.id + ' ' + adviceHeading(a), src, selected === sec, false);
       const todo = document.createElement('span');
       todo.className = 'inbox-item-todo';
       todo.textContent = String(a.todo_ref).startsWith('#') ? a.todo_ref : '#' + a.todo_ref;
@@ -328,7 +328,7 @@ function renderInboxList({ activeCand, activeAdv, followed, expItems }, selected
   for (const x of expItems) {
     const isCand = x.kind === 'candidate';
     const sec = (isCand ? 'candidate-' : 'advice-') + x.id;
-    const title = isCand ? x.label : '#' + x.id + ' ' + (x.summary || '');
+    const title = isCand ? x.label : '#' + x.id + ' ' + adviceHeading(x);
     const src = formatInboxSource(x.chat_title, x.thread_title, isCand ? x.message_date : x.sent_at, tz);
     const busy = isCand && inboxBusyItems.has(x.id);
     const item = createInboxItemButton(sec, title, src, selected === sec, busy);
@@ -364,7 +364,7 @@ if (typeof renderInboxDetail !== 'function') {
       const id = parseInt(section.slice('advice-'.length), 10);
       const a = advice.find(item => item.id === id);
       if (a) {
-        detail.textContent = '#' + a.id + ' ' + (a.summary || '');
+        detail.textContent = '#' + a.id + ' ' + adviceHeading(a);
         return;
       }
     }

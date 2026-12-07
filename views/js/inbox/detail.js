@@ -9,7 +9,7 @@ function adviceDismissButton(advice) {
   decorateButton(dismissBtn, { icon: 'x', label: '略過' });
   dismissBtn.addEventListener('click', () => {
     if (typeof handleDismissItem === 'function') {
-      handleDismissItem('advice', advice.id, advice.summary || ('建議 #' + advice.id));
+      handleDismissItem('advice', advice.id, adviceHeading(advice) || ('建議 #' + advice.id));
     }
   });
   return dismissBtn;
@@ -520,6 +520,7 @@ let currentAdviceItem = null;
 
 // 提議可改的欄位，依詳情頁的順序；list 欄位是字串陣列。
 const PROPOSAL_FIELDS = [
+  { key: 'title', label: '標題' },
   { key: 'summary', label: '摘要' },
   { key: 'facts', label: '已知事實', list: true },
   { key: 'next_step', label: '下一步建議' },
@@ -579,7 +580,9 @@ function proposalFieldNode(field, currentValue, proposed) {
 
 // 採用後清單與詳情照提議重畫。
 function applyAdoptedProposal(advice, proposal, changes) {
+  const title = adoptedAdviceTitle(advice, proposal);
   for (const field of changes) advice[field.key] = proposal[field.key];
+  advice.title = title;
   redrawAdvice(advice);
 }
 
@@ -745,7 +748,7 @@ function renderAdviceDetail(advice, container, tz) {
 
   const h2 = document.createElement('h2');
   h2.className = 'inbox-detail-title';
-  h2.textContent = advice.summary || ('建議 #' + advice.id);
+  h2.textContent = adviceHeading(advice) || ('建議 #' + advice.id);
 
   head.append(metaRow, h2);
   mainCol.appendChild(head);
@@ -943,7 +946,7 @@ window.renderInboxDetail = function(section) {
       if (typeof renderAdviceDetail === 'function') {
         renderAdviceDetail(a, detail, tz);
       } else {
-        detail.textContent = '#' + a.id + ' ' + (a.summary || '');
+        detail.textContent = '#' + a.id + ' ' + adviceHeading(a);
       }
       return;
     }

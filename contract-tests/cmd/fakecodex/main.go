@@ -12,7 +12,7 @@ import (
 )
 
 // adviceReply is the answer to the initial analysis of an inbox suggestion.
-const adviceReply = `{"decision":"suggest","duplicate_of":null,"summary":"codex 分析","facts":["來源有請求"],"questions":["範圍是什麼？"],"next_step":"回覆釐清","reply_draft":"請問細部範圍？"}`
+const adviceReply = `{"decision":"suggest","title":"確認活動範圍","duplicate_of":null,"summary":"codex 分析","facts":["來源有請求"],"questions":["範圍是什麼？"],"next_step":"回覆釐清","reply_draft":"請問細部範圍？"}`
 
 func main() {
 	if len(os.Args) == 3 && os.Args[1] == "debug" && os.Args[2] == "models" {

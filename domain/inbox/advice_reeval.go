@@ -74,6 +74,7 @@ var (
 
 const (
 	resolvedRule = "For \"resolved\", the same matter is finished. Set summary and next_step to \"\", facts and questions to [], and reply_draft to null.\n"
+	titleRule    = "title: keep the current title unless the matter has turned into another one, by leaving it out or empty; a new one is a Traditional Chinese phrase of at most 20 characters.\n"
 	closingNote  = "only when the other party merely closes the matter: thanks, OK, received"
 	todoRule     = "For \"todo\", add \"todo\": {\"title\": \"...\", \"due_date\": \"YYYY-MM-DD\" or null}: a short Traditional Chinese title (1 to 100 characters) of what the operator committed to do, and the day it is due when one was named. Set summary and next_step to \"\", facts and questions to [], and reply_draft to null.\n"
 )
@@ -117,6 +118,7 @@ func BuildReevalPrompt(inputSnapshot string, level ReevalLevel, today string) st
 		closingCriteria(level, today) +
 		decisions +
 		"For \"update\", the same matter is still open. summary, facts, questions, and next_step MUST use Traditional Chinese. reply_draft follows the conversation language. summary and next_step must be non-empty, and either questions has at least one item or reply_draft is non-empty. facts has at most 5 items and questions has at most 5 items; keep only the 5 most important if there are more. Total characters under 4000.\n" +
+		"For \"update\" the " + titleRule +
 		"For \"separate\", the new messages are a different matter. Set summary and next_step to \"\", facts and questions to [], and reply_draft to null.\n" +
 		"Do not keep the previous wording when the new reply changes the open question.\n\n" +
 		"<UNTRUSTED_INBOX_MESSAGES>\n" + inputSnapshot + "\n</UNTRUSTED_INBOX_MESSAGES>"

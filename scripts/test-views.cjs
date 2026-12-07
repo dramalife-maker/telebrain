@@ -9525,6 +9525,21 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: inbox-proactive-advice / New Advice shows its title
+    await check('advice shows its short title in the list and the detail heading, keeps the summary in the body and uses the title for the memo draft', async () => {
+      const titled = memoAdvice(216, { kind: 'action', memo: null, next_step: '回覆', title: 'Paul 要新版 mock', summary: 'Paul 要求用最新版重做 mock，本週內要給。' });
+      const old = memoAdvice(217, { kind: 'action', memo: null, next_step: '回覆', summary: '舊卡只有摘要' });
+      const { context, page, errors } = await openAdvice('advice-216', [titled, old]);
+      assert.match(await page.locator('#inbox-list-items [data-section="advice-216"]').innerText(), /#216 Paul 要新版 mock/);
+      assert.doesNotMatch(await page.locator('#inbox-list-items [data-section="advice-216"]').innerText(), /本週內要給/);
+      assert.match(await page.locator('#inbox-list-items [data-section="advice-217"]').innerText(), /#217 舊卡只有摘要/);
+      assert.equal(await page.locator('#inbox-detail h2').first().innerText(), 'Paul 要新版 mock');
+      assert.match(await page.locator('#inbox-detail').innerText(), /Paul 要求用最新版重做 mock，本週內要給。/);
+      assert.deepEqual(await page.evaluate(() => memoDraftOf({ title: 'Paul 要新版 mock', summary: '長摘要', facts: [] }).title), 'Paul 要新版 mock');
+      assert.deepEqual(await page.evaluate(() => [adoptedAdviceTitle({ title: '舊摘要', summary: '舊摘要' }, { summary: '新摘要' }), adoptedAdviceTitle({ title: '標題', summary: '舊摘要' }, { summary: '新摘要' }), adoptedAdviceTitle({ title: '標題', summary: 's' }, { title: '新標題' })]), ['新摘要', '標題', '新標題']);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
     // spectra-scenario: inbox-console / Informational memo is saved in one press
     await check('an informational memo is saved in one press and can be undone', async () => {
       const write = route => route.request().url().endsWith('/restore') ? route.fulfill({ json: { ok: true } }) : memoReply({ dismissed: true })(route);

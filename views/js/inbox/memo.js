@@ -411,7 +411,7 @@ function renderAdviceRelated(advice) {
     }));
   }
   for (const card of related.advice) {
-    add('卡片', '#' + card.id + ' ' + card.summary, card.reason + ' · ' + card.status, card.status === '已處理', peek => {
+    add('卡片', '#' + card.id + ' ' + adviceHeading(card), card.reason + ' · ' + card.status, card.status === '已處理', peek => {
       const listed = ((currentInboxData && currentInboxData.advice) || []).some(entry => entry.id === card.id);
       if (!listed) {
         // 已處理的建議不在清單裡，只能就地展開摘要

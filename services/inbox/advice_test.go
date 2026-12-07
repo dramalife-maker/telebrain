@@ -29,7 +29,7 @@ import (
 )
 
 const (
-	suggestJSON  = `{"decision":"suggest","duplicate_of":null,"summary":"對方請確認範圍","facts":["來源有請求"],"questions":["範圍是什麼？"],"next_step":"回覆釐清","reply_draft":"請問細部範圍？"}`
+	suggestJSON  = `{"decision":"suggest","title":"確認活動範圍","duplicate_of":null,"summary":"對方請確認範圍","facts":["來源有請求"],"questions":["範圍是什麼？"],"next_step":"回覆釐清","reply_draft":"請問細部範圍？"}`
 	skipJSON     = `{"decision":"skip","duplicate_of":null,"summary":"","facts":[],"questions":[],"next_step":"","reply_draft":null}`
 	adviceChatID = int64(-100777)
 	homeChatID   = int64(1001)

@@ -25,11 +25,13 @@ type QuestionAnswer struct {
 type ProposeAdviceInput struct {
 	AdviceID   int64
 	ReplyDraft *string
-	Summary    *string
-	Facts      *[]string
-	NextStep   *string
-	Questions  *[]string
-	Answers    []QuestionAnswer
+	// Title is cut to inbox.MaxTitleChars; a blank one is not proposed.
+	Title     *string
+	Summary   *string
+	Facts     *[]string
+	NextStep  *string
+	Questions *[]string
+	Answers   []QuestionAnswer
 	// Memo replaces the whole memo of the advice; Kind is action or fyi.
 	Memo *inbox.AdviceMemo
 	Kind *inbox.AdviceKind
@@ -76,6 +78,11 @@ func (input ProposeAdviceInput) proposal() (inbox.AdviceProposal, error) {
 	proposal := inbox.AdviceProposal{
 		Summary: proposedText(input.Summary), Facts: facts, NextStep: proposedText(input.NextStep),
 		Questions: questions, ReplyDraft: proposedText(input.ReplyDraft),
+	}
+	if input.Title != nil {
+		if title, ok := inbox.CleanTitle(*input.Title); ok {
+			proposal.Title = &title
+		}
 	}
 	if input.Memo != nil {
 		memo, err := input.Memo.Clean()

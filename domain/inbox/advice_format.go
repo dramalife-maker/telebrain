@@ -63,7 +63,12 @@ func FormatInboxAdviceNotification(batch AdviceBatch, suggestion AdviceAnalysisR
 		draft = "\n\n回覆草稿：\n" + *suggestion.ReplyDraft
 	}
 
-	header := fmt.Sprintf("💡 [Inbox 建議 #%d]\n來源：%s\n\n", batch.ID, sourceLabel(batch))
+	first := fmt.Sprintf("💡 [Inbox 建議 #%d]", batch.ID)
+	heading := suggestion.Heading()
+	if title, ok := DisplayTitle(&heading); ok {
+		first += " " + title
+	}
+	header := fmt.Sprintf("%s\n來源：%s\n\n", first, sourceLabel(batch))
 	if suggestion.Kind == KindFYI {
 		header = informationalLabel + header
 	}

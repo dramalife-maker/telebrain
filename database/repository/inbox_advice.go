@@ -493,9 +493,10 @@ func (repository *InboxAdviceRepository) CommitReevalResolved(ctx context.Contex
 }
 
 // replaceContent writes a new result_json, bound twice, over the stored one while keeping the stored kind and memo as
-// they are at the time of the write.
+// they are at the time of the write, and the stored title when the new one has none.
 const replaceContent = `result_json = CASE WHEN json_valid(result_json)
-	THEN json_patch(?, json_object('kind', json_extract(result_json, '$.kind'), 'memo', json_extract(result_json, '$.memo')))
+	THEN json_patch(json_patch(json_patch('{}', json_object('title', json_extract(result_json, '$.title'))), ?),
+		json_object('kind', json_extract(result_json, '$.kind'), 'memo', json_extract(result_json, '$.memo')))
 	ELSE ? END`
 
 // CommitReevalUpdate implements inbox.AdviceRepository.

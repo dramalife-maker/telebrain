@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"telebrain/application/inbox/command"
@@ -187,5 +188,64 @@ func Test_AdviceProposal_StaleAfterReevaluation(t *testing.T) {
 	after := f.content()
 	if fresh != false || stale != true || err != nil || after.Summary != "對方改了需求" || after.NextStep != "先回覆日期" {
 		t.Fatalf("stale %v then %v, err %v, after %+v", fresh, stale, err, after)
+	}
+}
+
+// Feature: 建議的短標題
+//
+//	Scenario: 提議可帶標題（超過 20 字截斷），採用後寫回；只給空白標題等於沒提議
+//	  Given 沒有標題的已送出建議
+//	  When 以空白標題提議、以 25 字標題提議後採用
+//	  Then 空白的回「沒有提議內容」；提議帶前 20 字；採用後內容有標題
+func Test_AdviceProposal_Title(t *testing.T) {
+	f := newProposeFixture(t)
+	blankTitle := f.input()
+	blankTitle.Title = textOf("  ")
+	titled := f.input()
+	titled.Title = textOf(" " + strings.Repeat("標", 25))
+
+	blankErr := f.propose.Handle(f.ctx, blankTitle)
+	proposeErr := f.propose.Handle(f.ctx, titled)
+	pending := f.proposal()
+	adoptErr := f.adopt.Handle(f.ctx, f.id)
+	content := f.content()
+
+	want := strings.Repeat("標", 20)
+	if !errors.Is(blankErr, inbox.ErrProposalEmpty) || proposeErr != nil || adoptErr != nil || pending["title"] != want || content.Title != want || content.Heading() != want || content.Summary != "s" {
+		t.Fatalf("blank %v, propose %v, pending %v, adopt %v, content %+v", blankErr, proposeErr, pending, adoptErr, content)
+	}
+}
+
+// Feature: 建議的短標題
+//
+//	Scenario: 重新評估的 update 沒給標題時保留原標題，給了就換掉；單則與群組寫入相同
+//	  Given 標題「Paul 要新版 mock」的已送出建議
+//	  When 以沒有標題的 update 寫入（單則），再以沒有標題的群組寫入，最後以帶新標題的 update 寫入
+//	  Then 前兩次標題不變、摘要更新；最後一次是新標題
+//
+// spectra-scenario: inbox-proactive-advice / Update without a title keeps the title
+func Test_CommitReeval_KeepsTheTitleUnlessANewOneIsGiven(t *testing.T) {
+	f := newProposeFixture(t)
+	titled := f.input()
+	titled.Title = textOf("Paul 要新版 mock")
+	if err := errors.Join(f.propose.Handle(f.ctx, titled), f.adopt.Handle(f.ctx, f.id)); err != nil {
+		t.Fatal(err)
+	}
+	update := func(summary string) string {
+		return `{"decision":"suggest","summary":"` + summary + `","facts":[],"questions":["q"],"next_step":"n"}`
+	}
+
+	single, singleErr := f.advice.CommitReevalUpdate(f.ctx, f.id, update("單則新摘要"), 20, nil, adviceNow)
+	afterSingle := f.content()
+	group, groupErr := f.advice.CommitGroupReeval(f.ctx, inbox.GroupCommit{MemberIDs: []int64{f.id}, Watermark: 21, Updates: []inbox.GroupMemberUpdate{{AdviceID: f.id, ResultJSON: update("群組新摘要")}}}, adviceNow)
+	afterGroup := f.content()
+	renamed, renamedErr := f.advice.CommitReevalUpdate(f.ctx, f.id, `{"decision":"suggest","title":"改成另一件事","summary":"x","facts":[],"questions":["q"],"next_step":"n"}`, 22, nil, adviceNow)
+	afterRename := f.content()
+
+	if singleErr != nil || groupErr != nil || renamedErr != nil || !single || !group || !renamed {
+		t.Fatalf("writes %v %v %v, %v %v %v", single, group, renamed, singleErr, groupErr, renamedErr)
+	}
+	if afterSingle.Title != "Paul 要新版 mock" || afterSingle.Summary != "單則新摘要" || afterGroup.Title != "Paul 要新版 mock" || afterGroup.Summary != "群組新摘要" || afterRename.Title != "改成另一件事" {
+		t.Fatalf("after single %+v, group %+v, rename %+v", afterSingle, afterGroup, afterRename)
 	}
 }
