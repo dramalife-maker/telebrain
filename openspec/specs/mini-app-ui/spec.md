@@ -129,7 +129,7 @@ tests:
 ---
 ### Requirement: Mini App calendar tab
 
-The calendar tab SHALL show a month or week grid switchable by a segmented control, mark days with items, and list the selected day's todos and schedules with time and title. Schedules and todos that are neither done nor cancelled SHALL come from `/mini/api/calendar` on their dates; done todos SHALL instead come from `/mini/api/todos/completed` for the same date range and appear on their completion date at their completion time (or all day), marked with ✓; done and cancelled todos SHALL NOT appear on their due dates, and cancelled todos SHALL NOT appear at all. Days with any of these items SHALL be marked. Loading the calendar's completed todos SHALL NOT change the completed list of the todos tab. Tapping a todo SHALL open its edit sheet and schedules SHALL be read-only.
+The calendar tab SHALL show a month or week grid switchable by a segmented control, mark days with items, and list the selected day's todos and schedules with time and title. Schedules and todos that are neither done nor cancelled SHALL come from `/mini/api/calendar` on their dates; done todos SHALL instead come from `/mini/api/todos/completed` for the same date range and appear on their completion date at their completion time (or all day), marked with ✓; done and cancelled todos SHALL NOT appear on their due dates, and cancelled todos SHALL NOT appear at all. Days with any of these items SHALL be marked. Loading the calendar's completed todos SHALL NOT change the completed list of the todos tab. Each listed todo SHALL show a status label on the right: `已完成` (green) for done, `逾期` (red) for a todo that is not done and whose due date is before today in Taiwan time, `進行中` (teal) for in progress, and `未開始` (grey) otherwise; schedules SHALL keep the `排程` label. Tapping a todo SHALL open its edit sheet and schedules SHALL be read-only.
 
 #### Scenario: Selecting a day lists its items
 
@@ -156,16 +156,27 @@ The calendar tab SHALL show a month or week grid switchable by a segmented contr
 - **WHEN** the owner selects 12/10
 - **THEN** that todo is not listed
 
+#### Scenario: Todos show their status labels
+
+- **GIVEN** today is 2026-12-06 and on 2026-12-03 there are a done todo, an open todo due that day, a doing todo due that day, and a schedule
+- **WHEN** the owner selects 12/3
+- **THEN** the rows show `已完成`, `逾期`, `逾期`, and `排程` respectively
+
+#### Scenario: Future todos show not started or in progress
+
+- **GIVEN** on 2026-12-08 an open todo and a doing todo are due
+- **WHEN** the owner selects 12/8
+- **THEN** the rows show `未開始` and `進行中`
+
 
 <!-- @trace
-source: mini-calendar-done
-updated: 2026-12-06
+source: mini-calendar-status
+updated: 2026-12-07
 code:
   - CHANGELOG.md
   - scripts/test-mini.cjs
   - views/mini/calendar.js
   - views/mini/mini.css
-  - views/mini/todos.js
 -->
 
 ---
