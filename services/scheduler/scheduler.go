@@ -83,6 +83,8 @@ type Dependencies struct {
 	Followups FollowupDependencies
 	// Activity, when set, is told of the agent runs in progress.
 	Activity *Activity
+	// Threads, when set, resolves the topic each run is delivered to; without it a row keeps its own.
+	Threads schedule.ThreadResolver
 }
 
 // Options are what a running scheduler is configured with.
@@ -210,6 +212,7 @@ func (scheduler *Scheduler) fire(ctx context.Context, row schedule.Schedule, now
 		return
 	}
 	slog.InfoContext(ctx, "schedule fires", "id", row.ID, "kind", row.Kind, "due_at", schedule.UTCText(dueAt))
+	row.ThreadID = scheduler.thread(ctx, row.ChatID, row.ThreadID)
 	if late := now.Sub(dueAt); late > scheduler.options.MaxLateness {
 		_ = scheduler.report(ctx, row, fmt.Sprintf("排程 #%d（%s）錯過了：原定 %s UTC，晚了 %s，這次跳過。下次照常。", row.ID, label(row), schedule.UTCText(dueAt), humanDuration(late)))
 		scheduler.record(ctx, row, now, schedule.ResultSkipped, nil)
@@ -217,6 +220,15 @@ func (scheduler *Scheduler) fire(ctx context.Context, row schedule.Schedule, now
 	}
 	outcome, err := scheduler.execute(ctx, row)
 	scheduler.finish(ctx, row, now, outcome, err)
+}
+
+// thread is the topic a run of a row of chatID is delivered to. A run resolves it once at its start and puts it in its
+// copy of the row, which every message, file, prompt and reply key of the run reads.
+func (scheduler *Scheduler) thread(ctx context.Context, chatID int64, threadID *int64) *int64 {
+	if scheduler.deps.Threads == nil {
+		return threadID
+	}
+	return scheduler.deps.Threads.Resolve(ctx, chatID, threadID)
 }
 
 // advance decides how a claimed schedule moves on: a one-time schedule is done, a recurring one gets its next run,
@@ -298,6 +310,7 @@ func (scheduler *Scheduler) ExecuteNow(ctx context.Context, id int64) string {
 		return fmt.Sprintf("錯誤：排程 #%d 不是 active（目前 %s）。", id, row.Status)
 	}
 	slog.InfoContext(ctx, "schedule is run by hand", "id", row.ID, "kind", row.Kind)
+	row.ThreadID = scheduler.thread(ctx, row.ChatID, row.ThreadID)
 	result, err := scheduler.execute(ctx, row)
 	scheduler.finish(ctx, row, scheduler.options.Now(), result, err)
 	if err != nil {

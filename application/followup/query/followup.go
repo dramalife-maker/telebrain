@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"telebrain/domain/followup"
+	"telebrain/domain/schedule"
 )
 
 // ListFollowups lists up to a limit of followups.
@@ -62,14 +63,25 @@ func (query *ListDueFollowups) Handle(ctx context.Context, now time.Time) ([]fol
 }
 
 // ListPendingNotices lists the results the brain has not been given.
-type ListPendingNotices struct{ repository followup.Repository }
-
-// NewListPendingNotices creates the query.
-func NewListPendingNotices(repository followup.Repository) *ListPendingNotices {
-	return &ListPendingNotices{repository: repository}
+type ListPendingNotices struct {
+	repository followup.Repository
+	threads    schedule.ThreadResolver
 }
 
-// Handle returns the done followups with a result the brain session has not received, by id.
+// NewListPendingNotices creates the query; threads, when not nil, resolves the conversation each result belongs to.
+func NewListPendingNotices(repository followup.Repository, threads schedule.ThreadResolver) *ListPendingNotices {
+	return &ListPendingNotices{repository: repository, threads: threads}
+}
+
+// Handle returns the done followups with a result the brain session has not received, by id; ThreadID is the topic of
+// the conversation that gets the result.
 func (query *ListPendingNotices) Handle(ctx context.Context) ([]followup.Followup, error) {
-	return query.repository.PendingNotices(ctx)
+	rows, err := query.repository.PendingNotices(ctx)
+	if err != nil || query.threads == nil {
+		return rows, err
+	}
+	for index, row := range rows {
+		rows[index].ThreadID = query.threads.Resolve(ctx, row.ChatID, row.ThreadID)
+	}
+	return rows, nil
 }

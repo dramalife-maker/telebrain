@@ -54,6 +54,7 @@ import (
 	inboxdomain "telebrain/domain/inbox"
 	"telebrain/domain/relay"
 	runtimedomain "telebrain/domain/runtime"
+	scheduledomain "telebrain/domain/schedule"
 	settingsdomain "telebrain/domain/settings"
 	tododomain "telebrain/domain/todo"
 	todosyncdomain "telebrain/domain/todosync"
@@ -477,9 +478,10 @@ func provideSchedulerDependencies(
 	followupClaim *followupcommand.ClaimFollowup,
 	followupAbandon *followupcommand.AbandonFollowup,
 	activity *scheduler.Activity,
+	threads scheduledomain.ThreadResolver,
 ) scheduler.Dependencies {
 	return scheduler.Dependencies{
-		Due: due, Get: get, Claim: claim, Record: record, Audit: addAudit, Trim: trimAudit, Resolver: resolver, Replies: replies, Runs: runs, Activity: activity,
+		Due: due, Get: get, Claim: claim, Record: record, Audit: addAudit, Trim: trimAudit, Resolver: resolver, Replies: replies, Runs: runs, Activity: activity, Threads: threads,
 		Followups: scheduler.FollowupDependencies{Due: followupDue, Get: followupGet, Claim: followupClaim, Abandon: followupAbandon},
 	}
 }

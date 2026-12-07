@@ -188,6 +188,8 @@ var (
 	// ScheduleSet provides the schedule use cases, their controller, the brain's schedule tools and the scheduler.
 	ScheduleSet = wire.NewSet(
 		scheduling.NewSettingsReader,
+		scheduling.NewHomeThreads,
+		wire.Bind(new(scheduledomain.ThreadResolver), new(*scheduling.HomeThreads)),
 		wire.Bind(new(scheduling.SettingsSource), new(*scheduling.SettingsReader)),
 		schedulecommand.NewCreateSchedule,
 		schedulecommand.NewSeedInterestFeed,

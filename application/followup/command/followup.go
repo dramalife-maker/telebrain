@@ -139,11 +139,13 @@ type CompleteFollowup struct {
 	repository followup.Repository
 	replies    ReplyQueue
 	notifier   followup.Notifier
+	threads    schedule.ThreadResolver
 }
 
 // NewCompleteFollowup creates the command; notifier may be nil, then the result waits for the next turn of the brain.
-func NewCompleteFollowup(repository followup.Repository, replies ReplyQueue, notifier followup.Notifier) *CompleteFollowup {
-	return &CompleteFollowup{repository: repository, replies: replies, notifier: notifier}
+// threads, when not nil, resolves the conversation the result goes to.
+func NewCompleteFollowup(repository followup.Repository, replies ReplyQueue, notifier followup.Notifier, threads schedule.ThreadResolver) *CompleteFollowup {
+	return &CompleteFollowup{repository: repository, replies: replies, notifier: notifier, threads: threads}
 }
 
 // Handle stores the result, queues it as the reply of the conversation unless a reply is queued already, and gives it
@@ -159,8 +161,12 @@ func (command *CompleteFollowup) Handle(ctx context.Context, id int64, summary s
 	}
 	chatID := strconv.FormatInt(row.ChatID, 10)
 	var threadID *string
-	if row.ThreadID != nil {
-		thread := strconv.FormatInt(*row.ThreadID, 10)
+	resolved := row.ThreadID
+	if command.threads != nil {
+		resolved = command.threads.Resolve(ctx, row.ChatID, resolved)
+	}
+	if resolved != nil {
+		thread := strconv.FormatInt(*resolved, 10)
 		threadID = &thread
 	}
 	command.replies.PutIfAbsent(chatID, threadID, summary, "plain")

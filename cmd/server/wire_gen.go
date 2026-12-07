@@ -169,7 +169,8 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	claimFollowup := command7.NewClaimFollowup(followupRepository)
 	abandonFollowup := command7.NewAbandonFollowup(followupRepository)
 	activity := scheduler.NewActivity()
-	dependencies := provideSchedulerDependencies(listDue, getSchedule, claimSchedule, recordScheduleRun, addAuditLog, trimAuditLog, resolver, relayRelay, runRegistry, listDueFollowups, getFollowup, claimFollowup, abandonFollowup, activity)
+	homeThreads := scheduling.NewHomeThreads(settingsRepository)
+	dependencies := provideSchedulerDependencies(listDue, getSchedule, claimSchedule, recordScheduleRun, addAuditLog, trimAuditLog, resolver, relayRelay, runRegistry, listDueFollowups, getFollowup, claimFollowup, abandonFollowup, activity, homeThreads)
 	executor := scheduler.NewExecutor()
 	service := scheduler.NewService(dependencies, executor)
 	downloadRepository := repository.NewDownloadRepository(db)
@@ -209,7 +210,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	heartbeatSource := repository.NewHeartbeatSource(db, scheduleRepository)
 	heartbeatNoticeRepository := repository.NewHeartbeatNoticeRepository(db)
 	heartbeatSetup := provideHeartbeatSetup(settingsRepository, handle, heartbeatSource, heartbeatNoticeRepository)
-	listPendingNotices := query6.NewListPendingNotices(followupRepository)
+	listPendingNotices := query6.NewListPendingNotices(followupRepository, homeThreads)
 	markFollowupNotified := command7.NewMarkFollowupNotified(followupRepository)
 	followupNotifier := conversation.NewFollowupNotifier()
 	followupSetup := provideFollowupSetup(listPendingNotices, markFollowupNotified, followupNotifier)
@@ -300,7 +301,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	createFollowup := command7.NewCreateFollowup(followupRepository, settingsReader, v)
 	listFollowups := query6.NewListFollowups(followupRepository)
 	cancelFollowup := command7.NewCancelFollowup(followupRepository)
-	completeFollowup := command7.NewCompleteFollowup(followupRepository, relayRelay, followupNotifier)
+	completeFollowup := command7.NewCompleteFollowup(followupRepository, relayRelay, followupNotifier, homeThreads)
 	followupTools := mcp.NewFollowupTools(createFollowup, listFollowups, cancelFollowup, completeFollowup, sessionThreads)
 	handler := mcp.NewHandler(todoTools, messageTools, memoryTools, scheduleTools, inboxTools, generalTools, followupTools, runRegistry)
 	mcpController := mcp2.NewController(state, runRegistry, handler)
@@ -420,7 +421,7 @@ var (
 	ProjectSet = wire.NewSet(command4.NewCreateProject, command4.NewUpdateProject, command4.NewDeleteProject, command4.NewSetProjectWritable, command4.NewRemoveProject, query4.NewListProjects, wire.Bind(new(query16.ProjectLister), new(*query4.ListProjects)), repository.NewProjectProposalRepository, wire.Bind(new(project2.ProposalRepository), new(*repository.ProjectProposalRepository)), command4.NewProposeProject, wire.Bind(new(mcp.ProjectLister), new(*query4.ListProjects)), wire.Bind(new(mcp.ProjectProposer), new(*command4.ProposeProject)), project.NewController, provideProjectCommands)
 
 	// ScheduleSet provides the schedule use cases, their controller, the brain's schedule tools and the scheduler.
-	ScheduleSet = wire.NewSet(scheduling.NewSettingsReader, wire.Bind(new(scheduling.SettingsSource), new(*scheduling.SettingsReader)), command6.NewCreateSchedule, command6.NewSeedInterestFeed, command6.NewEditSchedule, command6.NewReplaceSchedule, command6.NewCancelSchedule, command6.NewDeleteSchedule, command6.NewPauseSchedule, command6.NewResumeSchedule, command6.NewClaimSchedule, command6.NewRecordScheduleRun, query5.NewListSchedules, query5.NewListForTool, query5.NewGetSchedule, query5.NewPreviewRule, query5.NewListDue, schedule.NewController, mcp.NewSessionThreads, wire.Bind(new(mcp.ThreadResolver), new(*mcp.SessionThreads)), scheduler.NewExecutor, wire.Bind(new(mcp.ScheduleExecutor), new(*scheduler.Executor)), provideSchedulerDependencies, scheduler.NewActivity, scheduler.NewService, wire.Bind(new(conversation.SchedulerStarter), new(*scheduler.Service)))
+	ScheduleSet = wire.NewSet(scheduling.NewSettingsReader, scheduling.NewHomeThreads, wire.Bind(new(schedule2.ThreadResolver), new(*scheduling.HomeThreads)), wire.Bind(new(scheduling.SettingsSource), new(*scheduling.SettingsReader)), command6.NewCreateSchedule, command6.NewSeedInterestFeed, command6.NewEditSchedule, command6.NewReplaceSchedule, command6.NewCancelSchedule, command6.NewDeleteSchedule, command6.NewPauseSchedule, command6.NewResumeSchedule, command6.NewClaimSchedule, command6.NewRecordScheduleRun, query5.NewListSchedules, query5.NewListForTool, query5.NewGetSchedule, query5.NewPreviewRule, query5.NewListDue, schedule.NewController, mcp.NewSessionThreads, wire.Bind(new(mcp.ThreadResolver), new(*mcp.SessionThreads)), scheduler.NewExecutor, wire.Bind(new(mcp.ScheduleExecutor), new(*scheduler.Executor)), provideSchedulerDependencies, scheduler.NewActivity, scheduler.NewService, wire.Bind(new(conversation.SchedulerStarter), new(*scheduler.Service)))
 
 	// TodoSyncSet provides the todo connectors, the sync settings and status, and the sync service.
 	TodoSyncSet = wire.NewSet(command12.NewCreateConnector, command12.NewUpdateConnector, command12.NewDeleteConnector, command12.NewSaveSettings, command12.NewRefreshParamOptions, query10.NewListConnectors, query10.NewProbeTools, query10.NewPreviewOptions, wire.Bind(new(query10.ToolServer), new(*query10.ProbeTools)), provideConnectorSuggester, query10.NewSuggestConnector, query10.NewListConnectorTools, query10.NewPreviewConnector, query10.NewTestPush, query10.NewGetSettings, query10.NewGetStatus, query10.NewFeatureSwitch, wire.Bind(new(todosync3.FeatureSwitch), new(*query10.FeatureSwitch)), todosync.NewRunner, wire.Bind(new(todosync3.Trigger), new(*todosync.Runner)), wire.Bind(new(query10.RunState), new(*todosync.Runner)), provideRemote, wire.Bind(new(todosync3.Remote), new(*todosync.Remote)), provideOptionsFetcher, wire.Bind(new(todosync3.OptionsRefresher), new(*todosync.OptionsFetcher)), provideTodoSyncDependencies, todosync.NewService, wire.Bind(new(supervisor.SyncStarter), new(*todosync.Service)), todosync2.NewController)

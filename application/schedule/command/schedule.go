@@ -76,6 +76,7 @@ func guardTarget(settings schedule.Settings, row schedule.Schedule, update sched
 }
 
 func sameThread(left, right *int64) bool {
+	left, right = schedule.NormalizeThread(left), schedule.NormalizeThread(right)
 	if left == nil || right == nil {
 		return left == right
 	}
@@ -273,7 +274,7 @@ func contains(values []string, target string) bool {
 	return false
 }
 
-// parseThread reads a thread identifier; blank text is no thread.
+// parseThread reads a thread identifier; blank text and 0 are no thread.
 func parseThread(text *string) (*int64, error) {
 	if text == nil || strings.TrimSpace(*text) == "" {
 		return nil, nil
@@ -282,7 +283,7 @@ func parseThread(text *string) (*int64, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &value, nil
+	return schedule.NormalizeThread(&value), nil
 }
 
 // ReplaceInput is the console's edit of a schedule: the title, prompt, sphere, chat and thread are always

@@ -77,6 +77,7 @@ func (scheduler *Scheduler) fireFollowup(ctx context.Context, row followup.Follo
 		return
 	}
 	slog.InfoContext(ctx, "followup fires", "id", claimed.ID, "due_at", followup.UTCText(row.NextRun))
+	claimed.ThreadID = scheduler.thread(ctx, claimed.ChatID, claimed.ThreadID)
 	if err := scheduler.runFollowupAgent(ctx, *claimed); err != nil {
 		slog.ErrorContext(ctx, "followup run failed", "id", claimed.ID, "error", err)
 		scheduler.audit(ctx, fmt.Sprintf("[followup #%d 錯誤] %v", claimed.ID, err))
@@ -92,6 +93,7 @@ func (scheduler *Scheduler) fireFollowup(ctx context.Context, row followup.Follo
 		return
 	}
 	if abandoned {
+		current.ThreadID = claimed.ThreadID
 		scheduler.reportFollowup(ctx, *current, fmt.Sprintf("followup #%d（%s）已放棄：連續 %d 次未完成。", current.ID, current.Title, followup.MaxAttempts))
 	}
 }

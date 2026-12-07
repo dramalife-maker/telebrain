@@ -209,6 +209,7 @@ func ValidateNew(input NewInput, settings Settings, now time.Time) (Draft, error
 	if err != nil {
 		return Draft{}, rejected("message_thread_id 必須是整數。")
 	}
+	threadID = NormalizeThread(threadID)
 	draft := Draft{Title: title, Kind: input.Kind, Prompt: prompt, Cron: cron, IsRecurring: input.IsRecurring, NextRun: next, Sphere: input.Sphere, ChatID: chatID, ThreadID: threadID}
 	if input.Kind == KindStatic {
 		if input.AgentType != nil || input.AgentModel != nil {

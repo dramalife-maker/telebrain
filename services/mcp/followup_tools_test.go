@@ -32,7 +32,7 @@ func newFollowupFixture(threads ThreadResolver) *followupFixture {
 	tools := NewFollowupTools(
 		followupcommand.NewCreateFollowup(repository, settings, func() time.Time { return now }),
 		followupquery.NewListFollowups(repository), followupcommand.NewCancelFollowup(repository),
-		followupcommand.NewCompleteFollowup(repository, replies, notifier), threads,
+		followupcommand.NewCompleteFollowup(repository, replies, notifier, nil), threads,
 	)
 	return &followupFixture{tools: tools, repository: repository, replies: replies, notifier: notifier}
 }

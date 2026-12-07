@@ -98,7 +98,7 @@ func Test_CompleteFollowup(t *testing.T) {
 	queued := "6"
 	replies.Put("-100", &queued, "進度", "plain")
 	notices := &deliveries{}
-	command := followupcommand.NewCompleteFollowup(repository, replies, notices)
+	command := followupcommand.NewCompleteFollowup(repository, replies, notices, nil)
 
 	done, err := command.Handle(t.Context(), first, " 好了 ")
 	_, secondErr := command.Handle(t.Context(), second, "第二筆")

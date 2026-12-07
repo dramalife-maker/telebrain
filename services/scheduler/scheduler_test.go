@@ -16,10 +16,12 @@ import (
 	followupfake "telebrain/application/followup/unit_test/fake"
 	projectquery "telebrain/application/project/query"
 	projectfake "telebrain/application/project/unit_test/fake"
+	scheduling "telebrain/application/schedule"
 	schedulecommand "telebrain/application/schedule/command"
 	schedulequery "telebrain/application/schedule/query"
 	schedulefake "telebrain/application/schedule/unit_test/fake"
 	todofake "telebrain/application/todo/unit_test/fake"
+	settingsfake "telebrain/application/userclient/unit_test/fake"
 	"telebrain/domain/agent"
 	"telebrain/domain/chat"
 	"telebrain/domain/relay"
@@ -169,6 +171,8 @@ type fixture struct {
 	projects   *projectfake.Projects
 	accessible []int64
 	activity   *scheduler.Activity
+	// settings are what the home thread is read from; no home group unless a case sets one.
+	settings *settingsfake.Settings
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -177,6 +181,7 @@ func newFixture(t *testing.T) *fixture {
 	return &fixture{
 		repository: schedulefake.NewSchedules(), followups: followupfake.NewFollowups(), runs: &fakeRuns{}, messenger: &fakeMessenger{}, files: &fakeFiles{}, backend: backend, replies: relay.New(), audit: auditfake.NewLog(),
 		now: utc("2026-08-01 01:10"), home: t.TempDir(), projects: projectfake.NewProjects(), activity: scheduler.NewActivity(), resolver: resolver{backend: backend, err: map[string]error{}},
+		settings: &settingsfake.Settings{Result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: settingsdomain.NewFirstRunConfig()}},
 	}
 }
 
@@ -190,7 +195,7 @@ func (f *fixture) build(files chat.FileSender) *scheduler.Scheduler {
 		Due: schedulequery.NewListDue(f.repository), Get: schedulequery.NewGetSchedule(f.repository),
 		Claim: schedulecommand.NewClaimSchedule(f.repository, publisher), Record: schedulecommand.NewRecordScheduleRun(f.repository, publisher),
 		Audit: auditcommand.NewAddAuditLog(f.audit, func() time.Time { return f.now }), Trim: auditcommand.NewTrimAuditLog(f.audit),
-		Resolver: f.resolver, Replies: f.replies, Runs: f.runTokens(), Activity: f.activity,
+		Resolver: f.resolver, Replies: f.replies, Runs: f.runTokens(), Activity: f.activity, Threads: scheduling.NewHomeThreads(f.settings),
 		Followups: scheduler.FollowupDependencies{
 			Due: followupquery.NewListDueFollowups(f.followups), Get: followupquery.NewGetFollowup(f.followups),
 			Claim: followupcommand.NewClaimFollowup(f.followups), Abandon: followupcommand.NewAbandonFollowup(f.followups),

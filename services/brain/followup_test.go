@@ -16,7 +16,7 @@ func followupFixture(t *testing.T) (*fixture, *followupfake.Followups) {
 	t.Helper()
 	repository := followupfake.NewFollowups()
 	return newFixture(t, func(options *brain.Options) {
-		options.Followups = brain.FollowupNotices{Pending: followupquery.NewListPendingNotices(repository), Marker: followupcommand.NewMarkFollowupNotified(repository)}
+		options.Followups = brain.FollowupNotices{Pending: followupquery.NewListPendingNotices(repository, nil), Marker: followupcommand.NewMarkFollowupNotified(repository)}
 	}), repository
 }
 
