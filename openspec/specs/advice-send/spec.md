@@ -222,7 +222,7 @@ tests:
 ---
 ### Requirement: Confirmation before sending
 
-In the console and the Mini App, the reply draft card SHALL show `送出` and each clarification question SHALL show `代問` while the feature is on. Pressing either SHALL open a confirmation (a dialog on desktop, a bottom sheet on the phone) stating that the message is sent from the owner's account to the named chat (with its chat id) and topic as a reply to the quoted counterpart message, with the text prefilled (the current draft, or the question) and editable; only `確認送出` SHALL call the send API. `送出` SHALL be disabled with a hint while the draft contains `[請填入`, and confirming SHALL be disabled while the edited text contains it. On success the confirmation SHALL close with `已送出` and the discussion SHALL refresh; on failure the error SHALL show in the confirmation with the text kept.
+In the console and the Mini App, the reply draft card SHALL show `送出` and each clarification question that has no recorded answer SHALL show `代問` while the feature is on; a question marked answered SHALL NOT show `代問`. Pressing either SHALL open a confirmation (a dialog on desktop, a bottom sheet on the phone) stating that the message is sent from the owner's account to the named chat (with its chat id) and topic as a reply to the quoted counterpart message, with the text prefilled (the current draft, or the question) and editable; only `確認送出` SHALL call the send API. `送出` SHALL be disabled with a hint while the draft contains `[請填入`, and confirming SHALL be disabled while the edited text contains it. On success the confirmation SHALL close with `已送出` and the discussion SHALL refresh; on failure the error SHALL show in the confirmation with the text kept.
 
 #### Scenario: Owner edits and sends a question
 
@@ -237,85 +237,27 @@ In the console and the Mini App, the reply draft card SHALL show `送出` and ea
 - **WHEN** the Advice detail is shown
 - **THEN** `送出` is disabled and the hint names one unfilled placeholder
 
+#### Scenario: Answered question has no ask button
+
+- **GIVEN** the feature is on and question 1 of Advice 184 is marked `已回答` while question 2 is not
+- **WHEN** the Advice detail is shown on the desktop or the phone
+- **THEN** question 1 shows no `代問` and question 2 shows `代問`
+
 
 <!-- @trace
-source: advice-send
+source: advice-ask-answered
 updated: 2026-12-07
 code:
-  - AGENTS.md
   - CHANGELOG.md
-  - application/inbox/command/advice_outbound.go
-  - application/inbox/command/advice_thread.go
-  - application/inbox/query/advice_send_feature.go
-  - application/settings/command/save_config.go
-  - application/settings/dto/dto.go
-  - cmd/rdbms/migrate/files/1796520000_create_advice_outbound.go
-  - cmd/rdbms/migrate/version.go
-  - cmd/server/providers.go
-  - cmd/server/wire.go
-  - cmd/server/wire_gen.go
-  - contract-tests/harness/console.go
-  - contract-tests/harness/fakefeed.go
-  - controllers/inbox/advice_outbound.go
-  - controllers/inbox/advice_send.go
-  - controllers/inbox/controller.go
-  - controllers/middleware/send_guard.go
-  - controllers/miniapp/controller.go
-  - controllers/settings/controller.go
-  - controllers/settings/dto/dto.go
-  - database/repository/inbox_advice_outbound.go
-  - docs/design/frontend.md
-  - docs/design/go-inbox-db.md
-  - domain/inbox/advice.go
-  - domain/inbox/advice_discussion.go
-  - domain/inbox/advice_outbound.go
-  - domain/settings/config.go
-  - domain/settings/registry.go
-  - domain/settings/testdata/first_run_config.json
-  - domain/userclient/userclient.go
-  - routers/console.go
+  - domain/inbox/advice_autoask_rules.go
   - scripts/test-mini.cjs
   - scripts/test-views.cjs
-  - services/events/tables.go
-  - services/inbox/advice.go
-  - services/inbox/discussion.go
-  - services/inbox/feed.go
-  - services/userclient/live.go
-  - services/userclient/send.go
-  - views/css/pages.css
-  - views/index.html
   - views/js/inbox/send.js
-  - views/js/inbox/thread.js
-  - views/js/settings/form.js
-  - views/js/settings/readfirst.js
   - views/js/shared/advice-send.js
-  - views/mini/api.js
   - views/mini/inbox.js
-  - views/mini/index.html
-  - views/mini/mini.css
-  - views/mini/send.js
-  - views/mini/thread.js
 tests:
-  - application/inbox/query/advice_send_feature_test.go
-  - application/settings/unit_test/command/save_config_test.go
-  - cmd/rdbms/migrate/advice_outbound_test.go
-  - contract-tests/inbox_advice_send_test.go
-  - controllers/inbox/advice_send_test.go
-  - controllers/inbox/controller_test.go
-  - controllers/middleware/send_guard_test.go
-  - controllers/miniapp/controller_test.go
-  - controllers/settings/dto/dto_test.go
-  - database/repository/inbox_advice_outbound_test.go
-  - database/repository/inbox_advice_send_command_test.go
-  - domain/inbox/advice_discussion_test.go
-  - domain/settings/registry_test.go
-  - routers/miniapp_test.go
-  - services/events/tables_test.go
-  - services/inbox/advice_outbound_recover_test.go
-  - services/inbox/advice_photo_test.go
-  - services/inbox/advice_test.go
-  - services/inbox/feed_send_test.go
-  - services/userclient/send_test.go
+  - domain/inbox/advice_autoask_rules_test.go
+  - services/inbox/autoask_test.go
 -->
 
 ---
