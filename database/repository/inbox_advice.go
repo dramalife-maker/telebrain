@@ -512,6 +512,11 @@ func (repository *InboxAdviceRepository) CommitReevalSeparate(ctx context.Contex
 		WHERE id = ? AND `+openPredicate, watermark, stamp(now), id)
 }
 
+// CommitReevalUnchanged implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) CommitReevalUnchanged(ctx context.Context, id int64, watermark int64, inbound []inbox.SourceRef, now time.Time) (bool, error) {
+	return repository.commitOpen(ctx, id, inbound, now, `UPDATE inbox_advice_batches SET `+memberWatermark+` WHERE id = ? AND `+openPredicate, watermark, stamp(now), id)
+}
+
 // ReserveGroupReeval implements inbox.AdviceRepository.
 func (repository *InboxAdviceRepository) ReserveGroupReeval(ctx context.Context, memberIDs []int64, now time.Time, retryDelay time.Duration) (bool, error) {
 	if len(memberIDs) == 0 {

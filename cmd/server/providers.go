@@ -23,6 +23,7 @@ import (
 	schedulecommand "telebrain/application/schedule/command"
 	schedulequery "telebrain/application/schedule/query"
 	appscheduledraft "telebrain/application/scheduledraft"
+	todocommand "telebrain/application/todo/command"
 	todosyncquery "telebrain/application/todosync/query"
 	userclientcommand "telebrain/application/userclient/command"
 	userclientquery "telebrain/application/userclient/query"
@@ -256,8 +257,8 @@ func provideAdvicePhotos(options environment.Options) *inboxservice.PhotoStore {
 }
 
 // provideAdviceRunner assembles the proactive advice; the bot it delivers through is attached when the bot is connected.
-func provideAdviceRunner(advice *repository.InboxAdviceRepository, store *inboxservice.Store, analyzer inboxservice.AdviceAnalyzer, gate inboxservice.Gate, hub *userclientdomain.Hub, photos *inboxservice.PhotoStore, outbound inboxdomain.OutboundRepository, autoAsk *inboxservice.AutoAsker, now func() time.Time) *inboxservice.AdviceRunner {
-	return &inboxservice.AdviceRunner{Outbound: outbound, AutoAsk: autoAsk,
+func provideAdviceRunner(advice *repository.InboxAdviceRepository, store *inboxservice.Store, analyzer inboxservice.AdviceAnalyzer, gate inboxservice.Gate, hub *userclientdomain.Hub, photos *inboxservice.PhotoStore, outbound inboxdomain.OutboundRepository, autoAsk *inboxservice.AutoAsker, todos *todocommand.CreateTodo, now func() time.Time) *inboxservice.AdviceRunner {
+	return &inboxservice.AdviceRunner{Outbound: outbound, AutoAsk: autoAsk, Todos: todos,
 		Repo: advice, Store: store, Analyzer: analyzer, Gate: gate, Topics: userclientservice.TopicTitles{Hub: hub}, Chats: inboxservice.HubTitles{Hub: hub},
 		Photos: photos, Account: userclientservice.PhotoDownloads{Hub: hub}, Now: now,
 	}

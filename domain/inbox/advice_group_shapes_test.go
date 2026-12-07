@@ -38,7 +38,7 @@ func Test_ParseGroupReevalOutput_ShapesAndTheirErrors(t *testing.T) {
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
-			_, err := inbox.ParseGroupReevalOutput(testCase.raw, []int64{96}, []int64{1278714}, true)
+			_, err := inbox.ParseGroupReevalOutput(testCase.raw, []int64{96}, []int64{1278714}, levelsOf(inbox.ReevalWithReply, 96))
 
 			switch {
 			case testCase.wantErr == "" && err != nil:

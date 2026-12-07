@@ -55,7 +55,7 @@ func Test_SingleReevalInputCannotCloseTheUntrustedBlock(t *testing.T) {
 	}
 
 	input := batch.BuildReevalInput(records, false)
-	prompt := BuildReevalPrompt(input, true)
+	prompt := BuildReevalPrompt(input, ReevalWithReply, "2026-12-07")
 
 	if strings.ContainsAny(input, "<>") || strings.Count(prompt, closingMarker) != 1 {
 		t.Fatalf("input %q; prompt carries the closing marker %d times", input, strings.Count(prompt, closingMarker))

@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	todocommand "telebrain/application/todo/command"
+	todofake "telebrain/application/todo/unit_test/fake"
 	"telebrain/application/userclient/unit_test/fake"
 	"telebrain/cmd/rdbms/migrate"
 	"telebrain/database/repository"
@@ -43,6 +45,9 @@ type adviceScript struct {
 	grouped   int
 	singled   int
 	prompts   []string
+	// levels are the allowed decisions of every group turn and todays the date of every re-evaluation, in order.
+	levels []map[int64]domain.ReevalLevel
+	todays []string
 	// photos are the photos of every turn, in order.
 	photos [][]domain.PromptPhoto
 }
@@ -57,18 +62,26 @@ func (script *adviceScript) Analyze(ctx context.Context, snapshot string, open, 
 	return call(ctx, snapshot, open)
 }
 
-func (script *adviceScript) Reevaluate(ctx context.Context, input string, allowResolved bool, photos []domain.PromptPhoto) (string, error) {
+func (script *adviceScript) Reevaluate(ctx context.Context, input string, level domain.ReevalLevel, today string, photos []domain.PromptPhoto) (string, error) {
+	allowResolved := level.AllowsResolved()
 	script.mutex.Lock()
 	script.singled++
+	script.todays = append(script.todays, today)
 	script.photos = append(script.photos, photos)
 	call := script.reevaluat
 	script.mutex.Unlock()
 	return call(ctx, input, allowResolved)
 }
 
-func (script *adviceScript) ReevaluateGroup(ctx context.Context, input string, allowResolved bool, photos []domain.PromptPhoto) (string, error) {
+func (script *adviceScript) ReevaluateGroup(ctx context.Context, input string, levels map[int64]domain.ReevalLevel, today string, photos []domain.PromptPhoto) (string, error) {
+	allowResolved := false
+	for _, level := range levels {
+		allowResolved = allowResolved || level.AllowsResolved()
+	}
 	script.mutex.Lock()
 	script.grouped++
+	script.levels = append(script.levels, levels)
+	script.todays = append(script.todays, today)
 	script.photos = append(script.photos, photos)
 	call := script.group
 	script.mutex.Unlock()
@@ -143,6 +156,7 @@ type adviceFixture struct {
 	chat       *adviceChat
 	config     settingsdomain.Config
 	now        time.Time
+	todos      *repository.TodoRepository
 }
 
 func newAdviceFixture(t *testing.T) *adviceFixture {
@@ -182,6 +196,8 @@ func newAdviceFixture(t *testing.T) *adviceFixture {
 		Repo: fixture.repository, Store: fixture.store, Analyzer: fixture.script,
 		Gate: inbox.Gate{Sessions: fake.Sessions{}, FeedOverride: true}, Now: func() time.Time { return fixture.now },
 	}
+	fixture.todos = repository.NewTodoRepository(db)
+	fixture.runner.Todos = todocommand.NewCreateTodo(fixture.todos, &todofake.Publisher{}, func() time.Time { return fixture.now })
 	fixture.runner.Attach(fixture.chat)
 	return fixture
 }
@@ -543,8 +559,8 @@ func Test_AgentAdviceAnalyzer_RefusesAnUngatedAgent(t *testing.T) {
 	analyzer := &inbox.AgentAdviceAnalyzer{Resolver: &resolverFake{backend: ungatedAdvice{backend}}, AgentName: func(context.Context) (string, error) { return "codex-main", nil }}
 
 	_, analyzeErr := analyzer.Analyze(t.Context(), "snapshot", nil, nil, nil)
-	_, reevaluateErr := analyzer.Reevaluate(t.Context(), "input", true, nil)
-	_, groupErr := analyzer.ReevaluateGroup(t.Context(), "input", true, nil)
+	_, reevaluateErr := analyzer.Reevaluate(t.Context(), "input", domain.ReevalWithReply, "2026-11-22", nil)
+	_, groupErr := analyzer.ReevaluateGroup(t.Context(), "input", nil, "2026-11-22", nil)
 
 	for _, err := range []error{analyzeErr, reevaluateErr, groupErr} {
 		if !errors.Is(err, agent.ErrUngatedAgent) || !strings.Contains(err.Error(), `"codex-main"`) {
@@ -728,8 +744,8 @@ func Test_UntrustedTurns_RefuseABackendThatDeclaresNothing(t *testing.T) {
 	classifier := &inbox.AgentClassifier{Resolver: resolver, AgentName: name}
 
 	_, analyzeErr := analyzer.Analyze(t.Context(), "snapshot", nil, nil, nil)
-	_, reevaluateErr := analyzer.Reevaluate(t.Context(), "input", true, nil)
-	_, groupErr := analyzer.ReevaluateGroup(t.Context(), "input", true, nil)
+	_, reevaluateErr := analyzer.Reevaluate(t.Context(), "input", domain.ReevalWithReply, "2026-11-22", nil)
+	_, groupErr := analyzer.ReevaluateGroup(t.Context(), "input", nil, "2026-11-22", nil)
 	_, classifyErr := classifier.IsRequestOrTask(t.Context(), domain.Record{Text: str("請處理")})
 
 	for _, err := range []error{analyzeErr, reevaluateErr, groupErr, classifyErr} {
@@ -759,8 +775,8 @@ func Test_UntrustedTurns_RefuseCursorAndAgy(t *testing.T) {
 			classifier := &inbox.AgentClassifier{Resolver: resolver, AgentName: agentName}
 
 			_, analyzeErr := analyzer.Analyze(t.Context(), "snapshot", nil, nil, nil)
-			_, reevaluateErr := analyzer.Reevaluate(t.Context(), "input", true, nil)
-			_, groupErr := analyzer.ReevaluateGroup(t.Context(), "input", true, nil)
+			_, reevaluateErr := analyzer.Reevaluate(t.Context(), "input", domain.ReevalWithReply, "2026-11-22", nil)
+			_, groupErr := analyzer.ReevaluateGroup(t.Context(), "input", nil, "2026-11-22", nil)
 			_, classifyErr := classifier.IsRequestOrTask(t.Context(), domain.Record{Text: str("請處理")})
 
 			for _, err := range []error{analyzeErr, reevaluateErr, groupErr, classifyErr} {
@@ -804,8 +820,8 @@ func Test_AnalysisTurns_AreIsolatedAnalysisTurns(t *testing.T) {
 
 	_, classifyErr := classifier.IsRequestOrTask(t.Context(), domain.Record{Text: str("請處理")})
 	_, analyzeErr := analyzer.Analyze(t.Context(), "snapshot", nil, nil, nil)
-	_, reevaluateErr := analyzer.Reevaluate(t.Context(), "input", true, nil)
-	_, groupErr := analyzer.ReevaluateGroup(t.Context(), "input", true, nil)
+	_, reevaluateErr := analyzer.Reevaluate(t.Context(), "input", domain.ReevalWithReply, "2026-11-22", nil)
+	_, groupErr := analyzer.ReevaluateGroup(t.Context(), "input", nil, "2026-11-22", nil)
 
 	for _, err := range []error{classifyErr, analyzeErr, reevaluateErr, groupErr} {
 		if err != nil {

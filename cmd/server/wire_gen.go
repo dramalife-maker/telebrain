@@ -201,7 +201,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	inboxAdviceOutboundRepository := repository.NewInboxAdviceOutboundRepository(db)
 	sender := provideOwnerSender(userclientHub)
 	autoAsker := provideAutoAsker(inboxAdviceRepository, inboxAdviceOutboundRepository, sender, agentAdviceAnalyzer, store, settingsRepository, v)
-	adviceRunner := provideAdviceRunner(inboxAdviceRepository, store, agentAdviceAnalyzer, gate, userclientHub, photoStore, inboxAdviceOutboundRepository, autoAsker, v)
+	adviceRunner := provideAdviceRunner(inboxAdviceRepository, store, agentAdviceAnalyzer, gate, userclientHub, photoStore, inboxAdviceOutboundRepository, autoAsker, createTodo, v)
 	awaitingAdvice := provideAwaitingAdvice(inboxAdviceRepository, adviceRunner)
 	acceptAdvice := command10.NewAcceptAdvice(awaitingAdvice, inboxCandidateRepository, store, addCandidate, v)
 	buttons := provideInboxButtons(addCandidate, dismissCandidate, acceptAdvice, awaitingAdvice, autoAsker)

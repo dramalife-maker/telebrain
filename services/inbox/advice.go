@@ -68,6 +68,8 @@ type AdviceRunner struct {
 	// Outbound holds the sends from the owner's account; Recover fails the ones an earlier process left pending. nil
 	// recovers none.
 	Outbound domain.OutboundRepository
+	// Todos makes the commitment a re-evaluation found into a todo; nil makes none.
+	Todos TodoCreator
 	// AutoAsk asks the questions of automatic asking at the end of a tick; nil asks none.
 	AutoAsk *AutoAsker
 	// Now is the clock; time.Now in production.

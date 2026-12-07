@@ -265,11 +265,11 @@ func Test_ParseAndValidateAdvice_ValidatesAfterTrimming(t *testing.T) {
 func Test_ParseReeval_TrimsExtraItems(t *testing.T) {
 	body := `"summary":"s","facts":["1","2","3","4","5","6"],"questions":["q"],"next_step":"n"`
 
-	single, err := inbox.ParseReevalOutput(`{"decision":"update",`+body+`}`, true)
+	single, err := inbox.ParseReevalOutput(`{"decision":"update",`+body+`}`, inbox.ReevalWithReply)
 	if err != nil || len(single.Update.Facts) != 5 || !slices.Equal(single.Update.Trimmed, []inbox.TrimmedList{{Name: "facts", Count: 6}}) {
 		t.Fatalf("single: err %v, %+v", err, single.Update)
 	}
-	group, err := inbox.ParseGroupReevalOutput(`{"assignments":[],"suggestions":[{"advice_id":7,"decision":"update",`+body+`}]}`, []int64{7}, nil, true)
+	group, err := inbox.ParseGroupReevalOutput(`{"assignments":[],"suggestions":[{"advice_id":7,"decision":"update",`+body+`}]}`, []int64{7}, nil, levelsOf(inbox.ReevalWithReply, 7))
 	if err != nil || len(group.Suggestions) != 1 || len(group.Suggestions[0].Update.Facts) != 5 || !slices.Equal(group.Suggestions[0].Update.Trimmed, []inbox.TrimmedList{{Name: "facts", Count: 6}}) {
 		t.Fatalf("group: err %v, %+v", err, group.Suggestions)
 	}

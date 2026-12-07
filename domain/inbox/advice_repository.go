@@ -150,6 +150,8 @@ type AdviceRepository interface {
 	CommitReevalResolved(ctx context.Context, id int64, resolvedAt time.Time, watermark int64, inbound []SourceRef) (bool, error)
 	CommitReevalUpdate(ctx context.Context, id int64, resultJSON string, watermark int64, inbound []SourceRef, now time.Time) (bool, error)
 	CommitReevalSeparate(ctx context.Context, id int64, watermark int64, now time.Time) (bool, error)
+	// CommitReevalUnchanged moves the watermark of an open batch and claims the inbound messages, leaving the content.
+	CommitReevalUnchanged(ctx context.Context, id int64, watermark int64, inbound []SourceRef, now time.Time) (bool, error)
 	ReserveGroupReeval(ctx context.Context, memberIDs []int64, now time.Time, retryDelay time.Duration) (bool, error)
 	RecordGroupReevalFailure(ctx context.Context, memberIDs []int64, message string, watermark int64, now time.Time) (exhausted bool, err error)
 	AdvanceExhaustedGroupReeval(ctx context.Context, memberIDs []int64, watermark int64, now time.Time) error

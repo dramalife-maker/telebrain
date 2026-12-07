@@ -18,9 +18,9 @@ type AdviceAnalyzer interface {
 	// photos of the turn, as for the other turns; the turn may read the loaded ones and no other file.
 	Analyze(ctx context.Context, snapshot string, open, skipped []domain.OpenSuggestion, photos []domain.PromptPhoto) (string, error)
 	// Reevaluate judges the new messages of a topic against one delivered advice.
-	Reevaluate(ctx context.Context, input string, allowResolved bool, photos []domain.PromptPhoto) (string, error)
+	Reevaluate(ctx context.Context, input string, level domain.ReevalLevel, today string, photos []domain.PromptPhoto) (string, error)
 	// ReevaluateGroup judges the new messages of a topic against its group of delivered advice.
-	ReevaluateGroup(ctx context.Context, input string, allowResolved bool, photos []domain.PromptPhoto) (string, error)
+	ReevaluateGroup(ctx context.Context, input string, levels map[int64]domain.ReevalLevel, today string, photos []domain.PromptPhoto) (string, error)
 }
 
 // AgentAdviceAnalyzer runs every turn as an isolated session of the agent the brain runs on: a new session in a
@@ -45,13 +45,13 @@ func (analyzer *AgentAdviceAnalyzer) Analyze(ctx context.Context, snapshot strin
 }
 
 // Reevaluate implements AdviceAnalyzer.
-func (analyzer *AgentAdviceAnalyzer) Reevaluate(ctx context.Context, input string, allowResolved bool, photos []domain.PromptPhoto) (string, error) {
-	return analyzer.run(ctx, domain.BuildReevalPrompt(input, allowResolved), photos)
+func (analyzer *AgentAdviceAnalyzer) Reevaluate(ctx context.Context, input string, level domain.ReevalLevel, today string, photos []domain.PromptPhoto) (string, error) {
+	return analyzer.run(ctx, domain.BuildReevalPrompt(input, level, today), photos)
 }
 
 // ReevaluateGroup implements AdviceAnalyzer.
-func (analyzer *AgentAdviceAnalyzer) ReevaluateGroup(ctx context.Context, input string, allowResolved bool, photos []domain.PromptPhoto) (string, error) {
-	return analyzer.run(ctx, domain.BuildGroupReevalPrompt(input, allowResolved), photos)
+func (analyzer *AgentAdviceAnalyzer) ReevaluateGroup(ctx context.Context, input string, levels map[int64]domain.ReevalLevel, today string, photos []domain.PromptPhoto) (string, error) {
+	return analyzer.run(ctx, domain.BuildGroupReevalPrompt(input, levels, today), photos)
 }
 
 // Write implements QuestionWriter: one isolated turn that holds the input snapshot of one advice and nothing else.

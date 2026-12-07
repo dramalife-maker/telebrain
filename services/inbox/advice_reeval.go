@@ -227,14 +227,19 @@ func (runner *AdviceRunner) runGroup(ctx context.Context, members []domain.Advic
 		triggerRefs = append(triggerRefs, &triggers[index])
 	}
 	input := domain.BuildGroupReevalInput(members, triggerRefs)
-	allowResolved := slices.ContainsFunc(triggers, func(record domain.Record) bool { return record.Direction == domain.Out })
+	levels := make(map[int64]domain.ReevalLevel, len(members))
+	for _, member := range members {
+		if levels[member.ID], err = runner.reevalLevel(member, triggers); err != nil {
+			return err
+		}
+	}
 	inboundIDs := inboundIDsOf(triggers)
 	photos, keepPhotos, dropStaged := runner.groupPhotos(ctx, members, triggers, now)
 	defer dropStaged()
-	raw, err := runner.Analyzer.ReevaluateGroup(ctx, input, allowResolved, photos)
+	raw, err := runner.Analyzer.ReevaluateGroup(ctx, input, levels, taiwanDay(now), photos)
 	var parsed domain.GroupReevalOutcome
 	if err == nil {
-		parsed, err = domain.ParseGroupReevalOutput(raw, ids, inboundIDs, allowResolved)
+		parsed, err = domain.ParseGroupReevalOutput(raw, ids, inboundIDs, levels)
 	}
 	if err != nil {
 		return runner.failGroup(ctx, members, triggers, raw, err, now)
@@ -243,6 +248,7 @@ func (runner *AdviceRunner) runGroup(ctx context.Context, members []domain.Advic
 	commit := domain.GroupCommit{MemberIDs: ids, Watermark: highestOf(triggers), Assignments: parsed.Assignments, ResolvedAt: now}
 	changed := map[int64]domain.AdviceAnalysisResult{}
 	pinged := map[int64]bool{}
+	var todos []domain.GroupMemberOutcome
 	for _, outcome := range parsed.Suggestions {
 		if !slices.ContainsFunc(members, func(member domain.AdviceBatch) bool { return member.ID == outcome.AdviceID }) {
 			continue
@@ -250,6 +256,8 @@ func (runner *AdviceRunner) runGroup(ctx context.Context, members []domain.Advic
 		switch outcome.Decision {
 		case domain.GroupResolved:
 			commit.Resolutions = append(commit.Resolutions, outcome.AdviceID)
+		case domain.GroupTodo:
+			todos = append(todos, outcome)
 		case domain.GroupUpdate:
 			warnTrimmed(ctx, outcome.AdviceID, *outcome.Update)
 			member := members[slices.IndexFunc(members, func(member domain.AdviceBatch) bool { return member.ID == outcome.AdviceID })]
@@ -283,6 +291,9 @@ func (runner *AdviceRunner) runGroup(ctx context.Context, members []domain.Advic
 			member.ResolvedAt = &now
 			runner.editNotice(ctx, member, domain.FormatResolvedAdviceNotice(member, noticeLimit))
 		}
+	}
+	for _, outcome := range todos {
+		runner.addTodo(ctx, outcome.AdviceID, *outcome.Todo, now)
 	}
 	return nil
 }
@@ -334,15 +345,23 @@ func (runner *AdviceRunner) runSingle(ctx context.Context, batch domain.AdviceBa
 	}
 	input := batch.BuildReevalInput(records, false)
 	inbound := batch.TriggeringInboundRefs(records, false)
+	var triggers []domain.Record
+	for _, record := range batch.TriggeringRecords(records, false) {
+		triggers = append(triggers, *record)
+	}
+	level, err := runner.reevalLevel(batch, triggers)
+	if err != nil {
+		return err
+	}
 	fail := func(cause error) error {
 		_, err := runner.Repo.RecordReevalFailure(ctx, batch.ID, cause.Error(), highest, runner.Now())
 		slog.ErrorContext(ctx, "inbox advice re-evaluation failed", "batch", batch.ID, "error", cause)
 		return err
 	}
-	raw, err := runner.Analyzer.Reevaluate(ctx, input, true, runner.storedPhotos(ctx, batch, records))
+	raw, err := runner.Analyzer.Reevaluate(ctx, input, level, taiwanDay(now), runner.storedPhotos(ctx, batch, records))
 	var outcome domain.ReevalOutcome
 	if err == nil {
-		outcome, err = domain.ParseReevalOutput(raw, true)
+		outcome, err = domain.ParseReevalOutput(raw, level)
 	}
 	if err != nil {
 		return fail(err)
@@ -370,6 +389,14 @@ func (runner *AdviceRunner) runSingle(ctx context.Context, batch domain.AdviceBa
 	case domain.ReevalSeparate:
 		_, err := runner.Repo.CommitReevalSeparate(ctx, batch.ID, highest, runner.Now())
 		return err
+	case domain.ReevalUnchanged, domain.ReevalTodoDecision:
+		committed, err := runner.Repo.CommitReevalUnchanged(ctx, batch.ID, highest, inbound, runner.Now())
+		if err != nil || !committed {
+			return err
+		}
+		if outcome.Todo != nil {
+			runner.addTodo(ctx, batch.ID, *outcome.Todo, now)
+		}
 	}
 	return nil
 }
@@ -403,30 +430,32 @@ func (runner *AdviceRunner) editNotice(ctx context.Context, batch domain.AdviceB
 	}
 }
 
-// sendProgressPing replies to the notice of an advice the counterpart's message changed, and keeps the reply in the
-// discussion of the advice.
+// sendProgressPing replies to the notice of an advice the counterpart's message changed.
 func (runner *AdviceRunner) sendProgressPing(ctx context.Context, batch domain.AdviceBatch, summary string, now time.Time) {
+	runner.replyToNotice(ctx, batch, fmt.Sprintf(progressTextPattern, batch.ID, truncateRunes(summary, domain.ProgressSummaryLimit)), now)
+}
+
+// replyToNotice replies to the notice of an advice and keeps the reply in the discussion of the advice.
+func (runner *AdviceRunner) replyToNotice(ctx context.Context, batch domain.AdviceBatch, text string, now time.Time) {
 	if runner.chat == nil {
 		return
 	}
 	if batch.SentMessageID == nil {
-		slog.ErrorContext(ctx, "inbox advice progress message has no sent message id", "batch", batch.ID)
+		slog.ErrorContext(ctx, "inbox advice reply has no sent message id", "batch", batch.ID)
 		return
 	}
-	text := fmt.Sprintf(progressTextPattern, batch.ID, truncateRunes(summary, domain.ProgressSummaryLimit))
 	sentID, err := runner.chat.SendReply(ctx, batch.HomeChatID, batch.HomeThreadID, *batch.SentMessageID, text)
 	if err != nil {
-		slog.ErrorContext(ctx, "inbox advice progress message failed", "batch", batch.ID, "error", err)
+		slog.ErrorContext(ctx, "inbox advice reply failed", "batch", batch.ID, "error", err)
 		return
 	}
 	_, err = runner.Repo.RecordDiscussionMessage(ctx, domain.AdviceDiscussionMessage{
 		AdviceID: batch.ID, Role: "brain", Text: text, Via: "telegram", ChatID: batch.HomeChatID, ThreadID: batch.HomeThreadID, TelegramMessageID: &sentID,
 	}, runner.Now())
 	if err != nil {
-		slog.ErrorContext(ctx, "inbox advice progress discussion record failed", "batch", batch.ID, "error", err)
+		slog.ErrorContext(ctx, "inbox advice reply discussion record failed", "batch", batch.ID, "error", err)
 	}
 }
-
 func truncateRunes(text string, limit int) string {
 	runes := []rune(text)
 	if len(runes) <= limit {
