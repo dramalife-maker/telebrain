@@ -31,3 +31,4 @@
 | 2026-12-03 | [powershell-backtick-escapes-in-docs](./2026-12-03/powershell-backtick-escapes-in-docs.md) | PowerShell 雙引號字串會把 Markdown 反引號當跳脫（`b `t `r 變控制字元）；用 Write/Edit 或單引號 here-string，驗收掃控制字元 |
 | 2026-12-04 | [self-update-e2e-check](./2026-12-04/self-update-e2e-check.md) | 自動更新端到端驗證步驟（updatetest 建置＋假 GitHub）；Wails helper 只在新版裝不上或啟動不了時還原，成功後刪 .bak；根目錄勿跑 build-desktop |
 | 2026-12-07 | [home-thread-fallback-every-exit](./2026-12-07/home-thread-fallback-every-exit.md) | 家用群組無話題改送主場話題：domain 單一解析、執行開頭解析一次，followup 完成與通知路徑也要套用；0 與 NULL 同義 |
+| 2026-12-07 | [auto-send-from-owner-account](./2026-12-07/auto-send-from-owner-account.md) | 用擁有者帳號自動發訊：驗收只用假 client 與注入錯誤；模型輸出取最後一行再做確定性檢查；模型行為交擁有者實測 |
