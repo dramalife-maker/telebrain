@@ -109,7 +109,7 @@ func Test_AdviceBatch_MemoTag_Table(t *testing.T) {
 //
 // spectra-scenario: inbox-proactive-advice / Shared information becomes an informational suggestion
 func Test_BuildAdvicePrompt_DescribesInformationalResults(t *testing.T) {
-	prompt := inbox.BuildAdvicePrompt("snapshot", nil)
+	prompt := inbox.BuildAdvicePrompt("snapshot", nil, nil)
 
 	for _, want := range []string{
 		"\"kind\": \"action\" | \"fyi\",\n",

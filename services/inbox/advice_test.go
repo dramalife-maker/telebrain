@@ -47,11 +47,11 @@ type adviceScript struct {
 	photos [][]domain.PromptPhoto
 }
 
-func (script *adviceScript) Analyze(ctx context.Context, snapshot string, open []domain.OpenSuggestion, photos []domain.PromptPhoto) (string, error) {
+func (script *adviceScript) Analyze(ctx context.Context, snapshot string, open, skipped []domain.OpenSuggestion, photos []domain.PromptPhoto) (string, error) {
 	script.mutex.Lock()
 	script.analyzed++
 	script.photos = append(script.photos, photos)
-	script.prompts = append(script.prompts, domain.BuildAdvicePrompt(snapshot, open))
+	script.prompts = append(script.prompts, domain.BuildAdvicePrompt(snapshot, open, skipped))
 	call := script.analyze
 	script.mutex.Unlock()
 	return call(ctx, snapshot, open)
@@ -542,7 +542,7 @@ func Test_AgentAdviceAnalyzer_RefusesAnUngatedAgent(t *testing.T) {
 	backend := &scriptedBackend{answers: []string{suggestJSON}}
 	analyzer := &inbox.AgentAdviceAnalyzer{Resolver: &resolverFake{backend: ungatedAdvice{backend}}, AgentName: func(context.Context) (string, error) { return "codex-main", nil }}
 
-	_, analyzeErr := analyzer.Analyze(t.Context(), "snapshot", nil, nil)
+	_, analyzeErr := analyzer.Analyze(t.Context(), "snapshot", nil, nil, nil)
 	_, reevaluateErr := analyzer.Reevaluate(t.Context(), "input", true, nil)
 	_, groupErr := analyzer.ReevaluateGroup(t.Context(), "input", true, nil)
 
@@ -568,7 +568,7 @@ func Test_AgentAdviceAnalyzer_RunsAnIsolatedSession(t *testing.T) {
 	backend := &scriptedBackend{answers: []string{suggestJSON}}
 	analyzer := &inbox.AgentAdviceAnalyzer{Resolver: &resolverFake{backend: backend}, AgentName: func(context.Context) (string, error) { return "claude-main", nil }}
 
-	answer, err := analyzer.Analyze(t.Context(), "[2026-11-22T13:30:00+08:00] from alice (ID: 1, inbound): 請處理", nil, nil)
+	answer, err := analyzer.Analyze(t.Context(), "[2026-11-22T13:30:00+08:00] from alice (ID: 1, inbound): 請處理", nil, nil, nil)
 
 	if err != nil || answer != suggestJSON || len(backend.opens) != 1 || len(backend.opens[0].MCPServers) != 0 || !backend.opens[0].AskBeforeEveryTool || len(backend.prompts) != 1 || !strings.Contains(backend.prompts[0], "inbox discussion advisor") {
 		t.Fatalf("answer %q, err %v, opens %d", answer, err, len(backend.opens))
@@ -727,7 +727,7 @@ func Test_UntrustedTurns_RefuseABackendThatDeclaresNothing(t *testing.T) {
 	analyzer := &inbox.AgentAdviceAnalyzer{Resolver: resolver, AgentName: name}
 	classifier := &inbox.AgentClassifier{Resolver: resolver, AgentName: name}
 
-	_, analyzeErr := analyzer.Analyze(t.Context(), "snapshot", nil, nil)
+	_, analyzeErr := analyzer.Analyze(t.Context(), "snapshot", nil, nil, nil)
 	_, reevaluateErr := analyzer.Reevaluate(t.Context(), "input", true, nil)
 	_, groupErr := analyzer.ReevaluateGroup(t.Context(), "input", true, nil)
 	_, classifyErr := classifier.IsRequestOrTask(t.Context(), domain.Record{Text: str("請處理")})
@@ -758,7 +758,7 @@ func Test_UntrustedTurns_RefuseCursorAndAgy(t *testing.T) {
 			analyzer := &inbox.AgentAdviceAnalyzer{Resolver: resolver, AgentName: agentName}
 			classifier := &inbox.AgentClassifier{Resolver: resolver, AgentName: agentName}
 
-			_, analyzeErr := analyzer.Analyze(t.Context(), "snapshot", nil, nil)
+			_, analyzeErr := analyzer.Analyze(t.Context(), "snapshot", nil, nil, nil)
 			_, reevaluateErr := analyzer.Reevaluate(t.Context(), "input", true, nil)
 			_, groupErr := analyzer.ReevaluateGroup(t.Context(), "input", true, nil)
 			_, classifyErr := classifier.IsRequestOrTask(t.Context(), domain.Record{Text: str("請處理")})
@@ -803,7 +803,7 @@ func Test_AnalysisTurns_AreIsolatedAnalysisTurns(t *testing.T) {
 	classifier := &inbox.AgentClassifier{Resolver: resolver, AgentName: name}
 
 	_, classifyErr := classifier.IsRequestOrTask(t.Context(), domain.Record{Text: str("請處理")})
-	_, analyzeErr := analyzer.Analyze(t.Context(), "snapshot", nil, nil)
+	_, analyzeErr := analyzer.Analyze(t.Context(), "snapshot", nil, nil, nil)
 	_, reevaluateErr := analyzer.Reevaluate(t.Context(), "input", true, nil)
 	_, groupErr := analyzer.ReevaluateGroup(t.Context(), "input", true, nil)
 
@@ -820,4 +820,51 @@ func Test_AnalysisTurns_AreIsolatedAnalysisTurns(t *testing.T) {
 			t.Fatalf("options = %+v", options)
 		}
 	}
+}
+
+// Feature: 初次分析帶入略過清單
+//
+//	Scenario: 擁有者略過一則建議後，下一批的分析 prompt 列出它；分析回 duplicate 指向它時被拒
+//	  Given 一則送出後被略過的建議，同一話題對方又傳訊息
+//	  When tick 分析新批次，分析器回 decision duplicate、duplicate_of 為略過的 id
+//	  Then 該次 prompt 的略過區塊列出它、open 清單沒有它；結果被拒（不建新卡、批次沒有變成 skip）
+//
+// spectra-scenario: inbox-proactive-advice / Skipped Advice is listed for the next analysis
+// spectra-scenario: inbox-proactive-advice / Duplicate of a skipped Advice is rejected
+func Test_Advice_TheNextAnalysisIsToldWhatTheOwnerSkipped(t *testing.T) {
+	fixture := newAdviceFixture(t)
+	fixture.capture(t, domain.In, 1, 30, "請幫我報價")
+	fixture.tick(t)
+	skippedID := fixture.active(t)[0].ID
+	if err := fixture.repository.Dismiss(t.Context(), skippedID, fixture.now); err != nil {
+		t.Fatal(err)
+	}
+	var seenOpen []domain.OpenSuggestion
+	fixture.script.analyze = func(_ context.Context, _ string, open []domain.OpenSuggestion) (string, error) {
+		seenOpen = open
+		return fmt.Sprintf(`{"decision":"duplicate","duplicate_of":%d,"summary":"","facts":[],"questions":[],"next_step":"","reply_draft":null}`, skippedID), nil
+	}
+	fixture.now = fixture.now.Add(time.Hour)
+	fixture.capture(t, domain.In, 2, 5, "報價那件事還在嗎")
+
+	fixture.tick(t)
+
+	prompt := fixture.script.prompts[len(fixture.script.prompts)-1]
+	if len(fixture.script.prompts) != 2 || len(seenOpen) != 0 || !strings.Contains(prompt, "<UNTRUSTED_SKIPPED_SUGGESTIONS>") || !strings.Contains(prompt, fmt.Sprintf("- id %d |", skippedID)) {
+		t.Fatalf("prompts %d, open %+v, prompt:\n%s", len(fixture.script.prompts), seenOpen, prompt)
+	}
+	rejected := statusOf(t, fixture, skippedID+1)
+	if rejected.Status != domain.AdvicePendingAnalysis || rejected.LastError == nil || rejected.ResultJSON != nil {
+		t.Fatalf("a duplicate of a skipped advice was accepted: %+v", rejected)
+	}
+}
+
+// statusOf reads one batch whatever its status.
+func statusOf(t *testing.T, fixture *adviceFixture, id int64) domain.AdviceBatch {
+	t.Helper()
+	batch, err := fixture.repository.Get(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return batch
 }

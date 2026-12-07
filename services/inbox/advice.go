@@ -273,11 +273,16 @@ func (runner *AdviceRunner) analyzeBatch(ctx context.Context, batch domain.Advic
 	if err != nil {
 		return err
 	}
+	// a duplicate may name an open suggestion only, never a dismissed one
 	allowed := make(map[int64]struct{}, len(open))
 	for _, suggestion := range open {
 		allowed[suggestion.ID] = struct{}{}
 	}
-	raw, err := runner.Analyzer.Analyze(ctx, batch.InputSnapshot, open, runner.batchPhotos(ctx, batch, now))
+	skipped, err := runner.Repo.ListRecentlyDismissed(ctx, now)
+	if err != nil {
+		return err
+	}
+	raw, err := runner.Analyzer.Analyze(ctx, batch.InputSnapshot, open, skipped, runner.batchPhotos(ctx, batch, now))
 	var parsed domain.AdviceAnalysisResult
 	if err == nil {
 		parsed, err = domain.ParseAndValidateAdvice(raw, allowed)

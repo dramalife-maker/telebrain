@@ -16,7 +16,7 @@ const DefaultAdviceTimeout = 5 * time.Minute
 type AdviceAnalyzer interface {
 	// Analyze judges the snapshot of a new batch; open are the unresolved advice a duplicate may refer to. photos are the
 	// photos of the turn, as for the other turns; the turn may read the loaded ones and no other file.
-	Analyze(ctx context.Context, snapshot string, open []domain.OpenSuggestion, photos []domain.PromptPhoto) (string, error)
+	Analyze(ctx context.Context, snapshot string, open, skipped []domain.OpenSuggestion, photos []domain.PromptPhoto) (string, error)
 	// Reevaluate judges the new messages of a topic against one delivered advice.
 	Reevaluate(ctx context.Context, input string, allowResolved bool, photos []domain.PromptPhoto) (string, error)
 	// ReevaluateGroup judges the new messages of a topic against its group of delivered advice.
@@ -40,8 +40,8 @@ var (
 )
 
 // Analyze implements AdviceAnalyzer.
-func (analyzer *AgentAdviceAnalyzer) Analyze(ctx context.Context, snapshot string, open []domain.OpenSuggestion, photos []domain.PromptPhoto) (string, error) {
-	return analyzer.run(ctx, domain.BuildAdvicePrompt(snapshot, open), photos)
+func (analyzer *AgentAdviceAnalyzer) Analyze(ctx context.Context, snapshot string, open, skipped []domain.OpenSuggestion, photos []domain.PromptPhoto) (string, error) {
+	return analyzer.run(ctx, domain.BuildAdvicePrompt(snapshot, open, skipped), photos)
 }
 
 // Reevaluate implements AdviceAnalyzer.

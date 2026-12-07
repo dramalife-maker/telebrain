@@ -1,0 +1,75 @@
+package repository
+
+import (
+	"testing"
+	"time"
+)
+
+// Feature: 近 24 小時略過的建議
+//
+//	Scenario: 列出略過時間在近 24 小時內（含剛好 24 小時）的建議，最新略過在前，同時間 id 大的在前；超過 24 小時與沒略過的不列
+//	  Given 現在往前 2 小時、剛好 24 小時、24 小時又 1 秒、30 小時各略過一則，兩則同一時間略過，一則沒略過
+//	  When 讀近期略過清單
+//	  Then 依序是 2 小時前、同時間的兩則（id 大者先）、剛好 24 小時；帶來源聊天、話題與 summary
+//
+// spectra-scenario: inbox-proactive-advice / Skipped Advice is listed for the next analysis
+func Test_ListRecentlyDismissed_WindowAndOrder(t *testing.T) {
+	ctx, db, advice := adviceDatabase(t)
+	now := adviceNow.Add(48 * time.Hour)
+	dismiss := func(message int64, ago time.Duration) int64 {
+		id := sentBatch(ctx, t, advice, message, 900+message)
+		if err := advice.Dismiss(ctx, id, now.Add(-ago)); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	recent := dismiss(1, 2*time.Hour)
+	edge := dismiss(2, 24*time.Hour)
+	dismiss(3, 24*time.Hour+time.Second)
+	dismiss(4, 30*time.Hour)
+	sameFirst, sameSecond := dismiss(5, 5*time.Hour), dismiss(6, 5*time.Hour)
+	sentBatch(ctx, t, advice, 7, 907)
+	if err := db.WithContext(ctx).Exec(`UPDATE inbox_advice_batches SET source_chat_title = '業務群', source_thread_title = '報價', result_json = '{"summary":"要報價單"}' WHERE id = ?`, recent).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	skipped, err := advice.ListRecentlyDismissed(ctx, now)
+
+	if err != nil || len(skipped) != 4 {
+		t.Fatalf("err %v, skipped %+v", err, skipped)
+	}
+	if skipped[0].ID != recent || skipped[1].ID != sameSecond || skipped[2].ID != sameFirst || skipped[3].ID != edge {
+		t.Fatalf("order %+v", skipped)
+	}
+	first := skipped[0]
+	if first.SourceChatTitle == nil || *first.SourceChatTitle != "業務群" || first.SourceThreadTitle == nil || *first.SourceThreadTitle != "報價" || first.Summary != "要報價單" {
+		t.Fatalf("first %+v", first)
+	}
+}
+
+// Feature: 近 24 小時略過的建議
+//
+//	Scenario: 最多 10 筆
+//	  Given 近 24 小時內略過 12 則
+//	  When 讀清單
+//	  Then 只有最新略過的 10 則
+//
+// spectra-scenario: inbox-proactive-advice / Skipped Advice is listed for the next analysis
+func Test_ListRecentlyDismissed_AtMostTen(t *testing.T) {
+	ctx, _, advice := adviceDatabase(t)
+	now := adviceNow.Add(24 * time.Hour)
+	var ids []int64
+	for message := int64(1); message <= 12; message++ {
+		id := sentBatch(ctx, t, advice, message, 900+message)
+		if err := advice.Dismiss(ctx, id, now.Add(-time.Duration(message)*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+
+	skipped, err := advice.ListRecentlyDismissed(ctx, now)
+
+	if err != nil || len(skipped) != 10 || skipped[0].ID != ids[0] || skipped[9].ID != ids[9] {
+		t.Fatalf("err %v, skipped %+v", err, skipped)
+	}
+}

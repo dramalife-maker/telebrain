@@ -288,7 +288,7 @@ func Test_AgentAdviceAnalyzer_PhotosAreListedAndReadable(t *testing.T) {
 	backend := &scriptedBackend{answers: []string{suggestJSON}}
 	analyzer := &inbox.AgentAdviceAnalyzer{Resolver: &resolverFake{backend: backend}, AgentName: func(context.Context) (string, error) { return "claude-main", nil }}
 
-	_, err := analyzer.Analyze(t.Context(), "snapshot", nil, []domain.PromptPhoto{{MessageID: 505, Path: photo}, {MessageID: 506}})
+	_, err := analyzer.Analyze(t.Context(), "snapshot", nil, nil, []domain.PromptPhoto{{MessageID: 505, Path: photo}, {MessageID: 506}})
 
 	if err != nil || len(backend.prompts) != 1 || !strings.Contains(backend.prompts[0], photo) || !strings.Contains(backend.prompts[0], "1 photo(s) were not loaded.") {
 		t.Fatalf("err %v, prompts %q", err, backend.prompts)

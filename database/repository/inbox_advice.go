@@ -25,7 +25,9 @@ const (
 	openListSize   = 10
 	groupWindow    = 24 * time.Hour
 	openWindow     = 7 * 24 * time.Hour
-	openPredicate  = "status = 'sent' AND dismissed_at IS NULL AND resolved_at IS NULL"
+	// dismissedWindow is how long the analysis is told about an advice the owner dismissed.
+	dismissedWindow = 24 * time.Hour
+	openPredicate   = "status = 'sent' AND dismissed_at IS NULL AND resolved_at IS NULL"
 )
 
 // errNoRow ends a transaction whose conditional write changed no row.
@@ -306,32 +308,52 @@ func (repository *InboxAdviceRepository) ListTopicGroup(ctx context.Context, cha
 		ORDER BY sent_at DESC, id DESC LIMIT ?`, chatID, threadKey, stamp(now.Add(-groupWindow)), stamp(now), topicGroupSize)
 }
 
+// suggestionColumns is what an analysis reads of another advice.
+const suggestionColumns = `SELECT id, source_chat_title, source_thread_title,
+		CASE WHEN json_valid(result_json) THEN json_extract(result_json, '$.summary') END AS summary
+	FROM inbox_advice_batches `
+
 // ListOpenSuggestions implements inbox.AdviceRepository.
 func (repository *InboxAdviceRepository) ListOpenSuggestions(ctx context.Context, now time.Time) ([]inbox.OpenSuggestion, error) {
+	open, err := repository.suggestions(ctx, suggestionColumns+`WHERE dismissed_at IS NULL AND resolved_at IS NULL
+		  AND (status = 'ready' OR (status = 'sent' AND sent_at IS NOT NULL AND sent_at >= ? AND sent_at <= ?))
+		ORDER BY created_at DESC, id DESC LIMIT ?`, stamp(now.Add(-openWindow)), stamp(now), openListSize)
+	if err != nil {
+		return nil, fmt.Errorf("list open advice: %w", err)
+	}
+	return open, nil
+}
+
+// ListRecentlyDismissed implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) ListRecentlyDismissed(ctx context.Context, now time.Time) ([]inbox.OpenSuggestion, error) {
+	// dismissed_at is always Taiwan time with +08:00, so string order is time order.
+	dismissed, err := repository.suggestions(ctx, suggestionColumns+`WHERE dismissed_at >= ? AND dismissed_at <= ?
+		ORDER BY dismissed_at DESC, id DESC LIMIT ?`, stamp(now.Add(-dismissedWindow)), stamp(now), openListSize)
+	if err != nil {
+		return nil, fmt.Errorf("list dismissed advice: %w", err)
+	}
+	return dismissed, nil
+}
+
+func (repository *InboxAdviceRepository) suggestions(ctx context.Context, query string, arguments ...any) ([]inbox.OpenSuggestion, error) {
 	var rows []struct {
 		ID                int64
 		SourceChatTitle   *string
 		SourceThreadTitle *string
 		Summary           *string
 	}
-	err := repository.db.WithContext(ctx).Raw(`SELECT id, source_chat_title, source_thread_title,
-			CASE WHEN json_valid(result_json) THEN json_extract(result_json, '$.summary') END AS summary
-		FROM inbox_advice_batches
-		WHERE dismissed_at IS NULL AND resolved_at IS NULL
-		  AND (status = 'ready' OR (status = 'sent' AND sent_at IS NOT NULL AND sent_at >= ? AND sent_at <= ?))
-		ORDER BY created_at DESC, id DESC LIMIT ?`, stamp(now.Add(-openWindow)), stamp(now), openListSize).Scan(&rows).Error
-	if err != nil {
-		return nil, fmt.Errorf("list open advice: %w", err)
+	if err := repository.db.WithContext(ctx).Raw(query, arguments...).Scan(&rows).Error; err != nil {
+		return nil, err
 	}
-	open := make([]inbox.OpenSuggestion, 0, len(rows))
+	suggestions := make([]inbox.OpenSuggestion, 0, len(rows))
 	for _, row := range rows {
 		suggestion := inbox.OpenSuggestion{ID: row.ID, SourceChatTitle: row.SourceChatTitle, SourceThreadTitle: row.SourceThreadTitle}
 		if row.Summary != nil {
 			suggestion.Summary = *row.Summary
 		}
-		open = append(open, suggestion)
+		suggestions = append(suggestions, suggestion)
 	}
-	return open, nil
+	return suggestions, nil
 }
 
 // TopicHasUnsent implements inbox.AdviceRepository.

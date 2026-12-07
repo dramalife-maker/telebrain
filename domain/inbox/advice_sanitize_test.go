@@ -22,12 +22,12 @@ func Test_AnalysisInputCannotCloseTheUntrustedBlock(t *testing.T) {
 
 	line, fits := hostile.BoundedLine(MaxSerializedChars)
 	snapshot, sources, _ := SnapshotFromAnchorRecords([]*Record{&hostile, &multiline})
-	prompt := BuildAdvicePrompt(snapshot, nil)
+	prompt := BuildAdvicePrompt(snapshot, nil, nil)
 
 	if !fits || strings.ContainsAny(line, "<>") || len(sources) != 2 || strings.ContainsAny(snapshot, "<>") || strings.Count(snapshot, "\n") != 1 {
 		t.Fatalf("line %q, snapshot %q", line, snapshot)
 	}
-	benign := BuildAdvicePrompt("[2026-11-22T13:00:00+08:00] from bob (ID: 2, inbound): 請處理", nil)
+	benign := BuildAdvicePrompt("[2026-11-22T13:00:00+08:00] from bob (ID: 2, inbound): 請處理", nil, nil)
 	for _, marker := range []string{"<UNTRUSTED_INBOX_MESSAGES>", closingMarker} {
 		if strings.Count(prompt, marker) != strings.Count(benign, marker) {
 			t.Fatalf("marker %s appears %d times, a benign prompt has it %d times", marker, strings.Count(prompt, marker), strings.Count(benign, marker))
