@@ -30,3 +30,4 @@
 | 2026-12-02 | [shared-worktree-commit-and-build](./2026-12-02/shared-worktree-commit-and-build.md) | 共用工作樹：只 stage 完工回報清單；正式建置從 git archive HEAD 的乾淨副本做；commit 前腳本自動比對驗收時的 tree，不同就停 |
 | 2026-12-03 | [powershell-backtick-escapes-in-docs](./2026-12-03/powershell-backtick-escapes-in-docs.md) | PowerShell 雙引號字串會把 Markdown 反引號當跳脫（`b `t `r 變控制字元）；用 Write/Edit 或單引號 here-string，驗收掃控制字元 |
 | 2026-12-04 | [self-update-e2e-check](./2026-12-04/self-update-e2e-check.md) | 自動更新端到端驗證步驟（updatetest 建置＋假 GitHub）；Wails helper 只在新版裝不上或啟動不了時還原，成功後刪 .bak；根目錄勿跑 build-desktop |
+| 2026-12-07 | [home-thread-fallback-every-exit](./2026-12-07/home-thread-fallback-every-exit.md) | 家用群組無話題改送主場話題：domain 單一解析、執行開頭解析一次，followup 完成與通知路徑也要套用；0 與 NULL 同義 |
