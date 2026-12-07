@@ -25,6 +25,11 @@ function newAdviceSendKey() {
   return 'k' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
 }
 
+// 這一題（從 0 起算）在討論串的 answers 裡有非空白的答案；有答案的題目不顯示「代問」。
+function adviceQuestionAnswered(answers, index) {
+  return String((answers && answers[String(index)]) || '').trim() !== '';
+}
+
 function adviceOutboundLabel(entry) {
   return entry.origin === 'auto' ? '助理代問' : '你代發';
 }

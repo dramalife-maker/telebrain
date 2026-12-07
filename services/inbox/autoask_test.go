@@ -340,6 +340,42 @@ func Test_AutoAsker_StaysQuietWhenAnyConditionFails(t *testing.T) {
 
 // Feature: 自動詢問
 //
+//	Scenario: 待釐清問題全部已回答的建議不自動詢問；還有一題沒回答時照常詢問
+//	  Given 兩題待釐清問題的建議，一張兩題都已回答、一張只回答第一題
+//	  When tick
+//	  Then 全部已回答的沒有重寫也沒有送出；部分回答的送出一次
+//
+// spectra-scenario: advice-auto-ask / All questions answered, no automatic question
+func Test_AutoAsker_AsksOnlyWhileAQuestionIsUnanswered(t *testing.T) {
+	const twoQuestions = `{"decision":"suggest","summary":"對方請確認範圍","questions":["範圍是什麼？","交期呢？"],"next_step":"回覆釐清"}`
+	for _, testCase := range []struct {
+		name    string
+		answers string
+		want    int
+	}{
+		{"every question answered", `{"0":"整批","1":"週五"}`, 0},
+		{"one question left", `{"0":"整批"}`, 1},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			fixture := newAutoFixture(t)
+			proposal, answers := `{}`, testCase.answers
+			set, setErr := fixture.repository.SetProposal(t.Context(), fixture.id, &proposal, &answers, fixture.now)
+			adopted, adoptErr := fixture.repository.AdoptDraft(t.Context(), fixture.id, twoQuestions, false, fixture.now.Add(-time.Hour))
+			if setErr != nil || adoptErr != nil || !set || !adopted {
+				t.Fatalf("set %v (%v), adopted %v (%v)", set, setErr, adopted, adoptErr)
+			}
+
+			fixture.tickAsk(t)
+
+			if len(fixture.writer.snapshots) != testCase.want || len(fixture.sender.sent()) != testCase.want {
+				t.Fatalf("written %d, sent %v, want %d", len(fixture.writer.snapshots), fixture.sender.sent(), testCase.want)
+			}
+		})
+	}
+}
+
+// Feature: 自動詢問
+//
 //	Scenario: Telegram 限流（flood wait、peer flood）記 failed、把功能存成關閉並立刻通知「自動詢問已暫停」；其他失敗通知一次、功能不關；都不重試
 //	  Given 假的 user client 回 flood wait 120、peer flood 與一般錯誤
 //	  When tick 兩次

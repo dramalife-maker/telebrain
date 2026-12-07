@@ -29,12 +29,19 @@ func eligibleCase() AutoAskCase {
 // spectra-scenario: advice-auto-ask / Advice added to todos is never auto-asked
 // spectra-scenario: advice-auto-ask / Advice with a saved memory is never auto-asked
 // spectra-scenario: advice-auto-ask / Too early
+// spectra-scenario: advice-auto-ask / All questions answered, no automatic question
 func Test_AutoAskVerdict_EachConditionKeepsAnAdviceOut(t *testing.T) {
 	ref := "#58"
 	fingerprintOf := func(c AutoAskCase) *string { text := ContentFingerprint(c.Facts.Batch.ResultJSON); return &text }
 	at := func(c AutoAskCase, later time.Duration) *time.Time {
 		value := c.Facts.ContentAt.Add(later)
 		return &value
+	}
+	answered := func(questions, answers string) func(*AutoAskCase) {
+		return func(c *AutoAskCase) {
+			result := `{"decision":"suggest","summary":"s","questions":` + questions + `}`
+			c.Facts.Batch.ResultJSON, c.Facts.Batch.AnswersJSON = &result, &answers
+		}
 	}
 	tests := []struct {
 		name   string
@@ -59,6 +66,11 @@ func Test_AutoAskVerdict_EachConditionKeepsAnAdviceOut(t *testing.T) {
 			result := `{"decision":"suggest","summary":"s","questions":["  "]}`
 			c.Facts.Batch.ResultJSON = &result
 		}, AutoAskNoQuestions},
+		{"every question answered", answered(`["數量多少？","交期呢？"]`, `{"0":"兩百","1":"週五"}`), AutoAskNoQuestions},
+		{"one of two questions answered", answered(`["數量多少？","交期呢？"]`, `{"0":"兩百"}`), ""},
+		{"a blank answer is not an answer", answered(`["數量多少？"]`, `{"0":"  "}`), ""},
+		{"the only unanswered question is blank", answered(`["數量多少？","  "]`, `{"0":"兩百"}`), AutoAskNoQuestions},
+		{"unreadable answers answer nothing", answered(`["數量多少？"]`, `not json`), ""},
 		{"added to todos", func(c *AutoAskCase) { c.Facts.Batch.TodoRef = &ref }, AutoAskHasTodo},
 		{"added to todos and re-evaluated later", func(c *AutoAskCase) {
 			c.Facts.Batch.TodoRef = &ref

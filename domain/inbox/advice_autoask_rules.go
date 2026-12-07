@@ -2,6 +2,7 @@ package inbox
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -54,7 +55,7 @@ func AutoAskVerdict(c AutoAskCase) string {
 		return AutoAskNotOpen
 	case result.Kind != "" && result.Kind != KindAction:
 		return AutoAskNotAction
-	case !hasQuestion(result.Questions):
+	case !hasUnansweredQuestion(result.Questions, batch.AnswersJSON):
 		return AutoAskNoQuestions
 	case batch.TodoRef != nil:
 		return AutoAskHasTodo
@@ -76,9 +77,15 @@ func AutoAskVerdict(c AutoAskCase) string {
 	return ""
 }
 
-func hasQuestion(questions []string) bool {
-	for _, question := range questions {
-		if strings.TrimSpace(question) != "" {
+// hasUnansweredQuestion reports whether a non-blank question has no non-blank answer; answersJSON maps the index of a
+// question, counted from 0, to its answer, and unreadable text answers nothing.
+func hasUnansweredQuestion(questions []string, answersJSON *string) bool {
+	var answers map[string]string
+	if answersJSON != nil {
+		_ = json.Unmarshal([]byte(*answersJSON), &answers)
+	}
+	for index, question := range questions {
+		if strings.TrimSpace(question) != "" && strings.TrimSpace(answers[strconv.Itoa(index)]) == "" {
 			return true
 		}
 	}

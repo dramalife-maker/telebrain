@@ -44,7 +44,7 @@ SELECT MAX(created_at) FROM inbox_advice_outbound WHERE origin='auto' AND status
 1. `features.advice_auto_ask` 為 true。
 2. 來源聊天在白名單中，而且 `allow_auto_ask` 為 true。
 3. 建議 `status = 'sent'`，沒有略過、沒有解決。
-4. `kind = 'action'`，而且至少有一題非空白的待釐清問題。
+4. `kind = 'action'`，而且至少有一題非空白、而且沒有答案（`answers_json` 以題號從 0 起為鍵，非空白才算答案）的待釐清問題。所有題目都已回答就不符合條件。
 4a. 沒有加入待辦（`todo_ref` 為 NULL），也沒有從這張卡片記下過任何記憶（沒有 `memories.source_advice_id` 指向它）。這條跟時間無關：即使之後內容被重新評估更新，只要曾經加入待辦或記下過，就永遠不自動詢問，因為擁有者已經知道這件事。擁有者手動按「代發」不受影響（擁有者 2026-12-06 決定）。
 5. 這張卡片的自動送出次數 < 3。另外排除兩種情況，避免和機器人互問：對方最後一則訊息來自機器人帳號（擷取資料有 bot 標記時）；這則建議的輸入裡有以「（助理代問）」開頭的訊息。
 6. `auto_ask_fingerprint` 不等於目前指紋。

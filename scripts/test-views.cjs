@@ -10006,6 +10006,28 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: advice-send / Answered question has no ask button
+    await check('advice send: an answered question has no ask button, also when the answer arrives later', async () => {
+      const server = adviceSendServer();
+      server.thread.answers = { '0': '大約 200 組' };
+      const { context, page } = await fixture(browser, server.options);
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
+      await page.locator('#inbox-advice-ask-1').waitFor();
+      assert.equal(await page.locator('#inbox-advice-ask-0').count(), 0, 'the answered question is not asked');
+      assert.match(await page.locator('#inbox-advice-questions li').nth(0).innerText(), /✓ 已回答/);
+
+      server.thread.answers = { '0': '大約 200 組', '1': '下週五' };
+      await page.evaluate(() => refreshAdviceThread());
+      await page.waitForFunction(() => document.querySelectorAll('[id^="inbox-advice-ask-"]').length === 0);
+      assert.equal(await page.locator('#inbox-advice-send').count(), 1, 'the draft keeps its send button');
+
+      // a blank answer is not an answer
+      server.thread.answers = { '0': '  ' };
+      await page.evaluate(() => refreshAdviceThread());
+      await page.waitForFunction(() => document.querySelectorAll('[id^="inbox-advice-ask-"]').length === 2);
+      await context.close();
+    });
+
     // spectra-scenario: advice-send / Draft with placeholder cannot be sent
     await check('advice send: a draft with an unfilled placeholder disables the send button and says how many', async () => {
       const server = adviceSendServer({ draft: '好的，我們的報價是 [請填入單價]，交期約兩週。' });

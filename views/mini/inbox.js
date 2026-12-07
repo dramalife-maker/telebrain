@@ -219,9 +219,10 @@ function miniDetailHead(advice) {
     card.appendChild(miniEl('h4', null, '待釐清問題 · ' + questions.length));
     const list = miniEl('ol', 'questions');
     const send = miniSendTarget();
+    const answers = miniInbox.threadData && miniInbox.threadData.answers;
     questions.forEach((question, index) => {
       const item = miniEl('li', null, question);
-      if (send) item.appendChild(miniAskButton(advice, index, question, send));
+      if (send && !adviceQuestionAnswered(answers, index)) item.appendChild(miniAskButton(advice, index, question, send));
       list.appendChild(item);
     });
     card.appendChild(list);

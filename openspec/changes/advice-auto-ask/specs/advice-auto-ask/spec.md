@@ -16,7 +16,13 @@ The setting `features.advice_auto_ask` SHALL default to false, and each inbox wh
 
 ### Requirement: Eligibility for an automatic question
 
-An Advice SHALL be eligible only when it is sent, not dismissed or resolved, of kind `action`, has never been added to todos and has no memory saved from it (regardless of later re-evaluation; manual sending stays available), has at least one non-blank clarification question, has fewer than 3 automatic sends (counted from outbound rows with origin `auto` and status `sent`), whose latest counterpart message is not marked as from a bot and whose inputs contain no message starting with `（助理代問）`, has not been attempted for its current content fingerprint, its current content is more than 10 minutes old (the later of its send time and its last re-evaluation update), and since then the owner has neither acted on it (dismiss, add to todos, save memo, change kind, adopt or keep a proposal, discussion message, manual send) nor spoken in its source chat other than through automatic sends. At most one Advice SHALL be handled per tick, lowest id first.
+An Advice SHALL be eligible only when it is sent, not dismissed or resolved, of kind `action`, has never been added to todos and has no memory saved from it (regardless of later re-evaluation; manual sending stays available), has at least one non-blank clarification question that has no recorded non-blank answer, has fewer than 3 automatic sends (counted from outbound rows with origin `auto` and status `sent`), whose latest counterpart message is not marked as from a bot and whose inputs contain no message starting with `（助理代問）`, has not been attempted for its current content fingerprint, its current content is more than 10 minutes old (the later of its send time and its last re-evaluation update), and since then the owner has neither acted on it (dismiss, add to todos, save memo, change kind, adopt or keep a proposal, discussion message, manual send) nor spoken in its source chat other than through automatic sends. At most one Advice SHALL be handled per tick, lowest id first.
+
+#### Scenario: All questions answered, no automatic question
+
+- **GIVEN** an otherwise eligible Advice whose clarification questions all have a recorded answer
+- **WHEN** the tick runs
+- **THEN** the Advice is not asked
 
 #### Scenario: Owner acted, so no automatic question
 

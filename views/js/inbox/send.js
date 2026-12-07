@@ -11,7 +11,7 @@ function adviceSendButton(id, label, icon, primary) {
   return button;
 }
 
-// 依討論串讀回的 send 與目前的草稿，重畫「送出」與每題的「代問」；send 為空（功能關閉）時全部拿掉。
+// 依討論串讀回的 send、answers 與目前的草稿，重畫「送出」與每題未回答問題的「代問」；send 為空（功能關閉）時全部拿掉。
 function updateAdviceSendControls(data) {
   document.querySelectorAll('.advice-send-control').forEach(node => node.remove());
   const advice = currentAdviceItem;
@@ -38,7 +38,7 @@ function updateAdviceSendControls(data) {
 
   const questions = advice.questions || [];
   document.querySelectorAll('#inbox-advice-questions li').forEach((item, index) => {
-    if (!questions[index]) return;
+    if (!questions[index] || adviceQuestionAnswered(data.answers, index)) return;
     const button = adviceSendButton('inbox-advice-ask-' + index, '代問', 'ask', false);
     button.addEventListener('click', () => openAdviceSend({ kind: 'question', index, text: questions[index], send, adviceId: advice.id, trigger: button }));
     item.insertBefore(button, item.childNodes[1] || null);

@@ -963,6 +963,28 @@ async function goto(page, hash) {
       await context.close();
     });
 
+    // spectra-scenario: advice-send / Answered question has no ask button
+    await check('mini advice send: an answered question has no ask button, also when the answer arrives later', async () => {
+      const thread = { ...initialState().thread, send: sendTarget, answers: { '0': '方案 A' } };
+      const { context, page, state, errors } = await openMini(browser, { state: { thread } });
+      state.advice.find(entry => entry.id === 213).questions = ['要報哪個方案？', '交期要多久？'];
+      await goto(page, 'inbox/213');
+      await page.locator('#mini-ask-1').waitFor();
+      assert.equal(await page.locator('#mini-ask-0').count(), 0, 'the answered question is not asked');
+      assert.equal(await page.locator('ol.questions li').count(), 2, 'both questions are still listed');
+
+      state.thread.answers = { '0': '方案 A', '1': '兩週' };
+      await page.locator('#mini-actions [aria-label="討論"]').click();
+      await page.waitForFunction(() => !document.getElementById('mini-ask-1'));
+      assert.equal(await page.locator('#mini-ask-0').count(), 0);
+
+      // a blank answer is not an answer
+      state.thread.answers = { '0': '  ' };
+      await page.waitForFunction(() => document.getElementById('mini-ask-0') && document.getElementById('mini-ask-1'), null, { timeout: 8000 });
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
     // spectra-scenario: advice-send / Draft with placeholder cannot be sent
     await check('mini advice send: a draft with an unfilled placeholder disables the send button and says how many', async () => {
       const { context, page, state } = await openMini(browser, { state: { thread: { ...initialState().thread, send: sendTarget } } });
