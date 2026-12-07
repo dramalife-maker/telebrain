@@ -24,6 +24,11 @@
 
 - [x] 4.1 [after: 2.2, 2.3, 3.1] `AGENTS.md` 記錄自動詢問（條件、上限、停止、測試不得真發）；`.claude/docs/problems/untrusted-turn-gate-gaps.md` 補一節（自動詢問的注入防線）；`CHANGELOG.md` Added 一句白話；`make build`、`make test`、`make linter`、`make wire` 通過，兩套畫面測試與契約測試全綠。
 
+## 6. 擁有者回報修正（2026-12-07）
+
+- [x] 6.1 落實「Question is rewritten in isolation and strictly checked」新增的兩點：重寫 prompt 說明 outbound 是擁有者本人（以擁有者第一人稱、從擁有者帳號發問）、inbound 是被問的對方，對方要擁有者做的事是擁有者的待辦、不可反過來請對方做；只取產生結果的最後一個非空白行做檢查與送出。驗證：domain 測試涵蓋「The owner's side is told apart」（prompt 文字）與「Explanation before the question is dropped」；既有檢查表格不變。
+- [x] 6.2 [after: 6.1] `make build`、`make test`、`make linter` 與契約測試通過。
+
 ## 5. 擁有者驗收
 
 - [ ] 5.1 [after: 4.1] 擁有者只勾一個信任的聊天、打開開關，觀察一則自動代問與每小時彙整；按一次「暫停自動詢問」確認會關閉。不做限流相關的實機測試。

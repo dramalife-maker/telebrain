@@ -86,3 +86,15 @@ func autoQuestionCharacter(character rune) bool {
 	}
 	return unicode.In(character, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul)
 }
+
+// LastQuestionLine is the last non-blank line of a generated answer, trimmed, or empty when every line is blank; what
+// comes before it is neither checked nor sent.
+func LastQuestionLine(text string) string {
+	lines := strings.FieldsFunc(text, func(character rune) bool { return character == '\n' || character == '\r' })
+	for index := len(lines) - 1; index >= 0; index-- {
+		if line := strings.TrimSpace(lines[index]); line != "" {
+			return line
+		}
+	}
+	return ""
+}

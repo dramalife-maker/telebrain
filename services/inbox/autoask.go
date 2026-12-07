@@ -180,7 +180,7 @@ func (asker *AutoAsker) ask(ctx context.Context, fact domain.AutoAskFacts, notif
 		slog.WarnContext(ctx, "the automatic question could not be written", "advice", batch.ID)
 		return asker.reject(ctx, send, "", "rewrite_failed", notifier, now)
 	}
-	question, code := domain.CheckAutoQuestion(raw)
+	question, code := domain.CheckAutoQuestion(domain.LastQuestionLine(raw))
 	if code != "" {
 		return asker.reject(ctx, send, raw, code, notifier, now)
 	}

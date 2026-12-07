@@ -376,6 +376,29 @@ func Test_AutoAsker_AsksOnlyWhileAQuestionIsUnanswered(t *testing.T) {
 
 // Feature: 自動詢問
 //
+//	Scenario: 產生的文字前面帶說明時，只檢查並送出最後一個非空白行
+//	  Given 重寫結果是說明段落、「我的提問：」與最後一行問題
+//	  When tick
+//	  Then 送出「（助理代問）」加最後一行；紀錄為 sent；沒有通知
+//
+// spectra-scenario: advice-auto-ask / Explanation before the question is dropped
+func Test_AutoAsker_SendsOnlyTheLastLineOfTheAnswer(t *testing.T) {
+	fixture := newAutoFixture(t)
+	const question = "想確認一下，新版要以哪一份規格為準呢？"
+	fixture.writer.answer = func(string) (string, error) {
+		return "對方請擁有者重做，需要先知道規格。\n\n我的提問：\n" + question + "\n", nil
+	}
+
+	fixture.tickAsk(t)
+
+	sent, records := fixture.sender.sent(), fixture.records(t)
+	if len(sent) != 1 || sent[0].text != "（助理代問）"+question || len(records) != 1 || records[0].Status != domain.OutboundSent || len(fixture.notifier.notices) != 0 {
+		t.Fatalf("sent %+v, records %+v, notices %v", sent, records, fixture.notifier.notices)
+	}
+}
+
+// Feature: 自動詢問
+//
 //	Scenario: Telegram 限流（flood wait、peer flood）記 failed、把功能存成關閉並立刻通知「自動詢問已暫停」；其他失敗通知一次、功能不關；都不重試
 //	  Given 假的 user client 回 flood wait 120、peer flood 與一般錯誤
 //	  When tick 兩次

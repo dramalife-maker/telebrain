@@ -59,3 +59,27 @@ func Test_CheckAutoQuestion_Table(t *testing.T) {
 		})
 	}
 }
+
+// Feature: 自動詢問的問題取行
+//
+//	Scenario: 產生的文字只取最後一個非空白行；前面的說明不會讓整段被拒
+//	  Given 說明段落、「我的提問：」與最後一行問題組成的文字，以及各種換行與空行
+//	  When 取最後一行
+//	  Then 得到去掉前後空白的最後一個非空白行；全空白時是空字串
+//
+// spectra-scenario: advice-auto-ask / Explanation before the question is dropped
+func Test_LastQuestionLine(t *testing.T) {
+	tests := []struct{ name, text, want string }{
+		{"explanation before the question", "對方想要新版的 mock。\n\n我的提問：\n想確認一下，新版要以哪一份規格為準呢？\n", "想確認一下，新版要以哪一份規格為準呢？"},
+		{"windows line breaks and trailing blanks", "說明\r\n  要哪個版本呢？  \r\n \r\n\t", "要哪個版本呢？"},
+		{"one line", "要哪個版本呢？", "要哪個版本呢？"},
+		{"blank", " \n\t\n", ""},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			if got := LastQuestionLine(testCase.text); got != testCase.want {
+				t.Fatalf("line %q, want %q", got, testCase.want)
+			}
+		})
+	}
+}

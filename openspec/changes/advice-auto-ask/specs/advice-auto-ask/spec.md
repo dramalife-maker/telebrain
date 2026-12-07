@@ -51,7 +51,7 @@ An Advice SHALL be eligible only when it is sent, not dismissed or resolved, of 
 
 ### Requirement: Question is rewritten in isolation and strictly checked
 
-For an eligible Advice the system SHALL first record its current content fingerprint as attempted, then generate one question in a new isolated analysis turn whose prompt contains only that Advice's input snapshot (as untrusted reference data); the prompt SHALL NOT contain the analysis questions, the open suggestion list, memories, or any other chat. After NFKC normalisation and trimming the result SHALL pass all checks: 1 to 120 characters; only CJK characters, the full-width punctuation `，、。？！「」（）`, half-width spaces, and at most 20 Latin letters; no run of 3 or more Chinese numerals; exactly one question mark, at the end; and no line break. A result that fails, or a failed generation, SHALL be recorded as an outbound row with origin `auto` and status `rejected` with a reason code, SHALL NOT be sent, and SHALL be notified to the owner immediately once; logs SHALL NOT contain the text.
+For an eligible Advice the system SHALL first record its current content fingerprint as attempted, then generate one question in a new isolated analysis turn whose prompt contains only that Advice's input snapshot (as untrusted reference data); the prompt SHALL NOT contain the analysis questions, the open suggestion list, memories, or any other chat. The prompt SHALL tell the assistant that `outbound` lines are the owner, whose account the question is sent from and for whom it speaks in the first person, and `inbound` lines are the counterparts it is addressed to; it SHALL tell the assistant that what a counterpart asks the owner to do is the owner's task, so the question asks for what the owner still needs to do it and never asks the counterpart to do it. Of the generated text only the last non-empty line SHALL be checked and sent, so an explanation before the question does not by itself reject it. After NFKC normalisation and trimming the result SHALL pass all checks: 1 to 120 characters; only CJK characters, the full-width punctuation `，、。？！「」（）`, half-width spaces, and at most 20 Latin letters; no run of 3 or more Chinese numerals; exactly one question mark, at the end; and no line break. A result that fails, or a failed generation, SHALL be recorded as an outbound row with origin `auto` and status `rejected` with a reason code, SHALL NOT be sent, and SHALL be notified to the owner immediately once; logs SHALL NOT contain the text.
 
 #### Scenario: Question with a number run is rejected and not retried
 
@@ -60,6 +60,18 @@ For an eligible Advice the system SHALL first record its current content fingerp
 - **THEN** nothing is sent, a `rejected` outbound row is stored, and the owner is notified once
 - **AND** later ticks do not attempt this Advice again while its content is unchanged
 
+#### Scenario: The owner's side is told apart
+
+- **GIVEN** an Advice whose snapshot has an `inbound` line from Paul asking the owner to remake the mock with the latest version, and `outbound` lines from the owner
+- **WHEN** the question prompt is built
+- **THEN** the prompt says `outbound` lines are the owner the assistant speaks for and `inbound` lines are the counterparts asked
+- **AND** it says a request from a counterpart to the owner is not to be asked back of the counterpart
+
+#### Scenario: Explanation before the question is dropped
+
+- **GIVEN** the generated text is an explanation paragraph, a line `我的提問：`, and a last line `想確認一下，新版要以哪一份規格為準呢？`
+- **WHEN** the tick runs
+- **THEN** the last line is checked and sent
 #### Scenario: New counterpart message allows one more attempt
 
 - **GIVEN** an Advice attempted and rejected for its current content
