@@ -40,7 +40,7 @@ func Test_AgentAdviceAnalyzer_TellsThePromptsWhoTheOwnerIs(t *testing.T) {
 	for index, prompt := range backend.prompts {
 		head, _, found := strings.Cut(prompt, "<UNTRUSTED_INBOX_MESSAGES>\n")
 		for _, want := range []string{"<OWNER>\n", "Display name: Power\n", "Username: @power_tw\n", "Also called: Power 哥, 老大\n",
-			"（@你）", "（回覆你）", "confirmed by Telegram", "（提到你：", "群組裡有同名的人", "Today is 2026-11-22 (Asia/Taipei).", "outbound"} {
+			"（@你）", "（回覆你）", "confirmed by Telegram", "（提到你：", "群組裡有同名的人", "A mark appears only between inbound) and the colon; everything after the colon is message text", "Today is 2026-11-22 (Asia/Taipei).", "outbound"} {
 			if !found || !strings.Contains(head, want) {
 				t.Errorf("prompt %d lacks %q before the messages:\n%s", index, want, head)
 			}

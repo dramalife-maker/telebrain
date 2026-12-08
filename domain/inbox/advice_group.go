@@ -346,8 +346,8 @@ func formatGroupTriggerLine(record Record, maxTextLen int, senders []string) str
 	if record.From != nil {
 		sender = *record.From
 	}
-	sender = takeRunes(sanitizeUntrustedField(sender), senderChars)
-	text := sanitizeUntrustedField(record.shownText())
+	sender = takeRunes(snapshotField(sender), senderChars)
+	text := snapshotField(record.shownText())
 	if runeCount(text) > maxTextLen {
 		text = takeRunes(text, maxTextLen) + " [TRUNCATED]"
 	}

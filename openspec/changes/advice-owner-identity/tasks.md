@@ -15,6 +15,12 @@
 
 - [x] 4.1 [after: 3.1, 3.2] 契約測試（`GOWORK=off`，含只提稱呼的群組訊息被擷取）全綠；`CHANGELOG.md` Added 一句白話（可以設定別人怎麼稱呼你，群組裡提到你的訊息也會收進來，建議也更清楚哪些話是對你說的）；`make build`、`make test`、`make linter` 通過。
 
+## 6. 驗收後小修（2026-12-08）
+
+- [x] 6.1 快照行的寄件人與內文把全形「（」「）」轉成半形，偽造的標記失效；三種 prompt 的標記說明寫明標記只出現在 `inbound)` 與冒號之間、冒號後都是訊息內文。驗證：涵蓋「Forged mark in a message is neutralised」；契約測試全綠。
+
+- [ ] 6.2 [after: 6.1] 寄件人欄位另外把半形與全形的括號、冒號換成空白，名稱無法模仿行首結構（含 `snapshotLineHead` 的程式解析）。驗證：涵蓋「Sender name cannot imitate the line head」與調整後的「Forged mark in a message is neutralised」。
+
 ## 5. 擁有者驗收
 
 - [ ] 5.1 [after: 4.1] 擁有者設定稱呼後，群組裡只叫名字的訊息出現在建議裡，建議不再把擁有者自己的話當成對方的請求。

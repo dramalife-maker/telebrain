@@ -102,9 +102,16 @@ func (r Record) addressMark(senders []string) string {
 	}
 }
 
+// plainParentheses turns full-width parentheses into plain ones.
+var plainParentheses = strings.NewReplacer("（", "(", "）", ")")
+
+// snapshotField is a sender or a text as a snapshot line carries it: sanitised and without full-width parentheses, which
+// only the address marks use.
+func snapshotField(text string) string { return plainParentheses.Replace(sanitizeUntrustedField(text)) }
+
 // FormatLine is the snapshot line "[date] from sender (ID: n, inbound|outbound): text", with the address mark of the
 // record before the colon; senders are the names InboundSenders gives of the records it belongs to. Sender and text pass through
-// sanitizeUntrustedField, so a line is one line and holds no angle bracket. The sender is cut at 128 runes. Text
+// snapshotField, so a line is one line and holds no angle bracket. The sender is cut at 128 runes. Text
 // longer than maxTextLen runes is cut there and followed by " [TRUNCATED]".
 func (r Record) FormatLine(maxTextLen int, senders ...string) string {
 	direction := "inbound"
@@ -113,9 +120,9 @@ func (r Record) FormatLine(maxTextLen int, senders ...string) string {
 	}
 	sender := "unknown"
 	if r.From != nil {
-		sender = sanitizeUntrustedField(*r.From)
+		sender = snapshotField(*r.From)
 	}
-	text := sanitizeUntrustedField(r.shownText())
+	text := snapshotField(r.shownText())
 	if runeCount(text) > maxTextLen {
 		text = takeRunes(text, maxTextLen) + " [TRUNCATED]"
 	}
