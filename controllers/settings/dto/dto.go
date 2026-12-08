@@ -54,6 +54,7 @@ type SaveConfigRequest struct {
 	HasAdviceSend    bool
 	HasAdviceAutoAsk bool
 	HasHabitLearning bool
+	HasOwnerAliases  bool
 	HasMiniApp       bool
 	HasDisplayName   bool
 }
@@ -74,6 +75,7 @@ func (request *SaveConfigRequest) UnmarshalJSON(data []byte) error {
 		if err := json.Unmarshal(rawInbox, &inboxFields); err == nil {
 			_, decoded.HasAdviceEnabled = inboxFields["advice_enabled"]
 			_, decoded.HasShowTab = inboxFields["show_tab"]
+			_, decoded.HasOwnerAliases = inboxFields["owner_aliases"]
 		}
 	}
 

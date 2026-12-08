@@ -9,7 +9,7 @@ const settingsSecretPaths = { 'f-chat.token': 'chat.token', 'f-uc.api_hash': 'in
 
 const settingsReadfirstInputIds = [
   'f-chat.token', 'f-chat.admin_id', 'f-chat.group_id', 'f-chat.home_thread_id',
-  'f-inbox.digest_times', 'f-inbox.raw_retention_days', 'f-inbox.summary_retention_days', 'f-inbox.processed_retention_days',
+  'f-inbox.owner_aliases', 'f-inbox.digest_times', 'f-inbox.raw_retention_days', 'f-inbox.summary_retention_days', 'f-inbox.processed_retention_days',
   'f-brain.agent', 'f-brain.model', 'f-brain.effort', 'f-brain.session_reset_after_hours',
   'f-brain.display_name', 'f-brain.operator_salutation',
   'f-mcp.host', 'f-mcp.port',

@@ -292,8 +292,12 @@ func BuildGroupReevalInput(members []AdviceBatch, triggers []*Record) string {
 		memberBlocks = append(memberBlocks, fmt.Sprintf("Member id %d sent_at %s:\n%s%s\n", member.ID, sentAt, takeRunes(result, groupMemberResultChars), marker))
 	}
 	triggerLines := make([]string, 0, len(triggers))
+	var senders []string
 	for _, record := range triggers {
-		triggerLines = append(triggerLines, formatGroupTriggerLine(*record, groupTriggerTextChars))
+		senders = append(senders, InboundSenders([]Record{*record})...)
+	}
+	for _, record := range triggers {
+		triggerLines = append(triggerLines, formatGroupTriggerLine(*record, groupTriggerTextChars, senders))
 	}
 
 	kept := memberBlocks
@@ -333,7 +337,7 @@ func assembleGroupReevalInput(memberBlocks, triggerLines []string) string {
 
 // formatGroupTriggerLine is the group input line "[date] from sender (message_id: n, inbound|outbound): text" of a
 // triggering record with from and text sanitized; the key name is the one the group output schema uses.
-func formatGroupTriggerLine(record Record, maxTextLen int) string {
+func formatGroupTriggerLine(record Record, maxTextLen int, senders []string) string {
 	direction := "inbound"
 	if record.Direction == Out {
 		direction = "outbound"
@@ -347,5 +351,5 @@ func formatGroupTriggerLine(record Record, maxTextLen int) string {
 	if runeCount(text) > maxTextLen {
 		text = takeRunes(text, maxTextLen) + " [TRUNCATED]"
 	}
-	return fmt.Sprintf("[%s] from %s (message_id: %d, %s): %s", record.Date, sender, record.MessageID, direction, text)
+	return fmt.Sprintf("[%s] from %s (message_id: %d, %s)%s: %s", record.Date, sender, record.MessageID, direction, record.addressMark(senders), text)
 }

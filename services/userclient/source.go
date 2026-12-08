@@ -3,6 +3,7 @@ package userclient
 import (
 	"context"
 	"math"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -78,7 +79,7 @@ func open(ctx context.Context, sessionPath string, apiID int32, apiHash string) 
 			close(opened.identified)
 			return err
 		}
-		operator := userclient.Operator{UserID: self.ID}
+		operator := userclient.Operator{UserID: self.ID, Name: strings.TrimSpace(self.FirstName + " " + self.LastName)}
 		if self.Username != "" {
 			operator.Username = &self.Username
 		}

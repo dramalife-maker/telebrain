@@ -33,6 +33,27 @@ type AgentAdviceAnalyzer struct {
 	AgentName func(ctx context.Context) (string, error)
 	// Timeout bounds one turn; zero is DefaultAdviceTimeout.
 	Timeout time.Duration
+	// Owner is who the advice is made for, read for every advice turn; nil names nobody.
+	Owner func(ctx context.Context) domain.PromptOwner
+	// Now is the clock of the date a prompt states; nil is time.Now.
+	Now func() time.Time
+}
+
+// withOwner adds the owner block to an advice prompt; see domain.WithOwner.
+func (analyzer *AgentAdviceAnalyzer) withOwner(ctx context.Context, prompt string, today string, directions bool) string {
+	var owner domain.PromptOwner
+	if analyzer.Owner != nil {
+		owner = analyzer.Owner(ctx)
+	}
+	return domain.WithOwner(prompt, owner, today, directions)
+}
+
+func (analyzer *AgentAdviceAnalyzer) today() string {
+	now := time.Now
+	if analyzer.Now != nil {
+		now = analyzer.Now
+	}
+	return taiwanDay(now())
 }
 
 var (
@@ -43,22 +64,22 @@ var (
 
 // Analyze implements AdviceAnalyzer.
 func (analyzer *AgentAdviceAnalyzer) Analyze(ctx context.Context, snapshot string, open, skipped []domain.OpenSuggestion, photos []domain.PromptPhoto, habits ...string) (string, error) {
-	return analyzer.run(ctx, domain.WithOwnerHabits(domain.BuildAdvicePrompt(snapshot, open, skipped), habits), photos)
+	return analyzer.run(ctx, domain.WithOwnerHabits(analyzer.withOwner(ctx, domain.BuildAdvicePrompt(snapshot, open, skipped), analyzer.today(), true), habits), photos)
 }
 
 // Reevaluate implements AdviceAnalyzer.
 func (analyzer *AgentAdviceAnalyzer) Reevaluate(ctx context.Context, input string, level domain.ReevalLevel, today string, photos []domain.PromptPhoto, habits ...string) (string, error) {
-	return analyzer.run(ctx, domain.WithOwnerHabits(domain.BuildReevalPrompt(input, level, today), habits), photos)
+	return analyzer.run(ctx, domain.WithOwnerHabits(analyzer.withOwner(ctx, domain.BuildReevalPrompt(input, level, today), "", false), habits), photos)
 }
 
 // ReevaluateGroup implements AdviceAnalyzer.
 func (analyzer *AgentAdviceAnalyzer) ReevaluateGroup(ctx context.Context, input string, levels map[int64]domain.ReevalLevel, today string, photos []domain.PromptPhoto, habits ...string) (string, error) {
-	return analyzer.run(ctx, domain.WithOwnerHabits(domain.BuildGroupReevalPrompt(input, levels, today), habits), photos)
+	return analyzer.run(ctx, domain.WithOwnerHabits(analyzer.withOwner(ctx, domain.BuildGroupReevalPrompt(input, levels, today), "", false), habits), photos)
 }
 
 // Write implements QuestionWriter: one isolated turn that holds the input snapshot of one advice and nothing else.
 func (analyzer *AgentAdviceAnalyzer) Write(ctx context.Context, snapshot string, habits ...string) (string, error) {
-	return analyzer.run(ctx, domain.WithOwnerHabits(domain.BuildAutoQuestionPrompt(snapshot), habits), nil)
+	return analyzer.run(ctx, domain.WithOwnerHabits(analyzer.withOwner(ctx, domain.BuildAutoQuestionPrompt(snapshot), analyzer.today(), false), habits), nil)
 }
 
 // ProposeHabits implements HabitAnalyzer.

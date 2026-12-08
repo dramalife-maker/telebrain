@@ -36,6 +36,24 @@ type Record struct {
 	Text        *string   `json:"text,omitempty"`
 	Media       *Media    `json:"media,omitempty"`
 	ReplyTo     *int64    `json:"reply_to,omitempty"`
+	// ToOwner is how a message of someone else is addressed to the owner; nil when it is not.
+	ToOwner *ToOwner `json:"to_owner,omitempty"`
+}
+
+// Addressed is the way a message is addressed to the owner.
+type Addressed string
+
+// The ways, strongest first: Telegram confirms a mention and a reply, an alias is a match of the text.
+const (
+	AddressedByMention Addressed = "mention"
+	AddressedByReply   Addressed = "reply"
+	AddressedByAlias   Addressed = "alias"
+)
+
+// ToOwner is the strongest way a message is addressed to the owner; Alias is the matched alias of AddressedByAlias.
+type ToOwner struct {
+	Kind  Addressed `json:"kind"`
+	Alias string    `json:"alias,omitempty"`
 }
 
 // generalThread is the message_thread_id of the General topic of a forum.

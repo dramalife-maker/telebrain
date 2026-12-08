@@ -536,9 +536,10 @@ func buildSnapshot(group selectedGroup) (domain.NewAdviceBatch, bool) {
 	}
 	var lines []line
 	batch := domain.NewAdviceBatch{SourceChatID: group.chatID, SourceThreadKey: group.threadKey}
+	senders := domain.InboundSenders(group.records)
 	for index, anchor := range group.anchors {
 		quota := remaining / (len(group.anchors) - index)
-		text, fits := anchor.BoundedLine(max(quota-1, 0))
+		text, fits := anchor.BoundedLine(max(quota-1, 0), senders...)
 		if !fits {
 			continue
 		}
@@ -557,7 +558,7 @@ func buildSnapshot(group selectedGroup) (domain.NewAdviceBatch, bool) {
 			continue
 		}
 		context++
-		if text, fits := record.BoundedLine(max(remaining-1, 0)); fits {
+		if text, fits := record.BoundedLine(max(remaining-1, 0), senders...); fits {
 			remaining = max(remaining-(len([]rune(text))+1), 0)
 			batch.SnapshotMaxMessageID = max(batch.SnapshotMaxMessageID, record.MessageID)
 			lines = append(lines, line{record, text})

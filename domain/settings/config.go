@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -139,6 +140,28 @@ type InboxConfig struct {
 	AdviceEnabled          bool                  `json:"advice_enabled"`
 	// ShowTab shows the inbox tab in the top bar of the console; the inbox works either way.
 	ShowTab bool `json:"show_tab"`
+	// OwnerAliases are the names others call the owner, as NormalizeOwnerAliases leaves them.
+	OwnerAliases []string `json:"owner_aliases"`
+}
+
+// Limits of the owner aliases, the lengths in characters.
+const (
+	MaxOwnerAliases    = 10
+	MinOwnerAliasChars = 2
+	MaxOwnerAliasChars = 20
+)
+
+// NormalizeOwnerAliases trims the entries and drops the empty ones and those that repeat an earlier one in any letter
+// case; the result is never nil.
+func NormalizeOwnerAliases(aliases []string) []string {
+	cleaned := []string{}
+	for _, entry := range aliases {
+		trimmed := strings.TrimSpace(entry)
+		if trimmed != "" && !slices.ContainsFunc(cleaned, func(kept string) bool { return strings.EqualFold(kept, trimmed) }) {
+			cleaned = append(cleaned, trimmed)
+		}
+	}
+	return cleaned
 }
 
 // HeartbeatConfig describes the periodic wake-up of the brain.
@@ -231,6 +254,7 @@ func newDefaultScheduler() SchedulerConfig {
 func newDefaultInbox() InboxConfig {
 	return InboxConfig{
 		DigestTimes:            append([]string(nil), defaultDigestTimes...),
+		OwnerAliases:           []string{},
 		RawRetentionDays:       30,
 		SummaryRetentionDays:   60,
 		ProcessedRetentionDays: 7,

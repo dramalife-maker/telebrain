@@ -16,7 +16,7 @@ var settingKeys = []string{
 	"scheduler.max_lateness_minutes", "inbox.digest_times", "inbox.raw_retention_days", "inbox.summary_retention_days",
 	"inbox.processed_retention_days", "heartbeat.enabled", "heartbeat.interval_minutes", "heartbeat.active_hours",
 	"heartbeat.check_due", "heartbeat.check_inbox", "heartbeat.check_stuck", "heartbeat.check_preview",
-	"inbox.user_client_api_id", "inbox.user_client_api_hash", "inbox.advice_enabled", "inbox.show_tab", "features.todo_sync", "features.advice_send", "features.advice_auto_ask", "features.habit_learning", "miniapp.enabled", "miniapp.port", "miniapp.public_url",
+	"inbox.user_client_api_id", "inbox.user_client_api_hash", "inbox.advice_enabled", "inbox.show_tab", "inbox.owner_aliases", "features.todo_sync", "features.advice_send", "features.advice_auto_ask", "features.habit_learning", "miniapp.enabled", "miniapp.port", "miniapp.public_url",
 	"state.inbox_user_client_configured", "state.onboarding_checklist_dismissed", "state.schedule_interest_feed_seeded", "state.update_auto_check", "state.update_skipped_version", "state.habit_last_run_date",
 }
 
@@ -111,6 +111,7 @@ func Test_Registry_RowsRoundTripAConfig(t *testing.T) {
 	original.Features.HabitLearning = true
 	original.MiniApp = MiniAppConfig{Enabled: true, Port: 9200, PublicURL: "https://tb.example.com/app"}
 	original.Inbox.ShowTab = false
+	original.Inbox.OwnerAliases = []string{"Power", "老大"}
 	original.Heartbeat.Enabled, original.Heartbeat.IntervalMinutes, original.Heartbeat.ActiveHours = true, 15, &hours
 	original.Heartbeat.CheckDue, original.Heartbeat.CheckInbox, original.Heartbeat.CheckStuck, original.Heartbeat.CheckPreview = false, true, true, true
 

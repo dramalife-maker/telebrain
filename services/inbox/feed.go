@@ -97,11 +97,12 @@ func (source *feedSource) Operator(ctx context.Context) (userclient.Operator, er
 	var body struct {
 		UserID   int64   `json:"user_id"`
 		Username *string `json:"username"`
+		Name     string  `json:"name"`
 	}
 	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
 		return userclient.Operator{}, fmt.Errorf("feed operator JSON: %w", err)
 	}
-	operator := userclient.Operator{UserID: body.UserID, Username: body.Username}
+	operator := userclient.Operator{UserID: body.UserID, Username: body.Username, Name: body.Name}
 	source.operator = &operator
 	return operator, nil
 }

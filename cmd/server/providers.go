@@ -177,9 +177,21 @@ func provideInboxClassifier(resolver domainagent.Resolver, settings settingsdoma
 }
 
 // provideAdviceAnalyzer runs the advice turns on the agent the brain runs on.
-func provideAdviceAnalyzer(resolver domainagent.Resolver, settings settingsdomain.Repository) *inboxservice.AgentAdviceAnalyzer {
+func provideAdviceAnalyzer(resolver domainagent.Resolver, settings settingsdomain.Repository, hub *userclientdomain.Hub, now func() time.Time) *inboxservice.AgentAdviceAnalyzer {
 	return &inboxservice.AgentAdviceAnalyzer{
 		Resolver: resolver,
+		Now:      now,
+		Owner: func(ctx context.Context) inboxdomain.PromptOwner {
+			operator := hub.Operator()
+			owner := inboxdomain.PromptOwner{Name: operator.Name}
+			if operator.Username != nil {
+				owner.Username = *operator.Username
+			}
+			if result, err := settings.Load(ctx); err == nil {
+				owner.Aliases = result.Config.Inbox.OwnerAliases
+			}
+			return owner
+		},
 		AgentName: func(ctx context.Context) (string, error) {
 			result, err := settings.Load(ctx)
 			if err != nil {

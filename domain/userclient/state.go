@@ -81,6 +81,8 @@ type Hub struct {
 	live    Live
 	topics  map[topicRef]string
 	chats   map[int64]string
+	// operator is the user of the latest connection; it outlives the connection.
+	operator Operator
 	// login is closed by the next completed login; nil while nobody waits for it.
 	login chan struct{}
 }
@@ -150,6 +152,20 @@ func (hub *Hub) ClearDialogs() {
 	hub.account = nil
 	hub.topics = nil
 	hub.chats = nil
+}
+
+// SetOperator remembers the logged-in user.
+func (hub *Hub) SetOperator(operator Operator) {
+	hub.mutex.Lock()
+	defer hub.mutex.Unlock()
+	hub.operator = operator
+}
+
+// Operator is the remembered user; the zero value before any connection.
+func (hub *Hub) Operator() Operator {
+	hub.mutex.Lock()
+	defer hub.mutex.Unlock()
+	return hub.operator
 }
 
 // SetChatTitle remembers the title a chat showed in an observed message.

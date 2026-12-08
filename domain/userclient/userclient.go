@@ -86,7 +86,8 @@ type Observed struct {
 	MediaKind     *string
 	MediaFileName *string
 	ReplyTo       *int64
-	// MentionsOperator is true for an incoming message that mentions the user or replies to them.
+	// MentionsOperator is true for an incoming message that mentions the user; RepliesToOperator for one that replies to
+	// them without mentioning them.
 	MentionsOperator  bool
 	RepliesToOperator bool
 }
@@ -95,6 +96,8 @@ type Observed struct {
 type Operator struct {
 	UserID   int64
 	Username *string
+	// Name is the first and last name; empty when unknown.
+	Name string
 }
 
 // Dialog is one entry of the recent conversations of the user account.

@@ -195,7 +195,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	addCandidate := command10.NewAddCandidate(inboxCandidateRepository, store, mytodoSink, v)
 	dismissCandidate := command10.NewDismissCandidate(inboxCandidateRepository, v)
 	inboxAdviceRepository := repository.NewInboxAdviceRepository(db)
-	agentAdviceAnalyzer := provideAdviceAnalyzer(resolver, settingsRepository)
+	agentAdviceAnalyzer := provideAdviceAnalyzer(resolver, settingsRepository, userclientHub, v)
 	gate := provideInboxGate(options, inboxFeed)
 	photoStore := provideAdvicePhotos(options)
 	inboxAdviceOutboundRepository := repository.NewInboxAdviceOutboundRepository(db)

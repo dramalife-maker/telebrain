@@ -10167,6 +10167,24 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: inbox-proactive-advice / Too many aliases are refused
+    await check('owner aliases: the field warns about common words and saves a comma separated list', async () => {
+      const aliased = { ...config, inbox: { ...config.inbox, owner_aliases: ['Power'] } };
+      const { context, page, calls } = await fixture(browser, { config: aliased });
+      await page.locator('[data-tool="settings"]').click();
+      await page.locator('[data-section="inbox"]').click();
+      const input = page.locator('[id="f-inbox.owner_aliases"]');
+      assert.equal(await input.inputValue(), 'Power');
+      assert.match(await page.locator('[data-section-panel="inbox"]').innerText(), /別人怎麼稱呼你[\s\S]*請只列夠獨特的稱呼/);
+      assert.equal(await page.evaluate(() => settingsChanges().length), 0, 'the stored list is no unsaved change');
+      await page.evaluate(() => openSettingsRow(document.getElementById('f-inbox.owner_aliases')));
+      await input.fill('Power， 小林、 老大,');
+      await page.locator('#save-only').click();
+      await page.waitForFunction(() => document.getElementById('settings-change-count').textContent.startsWith('已儲存的變更尚未套用'));
+      assert.deepEqual(calls.filter(call => call.path === '/settings/api/config').at(-1).body.inbox.owner_aliases, ['Power', '小林', '老大']);
+      await context.close();
+    });
+
     // spectra-scenario: habit-learning / Feature off adds no habits
     await check('habit learning: the experimental switch is off by default and saved with the settings', async () => {
       const { context, page, calls } = await fixture(browser, { config });

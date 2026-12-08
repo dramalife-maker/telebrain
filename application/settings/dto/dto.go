@@ -29,7 +29,7 @@ type GetConfigResult struct {
 }
 
 // SaveConfigInput is a settings save request. HasHeartbeat, HasAdviceEnabled, HasShowTab, HasTodoSync, HasAdviceSend, HasAdviceAutoAsk,
-// HasHabitLearning, HasMiniApp and HasDisplayName tell whether the request body carried those fields; absent ones keep the stored value.
+// HasHabitLearning, HasOwnerAliases, HasMiniApp and HasDisplayName tell whether the request body carried those fields; absent ones keep the stored value.
 type SaveConfigInput struct {
 	Config           settingsdomain.Config
 	HasHeartbeat     bool
@@ -39,6 +39,7 @@ type SaveConfigInput struct {
 	HasAdviceSend    bool
 	HasAdviceAutoAsk bool
 	HasHabitLearning bool
+	HasOwnerAliases  bool
 	HasMiniApp       bool
 	HasDisplayName   bool
 }

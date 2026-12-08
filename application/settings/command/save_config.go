@@ -83,6 +83,9 @@ func (command *SaveConfig) prepare(ctx context.Context, input dto.SaveConfigInpu
 		if !input.HasShowTab {
 			config.Inbox.ShowTab = original.Inbox.ShowTab
 		}
+		if !input.HasOwnerAliases {
+			config.Inbox.OwnerAliases = original.Inbox.OwnerAliases
+		}
 		if !input.HasTodoSync {
 			config.Features.TodoSync = original.Features.TodoSync
 		}

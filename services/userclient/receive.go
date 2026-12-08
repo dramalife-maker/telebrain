@@ -144,11 +144,13 @@ func (receiver *Receiver) receive(ctx context.Context, source userclient.Source,
 	}()
 
 	supervisor := userclient.NewSupervisor(options.Budget)
-	if _, err := source.Operator(ctx); err != nil {
+	operator, err := source.Operator(ctx)
+	if err != nil {
 		slog.ErrorContext(ctx, "the user client could not read the logged-in user", "error", err)
 		receiver.exhaust(ctx)
 		return endExhausted
 	}
+	hub.SetOperator(operator)
 
 	// the dialogs are listed beside the pump, never in front of it
 	dialogsCtx, cancelDialogs := context.WithCancel(ctx)

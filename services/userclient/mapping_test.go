@@ -111,6 +111,26 @@ func Test_Observe_Table(t *testing.T) {
 			want:  userclient.Observed{MessageID: 10, ChatID: -500, IsGroup: true, From: text("nameless"), Date: "2026-08-01T01:00:00+00:00", ChatTitle: text("舊式群組"), Text: text("ping @ALICE"), MentionsOperator: true},
 		},
 		{
+			name:  "flagged reply without the username is a reply to the operator",
+			input: message(&tg.PeerChat{ChatID: 500}, "好喔", from(888), replying(9, 0, false), mentioned),
+			want: userclient.Observed{MessageID: 10, ChatID: -500, IsGroup: true, From: text("nameless"), Date: "2026-08-01T01:00:00+00:00", ChatTitle: text("舊式群組"),
+				Text: text("好喔"), ReplyTo: int64Pointer(9), RepliesToOperator: true},
+		},
+		{
+			name: "mention by name entity wins over the reply",
+			input: message(&tg.PeerChat{ChatID: 500}, "老闆看一下", from(888), replying(9, 0, false), mentioned, func(built *tg.Message) {
+				built.SetEntities([]tg.MessageEntityClass{&tg.MessageEntityMentionName{UserID: 42, Length: 2}})
+			}),
+			want: userclient.Observed{MessageID: 10, ChatID: -500, IsGroup: true, From: text("nameless"), Date: "2026-08-01T01:00:00+00:00", ChatTitle: text("舊式群組"),
+				Text: text("老闆看一下"), ReplyTo: int64Pointer(9), MentionsOperator: true},
+		},
+		{
+			name:  "flagged message at the root of a topic is a mention, not a reply",
+			input: message(&tg.PeerChannel{ChannelID: 777}, "大家看", from(777), replying(6, 0, true), mentioned),
+			want: userclient.Observed{MessageID: 10, ChatID: -1000000000777, IsGroup: true, From: text("Bob Chen"), Date: "2026-08-01T01:00:00+00:00", ChatTitle: text("工作群"),
+				ThreadID: int32Pointer(6), Text: text("大家看"), ReplyTo: int64Pointer(6), MentionsOperator: true},
+		},
+		{
 			name:  "document keeps its file name and no text",
 			input: message(&tg.PeerUser{UserID: 777}, "", withMedia(document(&tg.DocumentAttributeFilename{FileName: "報價.pdf"}))),
 			want: userclient.Observed{MessageID: 10, ChatID: 777, From: text("Bob Chen"), Date: "2026-08-01T01:00:00+00:00", ChatTitle: text("Bob Chen"),

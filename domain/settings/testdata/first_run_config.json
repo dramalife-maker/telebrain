@@ -40,7 +40,8 @@
     "user_client_api_id": null,
     "user_client_api_hash": "",
     "advice_enabled": false,
-    "show_tab": true
+    "show_tab": true,
+    "owner_aliases": []
   },
   "heartbeat": {
     "enabled": true,

@@ -433,6 +433,25 @@ var digestTimes = Setting{
 	},
 }
 
+const ownerAliasesKey = "inbox.owner_aliases"
+
+// ownerAliases is the list of names others call the owner; an empty list has no row.
+var ownerAliases = Setting{
+	Key: ownerAliasesKey, Default: `[]`,
+	apply: func(config *Config, value json.RawMessage) error {
+		var aliases []string
+		if err := json.Unmarshal(value, &aliases); err != nil || aliases == nil {
+			return &SettingError{Key: ownerAliasesKey, Reason: "儲存值不是文字清單"}
+		}
+		config.Inbox.OwnerAliases = NormalizeOwnerAliases(aliases)
+		return nil
+	},
+	encode: func(config Config) (string, bool, error) {
+		aliases := NormalizeOwnerAliases(config.Inbox.OwnerAliases)
+		return marshal(aliases), len(aliases) > 0, nil
+	},
+}
+
 var registry = []Setting{
 	stringSetting("chat.token", "", true, func(config *Config) *string { return &config.Chat.Token }),
 	integerSetting("chat.group_id", int64(0), math.MinInt64, math.MaxInt64, func(config *Config) *int64 { return &config.Chat.GroupID }),
@@ -466,6 +485,7 @@ var registry = []Setting{
 	stringSetting(KeyUserClientAPIHash, "", true, func(config *Config) *string { return &config.Inbox.UserClientAPIHash }),
 	boolSetting("inbox.advice_enabled", false, func(config *Config) *bool { return &config.Inbox.AdviceEnabled }),
 	onByDefault(boolSetting("inbox.show_tab", false, func(config *Config) *bool { return &config.Inbox.ShowTab })),
+	ownerAliases,
 	boolSetting("features.todo_sync", false, func(config *Config) *bool { return &config.Features.TodoSync }),
 	boolSetting("features.advice_send", false, func(config *Config) *bool { return &config.Features.AdviceSend }),
 	boolSetting("features.advice_auto_ask", false, func(config *Config) *bool { return &config.Features.AdviceAutoAsk }),

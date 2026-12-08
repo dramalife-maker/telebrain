@@ -374,3 +374,23 @@ func Test_Receiver_RemembersTheChatTitlesItObserves(t *testing.T) {
 		t.Fatalf("title %q %v, unnamed %v", got, found, unnamedFound)
 	}
 }
+
+// Feature: 使用者帳號收訊
+//
+//	Scenario: 連上後記住登入者，斷線後仍保留
+//	  Given 來源回報登入者 42
+//	  When 收訊啟動後停止
+//	  Then Hub 仍回得出該登入者
+func Test_Receiver_RemembersTheOperator(t *testing.T) {
+	source := &fakeSource{script: []step{message(1)}}
+	record, hub := &recorder{}, userclient.NewHub()
+
+	cancel, done := runInBackground(t, newReceiver(&connections{results: []any{source}}, record, hub))
+	waitUntil(t, "the message", func() bool { return len(record.seen()) == 1 })
+	cancel()
+	done()
+
+	if operator := hub.Operator(); operator.UserID != 42 {
+		t.Fatalf("operator %+v", operator)
+	}
+}

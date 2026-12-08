@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"telebrain/domain/agent"
 )
@@ -31,6 +32,19 @@ type SaveOptions struct {
 // ReservedTokenPrefix starts the run tokens of the short-lived agents; the MCP token of the settings must not.
 const ReservedTokenPrefix = "telebrain-run-"
 
+// checkOwnerAliases names the first alias that breaks the limits; empty when none does.
+func checkOwnerAliases(aliases []string) string {
+	for index, alias := range NormalizeOwnerAliases(aliases) {
+		if index == MaxOwnerAliases {
+			return fmt.Sprintf("稱呼最多 %d 個，「%s」起超過上限", MaxOwnerAliases, alias)
+		}
+		if length := utf8.RuneCountInString(alias); length < MinOwnerAliasChars || length > MaxOwnerAliasChars {
+			return fmt.Sprintf("稱呼「%s」須為 %d 到 %d 個字", alias, MinOwnerAliasChars, MaxOwnerAliasChars)
+		}
+	}
+	return ""
+}
+
 // ValidateForSave checks required fields, ranges, structure and port availability.
 func (config Config) ValidateForSave(options SaveOptions) []FieldError {
 	var errors []FieldError
@@ -40,6 +54,9 @@ func (config Config) ValidateForSave(options SaveOptions) []FieldError {
 		}
 	}
 
+	if message := checkOwnerAliases(config.Inbox.OwnerAliases); message != "" {
+		check(ownerAliasesKey, true, message)
+	}
 	check("chat.token", strings.TrimSpace(config.Chat.Token) == "", "Telegram bot token 不得為空")
 	check("chat.token", config.Chat.Token == SecretMask, SecretMask+" 為遮罩保留值，不得作為 token")
 	check("mcp.token", strings.TrimSpace(config.MCP.Token) == "", "MCP token 不得為空")

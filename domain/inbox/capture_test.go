@@ -1,6 +1,7 @@
 package inbox_test
 
 import (
+	"reflect"
 	"testing"
 
 	"telebrain/domain/inbox"
@@ -70,5 +71,42 @@ func Test_ShouldCapture_EmptyWhitelistsListenToNothing(t *testing.T) {
 
 	if dm || group {
 		t.Fatalf("dm %v, group %v", dm, group)
+	}
+}
+
+// Feature: 稱呼讓群組訊息被擷取
+//
+//	Scenario: 群組裡別人的訊息含任一稱呼（不分大小寫）就擷取；紀錄依 @ > 回覆 > 稱呼標記；自己送出的不判斷
+//	  Given 稱呼 ["Power","老大"]、白名單群組與私訊
+//	  When 呼叫 ShouldCapture
+//	  Then 只提稱呼的訊息被擷取並標 alias；沒有稱呼、@、回覆的不擷取；outgoing 沒有 to_owner
+//
+// spectra-scenario: inbox-proactive-advice / Message naming the owner is captured
+func Test_ShouldCapture_OwnerAliases(t *testing.T) {
+	config := settingsdomain.InboxConfig{DMWhitelist: whitelist(111), GroupWhitelist: whitelist(-100), OwnerAliases: []string{"Power", "老大"}}
+	group := func(body string) userclient.Observed {
+		return userclient.Observed{MessageID: 1, ChatID: -100, IsGroup: true, Text: &body}
+	}
+	both, replied, own, direct := group("power 看一下"), group("老大看一下"), group("我是 Power"), userclient.Observed{MessageID: 1, ChatID: 111, Text: text("老大在嗎")}
+	both.MentionsOperator, replied.RepliesToOperator, own.Outgoing = true, true, true
+	cases := map[string]struct {
+		input userclient.Observed
+		want  *inbox.ToOwner
+		kept  bool
+	}{
+		"alias, other letter case": {group("power 那邊要重做 mock"), &inbox.ToOwner{Kind: inbox.AddressedByAlias, Alias: "Power"}, true},
+		"first alias of the list":  {group("老大和 POWER"), &inbox.ToOwner{Kind: inbox.AddressedByAlias, Alias: "Power"}, true},
+		"nothing about the owner":  {group("午餐吃什麼"), nil, false},
+		"mention over alias":       {both, &inbox.ToOwner{Kind: inbox.AddressedByMention}, true},
+		"reply over alias":         {replied, &inbox.ToOwner{Kind: inbox.AddressedByReply}, true},
+		"outgoing":                 {own, nil, true},
+		"direct message":           {direct, &inbox.ToOwner{Kind: inbox.AddressedByAlias, Alias: "老大"}, true},
+	}
+	for name, testCase := range cases {
+		record, kept := inbox.ShouldCapture(config, testCase.input)
+
+		if kept != testCase.kept || !reflect.DeepEqual(record.ToOwner, testCase.want) {
+			t.Errorf("%s: kept %v, to_owner %+v", name, kept, record.ToOwner)
+		}
 	}
 }

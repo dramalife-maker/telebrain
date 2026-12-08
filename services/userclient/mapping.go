@@ -1,6 +1,7 @@
 package userclient
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -110,12 +111,38 @@ func observe(message *tg.Message, entities tg.Entities, operator userclient.Oper
 	if header, hasHeader := message.GetReplyTo(); hasHeader {
 		observed.ReplyTo, observed.ThreadID = repliesOf(header)
 	}
-	mentioned := message.Mentioned
-	if operator.Username != nil && *operator.Username != "" {
-		mentioned = mentioned || strings.Contains(strings.ToLower(message.Message), strings.ToLower("@"+*operator.Username))
+	if !outgoing {
+		// Telegram flags a mention and a reply to the user alike
+		named := namesOperator(message, operator)
+		observed.RepliesToOperator = !named && message.Mentioned && repliesToMessage(message)
+		observed.MentionsOperator = named || (message.Mentioned && !observed.RepliesToOperator)
 	}
-	observed.MentionsOperator = !outgoing && mentioned
 	return observed, true
+}
+
+// namesOperator reports whether the message holds the @username of the operator or a mention entity of their account.
+func namesOperator(message *tg.Message, operator userclient.Operator) bool {
+	if operator.Username != nil && *operator.Username != "" &&
+		strings.Contains(strings.ToLower(message.Message), strings.ToLower("@"+*operator.Username)) {
+		return true
+	}
+	return slices.ContainsFunc(message.Entities, func(entity tg.MessageEntityClass) bool {
+		named, isName := entity.(*tg.MessageEntityMentionName)
+		return isName && named.UserID == operator.UserID
+	})
+}
+
+// repliesToMessage reports whether the message answers a message; the header of a plain message of a forum topic only
+// names the topic.
+func repliesToMessage(message *tg.Message) bool {
+	class, hasReply := message.GetReplyTo()
+	header, isHeader := class.(*tg.MessageReplyHeader)
+	if !hasReply || !isHeader {
+		return false
+	}
+	_, hasTarget := header.GetReplyToMsgID()
+	_, hasTop := header.GetReplyToTopID()
+	return hasTarget && (!header.ForumTopic || hasTop)
 }
 
 // repliesOf reads the reply target and the forum topic from a reply header: a topic message names its topic by the top

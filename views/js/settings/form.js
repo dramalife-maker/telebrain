@@ -74,6 +74,7 @@ function collectFields() {
     },
     inbox: {
       digest_times: val('f-inbox.digest_times').split(',').map(s => s.trim()).filter(Boolean),
+      owner_aliases: val('f-inbox.owner_aliases').split(/[,，、]/).map(s => s.trim()).filter(Boolean),
       raw_retention_days: num('f-inbox.raw_retention_days'),
       summary_retention_days: num('f-inbox.summary_retention_days'),
       processed_retention_days: num('f-inbox.processed_retention_days'),
@@ -159,6 +160,7 @@ function fillForm(config) {
   const inbox = config.inbox || {};
   window.__inboxUserClientConfigured = !!inbox.user_client_configured;
   setVal('f-inbox.digest_times', (inbox.digest_times || []).join(', '));
+  setVal('f-inbox.owner_aliases', (inbox.owner_aliases || []).join(', '));
   setVal('f-inbox.raw_retention_days', inbox.raw_retention_days);
   setVal('f-inbox.summary_retention_days', inbox.summary_retention_days);
   setVal('f-inbox.processed_retention_days', inbox.processed_retention_days);

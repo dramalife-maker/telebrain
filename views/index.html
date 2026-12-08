@@ -433,6 +433,13 @@
             </div>
             <p class="hint" style="margin-left:0">儲存後立即生效，不用重啟。關閉只是藏起頁籤，收件匣照常運作。</p>
           </div>
+          <div class="settings-card">
+            <div class="row">
+              <label for="f-inbox.owner_aliases">別人怎麼稱呼你</label>
+              <input id="f-inbox.owner_aliases" type="text" placeholder="例如：Power, 小林" autocomplete="off">
+            </div>
+            <p class="hint" style="margin-left:0">以逗號分隔，最多 10 個、每個 2–20 字。群組裡提到這些稱呼的訊息也會收進來。請只列夠獨特的稱呼，像「老闆」這種常見詞可能收進很多不相干的訊息。</p>
+          </div>
           <div id="inbox-disconnected-note" class="settings-card inbox-disconnected" role="status" hidden>
             <span>個人帳號已斷線，收件匣暫停收訊。</span>
             <button type="button" id="inbox-disconnected-relogin" class="secondary">重新登入</button>

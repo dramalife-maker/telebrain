@@ -66,10 +66,47 @@ func compareRecords(a, b *Record) int {
 	return cmp.Compare(a.MessageID, b.MessageID)
 }
 
-// FormatLine is the snapshot line "[date] from sender (ID: n, inbound|outbound): text". Sender and text pass through
+// InboundSenders are the names of the others who wrote among records, as an alias mark compares them.
+func InboundSenders(records []Record) []string {
+	var names []string
+	for _, record := range records {
+		if record.Direction == In && record.From != nil {
+			names = append(names, *record.From)
+		}
+	}
+	return names
+}
+
+// addressMark says how an incoming record is addressed to the owner; empty when it is not. An alias is uncertain when
+// another sender of senders has a name that holds it.
+func (r Record) addressMark(senders []string) string {
+	if r.Direction == Out || r.ToOwner == nil {
+		return ""
+	}
+	switch r.ToOwner.Kind {
+	case AddressedByMention:
+		return "（@你）"
+	case AddressedByReply:
+		return "（回覆你）"
+	case AddressedByAlias:
+		alias, lower := sanitizeUntrustedField(r.ToOwner.Alias), strings.ToLower(r.ToOwner.Alias)
+		namesake := slices.ContainsFunc(senders, func(sender string) bool {
+			return (r.From == nil || sender != *r.From) && strings.Contains(strings.ToLower(sender), lower)
+		})
+		if namesake {
+			return "（提到「" + alias + "」，群組裡有同名的人）"
+		}
+		return "（提到你：" + alias + "）"
+	default:
+		return ""
+	}
+}
+
+// FormatLine is the snapshot line "[date] from sender (ID: n, inbound|outbound): text", with the address mark of the
+// record before the colon; senders are the names InboundSenders gives of the records it belongs to. Sender and text pass through
 // sanitizeUntrustedField, so a line is one line and holds no angle bracket. The sender is cut at 128 runes. Text
 // longer than maxTextLen runes is cut there and followed by " [TRUNCATED]".
-func (r Record) FormatLine(maxTextLen int) string {
+func (r Record) FormatLine(maxTextLen int, senders ...string) string {
 	direction := "inbound"
 	if r.Direction == Out {
 		direction = "outbound"
@@ -82,13 +119,13 @@ func (r Record) FormatLine(maxTextLen int) string {
 	if runeCount(text) > maxTextLen {
 		text = takeRunes(text, maxTextLen) + " [TRUNCATED]"
 	}
-	return fmt.Sprintf("[%s] from %s (ID: %d, %s): %s", r.Date, takeRunes(sender, senderChars), r.MessageID, direction, text)
+	return fmt.Sprintf("[%s] from %s (ID: %d, %s)%s: %s", r.Date, takeRunes(sender, senderChars), r.MessageID, direction, r.addressMark(senders), text)
 }
 
 // BoundedLine is the snapshot line within budget runes, with the text at most 1000 runes. ok is false when the budget
 // leaves no room for any text.
-func (r Record) BoundedLine(budget int) (line string, ok bool) {
-	overhead := runeCount(r.FormatLine(0))
+func (r Record) BoundedLine(budget int, senders ...string) (line string, ok bool) {
+	overhead := runeCount(r.FormatLine(0, senders...))
 	if budget < overhead {
 		return "", false
 	}
@@ -96,7 +133,7 @@ func (r Record) BoundedLine(budget int) (line string, ok bool) {
 	if textBudget == 0 {
 		return "", false
 	}
-	return r.FormatLine(textBudget), true
+	return r.FormatLine(textBudget, senders...), true
 }
 
 // SnapshotFromAnchorRecords is the snapshot of anchor records: their lines joined by newlines, the source of every
@@ -104,10 +141,13 @@ func (r Record) BoundedLine(budget int) (line string, ok bool) {
 // one getting what the earlier lines left over.
 func SnapshotFromAnchorRecords(anchors []*Record) (snapshot string, sources []SourceRef, maxMessageID int64) {
 	remaining := MaxSerializedChars
-	var lines []string
+	var lines, senders []string
+	for _, record := range anchors {
+		senders = append(senders, InboundSenders([]Record{*record})...)
+	}
 	for index, record := range anchors {
 		quota := remaining / (len(anchors) - index)
-		line, ok := record.BoundedLine(max(quota-1, 0))
+		line, ok := record.BoundedLine(max(quota-1, 0), senders...)
 		if !ok {
 			continue
 		}
@@ -192,7 +232,8 @@ type snapshotLine struct {
 }
 
 // SnapshotLineDirection is the direction a snapshot line states structurally. Only the first
-// "(ID: n, inbound|outbound): " within 128 runes after "] from " counts; the sender name and the text are not read.
+// "(ID: n, inbound|outbound): " within 128 runes after "] from " counts, an inbound one also followed by an address mark;
+// the sender name and the text are not read.
 func SnapshotLineDirection(line string) (Direction, bool) {
 	_, direction, ok := snapshotLineHead(line)
 	return direction, ok
@@ -228,7 +269,7 @@ func snapshotLineHead(line string) (int64, Direction, bool) {
 		}
 		tail := string(rest[cursor:])
 		switch {
-		case strings.HasPrefix(tail, ", inbound): "):
+		case strings.HasPrefix(tail, ", inbound): "), strings.HasPrefix(tail, ", inbound)（"):
 			return id, In, true
 		case strings.HasPrefix(tail, ", outbound): "):
 			return id, Out, true
@@ -291,8 +332,9 @@ func (batch AdviceBatch) BuildReevalInput(records []Record, inboundTriggers bool
 	slices.SortStableFunc(newer, compareRecords)
 	var triggering strings.Builder
 	var others []string
+	senders := InboundSenders(slices.DeleteFunc(slices.Clone(records), func(record Record) bool { return record.ChatID != batch.SourceChatID }))
 	for _, record := range newer {
-		line := record.FormatLine(recordTextChars)
+		line := record.FormatLine(recordTextChars, senders...)
 		if batch.RecordTriggers(*record, inboundTriggers) {
 			triggering.WriteString(line)
 			triggering.WriteByte('\n')

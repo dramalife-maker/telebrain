@@ -394,3 +394,29 @@ func Test_SaveConfig_Handle_ShowTabAloneIsNotPending(t *testing.T) {
 		t.Fatalf("pending counts = %v", counts)
 	}
 }
+
+// Feature: 儲存設定
+//
+//	Scenario: 稱呼超過 10 個時拒存；請求沒帶 inbox.owner_aliases 時保留原值
+//	  Given 已儲存稱呼 ["Power"]
+//	  When 儲存 11 個稱呼，再儲存一份沒帶稱呼的設定
+//	  Then 第一次回欄位錯誤且沒有寫入；第二次保留原稱呼
+//
+// spectra-scenario: inbox-proactive-advice / Too many aliases are refused
+func Test_SaveConfig_Handle_OwnerAliases(t *testing.T) {
+	stored := buildValidConfig()
+	stored.Inbox.OwnerAliases = []string{"Power"}
+	repository := &memoryRepository{result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: stored}}
+	handler := command.NewSaveConfig(repository, &fakeRuntime{isPortFree: true})
+	tooMany := buildValidConfig()
+	tooMany.Inbox.OwnerAliases = []string{"a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "b1", "b2"}
+
+	refused := handler.Handle(context.Background(), dto.SaveConfigInput{Config: tooMany, HasOwnerAliases: true})
+	written := repository.saved
+	omitted := handler.Handle(context.Background(), dto.SaveConfigInput{Config: buildValidConfig()})
+
+	var validation *dto.ValidationError
+	if !errors.As(refused, &validation) || written != nil || omitted != nil || repository.saved == nil || !slices.Equal(repository.saved.Inbox.OwnerAliases, []string{"Power"}) {
+		t.Fatalf("refused %v, written %v, omitted %v", refused, written != nil, omitted)
+	}
+}
