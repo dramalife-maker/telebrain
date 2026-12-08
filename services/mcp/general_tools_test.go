@@ -2,10 +2,12 @@ package mcp_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -134,21 +136,62 @@ func Test_DatetimeAdd(t *testing.T) {
 
 // Feature: 專案工具
 //
-//	Scenario: project_list 列出已啟用專案與讀寫模式；沒有專案時說明如何提議（go-mcp-tools: Datetime, project and send_file tool parity）
-//	  Given 兩個已啟用專案（一個可寫、描述空白）與一個停用專案；另一組沒有專案
+//	Scenario: project_list 以 JSON 列出已啟用專案的名稱、路徑、可寫與描述；沒有專案時帶提示（go-mcp-tools: project_list shows each project's path）
+//	  Given 可寫且有描述、唯讀無描述、停用的專案；另一組沒有專案
 //	  When 呼叫 project_list
-//	  Then 每行為「名稱 [可寫|唯讀] 描述」去掉結尾空白，不含停用專案；沒有專案時回「還沒有註冊任何專案…」
+//	  Then projects 依序是兩個啟用專案的四個欄位，沒有 hint；沒有專案時 projects 為空陣列並帶 hint
+//
+// spectra-scenario: go-mcp-tools / Projects are listed with their paths
+// spectra-scenario: go-mcp-tools / No project
 func Test_ProjectList(t *testing.T) {
 	full, _, _ := generalTools(t, []project.Project{
-		{Name: "alpha", Enabled: true, Writable: true, Description: "第一個"}, {Name: "beta", Enabled: true}, {Name: "off", Enabled: false, Description: "停用"},
+		{Name: "notes", Path: `D:\work\notes`, Enabled: true, Writable: true, Description: "筆記"},
+		{Name: "docs", Path: `D:\work\docs`, Enabled: true, Description: " \n"},
+		{Name: "off", Path: `D:\work\off`, Enabled: false, Description: "停用"},
 	})
 	empty, _, _ := generalTools(t, nil)
 
-	if got := full.ProjectList(t.Context()); got != "alpha [可寫] 第一個\nbeta [唯讀]" {
-		t.Errorf("listed = %q", got)
+	listed, none := decodeProjects(t, full.ProjectList(t.Context())), empty.ProjectList(t.Context())
+
+	want := map[string]any{"projects": []any{
+		map[string]any{"name": "notes", "path": `D:\work\notes`, "writable": true, "description": "筆記"},
+		map[string]any{"name": "docs", "path": `D:\work\docs`, "writable": false, "description": ""},
+	}}
+	if !reflect.DeepEqual(listed, want) {
+		t.Errorf("listed = %v", listed)
 	}
-	if got := empty.ProjectList(t.Context()); got != "還沒有註冊任何專案，所以現在沒辦法派工。可以用 project_propose 提議一個。" {
-		t.Errorf("empty = %q", got)
+	if none != `{"projects":[],"hint":"還沒有註冊任何專案。可以用 project_propose 提議一個。"}` {
+		t.Errorf("empty = %q", none)
+	}
+}
+
+func decodeProjects(t *testing.T, answer string) map[string]any {
+	t.Helper()
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(answer), &decoded); err != nil {
+		t.Fatalf("not JSON: %q", answer)
+	}
+	return decoded
+}
+
+// Feature: 專案工具
+//
+//	Scenario: 列出的路徑是 send_file 判斷用的解析結果
+//	  Given 一個以未整理過的寫法登記、資料夾存在的專案
+//	  When 呼叫 project_list
+//	  Then 路徑是 project.ResolvePath 的結果
+func Test_ProjectList_ShowsTheResolvedPath(t *testing.T) {
+	registered := t.TempDir() + string(filepath.Separator) + "."
+	resolved, err := project.ResolvePath(registered)
+	if err != nil || resolved == registered {
+		t.Fatalf("resolve %q = %q, %v", registered, resolved, err)
+	}
+	tools, _, _ := generalTools(t, []project.Project{{Name: "alpha", Path: registered, Enabled: true}})
+
+	entries, _ := decodeProjects(t, tools.ProjectList(t.Context()))["projects"].([]any)
+
+	if len(entries) != 1 || entries[0].(map[string]any)["path"] != resolved {
+		t.Errorf("listed = %v, want path %q", entries, resolved)
 	}
 }
 

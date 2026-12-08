@@ -1,6 +1,8 @@
 package contracttests
 
 import (
+	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,7 +17,7 @@ func Test_ProjectTools_ListAndPropose(t *testing.T) {
 	client := inst.NewMCPClient(ctx, t)
 
 	empty := inst.CallTool(ctx, t, client, "project_list", nil)
-	if !strings.Contains(empty, "還沒有註冊任何專案") {
+	if empty != `{"projects":[],"hint":"還沒有註冊任何專案。可以用 project_propose 提議一個。"}` {
 		t.Fatalf("empty project_list = %q", empty)
 	}
 
@@ -54,7 +56,11 @@ func Test_ProjectTools_ListAndPropose(t *testing.T) {
 	})
 	client2 := inst2.NewMCPClient(ctx2, t)
 	listed := inst2.CallTool(ctx2, t, client2, "project_list", nil)
-	if !strings.Contains(listed, "alpha") || !strings.Contains(listed, "可寫") {
+	var answer struct {
+		Projects []map[string]any `json:"projects"`
+	}
+	if err := json.Unmarshal([]byte(listed), &answer); err != nil || len(answer.Projects) != 1 || !maps.Equal(answer.Projects[0],
+		map[string]any{"name": "alpha", "path": projectPath(inst2, "alpha"), "writable": true, "description": "第一個"}) {
 		t.Fatalf("project_list = %q", listed)
 	}
 	exists := inst2.CallTool(ctx2, t, client2, "project_propose", map[string]any{

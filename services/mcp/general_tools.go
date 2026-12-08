@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -182,27 +183,45 @@ func addMonths(moment time.Time, months int) time.Time {
 	return time.Date(year, month, min(moment.Day(), last), moment.Hour(), moment.Minute(), moment.Second(), 0, time.UTC)
 }
 
-// ProjectList is project_list: the enabled projects and whether they are writable.
+// projectListEntry is one project of the project_list answer; Path is the one send_file checks against, or the stored one
+// when it cannot be resolved.
+type projectListEntry struct {
+	Name        string `json:"name"`
+	Path        string `json:"path"`
+	Writable    bool   `json:"writable"`
+	Description string `json:"description"`
+}
+
+// ProjectList is project_list: the enabled projects as the JSON {"projects":[...]}, with a hint when there is none.
 func (tools *GeneralTools) ProjectList(ctx context.Context) string {
 	listed, err := tools.projects.Handle(ctx)
 	if err != nil {
 		return "錯誤：" + err.Error()
 	}
-	var lines []string
+	answer := struct {
+		Projects []projectListEntry `json:"projects"`
+		Hint     string             `json:"hint,omitempty"`
+	}{Projects: []projectListEntry{}}
 	for _, entry := range listed {
 		if !entry.Enabled {
 			continue
 		}
-		mode := "唯讀"
-		if entry.Writable {
-			mode = "可寫"
+		path, err := project.ResolvePath(entry.Path)
+		if err != nil {
+			path = entry.Path
 		}
-		lines = append(lines, strings.TrimRight(fmt.Sprintf("%s [%s] %s", entry.Name, mode, entry.Description), " \t\r\n"))
+		answer.Projects = append(answer.Projects, projectListEntry{
+			Name: entry.Name, Path: path, Writable: entry.Writable, Description: strings.TrimSpace(entry.Description),
+		})
 	}
-	if len(lines) == 0 {
-		return "還沒有註冊任何專案，所以現在沒辦法派工。可以用 project_propose 提議一個。"
+	if len(answer.Projects) == 0 {
+		answer.Hint = "還沒有註冊任何專案。可以用 project_propose 提議一個。"
 	}
-	return strings.Join(lines, "\n")
+	encoded, err := json.Marshal(answer)
+	if err != nil {
+		return "錯誤：" + err.Error()
+	}
+	return string(encoded)
 }
 
 // ProjectProposeArguments are the arguments of project_propose.

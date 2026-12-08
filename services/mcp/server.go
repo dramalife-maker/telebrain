@@ -140,7 +140,7 @@ func registerGeneralTools(server *toolServer, tools *GeneralTools) {
 			property{"months", integerSchema("要加減的月數，可為負數；用日曆加法。")},
 			property{"years", integerSchema("要加減的年數，可為負數。")}),
 		tools.DatetimeAdd)
-	register(server, "project_list", "列出已啟用的專案與是否可寫。各 agent 能改哪些專案看它自己的可存取清單（設定 → Agent）。要加新專案用 project_propose。",
+	register(server, "project_list", "列出已啟用的專案（JSON：name、path、writable、description）。path 是絕對路徑，可直接用來組 send_file 的 path。各 agent 能改哪些專案看它自己的可存取清單（設定 → Agent）。要加新專案用 project_propose。",
 		objectSchema(nil), func(ctx context.Context, _ struct{}) string { return tools.ProjectList(ctx) })
 	register(server, "project_propose", "提議註冊一個新專案，等使用者在聊天軟體上按確認。只能註冊成唯讀；不會直接生效。",
 		objectSchema([]string{"name", "path", "reason"},
