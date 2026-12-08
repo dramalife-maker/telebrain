@@ -2434,6 +2434,9 @@
   .account-readfirst-row, #view-settings .readfirst-row { display: flex; flex-direction: column; align-items: stretch; gap: 10px; padding: 14px 18px; margin: 0; border-bottom: 1px solid var(--divider); background: var(--surface); max-width: 820px; }
   .readfirst-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px 16px; }
   .readfirst-summary > label { flex: 0 0 160px; color: var(--muted); font-size: var(--font-body); }
+  /* settings-action-row 是設定卡片裡只有按鈕、沒有欄位的列；版面必須與 readfirst-row 對齊 */
+  #view-settings .settings-action-row { gap: 16px; padding: 14px 18px; margin: 0; border-bottom: 1px solid var(--divider); background: var(--surface); max-width: 820px; }
+  #view-settings .settings-action-row > label { flex: 0 0 160px; color: var(--muted); font-size: var(--font-body); }
   .readfirst-value { flex: 1; min-width: 160px; overflow-wrap: anywhere; white-space: pre-wrap; }
   .readfirst-edit, .readfirst-cancel, .readfirst-confirm, .readfirst-expand, .readfirst-summary > [data-readfirst-keep] { font-size: var(--font-secondary); padding: 4px 10px; min-height: 32px; }
   .readfirst-editor .briefing-editor { width: 100%; }
