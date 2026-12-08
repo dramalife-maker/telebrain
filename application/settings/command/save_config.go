@@ -98,6 +98,9 @@ func (command *SaveConfig) prepare(ctx context.Context, input dto.SaveConfigInpu
 		if !input.HasHabitLearning {
 			config.Features.HabitLearning = original.Features.HabitLearning
 		}
+		if !input.HasCoworkerBot {
+			config.Features.CoworkerBot = original.Features.CoworkerBot
+		}
 		if !input.HasMiniApp {
 			config.MiniApp = original.MiniApp
 		}
@@ -105,6 +108,13 @@ func (command *SaveConfig) prepare(ctx context.Context, input dto.SaveConfigInpu
 			config.Brain.DisplayName = original.Brain.DisplayName
 		}
 		config.MCP.Token = original.MCP.Token
+		// 沒帶類型的聊天沿用儲存的類型與標籤
+		for chatID, access := range config.Chat.Allowed {
+			if before, isStored := original.Chat.Allowed[chatID]; isStored && access.Kind == "" {
+				access.Kind, access.MemoryTags = before.Kind, before.MemoryTags
+				config.Chat.Allowed[chatID] = access
+			}
+		}
 		config.FollowRenamedBrain(original.Agents)
 	} else {
 		if config.Chat.Token == settingsdomain.SecretMask {
@@ -132,6 +142,11 @@ func (command *SaveConfig) prepare(ctx context.Context, input dto.SaveConfigInpu
 	}
 
 	// 3. 驗證
+	for chatID, access := range config.Chat.Allowed {
+		if access.Kind != "" {
+			config.Chat.Allowed[chatID] = access.Normalized()
+		}
+	}
 	config.NormalizeAgentHomes()
 	if fieldErrors := config.ValidateForSave(settingsdomain.SaveOptions{
 		IsPortAvailable: command.runtime.IsPortAvailable,

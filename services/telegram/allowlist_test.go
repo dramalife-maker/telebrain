@@ -77,3 +77,19 @@ func Test_IncomingThreadID_Table(t *testing.T) {
 		})
 	}
 }
+
+// Feature: 同事群組不走信任路由
+//
+//	Scenario: 同事群組的使用者在信任路由與按鈕上都不被接受
+//	  Given 群組 -300 是同事群組、使用者 7 在名單
+//	  When 檢查訊息與按鈕
+//	  Then 兩者都拒絕
+//
+// spectra-scenario: coworker-bot / Feature off ignores the group
+func Test_Allowlist_CoworkerGroupsAreNotTrusted(t *testing.T) {
+	allowlist := telegram.NewAllowlist(settingsdomain.ChatConfig{Allowed: map[int64]settingsdomain.ChatAccess{-300: {UserIDs: []int64{7}, Kind: settingsdomain.ChatCoworker}}})
+
+	if allowlist.Admit(-300, 7, nil) || allowlist.AdmitPresser(-300, 7) {
+		t.Fatal("a coworker group is admitted as a trusted chat")
+	}
+}

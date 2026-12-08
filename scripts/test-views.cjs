@@ -1146,6 +1146,69 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: coworker-bot / Habit tag cannot be allowed
+    await check('allowed chats: a coworker group picks its readable memory tags, habit is disabled and the summary says so', async () => {
+      const allowedConfig = {
+        ...config,
+        chat: { ...config.chat, allowed: {
+          '-456': { label: '主場群組', user_ids: [123], require_mention: false, kind: 'trusted' },
+          '-300': { label: 'B 專案群', user_ids: [5], require_mention: true, kind: 'coworker', memory_tags: ['規格'] },
+        } },
+      };
+      const { context, page, calls, errors } = await fixture(browser, { config: allowedConfig, memoryTags: ['B 專案', '規格', '習慣'] });
+      await page.locator('[data-tool="settings"]').click();
+      const rows = page.locator('#allowed-rows .item-row');
+      const row = id => rows.filter({ has: page.locator('.allowed-summary-chat-id', { hasText: id }) });
+      assert.equal(await row('-456').locator('.allowed-summary-kind').textContent(), '信任');
+      assert.equal(await row('-300').locator('.allowed-summary-kind').textContent(), '同事群組');
+      assert.deepEqual(await row('-300').locator('.allowed-summary-tags span').allTextContents(), ['規格']);
+      assert.equal(await page.evaluate(() => settingsDirty()), false, 'loading is no change');
+
+      const group = row('-300');
+      await group.locator('.edit-row').click();
+      assert.equal(await group.getByRole('radio', { name: '同事群組' }).getAttribute('aria-checked'), 'true');
+      assert.match(await group.locator('.allowed-editor').innerText(), /同事群組一律要 @Bot 才回答/);
+      assert.equal(await group.locator('[data-f=mention]').isVisible(), false);
+      await group.locator('.allowed-tags button').first().waitFor();
+      const chips = () => group.locator('.allowed-tags button').evaluateAll(nodes => nodes.map(node => [node.textContent, node.getAttribute('aria-pressed'), node.disabled]));
+      assert.deepEqual(await chips(), [['B 專案', 'false', false], ['規格', 'true', false], ['習慣', 'false', true]]);
+      await group.getByRole('button', { name: 'B 專案', exact: true }).click();
+      assert.equal(await page.evaluate(() => settingsDirty()), true);
+
+      const home = row('-456');
+      await home.locator('.edit-row').click();
+      assert.equal(await home.locator('.allowed-tags').isVisible(), false, 'a trusted chat has no tags');
+      await page.locator('#save-only').click();
+      await page.waitForFunction(() => document.getElementById('settings-change-count').textContent.startsWith('已儲存的變更尚未套用'));
+      let saved = calls.filter(call => call.path === '/settings/api/config').at(-1).body.chat.allowed;
+      assert.deepEqual(saved['-300'], { user_ids: [5], require_mention: true, label: 'B 專案群', kind: 'coworker', memory_tags: ['規格', 'B 專案'] });
+      assert.deepEqual(saved['-456'], { user_ids: [123], require_mention: false, label: '主場群組', kind: 'trusted' });
+
+      await group.getByRole('radio', { name: '信任聊天' }).click();
+      assert.equal(await group.locator('[data-f=mention]').isVisible(), true);
+      await page.locator('#save-only').click();
+      await page.waitForFunction(() => settingsChanges().length === 0);
+      saved = calls.filter(call => call.path === '/settings/api/config').at(-1).body.chat.allowed;
+      assert.deepEqual(saved['-300'], { user_ids: [5], require_mention: true, label: 'B 專案群', kind: 'trusted' });
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: coworker-bot / Feature off ignores the group
+    await check('coworker bot: the experimental switch is off by default and saved with the settings', async () => {
+      const { context, page, calls } = await fixture(browser, { config });
+      await page.locator('[data-tool="settings"]').click();
+      await page.locator('[data-section="features"]').click();
+      const toggle = page.locator('[id="f-features.coworker_bot"]');
+      assert.equal(await toggle.isChecked(), false);
+      assert.match(await page.locator('[data-section-panel="features"]').innerText(), /同事群組 Bot（實驗性）/);
+      await toggle.check();
+      await page.locator('#save-only').click();
+      await page.waitForFunction(() => document.getElementById('settings-change-count').textContent.startsWith('已儲存的變更尚未套用'));
+      assert.equal(calls.filter(call => call.path === '/settings/api/config').at(-1).body.features.coworker_bot, true);
+      await context.close();
+    });
+
     // spectra-scenario: settings-web-ui / Add a watched group without a wizard
     // spectra-scenario: settings-web-ui / Ticked chat keeps its title as label
     // spectra-scenario: inbox-capture / Pick from recent dialogs

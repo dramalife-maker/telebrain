@@ -248,7 +248,9 @@ CREATE TABLE IF NOT EXISTS chat_allowed (
     user_ids_json   TEXT    NOT NULL,
     require_mention INTEGER NOT NULL DEFAULT 0,
     thread_ids_json TEXT,
-    label           TEXT
+    label           TEXT,
+    kind            TEXT    NOT NULL DEFAULT 'trusted' CHECK (kind IN ('trusted','coworker')),
+    memory_tags_json TEXT   CHECK (memory_tags_json IS NULL OR (json_valid(memory_tags_json) AND json_type(memory_tags_json)='array' AND json_array_length(memory_tags_json) <= 10))
 );
 
 -- AI Provider：一種工具怎麼啟動。command 空白代表用 kind 預設指令；args_json 為 NULL 代表用 kind 預設 args，

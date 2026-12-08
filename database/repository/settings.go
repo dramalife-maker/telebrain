@@ -226,11 +226,17 @@ func assembleChatAccess(chat models.ChatAllowed) settingsdomain.ChatAccess {
 	if chat.ThreadIDs != nil {
 		threadIDs = chat.ThreadIDs.Data
 	}
+	var tags []string
+	if chat.MemoryTags != nil {
+		tags = chat.MemoryTags.Data
+	}
 	return settingsdomain.ChatAccess{
 		UserIDs:        chat.UserIDs.Data,
 		RequireMention: chat.RequireMention,
 		ThreadIDs:      threadIDs,
 		Label:          trimToNil(chat.Label),
+		Kind:           settingsdomain.ChatKind(chat.Kind),
+		MemoryTags:     tags,
 	}
 }
 
@@ -264,6 +270,11 @@ func assembleAgent(agent models.Agent, projects []int64) settingsdomain.AgentCon
 func buildChatAllowed(config settingsdomain.Config) []models.ChatAllowed {
 	chats := make([]models.ChatAllowed, 0, len(config.Chat.Allowed))
 	for chatID, access := range config.Chat.Allowed {
+		access = access.Normalized()
+		var tags *models.JSON[[]string]
+		if len(access.MemoryTags) > 0 {
+			tags = &models.JSON[[]string]{Data: access.MemoryTags}
+		}
 		var threadIDs *models.JSON[[]*int64]
 		if access.ThreadIDs != nil {
 			threadIDs = &models.JSON[[]*int64]{Data: access.ThreadIDs}
@@ -274,6 +285,8 @@ func buildChatAllowed(config settingsdomain.Config) []models.ChatAllowed {
 			RequireMention: access.RequireMention,
 			ThreadIDs:      threadIDs,
 			Label:          trimToNil(access.Label),
+			Kind:           string(access.Kind),
+			MemoryTags:     tags,
 		})
 	}
 	return chats

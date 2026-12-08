@@ -73,6 +73,50 @@ type ChatAccess struct {
 	RequireMention bool     `json:"require_mention"`
 	ThreadIDs      []*int64 `json:"thread_ids"`
 	Label          *string  `json:"label,omitempty"`
+	// Kind is empty in a request that does not carry it; stored entries have one of the two kinds.
+	Kind ChatKind `json:"kind,omitempty"`
+	// MemoryTags are the tags of the memories a coworker group may read; a trusted chat has none.
+	MemoryTags []string `json:"memory_tags,omitempty"`
+}
+
+// ChatKind is how the bot treats an allowed chat.
+type ChatKind string
+
+// The kinds of an allowed chat: a trusted chat talks to the brain; a coworker group only gets answers from the memories
+// of its tags.
+const (
+	ChatTrusted  ChatKind = "trusted"
+	ChatCoworker ChatKind = "coworker"
+)
+
+// Limits of the memory tags of a coworker group, the length in characters.
+const (
+	MaxCoworkerTags     = 10
+	MaxCoworkerTagChars = 30
+)
+
+// IsCoworker reports whether the chat is a coworker group.
+func (access ChatAccess) IsCoworker() bool { return access.Kind == ChatCoworker }
+
+// Normalized is the entry as it is stored: a missing kind is trusted, a coworker group requires a mention and has its tags
+// trimmed without repeats, and a trusted chat has no tags.
+func (access ChatAccess) Normalized() ChatAccess {
+	if access.Kind == "" {
+		access.Kind = ChatTrusted
+	}
+	if !access.IsCoworker() {
+		access.MemoryTags = nil
+		return access
+	}
+	access.RequireMention = true
+	var tags []string
+	for _, tag := range access.MemoryTags {
+		if tag = strings.TrimSpace(tag); tag != "" && !slices.Contains(tags, tag) {
+			tags = append(tags, tag)
+		}
+	}
+	access.MemoryTags = tags
+	return access
 }
 
 // MCPConfig describes the local HTTP listener.
@@ -190,6 +234,8 @@ type FeaturesConfig struct {
 	AdviceAutoAsk bool `json:"advice_auto_ask"`
 	// HabitLearning proposes habits from the owner's daily decisions and applies the confirmed ones to the advice.
 	HabitLearning bool `json:"habit_learning"`
+	// CoworkerBot answers the mentions of the coworker groups.
+	CoworkerBot bool `json:"coworker_bot"`
 }
 
 // AgentConfig is one agent: a name for work, the provider it runs on and how it uses it.

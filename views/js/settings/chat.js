@@ -59,6 +59,52 @@ function setAllowedRowExpanded(row, expanded) {
   row.dataset.expanded = expanded ? 'true' : 'false';
 }
 
+const ALLOWED_HABIT_TAG = '習慣';
+
+function allowedRowTags(row) {
+  return JSON.parse(row.dataset.tags || '[]');
+}
+
+// 同事群組的類型切換、固定的 mention 說明與可讀標籤。
+function renderAllowedKind(row) {
+  const coworker = row.dataset.kind === 'coworker';
+  for (const button of row.querySelectorAll('.allowed-kind button')) {
+    button.setAttribute('aria-checked', String(button.dataset.kind === row.dataset.kind));
+  }
+  for (const node of row.querySelectorAll('.allowed-coworker-only')) node.hidden = !coworker;
+  row.querySelector('[data-f=mention]').hidden = coworker;
+}
+
+// 標籤清單是現有標籤加上已勾選的；「習慣」永遠列出且不能勾。
+async function renderAllowedTags(row) {
+  if (row.dataset.kind !== 'coworker') return;
+  let known = [];
+  try {
+    const res = await fetch('/api/memories/tags');
+    const body = await res.json();
+    if (res.ok && body.ok) known = body.tags || [];
+  } catch (_) {}
+  const selected = allowedRowTags(row);
+  const tags = [...new Set([...known, ...selected])].filter(tag => tag !== ALLOWED_HABIT_TAG);
+  row.querySelector('.allowed-tags').replaceChildren(...[...tags, ALLOWED_HABIT_TAG].map(tag => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'allowed-tag';
+    button.textContent = tag;
+    button.disabled = tag === ALLOWED_HABIT_TAG;
+    button.setAttribute('aria-pressed', String(selected.includes(tag)));
+    button.onclick = () => {
+      const now = allowedRowTags(row);
+      const next = now.includes(tag) ? now.filter(other => other !== tag) : [...now, tag];
+      row.dataset.tags = JSON.stringify(next);
+      button.setAttribute('aria-pressed', String(next.includes(tag)));
+      updateAllowedRowSummary(row);
+      if (typeof updateSettingsState === 'function') updateSettingsState();
+    };
+    return button;
+  }));
+}
+
 function updateAllowedRowSummary(row) {
   const label = row.querySelector('[data-f=label]').value.trim();
   const chatId = row.querySelector('[data-f=chat-id]').value.trim();
@@ -75,6 +121,15 @@ function updateAllowedRowSummary(row) {
   if (chatEl) chatEl.textContent = chatId;
   if (userEl) userEl.textContent = userIds.length + ' 位使用者';
   if (topicEl) topicEl.textContent = threadText ? '話題 ' + threadText : '';
+  const coworker = row.dataset.kind === 'coworker';
+  const kindEl = row.querySelector('.allowed-summary-kind');
+  kindEl.textContent = coworker ? '同事群組' : '信任';
+  kindEl.classList.toggle('coworker', coworker);
+  row.querySelector('.allowed-summary-tags').replaceChildren(...(coworker ? allowedRowTags(row) : []).map(tag => {
+    const chip = document.createElement('span');
+    chip.textContent = tag;
+    return chip;
+  }));
 }
 
 function confirmDeleteAllowedRow(row) {
@@ -110,6 +165,8 @@ function addAllowedRow(chatId, access, expanded) {
         '<span class="allowed-summary-chat-id"></span>' +
         '<span class="allowed-summary-users"></span>' +
         '<span class="allowed-summary-topics"></span>' +
+        '<span class="allowed-summary-kind"></span>' +
+        '<span class="allowed-summary-tags"></span>' +
       '</div>' +
       '<div class="allowed-summary-actions">' +
         '<button type="button" class="edit-row"></button>' +
@@ -121,10 +178,15 @@ function addAllowedRow(chatId, access, expanded) {
         '<button type="button" class="edit-done"></button>' +
         '<button type="button" class="remove-row"></button>' +
       '</div>' +
+      '<div class="row"><label>類型</label><span class="allowed-kind" role="radiogroup" aria-label="類型">' +
+        '<button type="button" role="radio" data-kind="trusted">信任聊天</button><button type="button" role="radio" data-kind="coworker">同事群組</button></span></div>' +
+      '<p class="hint allowed-coworker-only">同事群組：Bot 只能讀下面勾選的記憶標籤與這個群組的對話，工具全部唯讀。</p>' +
       '<div class="row"><label>Chat ID</label><input data-f="chat-id" type="text"></div>' +
       '<div class="row"><label>名稱</label><input data-f="label" type="text"></div>' +
       '<div class="row"><label>使用者 ID</label><input data-f="user-ids" type="text"></div>' +
-      '<div class="row"><label>需要 mention</label><input data-f="mention" type="checkbox"></div>' +
+      '<div class="row"><label>需要 mention</label><input data-f="mention" type="checkbox"><span class="allowed-coworker-only allowed-fixed">同事群組一律要 @Bot 才回答</span></div>' +
+      '<div class="row allowed-coworker-only"><label>可讀的記憶標籤</label><div class="allowed-tags"></div></div>' +
+      '<p class="hint allowed-coworker-only">沒勾任何標籤時，Bot 只看群組對話。「習慣」永遠不能勾。</p>' +
       '<div class="row"><label>話題 ID（可選）</label><input data-f="threads" type="text"></div>' +
     '</div>';
 
@@ -133,6 +195,22 @@ function addAllowedRow(chatId, access, expanded) {
   row.querySelector('[data-f=user-ids]').value = (access.user_ids || []).join(', ');
   row.querySelector('[data-f=mention]').checked = !!access.require_mention;
   row.querySelector('[data-f=threads]').value = formatThreadList(access.thread_ids);
+  row.dataset.kind = access.kind === 'coworker' ? 'coworker' : 'trusted';
+  row.dataset.tags = JSON.stringify(access.memory_tags || []);
+  // 沒帶類型就存的設定由伺服器沿用原類型，所以讀進來沒有類型、也沒切換過的聊天不帶 kind
+  row.dataset.sendKind = access.kind || !chatId ? '1' : '';
+  for (const button of row.querySelectorAll('.allowed-kind button')) {
+    button.onclick = () => {
+      row.dataset.kind = button.dataset.kind;
+      row.dataset.sendKind = '1';
+      renderAllowedKind(row);
+      renderAllowedTags(row);
+      updateAllowedRowSummary(row);
+      if (typeof updateSettingsState === 'function') updateSettingsState();
+    };
+  }
+  renderAllowedKind(row);
+  renderAllowedTags(row);
 
   decorateButton(row.querySelector('.edit-row'), { icon: 'pencil', label: '編輯' });
   decorateButton(row.querySelector('.edit-done'), { icon: 'chevron-up', label: '收合' });
@@ -169,6 +247,14 @@ function collectAllowed() {
     if (label) access.label = label;
     const threads = parseThreadList(row.querySelector('[data-f=threads]').value);
     if (threads) access.thread_ids = threads;
+    if (row.dataset.kind === 'coworker') {
+      access.kind = 'coworker';
+      access.require_mention = true;
+      const tags = allowedRowTags(row);
+      if (tags.length) access.memory_tags = tags;
+    } else if (row.dataset.sendKind) {
+      access.kind = 'trusted';
+    }
     allowed[chatId] = access;
   }
   return allowed;

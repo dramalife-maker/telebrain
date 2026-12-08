@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"telebrain/domain/agent"
+	"telebrain/domain/memory"
 )
 
 // FieldError is one validation failure tied to a settings field.
@@ -191,6 +192,9 @@ func (chat ChatConfig) validate() error {
 	if _, isAllowed := chat.Allowed[chat.GroupID]; !isAllowed {
 		return fmt.Errorf("chat.group_id = %d 沒有出現在 chat.allowed 裡；group_id 也要有自己的白名單設定", chat.GroupID)
 	}
+	if chat.Allowed[chat.GroupID].IsCoworker() {
+		return fmt.Errorf("主場群組（chat.group_id = %d）不得設為同事群組", chat.GroupID)
+	}
 	isAdminKnown := false
 	for _, access := range chat.Allowed {
 		if slices.Contains(access.UserIDs, chat.AdminID) {
@@ -209,6 +213,22 @@ func (chat ChatConfig) validate() error {
 func (access ChatAccess) validate() error {
 	if len(access.UserIDs) == 0 {
 		return fmt.Errorf("user_ids 不得為空清單")
+	}
+	if access.Kind != "" && access.Kind != ChatTrusted && access.Kind != ChatCoworker {
+		return fmt.Errorf("kind 只能是 trusted 或 coworker")
+	}
+	if access.IsCoworker() {
+		if len(access.MemoryTags) > MaxCoworkerTags {
+			return fmt.Errorf("memory_tags 最多 %d 個", MaxCoworkerTags)
+		}
+		for _, tag := range access.MemoryTags {
+			if length := utf8.RuneCountInString(tag); length < 1 || length > MaxCoworkerTagChars {
+				return fmt.Errorf("memory_tags 的「%s」須為 1 到 %d 個字", tag, MaxCoworkerTagChars)
+			}
+			if tag == memory.TagHabit {
+				return fmt.Errorf("memory_tags 不得含「%s」", memory.TagHabit)
+			}
+		}
 	}
 	if access.ThreadIDs != nil {
 		if len(access.ThreadIDs) == 0 {

@@ -94,11 +94,16 @@ func Test_SettingsRepository_Load_ReturnsEmpty_NoRow(t *testing.T) {
 func Test_SettingsRepository_SaveThenLoad_RoundtripsConfig(t *testing.T) {
 	ctx, repository := newTemporaryRepository(t)
 	want := buildStoredConfig()
+	want.Chat.Allowed[-300] = settingsdomain.ChatAccess{UserIDs: []int64{5}, RequireMention: true, Kind: settingsdomain.ChatCoworker, MemoryTags: []string{"B 專案", "規格"}}
 
 	if err := repository.Save(ctx, want); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
 	result, err := repository.Load(ctx)
+	// a chat saved without a kind is trusted
+	for chatID, access := range want.Chat.Allowed {
+		want.Chat.Allowed[chatID] = access.Normalized()
+	}
 
 	if err != nil || result.State != settingsdomain.LoadStateLoaded {
 		t.Fatalf("Load = %+v, %v", result, err)

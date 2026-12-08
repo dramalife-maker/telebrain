@@ -19,6 +19,8 @@ type ChatAllowed struct {
 	RequireMention bool            // 群組是否需要提及才回應
 	ThreadIDs      *JSON[[]*int64] `gorm:"column:thread_ids_json"` // 允許的 topic id（空值代表 General）；NULL 為不限
 	Label          *string         // 顯示用名稱
+	Kind           string          // trusted 或 coworker（同事群組）
+	MemoryTags     *JSON[[]string] `gorm:"column:memory_tags_json"` // 同事群組可讀的記憶標籤；NULL 為沒有
 }
 
 // TableName returns the table name.

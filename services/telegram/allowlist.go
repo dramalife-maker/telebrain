@@ -19,7 +19,7 @@ func IncomingThreadID(messageThreadID *int64) *string {
 	return &threadID
 }
 
-// Allowlist decides which chats, senders and topics may talk to the bot.
+// Allowlist decides which chats, senders and topics may talk to the brain; a coworker group is in none.
 type Allowlist struct {
 	chats map[int64]chatAccess
 }
@@ -34,6 +34,10 @@ type chatAccess struct {
 func NewAllowlist(config settingsdomain.ChatConfig) *Allowlist {
 	allowlist := &Allowlist{chats: make(map[int64]chatAccess, len(config.Allowed))}
 	for chatID, access := range config.Allowed {
+		// a coworker group is not a trusted chat: nothing of it reaches the brain or its buttons
+		if access.IsCoworker() {
+			continue
+		}
 		entry := chatAccess{users: make(map[int64]struct{}, len(access.UserIDs))}
 		for _, userID := range access.UserIDs {
 			entry.users[userID] = struct{}{}

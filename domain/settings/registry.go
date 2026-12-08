@@ -490,6 +490,7 @@ var registry = []Setting{
 	boolSetting("features.advice_send", false, func(config *Config) *bool { return &config.Features.AdviceSend }),
 	boolSetting("features.advice_auto_ask", false, func(config *Config) *bool { return &config.Features.AdviceAutoAsk }),
 	boolSetting("features.habit_learning", false, func(config *Config) *bool { return &config.Features.HabitLearning }),
+	boolSetting("features.coworker_bot", false, func(config *Config) *bool { return &config.Features.CoworkerBot }),
 	boolSetting("miniapp.enabled", false, func(config *Config) *bool { return &config.MiniApp.Enabled }),
 	integerSetting("miniapp.port", DefaultMiniAppPort, 1, math.MaxUint16, func(config *Config) *uint16 { return &config.MiniApp.Port }),
 	stringSetting("miniapp.public_url", "", false, func(config *Config) *string { return &config.MiniApp.PublicURL }),

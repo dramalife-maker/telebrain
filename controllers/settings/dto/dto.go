@@ -54,6 +54,7 @@ type SaveConfigRequest struct {
 	HasAdviceSend    bool
 	HasAdviceAutoAsk bool
 	HasHabitLearning bool
+	HasCoworkerBot   bool
 	HasOwnerAliases  bool
 	HasMiniApp       bool
 	HasDisplayName   bool
@@ -93,6 +94,7 @@ func (request *SaveConfigRequest) UnmarshalJSON(data []byte) error {
 			_, decoded.HasAdviceSend = featureFields["advice_send"]
 			_, decoded.HasAdviceAutoAsk = featureFields["advice_auto_ask"]
 			_, decoded.HasHabitLearning = featureFields["habit_learning"]
+			_, decoded.HasCoworkerBot = featureFields["coworker_bot"]
 		}
 	}
 

@@ -91,6 +91,7 @@ function collectFields() {
       advice_send: el('f-features.advice_send').checked,
       advice_auto_ask: el('f-features.advice_auto_ask').checked,
       habit_learning: el('f-features.habit_learning').checked,
+      coworker_bot: el('f-features.coworker_bot').checked,
     },
     miniapp: {
       enabled: el('f-miniapp.enabled').checked,
@@ -149,6 +150,7 @@ function fillForm(config) {
   el('f-features.advice_send').checked = !!config.features?.advice_send;
   el('f-features.advice_auto_ask').checked = !!config.features?.advice_auto_ask;
   el('f-features.habit_learning').checked = !!config.features?.habit_learning;
+  el('f-features.coworker_bot').checked = !!config.features?.coworker_bot;
   const miniapp = config.miniapp || {};
   el('f-miniapp.enabled').checked = !!miniapp.enabled;
   setVal('f-miniapp.port', miniapp.port ?? 8767);

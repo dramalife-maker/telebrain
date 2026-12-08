@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"telebrain/application/settings/command"
@@ -418,5 +419,54 @@ func Test_SaveConfig_Handle_OwnerAliases(t *testing.T) {
 	var validation *dto.ValidationError
 	if !errors.As(refused, &validation) || written != nil || omitted != nil || repository.saved == nil || !slices.Equal(repository.saved.Inbox.OwnerAliases, []string{"Power"}) {
 		t.Fatalf("refused %v, written %v, omitted %v", refused, written != nil, omitted)
+	}
+}
+
+// Feature: 儲存設定
+//
+//	Scenario: 同事群組的規則：標籤不得含「習慣」、主場群組不得為同事群組、一律要 mention；請求沒帶類型時保留原類型
+//	  Given 已儲存群組 -300 是同事群組
+//	  When 分別存含「習慣」的標籤、把主場設成同事群組、沒帶類型的設定、帶 trusted 的設定
+//	  Then 前兩次拒存並指出原因；沒帶類型時保留同事群組與標籤；帶 trusted 時改回並清掉標籤
+//
+// spectra-scenario: coworker-bot / Habit tag cannot be allowed
+func Test_SaveConfig_Handle_CoworkerGroups(t *testing.T) {
+	withGroup := func(access settingsdomain.ChatAccess) settingsdomain.Config {
+		config := buildValidConfig()
+		config.Chat.Allowed[-300] = access
+		return config
+	}
+	coworker := settingsdomain.ChatAccess{UserIDs: []int64{5}, Kind: settingsdomain.ChatCoworker, MemoryTags: []string{"B 專案"}}
+	repository := &memoryRepository{result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: withGroup(coworker)}}
+	handler := command.NewSaveConfig(repository, &fakeRuntime{isPortFree: true})
+	save := func(config settingsdomain.Config) error {
+		return handler.Handle(context.Background(), dto.SaveConfigInput{Config: config})
+	}
+	habit := coworker
+	habit.MemoryTags = []string{"B 專案", "習慣"}
+	home := buildValidConfig()
+	home.Chat.GroupID = -300
+	home.Chat.Allowed[-300] = coworker
+
+	habitErr, homeErr := save(withGroup(habit)), save(home)
+	refusedWrite := repository.saved
+	keptErr := save(withGroup(settingsdomain.ChatAccess{UserIDs: []int64{5}}))
+	kept := repository.saved.Chat.Allowed[-300]
+	trustedErr := save(withGroup(settingsdomain.ChatAccess{UserIDs: []int64{5}, Kind: settingsdomain.ChatTrusted, MemoryTags: []string{"B 專案"}}))
+	trusted := repository.saved.Chat.Allowed[-300]
+
+	message := func(err error) string {
+		var validation *dto.ValidationError
+		if !errors.As(err, &validation) || len(validation.Fields) == 0 {
+			return ""
+		}
+		return validation.Fields[0].Message
+	}
+	if !strings.Contains(message(habitErr), "習慣") || !strings.Contains(message(homeErr), "主場") || refusedWrite != nil {
+		t.Fatalf("habit %v, home %v, written %v", habitErr, homeErr, refusedWrite != nil)
+	}
+	if keptErr != nil || !kept.IsCoworker() || !kept.RequireMention || !slices.Equal(kept.MemoryTags, []string{"B 專案"}) ||
+		trustedErr != nil || trusted.Kind != settingsdomain.ChatTrusted || trusted.MemoryTags != nil {
+		t.Fatalf("kept %+v %v, trusted %+v %v", kept, keptErr, trusted, trustedErr)
 	}
 }
