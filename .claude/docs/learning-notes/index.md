@@ -34,3 +34,4 @@
 | 2026-12-07 | [auto-send-from-owner-account](./2026-12-07/auto-send-from-owner-account.md) | 用擁有者帳號自動發訊：驗收只用假 client 與注入錯誤；模型輸出取最後一行再做確定性檢查；模型行為交擁有者實測 |
 | 2026-12-08 | [advice-title-stable-field](./2026-12-08/advice-title-stable-field.md) | 卡片標題與 AI 每輪重寫的摘要分開存；沿用舊值寫在 SQL 寫入層；舊資料退回與指紋相容要有測試 |
 | 2026-12-08 | [prompt-markers-not-forgeable](./2026-12-08/prompt-markers-not-forgeable.md) | 給模型的系統標記與行首格式，不受信任的寄件人／內文要剔除或轉換，只有系統寫得出；新增標記時檢查偽造與模仿行首 |
+| 2026-12-08 | [tool-output-matches-checker](./2026-12-08/tool-output-matches-checker.md) | 給 AI 拿去呼叫別的工具的值（路徑、id）要用檢查端同一函式算出並以測試鎖住；清單工具回 JSON；驗收途中規格改掉先清暫存 |
