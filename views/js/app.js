@@ -34,7 +34,7 @@ function refreshVisibleInbox() {
 
 function refreshVisibleContext() {
   if (activeTool !== 'data') return;
-  if (typeof memoryUi !== 'undefined' && (memoryUi.editingId || memoryUi.draft)) return;
+  if (typeof memoryDrawer !== 'undefined' && memoryDrawer) return;
   if (typeof showDataSection === 'function') {
     showDataSection(dataSection);
   }

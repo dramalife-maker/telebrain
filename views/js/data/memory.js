@@ -1,13 +1,14 @@
 const MEMORY_UNAVAILABLE = '服務未就緒，無法管理記憶';
+// 內容字數上限（去頭尾空白後），與 domain/memory.MaxChars 一致。
+const MEMORY_MAX_CHARS = 1200;
 // 標籤篩選值：空字串是全部，'none' 是無標籤，'tag:<名稱>' 是單一標籤。
-let memoryUi = { key: null, editingId: null, draft: false, query: '', tag: '', expiredOpen: false };
+let memoryUi = { key: null, query: '', tag: '', expiredOpen: false };
 
-// 結束編輯與草稿；同一情境的搜尋、篩選與展開狀態保留。
+// 換頁時丟掉開著的抽屜；同一情境的搜尋、篩選與展開狀態保留。
 function resetMemoryUi() {
-  memoryUi.editingId = null;
-  memoryUi.draft = false;
+  if (memoryDrawer) memoryDrawer.opener = null;
+  closeMemoryDrawer();
 }
-
 function memoryScopeLabel(row) {
   if (row.is_global) return '全域';
   const label = (row.chat_label && String(row.chat_label).trim()) || '';
@@ -132,138 +133,203 @@ function buildMemoryFields(row) {
   names.append(memoryField('標題', title), memoryField('標籤', tag));
   const expiry = ctxEl('div', 'ctx-memory-expiry-field');
   expiry.append(memoryField('有效到', expires), shortcuts);
-  box.append(names, memoryField('內容', content), expiry, suggestions);
+  const body = memoryField('內容', content);
+  body.appendChild(ctxEl('span', 'ctx-memory-count'));
+  box.append(names, body, expiry, suggestions);
   const values = () => ({ title: title.value.trim(), tag: tag.value.trim(), content: content.value, expires_at: expires.value });
   return { box, content, values };
 }
 
-function memoryEditorActions() {
-  const actions = ctxEl('div', 'ctx-editor-actions');
-  const cancel = ctxButton('取消', 'secondary ctx-cancel', { icon: 'x', tone: 'danger', withText: true });
-  const save = ctxButton('儲存', 'ctx-save', { icon: 'save', withText: true });
-  actions.append(cancel, save);
-  return { actions, cancel, save };
+// 新增記憶的範圍選擇，只出現在總覽。
+function buildMemoryScope() {
+  const scope = ctxEl('div', 'ctx-scope');
+  const globalLabel = ctxEl('label', 'ctx-scope-option');
+  const globalBox = ctxEl('input', 'ctx-scope-global');
+  globalBox.type = 'checkbox';
+  globalBox.checked = true;
+  globalLabel.append(globalBox, ' 全域');
+  const chatLabel = ctxEl('label', 'ctx-scope-option');
+  const chatInput = ctxEl('input', 'ctx-scope-chat');
+  chatInput.type = 'text';
+  chatInput.disabled = true;
+  chatLabel.append('chat_id ', chatInput);
+  const threadLabel = ctxEl('label', 'ctx-scope-option');
+  const threadInput = ctxEl('input', 'ctx-scope-thread');
+  threadInput.type = 'text';
+  threadInput.disabled = true;
+  threadLabel.append('thread_id ', threadInput);
+  globalBox.addEventListener('change', () => {
+    chatInput.disabled = globalBox.checked;
+    threadInput.disabled = globalBox.checked;
+  });
+  scope.append(globalLabel, chatLabel, threadLabel);
+  return scope;
 }
 
-function buildMemoryDraft(key) {
-  const box = ctxEl('div', 'ctx-memory ctx-memory-draft');
-  const fields = buildMemoryFields({});
-  setNamedAttribute(fields.content, 'placeholder', '寫下{assistant}在這個情境要記得的事');
-  fields.content.setAttribute('aria-label', '新增記憶內容');
-  box.appendChild(fields.box);
-  let scope = null;
-  if (key === 'memories') {
-    scope = ctxEl('div', 'ctx-scope');
-    const globalLabel = ctxEl('label', 'ctx-scope-option');
-    const globalBox = ctxEl('input', 'ctx-scope-global');
-    globalBox.type = 'checkbox';
-    globalBox.checked = true;
-    globalLabel.append(globalBox, ' 全域');
-    const chatLabel = ctxEl('label', 'ctx-scope-option');
-    const chatInput = ctxEl('input', 'ctx-scope-chat');
-    chatInput.type = 'text';
-    chatInput.disabled = true;
-    chatLabel.append('chat_id ', chatInput);
-    const threadLabel = ctxEl('label', 'ctx-scope-option');
-    const threadInput = ctxEl('input', 'ctx-scope-thread');
-    threadInput.type = 'text';
-    threadInput.disabled = true;
-    threadLabel.append('thread_id ', threadInput);
-    globalBox.addEventListener('change', () => {
-      chatInput.disabled = globalBox.checked;
-      threadInput.disabled = globalBox.checked;
-    });
-    scope.append(globalLabel, chatLabel, threadLabel);
-    box.appendChild(scope);
-  }
-  const { actions, cancel, save } = memoryEditorActions();
-  box.appendChild(actions);
-  cancel.addEventListener('click', () => {
-    memoryUi.draft = false;
-    renderContextDetail();
-    const add = el('context-memory-add');
-    if (add) add.focus();
-  });
-  save.addEventListener('click', async () => {
-    const values = fields.values();
-    const body = { content: values.content };
-    for (const name of ['title', 'tag', 'expires_at']) if (values[name]) body[name] = values[name];
-    if (scope) {
-      if (!scope.querySelector('.ctx-scope-global').checked) {
-        const chatId = scope.querySelector('.ctx-scope-chat').value.trim();
-        if (!chatId) { ctxSetError(box, '非全域時請填 chat_id'); return; }
-        body.chat_id = chatId;
-        const thread = scope.querySelector('.ctx-scope-thread').value.trim();
-        if (thread) body.message_thread_id = thread;
-      }
-    } else if (key.startsWith('chat-')) {
-      body.chat_id = key.slice(5);
-    }
-    ctxSetError(box, '');
-    save.disabled = true;
-    try {
-      await ctxSend('/api/memories', 'POST', body, '新增失敗');
-    } catch (err) {
-      save.disabled = false;
-      ctxSetError(box, err.message);
-      return;
-    }
-    memoryUi.draft = false;
-    await reloadMemories('#context-memory-add');
-  });
-  return box;
+// memoryDrawer 在抽屜開著時是 { row, key, fields, opener, initial, busy }；row 為 null 代表新增。
+// opener 是關閉後要拿回焦點的按鈕選擇器。
+let memoryDrawer = null;
+
+function memoryDrawerValues() {
+  return JSON.stringify([...el('memory-drawer-body').querySelectorAll('input, textarea')].map(node => node.type === 'checkbox' ? node.checked : node.value));
 }
 
-function buildMemoryEditorCard(row) {
-  const card = ctxEl('div', 'ctx-memory ctx-memory-editing');
-  card.dataset.id = String(row.id);
-  card.appendChild(ctxEl('span', 'ctx-memory-id', '#' + row.id));
-  const fields = buildMemoryFields(row);
-  const { actions, cancel, save } = memoryEditorActions();
-  card.appendChild(fields.box);
-  // 限定聊天的習慣只能改回全部適用
-  let clearHabit = null;
-  if (row.habit_chat_id != null && memoryHabitScope(row)) {
-    const label = ctxEl('label', 'ctx-scope-option');
-    clearHabit = ctxEl('input', 'ctx-habit-clear');
-    clearHabit.type = 'checkbox';
-    label.append(clearHabit, ' 改為適用全部聊天（目前：' + memoryHabitScope(row) + '）');
-    card.appendChild(label);
+function memoryDirty() {
+  return !!memoryDrawer && memoryDrawerValues() !== memoryDrawer.initial;
+}
+
+function renderMemoryDrawer() {
+  if (!memoryDrawer) return;
+  const length = [...memoryDrawer.fields.content.value.trim()].length;
+  const count = el('memory-drawer-body').querySelector('.ctx-memory-count');
+  count.textContent = length + ' / ' + MEMORY_MAX_CHARS;
+  count.classList.toggle('over', length > MEMORY_MAX_CHARS);
+  el('memory-drawer-dirty').hidden = !memoryDirty();
+  el('memory-drawer-save').disabled = memoryDrawer.busy || length > MEMORY_MAX_CHARS;
+  el('memory-drawer-delete').disabled = memoryDrawer.busy;
+}
+
+function openMemoryDrawer(row, key) {
+  const body = el('memory-drawer-body');
+  const fields = buildMemoryFields(row || {});
+  body.replaceChildren(fields.box);
+  if (row) {
+    // 限定聊天的習慣只能改回全部適用
+    if (row.habit_chat_id != null && memoryHabitScope(row)) {
+      const label = ctxEl('label', 'ctx-scope-option');
+      const clearHabit = ctxEl('input', 'ctx-habit-clear');
+      clearHabit.type = 'checkbox';
+      label.append(clearHabit, ' 改為適用全部聊天（目前：' + memoryHabitScope(row) + '）');
+      body.appendChild(label);
+    }
+  } else {
+    setNamedAttribute(fields.content, 'placeholder', '寫下{assistant}在這個情境要記得的事');
+    fields.content.setAttribute('aria-label', '新增記憶內容');
+    if (key === 'memories') body.appendChild(buildMemoryScope());
   }
-  card.appendChild(actions);
-  const focusEdit = '.ctx-memory[data-id="' + row.id + '"] .ctx-memory-edit';
-  const close = () => {
-    memoryUi.editingId = null;
-    renderContextDetail();
-    const edit = document.querySelector(focusEdit);
-    if (edit) edit.focus();
-  };
-  cancel.addEventListener('click', close);
-  save.addEventListener('click', async () => {
-    // 只送改過的欄位；空字串清除該欄位。
+  setText('memory-drawer-title', row ? '編輯記憶' : '新增記憶');
+  setText('memory-drawer-path', row ? '#' + row.id + ' · ' + memoryScopeLabel(row)
+    : key === 'global' ? '全域' : key.startsWith('chat-') ? 'chat ' + key.slice(5) : '');
+  el('memory-drawer-delete').hidden = !row;
+  ctxSetError(el('memory-drawer-error'), '');
+  const opener = row ? '.ctx-memory[data-id="' + row.id + '"] .ctx-memory-edit' : '#context-memory-add';
+  memoryDrawer = { row, key, fields, opener, initial: '', busy: false };
+  memoryDrawer.initial = memoryDrawerValues();
+  el('memory-drawer-overlay').hidden = false;
+  document.querySelector('.shell').inert = true;
+  renderMemoryDrawer();
+  body.querySelector('.ctx-memory-title').focus();
+}
+
+function closeMemoryDrawer() {
+  const drawer = memoryDrawer;
+  if (!drawer) return;
+  memoryDrawer = null;
+  el('memory-drawer-overlay').hidden = true;
+  el('memory-drawer-body').replaceChildren();
+  document.querySelector('.shell').inert = false;
+  // 確認框關閉時也會移動焦點，這裡必須排在它後面
+  if (drawer.opener) setTimeout(() => document.querySelector(drawer.opener)?.focus(), 0);
+}
+
+function requestCloseMemoryDrawer() {
+  if (!memoryDrawer || memoryDrawer.busy) return;
+  if (!memoryDirty()) {
+    closeMemoryDrawer();
+    return;
+  }
+  openConfirmDialog({
+    title: '放棄未儲存的修改？',
+    body: '關閉後這次的修改不會保留。',
+    confirmLabel: '放棄',
+    cancelLabel: '繼續編輯',
+    danger: true,
+    onConfirm: closeMemoryDrawer,
+  });
+}
+
+// 編輯只送改過的欄位，空字串清除該欄位；回 null 代表輸入不完整，錯誤已顯示。
+function memoryRequest({ row, key, fields }) {
+  const values = fields.values();
+  const box = el('memory-drawer-body');
+  if (row) {
     const body = {};
-    for (const [name, value] of Object.entries(fields.values())) {
+    for (const [name, value] of Object.entries(values)) {
       if (value !== (row[name] || '')) body[name] = value;
     }
-    if (clearHabit && clearHabit.checked) body.clear_habit_chat = true;
-    if (Object.keys(body).length === 0) { close(); return; }
-    ctxSetError(card, '');
-    save.disabled = true;
-    try {
-      await ctxSend('/api/memories/' + row.id, 'PUT', body, '儲存失敗');
-    } catch (err) {
-      save.disabled = false;
-      ctxSetError(card, err.message);
-      return;
+    if (box.querySelector('.ctx-habit-clear')?.checked) body.clear_habit_chat = true;
+    return { url: '/api/memories/' + row.id, method: 'PUT', body, failure: '儲存失敗' };
+  }
+  const body = { content: values.content };
+  for (const name of ['title', 'tag', 'expires_at']) if (values[name]) body[name] = values[name];
+  if (box.querySelector('.ctx-scope')) {
+    if (!box.querySelector('.ctx-scope-global').checked) {
+      const chatId = box.querySelector('.ctx-scope-chat').value.trim();
+      if (!chatId) { ctxSetError(el('memory-drawer-error'), '非全域時請填 chat_id'); return null; }
+      body.chat_id = chatId;
+      const thread = box.querySelector('.ctx-scope-thread').value.trim();
+      if (thread) body.message_thread_id = thread;
     }
-    memoryUi.editingId = null;
-    await reloadMemories(focusEdit);
-  });
-  return card;
+  } else if (key.startsWith('chat-')) {
+    body.chat_id = key.slice(5);
+  }
+  return { url: '/api/memories', method: 'POST', body, failure: '新增失敗' };
 }
 
+async function saveMemoryDrawer() {
+  const drawer = memoryDrawer;
+  if (!drawer || el('memory-drawer-save').disabled) return;
+  const request = memoryRequest(drawer);
+  if (!request) return;
+  if (request.method === 'PUT' && Object.keys(request.body).length === 0) { closeMemoryDrawer(); return; }
+  ctxSetError(el('memory-drawer-error'), '');
+  drawer.busy = true;
+  renderMemoryDrawer();
+  try {
+    await ctxSend(request.url, request.method, request.body, request.failure);
+  } catch (err) {
+    drawer.busy = false;
+    if (memoryDrawer !== drawer) return;
+    ctxSetError(el('memory-drawer-error'), err.message);
+    renderMemoryDrawer();
+    return;
+  }
+  const opener = drawer.opener;
+  if (memoryDrawer === drawer) closeMemoryDrawer();
+  await reloadMemories(opener);
+}
+
+function confirmDeleteMemory(row, afterConfirm) {
+  const preview = (row.content || '').trim().slice(0, 80);
+  openConfirmDialog({
+    title: '刪除這則記憶？',
+    body: '「' + preview + '」刪除後' + assistantName + '就不會再記得，無法復原。',
+    confirmLabel: '刪除',
+    danger: true,
+    onConfirm: () => { afterConfirm?.(); return deleteMemory(row); },
+  });
+}
+
+el('memory-drawer-close').onclick = requestCloseMemoryDrawer;
+el('memory-drawer-shade').onclick = requestCloseMemoryDrawer;
+el('memory-drawer-save').onclick = saveMemoryDrawer;
+el('memory-drawer-delete').onclick = () => confirmDeleteMemory(memoryDrawer.row, closeMemoryDrawer);
+el('memory-drawer-body').addEventListener('input', renderMemoryDrawer);
+el('memory-drawer-body').addEventListener('change', renderMemoryDrawer);
+el('memory-drawer-overlay').addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || event.isComposing) return;
+  event.preventDefault();
+  event.stopPropagation();
+  requestCloseMemoryDrawer();
+});
+// 確認框關閉時解除 .shell 的 inert；抽屜開著時必須維持。
+new MutationObserver(() => {
+  if (memoryDrawer && el('settings-apply-overlay').hidden) document.querySelector('.shell').inert = true;
+}).observe(el('settings-apply-overlay'), { attributes: true, attributeFilter: ['hidden'] });
+window.addEventListener('beforeunload', event => {
+  if (memoryDirty()) { event.preventDefault(); event.returnValue = ''; }
+});
 function buildMemoryCard(row, key) {
-  if (memoryUi.editingId === row.id) return buildMemoryEditorCard(row);
   const card = ctxEl('div', 'ctx-memory');
   card.dataset.id = String(row.id);
   if (row.expired) card.classList.add('ctx-memory-old');
@@ -295,36 +361,21 @@ function buildMemoryCard(row, key) {
     source.addEventListener('click', () => showTool('inbox', 'advice-' + row.source_advice_id));
     actions.appendChild(source);
   }
-  const edit = ctxButton('編輯', 'ctx-memory-edit', { icon: 'pencil' });
+  const edit = ctxButton('編輯記憶', 'ctx-memory-edit', { icon: 'pencil' });
   const remove = ctxButton('刪除這則記憶', 'ctx-memory-delete', { icon: 'trash', tone: 'danger' });
   remove.dataset.tipAlign = 'end';
   actions.append(edit, remove);
   main.appendChild(actions);
   card.appendChild(main);
-  edit.addEventListener('click', () => {
-    memoryUi.editingId = row.id;
-    memoryUi.draft = false;
-    renderContextDetail();
-    const input = document.querySelector('.ctx-memory[data-id="' + row.id + '"] .ctx-memory-title');
-    if (input) input.focus();
-  });
-  remove.addEventListener('click', () => {
-    const preview = (row.content || '').trim().slice(0, 80);
-    openConfirmDialog({
-      title: '刪除這則記憶？',
-      body: '「' + preview + '」刪除後' + assistantName + '就不會再記得，無法復原。',
-      confirmLabel: '刪除',
-      danger: true,
-      onConfirm: () => deleteMemory(row),
-    });
-  });
+  edit.addEventListener('click', () => openMemoryDrawer(row, key));
+  remove.addEventListener('click', () => confirmDeleteMemory(row));
   return card;
 }
 
 // 依標籤分組（標籤字典序，無標籤最後）；已過期的另外收在底部可展開區。
 function renderMemoryList(list, key) {
   list.replaceChildren();
-  const rows = contextMemories(key).filter(row => row.id === memoryUi.editingId || memoryMatches(row));
+  const rows = contextMemories(key).filter(memoryMatches);
   const active = rows.filter(row => !row.expired);
   const groups = [...memoryTags(active), ''];
   for (const tag of groups) {
@@ -340,7 +391,7 @@ function renderMemoryList(list, key) {
   const expired = rows.filter(row => row.expired);
   if (expired.length) {
     const details = ctxEl('details', 'ctx-memory-expired');
-    details.open = memoryUi.expiredOpen || !!memoryUi.query.trim() || expired.some(row => row.id === memoryUi.editingId);
+    details.open = memoryUi.expiredOpen || !!memoryUi.query.trim();
     const summary = ctxEl('summary', null, '已過期 · ' + expired.length);
     setNamedText(summary.appendChild(ctxEl('span')), '（不會給{assistant}看，可延期或刪除）');
     summary.addEventListener('click', () => { memoryUi.expiredOpen = !details.open; });
@@ -392,7 +443,7 @@ async function deleteMemory(row) {
 }
 
 function buildMemorySection(key) {
-  if (memoryUi.key !== key) memoryUi = { key, editingId: null, draft: false, query: '', tag: '', expiredOpen: false };
+  if (memoryUi.key !== key) memoryUi = { key, query: '', tag: '', expiredOpen: false };
   const section = ctxEl('section', 'ctx-section');
   section.id = 'context-memories';
   section.setAttribute('aria-label', '記憶');
@@ -407,13 +458,7 @@ function buildMemorySection(key) {
     const add = ctxButton(overview ? '新增記憶' : '新增記憶到這裡', '', { icon: 'plus' });
     add.dataset.tipAlign = 'end';
     add.id = 'context-memory-add';
-    add.addEventListener('click', () => {
-      memoryUi.draft = true;
-      memoryUi.editingId = null;
-      renderContextDetail();
-      const input = document.querySelector('#context-memories .ctx-memory-draft .ctx-memory-input');
-      if (input) input.focus();
-    });
+    add.addEventListener('click', () => openMemoryDrawer(null, key));
     head.appendChild(add);
   }
   section.appendChild(head);
@@ -423,8 +468,7 @@ function buildMemorySection(key) {
   }
   const list = ctxEl('div', 'ctx-memory-list');
   if (rows.length > 0) section.appendChild(buildMemoryToolbar(key, list));
-  if (memoryUi.draft) section.appendChild(buildMemoryDraft(key));
-  if (rows.length === 0 && !memoryUi.draft) {
+  if (rows.length === 0) {
     section.appendChild(ctxEl('p', 'ctx-empty', overview || key === 'global'
       ? '尚無記憶。新增一則需要長期保留的資訊。'
       : '還沒有記憶。在 Telegram 這個情境裡說「記住…」，或按「新增記憶到這裡」。'));

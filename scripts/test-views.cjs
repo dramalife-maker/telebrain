@@ -782,6 +782,14 @@ async function openAgentHomes(browser, { agents, brain, listed, write } = {}) {
 // editAgentField 打開選中 agent 的一個先讀後改欄位。
 const editAgentField = (detail, label) => detail.locator('.agent-field', { has: detail.page().locator(`label:text-is("${label}")`) }).locator('.agent-edit-field').click();
 const lastConfigCall = calls => calls.filter(c => c.path === '/settings/api/config').at(-1);
+const memoryDrawer = page => page.locator('#memory-drawer');
+const saveMemory = page => memoryDrawer(page).getByRole('button', { name: '儲存' }).click();
+const closeMemory = page => memoryDrawer(page).getByRole('button', { name: '關閉' }).click();
+const editMemory = (page, id) => page.locator(`#context-memories .ctx-memory[data-id="${id}"]`).getByRole('button', { name: '編輯記憶' }).click();
+const memoryClosed = page => page.locator('#memory-drawer-overlay').waitFor({ state: 'hidden' });
+// 取消確認框的「放棄」
+const discardMemory = async page => { await closeMemory(page); await page.locator('#confirm-settings-apply').click(); };
+
 async function check(name, body) {
   if (process.env.UI_TEST_FILTER && !name.includes(process.env.UI_TEST_FILTER)) return;
   await body();
@@ -6774,28 +6782,28 @@ async function check(name, body) {
       assert.equal(await page.locator('#context-memories .ctx-memory[data-id="13"] .ctx-thread').innerText(), 'thread 12');
 
       await page.locator('#context-memory-add').click();
-      assert.equal(await page.locator('#context-memories .ctx-scope-chat').count(), 0, 'chat context has a fixed scope');
-      await page.locator('#context-memories .ctx-memory-input').fill('新的家用備忘');
-      await page.locator('#context-memories .ctx-save').click();
+      assert.equal(await memoryDrawer(page).locator('.ctx-scope-chat').count(), 0, 'chat context has a fixed scope');
+      await memoryDrawer(page).locator('.ctx-memory-input').fill('新的家用備忘');
+      await saveMemory(page);
       await page.locator('#context-memories .ctx-memory', { hasText: '新的家用備忘' }).waitFor();
       assert.deepEqual(calls.filter(c => c.method === 'POST' && c.path === '/api/memories').at(-1).body, { content: '新的家用備忘', chat_id: '-456' });
 
       await gotoContext(page, 'global');
       assert.deepEqual(await cards(), ['11']);
       await page.locator('#context-memory-add').click();
-      await page.locator('#context-memories .ctx-memory-input').fill('全域新記憶');
-      await page.locator('#context-memories .ctx-save').click();
+      await memoryDrawer(page).locator('.ctx-memory-input').fill('全域新記憶');
+      await saveMemory(page);
       await page.locator('#context-memories .ctx-memory', { hasText: '全域新記憶' }).waitFor();
       assert.deepEqual(calls.filter(c => c.method === 'POST' && c.path === '/api/memories').at(-1).body, { content: '全域新記憶' });
 
       server.state.failNext = { status: 400, error: '此範圍記憶筆數已達上限' };
       await page.locator('#context-memory-add').click();
-      await page.locator('#context-memories .ctx-memory-input').fill('失敗也要保留');
-      await page.locator('#context-memories .ctx-save').click();
-      await page.locator('#context-memories .ctx-error').filter({ hasText: '此範圍記憶筆數已達上限' }).waitFor();
-      assert.equal(await page.locator('#context-memories .ctx-memory-input').inputValue(), '失敗也要保留');
-      await page.locator('#context-memories .ctx-cancel').click();
-      assert.equal(await page.locator('#context-memories .ctx-memory-draft').count(), 0);
+      await memoryDrawer(page).locator('.ctx-memory-input').fill('失敗也要保留');
+      await saveMemory(page);
+      await memoryDrawer(page).locator('.ctx-error').filter({ hasText: '此範圍記憶筆數已達上限' }).waitFor();
+      assert.equal(await memoryDrawer(page).locator('.ctx-memory-input').inputValue(), '失敗也要保留');
+      await discardMemory(page);
+      await memoryClosed(page);
       assert.deepEqual(dialogs, []);
       await context.close();
     });
@@ -6814,15 +6822,15 @@ async function check(name, body) {
       assert.equal(await page.locator('#context-memories .ctx-memory[data-id="13"] .ctx-thread').innerText(), 'thread 12');
 
       await page.locator('#context-memory-add').click();
-      assert.equal(await page.locator('#context-memories .ctx-scope-global').isChecked(), true);
-      await page.locator('#context-memories .ctx-memory-input').fill('指定聊天');
-      await page.locator('#context-memories .ctx-scope-global').uncheck();
-      await page.locator('#context-memories .ctx-save').click();
-      assert.equal(await page.locator('#context-memories .ctx-error').innerText(), '非全域時請填 chat_id');
+      assert.equal(await memoryDrawer(page).locator('.ctx-scope-global').isChecked(), true);
+      await memoryDrawer(page).locator('.ctx-memory-input').fill('指定聊天');
+      await memoryDrawer(page).locator('.ctx-scope-global').uncheck();
+      await saveMemory(page);
+      assert.equal(await memoryDrawer(page).locator('.ctx-error').innerText(), '非全域時請填 chat_id');
       assert.equal(calls.filter(c => c.method === 'POST').length, 0);
-      await page.locator('#context-memories .ctx-scope-chat').fill('-789');
-      await page.locator('#context-memories .ctx-scope-thread').fill('5');
-      await page.locator('#context-memories .ctx-save').click();
+      await memoryDrawer(page).locator('.ctx-scope-chat').fill('-789');
+      await memoryDrawer(page).locator('.ctx-scope-thread').fill('5');
+      await saveMemory(page);
       await page.locator('#context-memories .ctx-memory', { hasText: '指定聊天' }).waitFor();
       assert.deepEqual(calls.filter(c => c.method === 'POST').at(-1).body, { content: '指定聊天', chat_id: '-789', message_thread_id: '5' });
 
@@ -6839,14 +6847,15 @@ async function check(name, body) {
       const card = page.locator('#context-memories .ctx-memory[data-id="11"]');
       assert.equal(await card.locator('.ctx-memory-body').innerText(), '稱呼我 Power');
       assert.equal(await card.locator('.ctx-memory-input').count(), 0);
-      await card.locator('.ctx-memory-edit').click();
-      assert.equal(await card.locator('.ctx-memory-input').inputValue(), '稱呼我 Power');
-      await card.locator('.ctx-memory-input').fill('稱呼我 Boss');
-      await card.locator('.ctx-cancel').click();
+      await editMemory(page, 11);
+      assert.equal(await memoryDrawer(page).locator('.ctx-memory-input').inputValue(), '稱呼我 Power');
+      assert.equal(await card.locator('.ctx-memory-input').count(), 0, 'the list does not expand');
+      await memoryDrawer(page).locator('.ctx-memory-input').fill('稱呼我 Boss');
+      await discardMemory(page);
       assert.equal(await card.locator('.ctx-memory-body').innerText(), '稱呼我 Power');
-      await card.locator('.ctx-memory-edit').click();
-      await card.locator('.ctx-memory-input').fill('稱呼我 Boss');
-      await card.locator('.ctx-save').click();
+      await editMemory(page, 11);
+      await memoryDrawer(page).locator('.ctx-memory-input').fill('稱呼我 Boss');
+      await saveMemory(page);
       await page.locator('#context-memories .ctx-memory[data-id="11"] .ctx-memory-body', { hasText: '稱呼我 Boss' }).waitFor();
       assert.deepEqual(calls.filter(c => c.method === 'PUT' && c.path === '/api/memories/11').map(c => c.body), [{ content: '稱呼我 Boss' }]);
 
@@ -6931,14 +6940,14 @@ async function check(name, body) {
       assert.equal(await card(51).locator('.ctx-memory-habit').innerText(), '適用：客戶群 X');
       assert.equal(await card(52).locator('.ctx-memory-habit').count(), 0);
 
-      await card(50).locator('.ctx-memory-edit').click();
-      assert.equal(await card(50).locator('.ctx-habit-clear').count(), 0, 'nothing to widen');
-      await card(50).locator('.ctx-cancel').click();
-      await card(51).locator('.ctx-memory-edit').click();
-      assert.match(await card(51).innerText(), /改為適用全部聊天（目前：客戶群 X）/);
-      await card(51).locator('.ctx-habit-clear').check();
-      await card(51).locator('.ctx-save').click();
-      await page.locator('#context-memories .ctx-memory-editing').waitFor({ state: 'detached' });
+      await editMemory(page, 50);
+      assert.equal(await memoryDrawer(page).locator('.ctx-habit-clear').count(), 0, 'nothing to widen');
+      await closeMemory(page);
+      await editMemory(page, 51);
+      assert.match(await memoryDrawer(page).innerText(), /改為適用全部聊天（目前：客戶群 X）/);
+      await memoryDrawer(page).locator('.ctx-habit-clear').check();
+      await saveMemory(page);
+      await memoryClosed(page);
       assert.deepEqual(calls.filter(c => c.method === 'PUT').map(c => c.body), [{ clear_habit_chat: true }]);
       assert.deepEqual(errors, []);
       await context.close();
@@ -6948,8 +6957,8 @@ async function check(name, body) {
     await check('owner extends a memory expiry in place', async () => {
       const { context, page, calls, errors } = await openContext(browser, 'memories', { data: { memories: detailedMemories() } });
       assert(await contextReady(page), 'context page renders');
-      const card = page.locator('#context-memories .ctx-memory[data-id="231"]');
-      await card.locator('.ctx-memory-edit').click();
+      await editMemory(page, 231);
+      const card = memoryDrawer(page);
       assert.equal(await card.locator('.ctx-memory-title').inputValue(), 'v2.3 部署時間');
       assert.equal(await card.locator('.ctx-memory-tag').inputValue(), 'ProjectX');
       assert.equal(await card.locator('.ctx-memory-input').inputValue(), '週五 18:00 部署');
@@ -6965,30 +6974,115 @@ async function check(name, body) {
       await card.getByRole('button', { name: '+1 月' }).click();
       assert.equal(await expires.inputValue(), '2999-02-28', 'a month later stays inside that month');
       await card.getByRole('button', { name: '+1 週' }).click();
-      await card.locator('.ctx-save').click();
+      await saveMemory(page);
       await page.locator('#context-memories .ctx-memory[data-id="231"] .ctx-memory-expiry', { hasText: '到 2999/3/7' }).waitFor();
       assert.deepEqual(calls.filter(c => c.method === 'PUT').map(c => c.body), [{ expires_at: '2999-03-07' }]);
 
-      const undated = page.locator('#context-memories .ctx-memory[data-id="198"]');
-      await undated.locator('.ctx-memory-edit').click();
+      const undated = memoryDrawer(page);
+      await editMemory(page, 198);
       await undated.getByRole('button', { name: '+1 週' }).click();
       const inAWeek = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(Date.now() + 7 * 86400000));
       assert.equal(await undated.locator('.ctx-memory-expires').inputValue(), inAWeek, 'without an expiry the week counts from today');
-      await undated.locator('.ctx-cancel').click();
-      await undated.locator('.ctx-memory-edit').click();
-      await undated.locator('.ctx-save').click();
-      assert.equal(await undated.locator('.ctx-memory-input').count(), 0, 'saving nothing just closes the editor');
-      assert.equal(calls.filter(c => c.method === 'PUT').length, 1);
+      await discardMemory(page);
+      await editMemory(page, 198);
+      await saveMemory(page);
+      await memoryClosed(page);
+      assert.equal(calls.filter(c => c.method === 'PUT').length, 1, 'saving nothing just closes the drawer');
 
       await page.locator('#context-memory-add').click();
-      const draft = page.locator('#context-memories .ctx-memory-draft');
+      const draft = memoryDrawer(page);
       await draft.locator('.ctx-memory-title').fill('新標題');
       await draft.locator('.ctx-memory-tag').fill('部門');
       await draft.locator('.ctx-memory-input').fill('新內容');
       await draft.locator('.ctx-memory-expires').fill('2999-05-05');
-      await draft.locator('.ctx-save').click();
+      await saveMemory(page);
       await page.locator('#context-memories .ctx-memory', { hasText: '新內容' }).waitFor();
       assert.deepEqual(calls.filter(c => c.method === 'POST').at(-1).body, { content: '新內容', title: '新標題', tag: '部門', expires_at: '2999-05-05' });
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: control-console-shell / Edit a memory in the drawer
+    // spectra-scenario: control-console-shell / Add a memory with the same drawer
+    await check('memory drawer: edit and add on the right with icon buttons and focus going back to the opener', async () => {
+      const { context, page, calls, errors } = await openContext(browser, 'memories', { data: { memories: [detailedMemory(40, { title: '部署時間', content: '週五部署', tag: '部門' })] } });
+      assert(await contextReady(page), 'context page renders');
+      const edit = page.getByRole('button', { name: '編輯記憶' });
+      assert.deepEqual(await edit.evaluate(node => [node.classList.contains('btn-icon'), node.querySelector('use').getAttribute('href'), node.textContent.trim(), node.dataset.tip]), [true, '#i-pencil', '', '編輯記憶']);
+      const height = () => page.locator('#context-memories').evaluate(node => node.scrollHeight);
+      const before = await height();
+      await edit.click();
+      await page.waitForFunction(() => document.activeElement.matches('#memory-drawer .ctx-memory-title'));
+      assert.equal(await height(), before, 'the list stays as it was');
+      const side = await memoryDrawer(page).boundingBox();
+      assert.equal(Math.round(side.x + side.width), page.viewportSize().width, 'the drawer sits on the right');
+      const button = name => memoryDrawer(page).getByRole('button', { name, exact: true }).evaluate(node => [node.classList.contains('btn-icon') ? 'icon' : 'text', node.querySelector('use').getAttribute('href'), node.textContent.trim()]);
+      assert.deepEqual(await button('關閉'), ['icon', '#i-x', '']);
+      assert.deepEqual(await button('儲存'), ['text', '#i-save', '儲存']);
+      assert.deepEqual(await button('刪除'), ['text', '#i-trash', '刪除']);
+      assert.equal(await page.locator('#memory-drawer-dirty').isHidden(), true);
+      await memoryDrawer(page).locator('.ctx-memory-title').fill('v2.3 部署時間');
+      assert.equal(await page.locator('#memory-drawer-dirty').isVisible(), true);
+      await saveMemory(page);
+      await memoryClosed(page);
+      await page.locator('#context-memories .ctx-memory[data-id="40"] .ctx-memory-body', { hasText: 'v2.3 部署時間' }).waitFor();
+      await page.waitForFunction(() => document.activeElement.matches('.ctx-memory[data-id="40"] .ctx-memory-edit'));
+      assert.deepEqual(calls.filter(c => c.method === 'PUT').map(c => c.body), [{ title: 'v2.3 部署時間' }]);
+
+      await page.locator('#context-memory-add').click();
+      assert.equal(await memoryDrawer(page).getByRole('button', { name: '刪除', exact: true }).count(), 0, 'nothing to delete yet');
+      assert.equal(await page.locator('#context-memories .ctx-memory-input').count(), 0, 'no inline editor');
+      await memoryDrawer(page).locator('.ctx-memory-input').fill('抽屜新增');
+      await saveMemory(page);
+      await memoryClosed(page);
+      await page.locator('#context-memories .ctx-memory', { hasText: '抽屜新增' }).waitFor();
+      await page.waitForFunction(() => document.activeElement.id === 'context-memory-add');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: control-console-shell / Unsaved changes ask before closing
+    await check('memory drawer: unsaved changes ask first, long content cannot be saved and delete confirms', async () => {
+      const { context, page, calls, errors } = await openContext(browser, 'memories', { data: { memories: [detailedMemory(40, { title: '部署時間', content: '週五部署' })] } });
+      assert(await contextReady(page), 'context page renders');
+      const asked = page.locator('#settings-apply-overlay');
+      const content = memoryDrawer(page).locator('.ctx-memory-input');
+      for (const close of [() => page.keyboard.press('Escape'), () => page.mouse.click(10, 300), () => closeMemory(page)]) {
+        await editMemory(page, 40);
+        await content.fill('改到一半');
+        await close();
+        assert.match(await asked.innerText(), /放棄未儲存的修改？/);
+        await page.locator('#cancel-settings-apply').click();
+        assert.equal(await content.inputValue(), '改到一半');
+        await close();
+        await page.locator('#confirm-settings-apply').click();
+        await memoryClosed(page);
+        await page.waitForFunction(() => document.activeElement.matches('.ctx-memory[data-id="40"] .ctx-memory-edit'));
+      }
+
+      await editMemory(page, 40);
+      const count = memoryDrawer(page).locator('.ctx-memory-count');
+      const save = memoryDrawer(page).getByRole('button', { name: '儲存' });
+      assert.equal(await count.innerText(), '4 / 1200');
+      await content.fill('字'.repeat(1200));
+      assert.equal(await count.innerText(), '1200 / 1200');
+      assert.equal(await save.isEnabled(), true);
+      await content.fill('字'.repeat(1201));
+      assert.equal(await count.innerText(), '1201 / 1200');
+      assert.equal(await save.isDisabled(), true);
+      assert.equal(await count.evaluate(node => node.classList.contains('over')), true);
+      await discardMemory(page);
+
+      await editMemory(page, 40);
+      await memoryDrawer(page).getByRole('button', { name: '刪除', exact: true }).click();
+      assert.equal(await page.locator('#settings-apply-title').innerText(), '刪除這則記憶？');
+      await page.locator('#cancel-settings-apply').click();
+      assert.equal(await page.locator('#memory-drawer-overlay').isVisible(), true);
+      await memoryDrawer(page).getByRole('button', { name: '刪除', exact: true }).click();
+      await page.locator('#confirm-settings-apply').click();
+      await memoryClosed(page);
+      await page.waitForFunction(() => !document.querySelector('#context-memories .ctx-memory[data-id="40"]'));
+      assert.deepEqual(calls.filter(c => c.method !== 'GET').map(c => c.method + ' ' + c.path), ['DELETE /api/memories/40']);
       assert.deepEqual(errors, []);
       await context.close();
     });

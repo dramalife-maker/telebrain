@@ -1099,6 +1099,21 @@
       </div>
     </aside>
   </div>
+  <div id="memory-drawer-overlay" hidden>
+    <div id="memory-drawer-shade"></div>
+    <aside id="memory-drawer" role="dialog" aria-modal="true" aria-labelledby="memory-drawer-title">
+      <div class="agent-drawer-head">
+        <div><h2 id="memory-drawer-title"></h2><p id="memory-drawer-path"></p></div>
+        <button type="button" id="memory-drawer-close" class="dialog-close-icon btn-icon" aria-label="關閉" data-tip="關閉" data-tip-align="end"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-x"/></svg></button>
+      </div>
+      <div id="memory-drawer-body"></div>
+      <div id="memory-drawer-error"></div>
+      <div class="agent-drawer-foot">
+        <span class="agent-drawer-state"><span id="memory-drawer-dirty" hidden>未儲存</span></span>
+        <span class="agent-drawer-actions"><button type="button" id="memory-drawer-delete" class="secondary btn-icon-text tone-danger"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-trash"/></svg><span class="btn-label">刪除</span></button><button type="button" id="memory-drawer-save" class="btn-icon-text"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-save"/></svg><span class="btn-label">儲存</span></button></span>
+      </div>
+    </aside>
+  </div>
   <div id="advice-send-overlay" hidden>
     <div id="advice-send-dialog" role="dialog" aria-modal="true" aria-labelledby="advice-send-title" tabindex="-1">
       <h2 id="advice-send-title">送出回覆</h2>
