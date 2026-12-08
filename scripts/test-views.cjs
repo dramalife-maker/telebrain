@@ -801,7 +801,7 @@ async function check(name, body) {
   try {
     // spectra-scenario: schedule-console / Create
     await check('schedule sentence create supports preview, edit, create, and mobile width', async () => {
-      const testConfig = { ...config, chat: { ...config.chat, group_id: 123, allowed: { 123: { label: '主場' } } }, agents: { 'claude-code': { enabled: true } } };
+      const testConfig = { ...config, chat: { ...config.chat, group_id: 123, allowed: { 123: { label: '主場' }, '-300': { label: '同事群', kind: 'coworker' } } }, agents: { 'claude-code': { enabled: true } } };
       const { context, page, calls } = await fixture(browser, { config: testConfig });
       await page.locator('nav.tools [data-tool="overview"]').click();
       assert.equal(await page.locator('#schedule-create-open').isVisible(), false);
@@ -839,6 +839,7 @@ async function check(name, body) {
       });
       await context.route('**/api/schedules/21', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, schedule: { id: 21, title: '寫週報', kind: 'static', cron: '30 9 * * 1', is_recurring: true, status: 'active', chat_id: '123', prompt: '記得寫週報', sphere: 'work' } }) }));
       await page.getByText('確認這個排程').waitFor();
+      assert.deepEqual(await page.locator('#sc-chats button').allInnerTexts(), ['主場'], '同事群組不能當排程目標');
       assert.equal(await page.locator('#sc-next').innerText(), '2026-11-16 09:00');
       const createButtonStyles = await page.evaluate(() => {
         const selected = document.querySelector('.schedule-create-group [data-kind="static"]');
@@ -902,6 +903,8 @@ async function check(name, body) {
       assert.equal(Object.hasOwn(createdBody, 'agent_type'), false);
       assert.equal(Object.hasOwn(createdBody, 'project'), false);
       assert.equal(createdBody.agent_model, null);
+      await page.locator('#schedule-field-chat').waitFor({ state: 'attached' });
+      assert.deepEqual(await page.evaluate(() => [getChatOptions(null), getChatOptions('-300')].map(list => list.map(o => o.label))), [['主場'], ['主場', '同事群（同事群組）']]);
       await context.close();
     });
 

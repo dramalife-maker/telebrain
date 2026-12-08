@@ -1,6 +1,7 @@
 package coworker
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -266,8 +267,9 @@ func keyOf(chatID int64, threadID *string) slotKey {
 	return key
 }
 
-// askerName is a sender name that cannot end the origin line: one line, without brackets.
-func askerName(name string) string {
+// plainLine is at most limit characters of text others can influence, as one line without brackets or invisible
+// characters.
+func plainLine(text string, limit int) string {
 	cleaned := strings.Map(func(r rune) rune {
 		switch {
 		case strings.ContainsRune("[]<>【】［］", r):
@@ -277,12 +279,14 @@ func askerName(name string) string {
 		default:
 			return r
 		}
-	}, name)
+	}, text)
 	runes := []rune(strings.Join(strings.Fields(cleaned), " "))
-	if len(runes) == 0 {
-		return defaultAsker
-	}
-	return string(runes[:min(len(runes), questiondomain.MaxAskerChars)])
+	return string(runes[:min(len(runes), limit)])
+}
+
+// askerName is a sender name that cannot end the origin line.
+func askerName(name string) string {
+	return cmp.Or(plainLine(name, questiondomain.MaxAskerChars), defaultAsker)
 }
 
 // angleBrackets keeps a message from closing the block it is quoted in.
@@ -450,8 +454,8 @@ func (service *Service) Prune(ctx context.Context) {
 	}
 }
 
-// memoryTitle is the title of a remembered answer: the first characters of the question on one line.
+// memoryTitle is the title of a remembered answer, which enters the memory index of the owner: the first characters of
+// the question as a plain line.
 func memoryTitle(question string) string {
-	runes := []rune(strings.Join(strings.Fields(question), " "))
-	return string(runes[:min(len(runes), memory.MaxTitleChars)])
+	return plainLine(question, memory.MaxTitleChars)
 }

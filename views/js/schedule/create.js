@@ -46,7 +46,7 @@
   }
   function renderConfirmation() {
     const allowed = savedConfig?.chat?.allowed || {};
-    const chats = Object.entries(allowed);
+    const chats = Object.entries(allowed).filter(([, c]) => c?.kind !== 'coworker');
     const agents = Object.entries(savedConfig?.agents || {}).filter(([,a]) => a.enabled !== false).map(([name]) => name);
     const kind = draft.kind === 'agent' ? 'agent' : 'static';
     card.innerHTML = `<strong id="schedule-create-title" class="schedule-create-title">確認這個排程</strong><div class="schedule-create-fields">

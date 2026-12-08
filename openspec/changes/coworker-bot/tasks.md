@@ -13,7 +13,7 @@
 
 - [x] 3.3 [after: 2.1] 落實「Owner-side automation cannot target coworker groups」（擁有者 2026-12-08 決定先擋）：排程、followup、心跳、非 coworker session 的 send_message／send_file 拒絕以同事群組為目標；既有目標在執行時略過並記錄。驗證：涵蓋「Schedule to a coworker group is refused」「Existing schedule is skipped after the kind change」與 send_message 拒絕。
 
-- [ ] 3.4 [after: 3.3] 控制台排程（含 followup／心跳若有聊天下拉）的聊天選單不列同事群組。驗證：test-views 涵蓋同事群組不出現在下拉。
+- [x] 3.4 [after: 3.3] 控制台排程（含 followup／心跳若有聊天下拉）的聊天選單不列同事群組。驗證：test-views 涵蓋同事群組不出現在下拉。
 
 ## 4. 畫面
 

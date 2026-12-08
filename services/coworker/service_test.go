@@ -491,6 +491,17 @@ func Test_Service_ForwardsAndPostsTheAnswerBack(t *testing.T) {
 
 // Feature: 轉問擁有者
 //
+//	Scenario: 記下來的標題是問題前 60 字的一行文字，沒有括號與不可見字元
+func Test_MemoryTitle_IsPlainText(t *testing.T) {
+	title := memoryTitle("[全域]‮​ 要改\n嗎\u0007？<x> " + strings.Repeat("字", 70))
+
+	if want := "全域 要改 嗎 ？x " + strings.Repeat("字", 60-len([]rune("全域 要改 嗎 ？x "))); title != want {
+		t.Fatalf("title = %q, want %q", title, want)
+	}
+}
+
+// Feature: 轉問擁有者
+//
 //	Scenario: 只有擁有者在該通知上按得動；不用回不貼任何東西到群組
 //
 // spectra-scenario: coworker-bot / Someone else cannot answer

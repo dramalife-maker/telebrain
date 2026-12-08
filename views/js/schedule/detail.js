@@ -111,12 +111,16 @@ function getChatOptions(currentChatId) {
   const options = [];
   const seen = new Set();
   for (const [id, data] of Object.entries(allowed)) {
+    if (data && data.kind === 'coworker') continue;
     const label = (data && data.label) ? data.label : id;
     options.push({ value: id, label });
     seen.add(id);
   }
+  // 目前的目標一定在清單裡，同事群組只在它就是目前目標時出現
   if (currentChatId && !seen.has(String(currentChatId))) {
-    options.push({ value: String(currentChatId), label: String(currentChatId) });
+    const current = allowed[String(currentChatId)];
+    const label = (current && current.label) || String(currentChatId);
+    options.push({ value: String(currentChatId), label: current && current.kind === 'coworker' ? `${label}（同事群組）` : label });
   }
   return options;
 }
