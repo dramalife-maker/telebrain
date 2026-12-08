@@ -10175,7 +10175,7 @@ async function check(name, body) {
       await page.locator('[data-section="inbox"]').click();
       const input = page.locator('[id="f-inbox.owner_aliases"]');
       assert.equal(await input.inputValue(), 'Power');
-      assert.match(await page.locator('[data-section-panel="inbox"]').innerText(), /別人怎麼稱呼你[\s\S]*請只列夠獨特的稱呼/);
+      assert.match(await page.locator('[data-section-panel="inbox"]').innerText(), /別人怎麼稱呼你[\s\S]*別用「老闆」這類常見詞/);
       assert.equal(await page.evaluate(() => settingsChanges().length), 0, 'the stored list is no unsaved change');
       await page.evaluate(() => openSettingsRow(document.getElementById('f-inbox.owner_aliases')));
       await input.fill('Power， 小林、 老大,');
