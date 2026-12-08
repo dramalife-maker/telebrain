@@ -104,9 +104,27 @@ func (repository *InboxAdviceOutboundRepository) FindByKey(ctx context.Context, 
 	return record, nil
 }
 
-// MarkSent implements inbox.OutboundRepository.
+// MarkSent implements inbox.OutboundRepository. Completing a manual send also records the decision of the owner, at the
+// time the send began, in the same transaction.
 func (repository *InboxAdviceOutboundRepository) MarkSent(ctx context.Context, id, telegramMessageID int64) error {
-	return repository.finish(ctx, id, `UPDATE inbox_advice_outbound SET status = 'sent', telegram_message_id = ?, error = NULL WHERE id = ? AND status = 'pending'`, telegramMessageID, id)
+	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Exec(`UPDATE inbox_advice_outbound SET status = 'sent', telegram_message_id = ?, error = NULL WHERE id = ? AND status = 'pending'`,
+			telegramMessageID, id)
+		if result.Error != nil || result.RowsAffected != 1 {
+			return result.Error
+		}
+		return tx.Exec(`INSERT INTO inbox_owner_decisions (advice_id, source_chat_id, source_chat_title, action, detail, created_at)
+			SELECT b.id, b.source_chat_id, b.source_chat_title, ?,
+				json_object('draft', substr(CASE WHEN json_valid(b.result_json) THEN json_extract(b.result_json, '$.reply_draft') END, 1, ?),
+					'sent', substr(o.text, 1, ?)),
+				o.created_at
+			FROM inbox_advice_outbound o JOIN inbox_advice_batches b ON b.id = o.advice_id WHERE o.id = ? AND o.origin = ?`,
+			inbox.DecisionSend, inbox.MaxDecisionSendChars, inbox.MaxDecisionSendChars, id, inbox.OutboundManual).Error
+	})
+	if err != nil {
+		return fmt.Errorf("finish outbound send %d: %w", id, err)
+	}
+	return nil
 }
 
 // MarkFailed implements inbox.OutboundRepository.

@@ -173,6 +173,30 @@ func Test_SaveConfig_Handle_KeepsTheAdviceAutoAskSwitch_WhenOmitted(t *testing.T
 
 // Feature: 儲存設定
 //
+//	Scenario: 請求沒帶 features.habit_learning 時保留原值，帶了就用帶的值
+//	  Given 已儲存的設定開著習慣學習
+//	  When 儲存一份沒帶 features.habit_learning 的設定，再儲存一份帶 false 的
+//	  Then 第一次存下的仍是開啟；第二次存下的是關閉
+//
+// spectra-scenario: habit-learning / Feature off adds no habits
+func Test_SaveConfig_Handle_KeepsTheHabitLearningSwitch_WhenOmitted(t *testing.T) {
+	stored := buildValidConfig()
+	stored.Features.HabitLearning = true
+	repository := &memoryRepository{result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: stored}}
+	handler := command.NewSaveConfig(repository, &fakeRuntime{isPortFree: true})
+
+	omittedErr := handler.Handle(context.Background(), dto.SaveConfigInput{Config: buildValidConfig()})
+	omitted := repository.saved.Features.HabitLearning
+	givenErr := handler.Handle(context.Background(), dto.SaveConfigInput{Config: buildValidConfig(), HasHabitLearning: true})
+	given := repository.saved.Features.HabitLearning
+
+	if omittedErr != nil || givenErr != nil || !omitted || given {
+		t.Fatalf("omitted kept %v, given false saved %v (errors %v %v)", omitted, given, omittedErr, givenErr)
+	}
+}
+
+// Feature: 儲存設定
+//
 //	Scenario: 請求沒帶 miniapp 區塊時保留原值，帶了就用帶的值
 //	  Given 已存了啟用 Mini App 的設定
 //	  When 儲存一份沒帶 miniapp 的設定，再儲存一份帶關閉的 miniapp 的設定

@@ -25,12 +25,19 @@ type fixedLabels map[string]string
 
 func (labels fixedLabels) Handle(context.Context) (map[string]string, error) { return labels, nil }
 
+type fixedHabitChats map[int64]string
+
+func (titles fixedHabitChats) ChatTitles(context.Context, []int64) (map[int64]string, error) {
+	return titles, nil
+}
+
 func newApp(t *testing.T) (*fiber.App, *fake.Memories, *todofake.Publisher) {
 	t.Helper()
 	repository, publisher := fake.NewMemories(), &todofake.Publisher{}
 	controller := memoryctrl.NewController(
 		query.NewListAllMemories(repository),
 		fixedLabels{"1001": "工程群"},
+		fixedHabitChats{-100: "客服群"},
 		command.NewAddMemory(repository, publisher, time.Now),
 		command.NewUpdateMemory(repository, publisher, time.Now),
 		command.NewRemoveMemory(repository, publisher),
@@ -133,7 +140,7 @@ func Test_Controller_MemoryWrites_Reject_Table(t *testing.T) {
 
 // bareDetails is the JSON of the detail fields of a memory that has none.
 func bareDetails(displayTitle string) string {
-	return `"title":null,"display_title":"` + displayTitle + `","tag":null,"expires_at":null,"expired":false,"source_advice_id":null`
+	return `"title":null,"display_title":"` + displayTitle + `","tag":null,"expires_at":null,"expired":false,"source_advice_id":null,"habit_chat_id":null,"habit_chat_label":null`
 }
 
 // Feature: 控制台記憶 API
@@ -206,5 +213,31 @@ func Test_Controller_MemoryDetails_Reject_Table(t *testing.T) {
 				t.Fatalf("a rejected write changed rows: %+v %v", stored, publisher.Topics())
 			}
 		})
+	}
+}
+
+// Feature: 控制台記憶 API
+//
+//	Scenario: 習慣記憶帶適用聊天與名稱；clear_habit_chat 改成全部適用；改掉「習慣」標籤也清掉範圍
+//	  Given 兩筆限聊天 -100 的習慣
+//	  When 列出、清除第一筆的範圍、改掉第二筆的標籤
+//	  Then 列出時帶 habit_chat_id 與名稱「客服群」；之後兩筆都沒有範圍
+//
+// spectra-scenario: habit-learning / Scoped habit applies only to its chat
+func Test_Controller_HabitScope(t *testing.T) {
+	app, repository, _ := newApp(t)
+	chat := int64(-100)
+	for _, content := range []string{"一", "二"} {
+		_, _ = repository.Insert(context.Background(), memory.Memory{Content: content, Tag: memory.TagHabit, HabitChatID: &chat}, time.Now())
+	}
+
+	_, before := send(t, app, http.MethodGet, "/api/memories", "")
+	clearStatus, _ := send(t, app, http.MethodPut, "/api/memories/1", `{"clear_habit_chat":true}`)
+	retagStatus, _ := send(t, app, http.MethodPut, "/api/memories/2", `{"tag":"ProjectX"}`)
+
+	stored, _ := repository.ListAll(context.Background())
+	if clearStatus != http.StatusOK || retagStatus != http.StatusOK || strings.Count(before, `"habit_chat_id":-100,"habit_chat_label":"客服群"`) != 2 ||
+		stored[0].HabitChatID != nil || stored[0].Tag != memory.TagHabit || stored[1].HabitChatID != nil {
+		t.Fatalf("statuses %d %d, before %s, after %+v", clearStatus, retagStatus, before, stored)
 	}
 }

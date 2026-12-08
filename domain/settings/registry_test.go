@@ -16,8 +16,8 @@ var settingKeys = []string{
 	"scheduler.max_lateness_minutes", "inbox.digest_times", "inbox.raw_retention_days", "inbox.summary_retention_days",
 	"inbox.processed_retention_days", "heartbeat.enabled", "heartbeat.interval_minutes", "heartbeat.active_hours",
 	"heartbeat.check_due", "heartbeat.check_inbox", "heartbeat.check_stuck", "heartbeat.check_preview",
-	"inbox.user_client_api_id", "inbox.user_client_api_hash", "inbox.advice_enabled", "inbox.show_tab", "features.todo_sync", "features.advice_send", "features.advice_auto_ask", "miniapp.enabled", "miniapp.port", "miniapp.public_url",
-	"state.inbox_user_client_configured", "state.onboarding_checklist_dismissed", "state.schedule_interest_feed_seeded", "state.update_auto_check", "state.update_skipped_version",
+	"inbox.user_client_api_id", "inbox.user_client_api_hash", "inbox.advice_enabled", "inbox.show_tab", "features.todo_sync", "features.advice_send", "features.advice_auto_ask", "features.habit_learning", "miniapp.enabled", "miniapp.port", "miniapp.public_url",
+	"state.inbox_user_client_configured", "state.onboarding_checklist_dismissed", "state.schedule_interest_feed_seeded", "state.update_auto_check", "state.update_skipped_version", "state.habit_last_run_date",
 }
 
 // Feature: 設定 key 的註冊表
@@ -25,7 +25,7 @@ var settingKeys = []string{
 //	Scenario: 註冊表恰好是設計對照表的 key，key 名稱是小寫，只有 state. 開頭的是狀態旗標（settings-sqlite-store: Application settings are stored as key-value rows）
 //	  Given 註冊表
 //	  When 列出所有 key
-//	  Then 與對照表的 key 與順序相同；每個 key 是小寫；狀態旗標與更新偏好恰好是五個 state. key；查不到的 key 不在表內
+//	  Then 與對照表的 key 與順序相同；每個 key 是小寫；狀態旗標與更新偏好恰好是六個 state. key；查不到的 key 不在表內
 func Test_Registry_ListsTheDesignTable(t *testing.T) {
 	var keys, stateKeys []string
 	for _, setting := range Settings() {
@@ -39,7 +39,7 @@ func Test_Registry_ListsTheDesignTable(t *testing.T) {
 	}
 	_, isKnown := LookupSetting("future.option")
 
-	if !slices.Equal(keys, settingKeys) || !slices.Equal(stateKeys, []string{KeyUserClientConfigured, KeyOnboardingDismissed, KeyInterestFeedSeeded, KeyUpdateAutoCheck, KeyUpdateSkippedVersion}) || isKnown {
+	if !slices.Equal(keys, settingKeys) || !slices.Equal(stateKeys, []string{KeyUserClientConfigured, KeyOnboardingDismissed, KeyInterestFeedSeeded, KeyUpdateAutoCheck, KeyUpdateSkippedVersion, KeyHabitLastRunDate}) || isKnown {
 		t.Fatalf("keys %v, state %v, future.option known %v", keys, stateKeys, isKnown)
 	}
 }
@@ -108,6 +108,7 @@ func Test_Registry_RowsRoundTripAConfig(t *testing.T) {
 	original.Inbox.UserClientAPIID, original.Inbox.UserClientAPIHash, original.Inbox.AdviceEnabled = &apiID, "hash", true
 	original.Inbox.UserClientConfigured = true
 	original.Features.TodoSync, original.Features.AdviceSend, original.Features.AdviceAutoAsk = true, true, true
+	original.Features.HabitLearning = true
 	original.MiniApp = MiniAppConfig{Enabled: true, Port: 9200, PublicURL: "https://tb.example.com/app"}
 	original.Inbox.ShowTab = false
 	original.Heartbeat.Enabled, original.Heartbeat.IntervalMinutes, original.Heartbeat.ActiveHours = true, 15, &hours
@@ -164,7 +165,7 @@ func Test_Registry_EmptyValuesHaveNoRow(t *testing.T) {
 			t.Errorf("%s = %q, want %q", key, keys[key], want)
 		}
 	}
-	if err != nil || len(rows) != 26 || keys["features.advice_send"] != "false" || keys["features.advice_auto_ask"] != "false" {
+	if err != nil || len(rows) != 27 || keys["features.advice_send"] != "false" || keys["features.advice_auto_ask"] != "false" || keys["features.habit_learning"] != "false" {
 		t.Fatalf("err %v, %d rows: %v", err, len(rows), keys)
 	}
 }

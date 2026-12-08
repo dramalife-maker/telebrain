@@ -163,6 +163,8 @@ var (
 		memoryquery.NewListMemoryTags,
 		commonquery.NewGetChatLabels,
 		wire.Bind(new(memoryctrl.LabelProvider), new(*commonquery.GetChatLabels)),
+		repository.NewInboxHabitRepository,
+		wire.Bind(new(memoryctrl.HabitChats), new(*repository.InboxHabitRepository)),
 		memoryctrl.NewController,
 		provideMemoryCommands,
 	)
@@ -448,6 +450,8 @@ var (
 		provideAdviceRunner,
 		wire.Bind(new(inboxservice.QuestionWriter), new(*inboxservice.AgentAdviceAnalyzer)),
 		provideAutoAsker,
+		provideHabitRunner,
+		provideOwnerHabits,
 		provideAdvicePhotos,
 		wire.Bind(new(inboxdomain.PhotoReader), new(*inboxservice.PhotoStore)),
 		provideTestTicks,

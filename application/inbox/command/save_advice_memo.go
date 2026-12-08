@@ -36,13 +36,16 @@ func NewSaveAdviceMemo(store inbox.MemoStore, publisher event.Publisher, notices
 }
 
 // Handle validates the memo by the long-term memory rules and saves it; the errors are those of the rules and of
-// inbox.MemoStore. Publishing and telling the sessions follow the write.
+// inbox.MemoStore, and memory.ErrHabit for a memo tagged memory.TagHabit. Publishing and telling the sessions follow the write.
 func (command *SaveAdviceMemo) Handle(ctx context.Context, input SaveMemoInput) (inbox.SavedMemo, error) {
 	cleaned, err := memory.Changes{
 		Content: &input.Memo.Content, Title: &input.Memo.Title, Tag: &input.Memo.Tag, ExpiresAt: &input.Memo.ExpiresAt,
 	}.Clean()
 	if err != nil {
 		return inbox.SavedMemo{}, err
+	}
+	if *cleaned.Tag == memory.TagHabit {
+		return inbox.SavedMemo{}, memory.ErrHabit
 	}
 	memo := inbox.AdviceMemo{Title: *cleaned.Title, Content: *cleaned.Content, Tag: *cleaned.Tag, ExpiresAt: *cleaned.ExpiresAt}
 	saved, err := command.store.SaveMemo(ctx, input.AdviceID, inbox.MemoSave{Memo: memo, ReplaceID: input.ReplaceID}, command.now())

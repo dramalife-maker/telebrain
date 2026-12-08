@@ -50,9 +50,11 @@ func (sender *autoSender) sent() []autoSend {
 type questionWriter struct {
 	answer    func(snapshot string) (string, error)
 	snapshots []string
+	habits    [][]string
 }
 
-func (writer *questionWriter) Write(_ context.Context, snapshot string) (string, error) {
+func (writer *questionWriter) Write(_ context.Context, snapshot string, habits ...string) (string, error) {
+	writer.habits = append(writer.habits, habits)
 	writer.snapshots = append(writer.snapshots, snapshot)
 	return writer.answer(snapshot)
 }

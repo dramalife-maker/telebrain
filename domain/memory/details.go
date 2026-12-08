@@ -90,9 +90,10 @@ func FormatIndex(memories []Memory) string {
 }
 
 // Changes are the fields a write sets: nil leaves a field as it is and an empty string clears it.
-// Content cannot be cleared.
+// Content cannot be cleared. ClearHabitChat makes a habit apply to every chat.
 type Changes struct {
 	Content, Title, Tag, ExpiresAt *string
+	ClearHabitChat                 bool
 }
 
 // IsEmpty reports whether no field is set.
@@ -100,7 +101,7 @@ func (changes Changes) IsEmpty() bool { return changes == (Changes{}) }
 
 // Clean returns the changes trimmed, title and tag on one line, or the error of the first field that is refused.
 func (changes Changes) Clean() (Changes, error) {
-	var cleaned Changes
+	cleaned := Changes{ClearHabitChat: changes.ClearHabitChat}
 	if changes.Content != nil {
 		content, err := CleanContent(*changes.Content)
 		if err != nil {
@@ -141,6 +142,9 @@ func (changes Changes) Apply(memory Memory) Memory {
 		if field.value != nil {
 			*field.target = *field.value
 		}
+	}
+	if changes.ClearHabitChat || memory.Tag != TagHabit {
+		memory.HabitChatID = nil
 	}
 	return memory
 }

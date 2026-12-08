@@ -33,8 +33,14 @@ func (repository *InboxAdviceRepository) SaveMemo(ctx context.Context, adviceID 
 			saved.MemoryID = *save.ReplaceID
 			saved.Scope, err = replaceMemory(tx, *save.ReplaceID, save.Memo, adviceID, now)
 		}
-		if err != nil || !isInformational(batch.ResultJSON) {
+		if err != nil {
 			return err
+		}
+		if err := recordDecision(tx, adviceID, inbox.DecisionMemo, map[string]int64{"memory_id": saved.MemoryID}, now); err != nil {
+			return err
+		}
+		if !isInformational(batch.ResultJSON) {
+			return nil
 		}
 		at := stamp(now)
 		saved.Dismissed = true
@@ -78,8 +84,16 @@ func addGlobalMemory(tx *gorm.DB, memo inbox.AdviceMemo, adviceID int64, now tim
 	}, now)
 }
 
-// replaceMemory writes the memo over the memory of id, of whatever scope, and returns that scope.
+// replaceMemory writes the memo over the memory of id, of whatever scope, and returns that scope; memory.ErrHabit for
+// a habit.
 func replaceMemory(tx *gorm.DB, id int64, memo inbox.AdviceMemo, adviceID int64, now time.Time) (memory.Scope, error) {
+	var tags []string
+	if err := tx.Raw("SELECT ifnull(tag, '') FROM memories WHERE id = ?", id).Scan(&tags).Error; err != nil {
+		return memory.Scope{}, fmt.Errorf("read the memory to replace: %w", err)
+	}
+	if len(tags) > 0 && tags[0] == memory.TagHabit {
+		return memory.Scope{}, memory.ErrHabit
+	}
 	result := tx.Exec("UPDATE memories SET content = ?, title = ?, tag = ?, expires_at = ?, source_advice_id = ?, updated_at = ? WHERE id = ?",
 		memo.Content, nullIfEmpty(memo.Title), nullIfEmpty(memo.Tag), nullIfEmpty(memo.ExpiresAt), adviceID, models.Time{Time: now}, id)
 	if result.Error != nil {

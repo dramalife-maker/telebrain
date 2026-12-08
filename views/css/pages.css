@@ -2605,6 +2605,7 @@
   .ctx-memory-id { flex: 0 0 auto; min-width: 36px; line-height: 1.8; font-size: var(--font-small); color: var(--subtle); }
   .ctx-memory-expiry { flex: 0 0 auto; padding: 1px 10px; border: 1px solid var(--border); border-radius: var(--radius-pill); font-size: var(--font-small); color: var(--muted); white-space: nowrap; }
   .ctx-memory-dated { border-color: transparent; background: var(--pending-bg); color: var(--pending-text); }
+  .ctx-memory-habit { flex: 0 0 auto; font-size: var(--font-small); color: var(--muted); }
   .ctx-memory .ctx-memory-source { min-height: 24px; padding: 1px 6px; background: transparent; color: var(--accent); font-size: var(--font-small); }
   .ctx-memory .ctx-memory-source:hover { background: var(--selected); color: var(--accent-hover); text-decoration: underline; }
   .ctx-memory-old .ctx-memory-body { color: var(--subtle); }

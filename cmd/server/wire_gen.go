@@ -200,11 +200,14 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	photoStore := provideAdvicePhotos(options)
 	inboxAdviceOutboundRepository := repository.NewInboxAdviceOutboundRepository(db)
 	sender := provideOwnerSender(userclientHub)
-	autoAsker := provideAutoAsker(inboxAdviceRepository, inboxAdviceOutboundRepository, sender, agentAdviceAnalyzer, store, settingsRepository, v)
-	adviceRunner := provideAdviceRunner(inboxAdviceRepository, store, agentAdviceAnalyzer, gate, userclientHub, photoStore, inboxAdviceOutboundRepository, autoAsker, createTodo, v)
+	inboxHabitRepository := repository.NewInboxHabitRepository(db)
+	ownerHabits := provideOwnerHabits(inboxHabitRepository, settingsRepository, v)
+	autoAsker := provideAutoAsker(inboxAdviceRepository, inboxAdviceOutboundRepository, sender, agentAdviceAnalyzer, store, settingsRepository, ownerHabits, v)
+	adviceRunner := provideAdviceRunner(inboxAdviceRepository, store, agentAdviceAnalyzer, gate, userclientHub, photoStore, inboxAdviceOutboundRepository, autoAsker, createTodo, ownerHabits, v)
 	awaitingAdvice := provideAwaitingAdvice(inboxAdviceRepository, adviceRunner)
 	acceptAdvice := command10.NewAcceptAdvice(awaitingAdvice, inboxCandidateRepository, store, addCandidate, v)
-	buttons := provideInboxButtons(addCandidate, dismissCandidate, acceptAdvice, awaitingAdvice, autoAsker)
+	habitRunner := provideHabitRunner(inboxHabitRepository, agentAdviceAnalyzer, settingsRepository, hub, v)
+	buttons := provideInboxButtons(addCandidate, dismissCandidate, acceptAdvice, awaitingAdvice, autoAsker, habitRunner)
 	discussion := provideDiscussion(awaitingAdvice, inboxAdviceRepository, adviceRunner, photoStore, inboxAdviceOutboundRepository, runRegistry, v)
 	handle := heartbeat.NewHandle()
 	heartbeatSource := repository.NewHeartbeatSource(db, scheduleRepository)
@@ -259,7 +262,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	listAllMemories := query3.NewListAllMemories(memoryRepository)
 	getChatLabels := query11.NewGetChatLabels(settingsRepository)
 	listMemoryTags := query3.NewListMemoryTags(memoryRepository)
-	memoryController := memory.NewController(listAllMemories, getChatLabels, addMemory, updateMemory, removeMemory, listMemoryTags, v)
+	memoryController := memory.NewController(listAllMemories, getChatLabels, inboxHabitRepository, addMemory, updateMemory, removeMemory, listMemoryTags, v)
 	updateProject := command4.NewUpdateProject(projectRepository, hub)
 	deleteProject := command4.NewDeleteProject(projectRepository, hub)
 	projectController := project.NewController(listProjects, createProject, updateProject, deleteProject)
@@ -392,7 +395,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	disableUserClient := command13.NewDisableUserClient(settingsRepository, settingsRepository)
 	capture := provideInboxCapture(options, settingsRepository, store, inboxAdviceOutboundRepository, inboxFeed)
 	userclientService := provideUserClientService(options, settingsRepository, userclientHub, disableUserClient, capture, inboxFeed)
-	inboxService := provideInboxService(digest, root, inboxCandidateRepository, adviceRunner)
+	inboxService := provideInboxService(digest, root, inboxCandidateRepository, adviceRunner, habitRunner)
 	interestFeedFlagRepository := repository.NewInterestFeedFlagRepository(db)
 	seedInterestFeed := command6.NewSeedInterestFeed(interestFeedFlagRepository, createSchedule)
 	writer := provideOutput()
@@ -415,7 +418,7 @@ var (
 	)
 
 	// MemorySet provides the long-term memory use cases and their controller.
-	MemorySet = wire.NewSet(command3.NewAddMemory, command3.NewUpdateMemory, command3.NewRemoveMemory, query3.NewListVisibleMemories, query3.NewListActiveMemories, wire.Bind(new(brain2.MemoryReader), new(*query3.ListActiveMemories)), query3.NewListAllMemories, query3.NewListMemoryTags, query11.NewGetChatLabels, wire.Bind(new(memory.LabelProvider), new(*query11.GetChatLabels)), memory.NewController, provideMemoryCommands)
+	MemorySet = wire.NewSet(command3.NewAddMemory, command3.NewUpdateMemory, command3.NewRemoveMemory, query3.NewListVisibleMemories, query3.NewListActiveMemories, wire.Bind(new(brain2.MemoryReader), new(*query3.ListActiveMemories)), query3.NewListAllMemories, query3.NewListMemoryTags, query11.NewGetChatLabels, wire.Bind(new(memory.LabelProvider), new(*query11.GetChatLabels)), repository.NewInboxHabitRepository, wire.Bind(new(memory.HabitChats), new(*repository.InboxHabitRepository)), memory.NewController, provideMemoryCommands)
 
 	// ProjectSet provides the project use cases and their controller.
 	ProjectSet = wire.NewSet(command4.NewCreateProject, command4.NewUpdateProject, command4.NewDeleteProject, command4.NewSetProjectWritable, command4.NewRemoveProject, query4.NewListProjects, wire.Bind(new(query16.ProjectLister), new(*query4.ListProjects)), repository.NewProjectProposalRepository, wire.Bind(new(project2.ProposalRepository), new(*repository.ProjectProposalRepository)), command4.NewProposeProject, wire.Bind(new(mcp.ProjectLister), new(*query4.ListProjects)), wire.Bind(new(mcp.ProjectProposer), new(*command4.ProposeProject)), project.NewController, provideProjectCommands)
@@ -465,6 +468,8 @@ var (
 		provideSendToken, command10.NewSendAdviceOutbound, provideAwaitingAdvice, wire.Bind(new(inbox2.AdviceRepository), new(*inbox.AwaitingAdvice)), wire.Bind(new(inbox.SurfacedSources), new(*repository.InboxAdviceRepository)), wire.Bind(new(inbox2.CandidateRepository), new(*repository.InboxCandidateRepository)), wire.Bind(new(inbox2.DigestStateRepository), new(*repository.InboxCandidateRepository)), wire.Bind(new(inbox2.ProcessedRepository), new(*repository.InboxCandidateRepository)), wire.Bind(new(inbox2.RecordFinder), new(*inbox.Store)), inbox.NewMytodoSink, wire.Bind(new(inbox2.TodoSink), new(*inbox.MytodoSink)), command10.NewAddCandidate, command10.NewDismissCandidate, command10.NewRestoreCandidate, command10.NewAcceptAdvice, command10.NewDismissAdvice, command10.NewRestoreAdvice, command10.NewProposeAdvice, command10.NewAdoptAdviceDraft, command10.NewSaveAdviceMemo, command10.NewSetAdviceKind, wire.Bind(new(inbox2.MemoStore), new(*repository.InboxAdviceRepository)), wire.Bind(new(command10.AdviceNotices), new(*inbox.AdviceRunner)), command10.NewDiscardAdviceProposal, provideAdviceThread, command10.NewSendAdviceMessage, command10.NewResetAdviceSession, wire.Bind(new(inbox2.AdviceSessionEraser), new(*repository.InboxAdviceRepository)), provideDiscussion, wire.Bind(new(inbox2.DiscussionPort), new(*conversation.Discussion)), query13.NewAdvicePhotos, provideListInbox, query13.NewRelatedAdvice, provideInboxGate,
 		provideInboxClassifier, wire.Bind(new(inbox.Classifier), new(*inbox.AgentClassifier)), provideInboxTitles,
 		provideAdviceAnalyzer, wire.Bind(new(inbox.AdviceAnalyzer), new(*inbox.AgentAdviceAnalyzer)), provideAdviceRunner, wire.Bind(new(inbox.QuestionWriter), new(*inbox.AgentAdviceAnalyzer)), provideAutoAsker,
+		provideHabitRunner,
+		provideOwnerHabits,
 		provideAdvicePhotos, wire.Bind(new(inbox2.PhotoReader), new(*inbox.PhotoStore)), provideTestTicks,
 		provideDigest, wire.Bind(new(mcp.DigestRunner), new(*inbox.Digest)), inbox.NewSummaries, wire.Bind(new(mcp.SummaryReader), new(*inbox.Summaries)), provideInboxTools,
 		provideInboxService, wire.Bind(new(supervisor.InboxStarter), new(*inbox.Service)), provideInboxButtons, wire.Bind(new(conversation.ButtonHandler), new(*inbox.Buttons)), provideInboxController,

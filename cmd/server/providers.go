@@ -257,17 +257,22 @@ func provideAdvicePhotos(options environment.Options) *inboxservice.PhotoStore {
 }
 
 // provideAdviceRunner assembles the proactive advice; the bot it delivers through is attached when the bot is connected.
-func provideAdviceRunner(advice *repository.InboxAdviceRepository, store *inboxservice.Store, analyzer inboxservice.AdviceAnalyzer, gate inboxservice.Gate, hub *userclientdomain.Hub, photos *inboxservice.PhotoStore, outbound inboxdomain.OutboundRepository, autoAsk *inboxservice.AutoAsker, todos *todocommand.CreateTodo, now func() time.Time) *inboxservice.AdviceRunner {
-	return &inboxservice.AdviceRunner{Outbound: outbound, AutoAsk: autoAsk, Todos: todos,
+func provideAdviceRunner(advice *repository.InboxAdviceRepository, store *inboxservice.Store, analyzer inboxservice.AdviceAnalyzer, gate inboxservice.Gate, hub *userclientdomain.Hub, photos *inboxservice.PhotoStore, outbound inboxdomain.OutboundRepository, autoAsk *inboxservice.AutoAsker, todos *todocommand.CreateTodo, habits *inboxservice.OwnerHabits, now func() time.Time) *inboxservice.AdviceRunner {
+	return &inboxservice.AdviceRunner{Outbound: outbound, AutoAsk: autoAsk, Todos: todos, OwnerHabits: habits,
 		Repo: advice, Store: store, Analyzer: analyzer, Gate: gate, Topics: userclientservice.TopicTitles{Hub: hub}, Chats: inboxservice.HubTitles{Hub: hub},
 		Photos: photos, Account: userclientservice.PhotoDownloads{Hub: hub}, Now: now,
 	}
 }
 
+// provideOwnerHabits reads the adopted habits for the advice prompts.
+func provideOwnerHabits(habits *repository.InboxHabitRepository, settings settingsdomain.Repository, now func() time.Time) *inboxservice.OwnerHabits {
+	return &inboxservice.OwnerHabits{Repo: habits, Settings: settings, Now: now}
+}
+
 // provideAutoAsker assembles automatic asking. It reads the advice repository itself rather than the awaiting one, which waits
 // for the runner this is part of.
-func provideAutoAsker(advice *repository.InboxAdviceRepository, outbound *repository.InboxAdviceOutboundRepository, sender userclientdomain.Sender, writer inboxservice.QuestionWriter, store *inboxservice.Store, settings settingsdomain.Repository, now func() time.Time) *inboxservice.AutoAsker {
-	return &inboxservice.AutoAsker{Facts: advice, Advice: advice, Outbound: outbound, Counts: outbound, Sender: sender, Writer: writer, Store: store, Settings: settings, Now: now}
+func provideAutoAsker(advice *repository.InboxAdviceRepository, outbound *repository.InboxAdviceOutboundRepository, sender userclientdomain.Sender, writer inboxservice.QuestionWriter, store *inboxservice.Store, settings settingsdomain.Repository, habits *inboxservice.OwnerHabits, now func() time.Time) *inboxservice.AutoAsker {
+	return &inboxservice.AutoAsker{OwnerHabits: habits, Facts: advice, Advice: advice, Outbound: outbound, Counts: outbound, Sender: sender, Writer: writer, Store: store, Settings: settings, Now: now}
 }
 
 // provideTestTicks serves the routes that run one advice tick on demand when they are enabled.
@@ -331,13 +336,18 @@ func provideDigest(
 }
 
 // provideInboxService runs the digest in the background of a running configuration.
-func provideInboxService(digest *inboxservice.Digest, root inboxservice.Root, state inboxdomain.DigestStateRepository, advice *inboxservice.AdviceRunner) *inboxservice.Service {
-	return &inboxservice.Service{Digest: digest, Root: root, State: state, Advice: advice}
+func provideInboxService(digest *inboxservice.Digest, root inboxservice.Root, state inboxdomain.DigestStateRepository, advice *inboxservice.AdviceRunner, habits *inboxservice.HabitRunner) *inboxservice.Service {
+	return &inboxservice.Service{Digest: digest, Root: root, State: state, Advice: advice, Habits: habits}
+}
+
+// provideHabitRunner assembles the daily habit run; the bot it sends through is attached when the bot is connected.
+func provideHabitRunner(habits *repository.InboxHabitRepository, analyzer *inboxservice.AgentAdviceAnalyzer, settings settingsdomain.Repository, publisher event.Publisher, now func() time.Time) *inboxservice.HabitRunner {
+	return &inboxservice.HabitRunner{Repo: habits, Analyzer: analyzer, Settings: settings, Publisher: publisher, Now: now}
 }
 
 // provideInboxButtons answers the presses of the confirmation buttons.
-func provideInboxButtons(add *inboxcommand.AddCandidate, dismiss *inboxcommand.DismissCandidate, accept *inboxcommand.AcceptAdvice, advice inboxdomain.AdviceRepository, autoAsk *inboxservice.AutoAsker) *inboxservice.Buttons {
-	return &inboxservice.Buttons{Add: add, Dismiss: dismiss, Advice: advice, AdviceAccept: accept, AutoAsk: autoAsk}
+func provideInboxButtons(add *inboxcommand.AddCandidate, dismiss *inboxcommand.DismissCandidate, accept *inboxcommand.AcceptAdvice, advice inboxdomain.AdviceRepository, autoAsk *inboxservice.AutoAsker, habits *inboxservice.HabitRunner) *inboxservice.Buttons {
+	return &inboxservice.Buttons{Add: add, Dismiss: dismiss, Advice: advice, AdviceAccept: accept, AutoAsk: autoAsk, Habits: habits}
 }
 
 // SendToken is the per-launch token the console page carries to send from the owner's account.

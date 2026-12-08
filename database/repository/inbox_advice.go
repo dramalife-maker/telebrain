@@ -270,16 +270,28 @@ func (repository *InboxAdviceRepository) ExpireStale(ctx context.Context, rule i
 	return result.RowsAffected, nil
 }
 
-// Prune implements inbox.AdviceRepository.
+// Prune implements inbox.AdviceRepository. The decision records and the handled habit proposals made before the cutoff
+// are deleted with the batches; the count is that of the batches.
 func (repository *InboxAdviceRepository) Prune(ctx context.Context, cutoff time.Time) (int64, error) {
-	result := repository.db.WithContext(ctx).Exec(`DELETE FROM inbox_advice_batches
-		WHERE status IN ('ignored', 'sent', 'failed', 'expired') AND updated_at <= ?`, stamp(cutoff))
-	if result.Error != nil {
-		return 0, fmt.Errorf("prune advice batches: %w", result.Error)
+	var pruned int64
+	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		at := stamp(cutoff)
+		if err := tx.Exec(`DELETE FROM inbox_owner_decisions WHERE created_at < ?`, at).Error; err != nil {
+			return err
+		}
+		if err := tx.Exec(`DELETE FROM inbox_habit_proposals WHERE status <> 'pending' AND created_at < ?`, at).Error; err != nil {
+			return err
+		}
+		result := tx.Exec(`DELETE FROM inbox_advice_batches
+			WHERE status IN ('ignored', 'sent', 'failed', 'expired') AND updated_at <= ?`, at)
+		pruned = result.RowsAffected
+		return result.Error
+	})
+	if err != nil {
+		return 0, fmt.Errorf("prune advice batches: %w", err)
 	}
-	return result.RowsAffected, nil
+	return pruned, nil
 }
-
 func (repository *InboxAdviceRepository) list(ctx context.Context, query string, arguments ...any) ([]inbox.AdviceBatch, error) {
 	var rows []models.InboxAdviceBatch
 	if err := repository.db.WithContext(ctx).Raw(query, arguments...).Scan(&rows).Error; err != nil {
@@ -642,7 +654,10 @@ func (repository *InboxAdviceRepository) SetTodoRef(ctx context.Context, id int6
 	linked := false
 	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) (err error) {
 		linked, err = linkAdviceTodo(tx, id, todoRef, now)
-		return err
+		if err != nil || !linked {
+			return err
+		}
+		return recordDecision(tx, id, inbox.DecisionTodo, map[string]string{"ref": todoRef}, now)
 	})
 	return linked && err == nil, err
 }
@@ -684,22 +699,50 @@ func (repository *InboxAdviceRepository) LatestOwnedInbound(ctx context.Context,
 // Dismiss implements inbox.AdviceRepository.
 func (repository *InboxAdviceRepository) Dismiss(ctx context.Context, id int64, now time.Time) error {
 	at := stamp(now)
-	changed, err := repository.changed(ctx, `UPDATE inbox_advice_batches SET dismissed_at = ?, updated_at = ? WHERE id = ? AND `+openPredicate, at, at, id)
+	changed, err := repository.decided(ctx, id, inbox.DecisionDismiss, now,
+		`UPDATE inbox_advice_batches SET dismissed_at = ?, updated_at = ? WHERE id = ? AND `+openPredicate, at, at, id)
 	return repository.actionResult(ctx, id, changed, err)
 }
 
 // SetKind implements inbox.AdviceRepository.
 func (repository *InboxAdviceRepository) SetKind(ctx context.Context, id int64, kind inbox.AdviceKind, now time.Time) error {
-	changed, err := repository.changed(ctx, `UPDATE inbox_advice_batches SET `+setResultKind+`, updated_at = ?, owner_acted_at = ? WHERE id = ? AND `+openPredicate,
-		kind, stamp(now), stamp(now), id)
-	return repository.actionResult(ctx, id, changed, err)
+	changed := false
+	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		before, err := kindIn(tx, id)
+		if err != nil {
+			return err
+		}
+		result := tx.Exec(`UPDATE inbox_advice_batches SET `+setResultKind+`, updated_at = ?, owner_acted_at = ? WHERE id = ? AND `+openPredicate,
+			kind, stamp(now), stamp(now), id)
+		changed = result.RowsAffected == 1
+		if result.Error != nil || !changed {
+			return result.Error
+		}
+		return recordKindChange(tx, id, before, kind, now)
+	})
+	return repository.actionResult(ctx, id, changed && err == nil, err)
 }
 
 // Restore implements inbox.AdviceRepository.
 func (repository *InboxAdviceRepository) Restore(ctx context.Context, id int64, now time.Time) error {
-	changed, err := repository.changed(ctx, `UPDATE inbox_advice_batches SET dismissed_at = NULL, updated_at = ?
+	changed, err := repository.decided(ctx, id, inbox.DecisionRestore, now, `UPDATE inbox_advice_batches SET dismissed_at = NULL, updated_at = ?
 		WHERE id = ? AND status = 'sent' AND dismissed_at IS NOT NULL AND resolved_at IS NULL`, stamp(now), id)
 	return repository.actionResult(ctx, id, changed, err)
+}
+
+// decided runs the update of an owner action on an advice and, when it changed the advice, records the action in the
+// same transaction.
+func (repository *InboxAdviceRepository) decided(ctx context.Context, id int64, action inbox.DecisionAction, now time.Time, statement string, arguments ...any) (bool, error) {
+	changed := false
+	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Exec(statement, arguments...)
+		changed = result.RowsAffected == 1
+		if result.Error != nil || !changed {
+			return result.Error
+		}
+		return recordDecision(tx, id, action, nil, now)
+	})
+	return changed && err == nil, err
 }
 
 // actionResult tells a refused action from a missing advice.
@@ -777,15 +820,48 @@ func (repository *InboxAdviceRepository) LastTelegramMessageID(ctx context.Conte
 
 // SetProposal implements inbox.AdviceRepository.
 func (repository *InboxAdviceRepository) SetProposal(ctx context.Context, id int64, proposalJSON, answersJSON *string, now time.Time) (bool, error) {
-	return repository.changed(ctx, `UPDATE inbox_advice_batches SET proposal_json = ?, answers_json = ?, updated_at = ? WHERE id = ? AND status = 'sent'`,
-		proposalJSON, answersJSON, stamp(now), id)
+	changed := false
+	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var before []struct {
+			AnswersJSON *string `gorm:"column:answers_json"`
+			ResultJSON  *string `gorm:"column:result_json"`
+		}
+		if err := tx.Raw(`SELECT answers_json, result_json FROM inbox_advice_batches WHERE id = ?`, id).Scan(&before).Error; err != nil {
+			return err
+		}
+		result := tx.Exec(`UPDATE inbox_advice_batches SET proposal_json = ?, answers_json = ?, updated_at = ? WHERE id = ? AND status = 'sent'`,
+			proposalJSON, answersJSON, stamp(now), id)
+		changed = result.RowsAffected == 1
+		if result.Error != nil || !changed {
+			return result.Error
+		}
+		return recordAnswers(tx, id, before[0].ResultJSON, before[0].AnswersJSON, answersJSON, now)
+	})
+	return changed && err == nil, err
 }
 
 // AdoptDraft implements inbox.AdviceRepository.
 func (repository *InboxAdviceRepository) AdoptDraft(ctx context.Context, id int64, resultJSON string, clearAnswers bool, now time.Time) (bool, error) {
-	return repository.changed(ctx, `UPDATE inbox_advice_batches SET result_json = ?, proposal_json = NULL,
-		answers_json = CASE WHEN ? THEN NULL ELSE answers_json END, updated_at = ?, owner_acted_at = ?
-		WHERE id = ? AND status = 'sent' AND proposal_json IS NOT NULL`, resultJSON, clearAnswers, stamp(now), stamp(now), id)
+	changed := false
+	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		before, err := kindIn(tx, id)
+		if err != nil {
+			return err
+		}
+		result := tx.Exec(`UPDATE inbox_advice_batches SET result_json = ?, proposal_json = NULL,
+			answers_json = CASE WHEN ? THEN NULL ELSE answers_json END, updated_at = ?, owner_acted_at = ?
+			WHERE id = ? AND status = 'sent' AND proposal_json IS NOT NULL`, resultJSON, clearAnswers, stamp(now), stamp(now), id)
+		changed = result.RowsAffected == 1
+		if result.Error != nil || !changed {
+			return result.Error
+		}
+		after, err := kindIn(tx, id)
+		if err != nil {
+			return err
+		}
+		return recordKindChange(tx, id, before, after, now)
+	})
+	return changed && err == nil, err
 }
 
 // ClearProposal implements inbox.AdviceRepository.

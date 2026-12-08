@@ -603,6 +603,7 @@ func Test_SaveMemo_ActionKeepsTheAdvice(t *testing.T) {
 //
 // spectra-scenario: inbox-http-api / Invalid memo writes nothing
 // spectra-scenario: inbox-http-api / Handled Advice rejects a memo
+// spectra-scenario: habit-learning / Agent tools cannot write habits
 func Test_SaveMemo_Refusals(t *testing.T) {
 	f := newFixture(t)
 	id := f.informationalAdvice(t)
@@ -616,6 +617,7 @@ func Test_SaveMemo_Refusals(t *testing.T) {
 		{path, `{"content":"c","expires_at":"2026/12/12"}`, 400, "有效期格式錯誤"},
 		{path, `{"content":" "}`, 400, "記憶內容不可為空"},
 		{path, `{"content":"c","replace_id":99}`, 404, "找不到該記憶"},
+		{path, `{"content":"c","tag":" 習慣 "}`, 400, "「習慣」只能從每天的提議採用，不能用「記下來」存或覆寫"},
 		{path, `not json`, 400, "無效的請求內容"},
 		{"/api/inbox/advice/999/memo", `{"content":"c"}`, 404, "找不到建議"},
 	}

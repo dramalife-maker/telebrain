@@ -27,6 +27,8 @@ type Service struct {
 	State  domain.DigestStateRepository
 	// Advice is the proactive advice; nil runs none.
 	Advice *AdviceRunner
+	// Habits is the daily habit run; nil runs none.
+	Habits *HabitRunner
 	// Poll, RetentionEvery and AdviceEvery are DefaultPoll, DefaultRetentionEvery and DefaultAdviceTick when zero.
 	Poll           time.Duration
 	RetentionEvery time.Duration
@@ -50,6 +52,10 @@ func (service *Service) Start(ctx context.Context, config settingsdomain.Config,
 	if service.Advice != nil {
 		service.Advice.Recover(ctx)
 		detachAdvice = service.Advice.Attach(client)
+	}
+	detachHabits := func() {}
+	if service.Habits != nil {
+		detachHabits = service.Habits.Attach(client)
 	}
 
 	service.lastRetention, service.lastAdvice = time.Time{}, time.Time{}
@@ -78,6 +84,7 @@ func (service *Service) Start(ctx context.Context, config settingsdomain.Config,
 		running.Wait()
 		detach()
 		detachAdvice()
+		detachHabits()
 	}
 }
 
@@ -89,6 +96,7 @@ func (service *Service) Step(ctx context.Context) {
 	}
 	now := service.Digest.Now()
 	service.adviceStep(ctx, now)
+	service.habitStep(ctx, now)
 	every := service.RetentionEvery
 	if every <= 0 {
 		every = DefaultRetentionEvery
@@ -98,6 +106,19 @@ func (service *Service) Step(ctx context.Context) {
 		if err := service.Digest.Retain(ctx); err != nil && ctx.Err() == nil {
 			slog.ErrorContext(ctx, "inbox retention failed", "error", err)
 		}
+	}
+}
+
+func (service *Service) habitStep(ctx context.Context, now time.Time) {
+	if service.Habits == nil || !habitDue(now) {
+		return
+	}
+	result, err := service.Digest.Settings.Load(ctx)
+	if err == nil && result.State == settingsdomain.LoadStateLoaded {
+		err = service.Habits.Tick(ctx, result.Config)
+	}
+	if err != nil && ctx.Err() == nil {
+		slog.ErrorContext(ctx, "inbox habit run failed", "error", err)
 	}
 }
 

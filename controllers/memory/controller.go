@@ -24,10 +24,16 @@ type LabelProvider interface {
 	Handle(ctx context.Context) (map[string]string, error)
 }
 
+// HabitChats names the inbox source chats of the habits; a chat without a title is absent.
+type HabitChats interface {
+	ChatTitles(ctx context.Context, ids []int64) (map[int64]string, error)
+}
+
 // Controller handles /api/memories, /api/memories/tags and /api/memories/{id}.
 type Controller struct {
 	listAll      *query.ListAllMemories
 	labels       LabelProvider
+	habitChats   HabitChats
 	addMemory    *command.AddMemory
 	updateMemory *command.UpdateMemory
 	removeMemory *command.RemoveMemory
@@ -39,6 +45,7 @@ type Controller struct {
 func NewController(
 	listAll *query.ListAllMemories,
 	labels LabelProvider,
+	habitChats HabitChats,
 	addMemory *command.AddMemory,
 	updateMemory *command.UpdateMemory,
 	removeMemory *command.RemoveMemory,
@@ -46,7 +53,7 @@ func NewController(
 	now func() time.Time,
 ) *Controller {
 	return &Controller{
-		listAll: listAll, labels: labels, addMemory: addMemory, updateMemory: updateMemory, removeMemory: removeMemory,
+		listAll: listAll, labels: labels, habitChats: habitChats, addMemory: addMemory, updateMemory: updateMemory, removeMemory: removeMemory,
 		listTags: listTags, now: now,
 	}
 }
@@ -70,7 +77,17 @@ func (controller *Controller) List(req *handler.EmptyRequest) (dto.ListResponse,
 	if err != nil {
 		return dto.ListResponse{}, describe(err, "列出記憶失敗")
 	}
-	return dto.NewListResponse(memories, labels, memory.Today(controller.now())), nil
+	var habitChatIDs []int64
+	for _, stored := range memories {
+		if stored.HabitChatID != nil {
+			habitChatIDs = append(habitChatIDs, *stored.HabitChatID)
+		}
+	}
+	habitChats, err := controller.habitChats.ChatTitles(req.Ctx.Context(), habitChatIDs)
+	if err != nil {
+		return dto.ListResponse{}, describe(err, "列出記憶失敗")
+	}
+	return dto.NewListResponse(memories, labels, habitChats, memory.Today(controller.now())), nil
 }
 
 // Create stores a memory; an empty chat id makes it global.
@@ -92,7 +109,7 @@ func (controller *Controller) Update(req *handler.BodyRequest[dto.UpdateRequest]
 		return err
 	}
 	_, err = controller.updateMemory.Handle(req.Ctx.Context(), command.UpdateInput{ID: id, Access: memory.AccessAny, Changes: memory.Changes{
-		Content: req.Body.Content, Title: req.Body.Title, Tag: req.Body.Tag, ExpiresAt: req.Body.ExpiresAt,
+		Content: req.Body.Content, Title: req.Body.Title, Tag: req.Body.Tag, ExpiresAt: req.Body.ExpiresAt, ClearHabitChat: req.Body.ClearHabitChat,
 	}})
 	if err != nil {
 		return describe(err, "更新記憶失敗")

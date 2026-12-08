@@ -88,6 +88,13 @@ function memoryTextInput(className, value) {
   return input;
 }
 
+// 習慣是標籤「習慣」的全域記憶；habit_chat_id 空值代表適用全部聊天。
+function memoryHabitScope(row) {
+  if (row.tag !== '習慣' || !row.is_global) return '';
+  if (row.habit_chat_id == null) return '全部';
+  return row.habit_chat_label || ('chat ' + row.habit_chat_id);
+}
+
 // 標題、標籤、內容、有效期四個欄位；values() 讀目前輸入。
 function buildMemoryFields(row) {
   const box = ctxEl('div', 'ctx-memory-fields');
@@ -213,7 +220,17 @@ function buildMemoryEditorCard(row) {
   card.appendChild(ctxEl('span', 'ctx-memory-id', '#' + row.id));
   const fields = buildMemoryFields(row);
   const { actions, cancel, save } = memoryEditorActions();
-  card.append(fields.box, actions);
+  card.appendChild(fields.box);
+  // 限定聊天的習慣只能改回全部適用
+  let clearHabit = null;
+  if (row.habit_chat_id != null && memoryHabitScope(row)) {
+    const label = ctxEl('label', 'ctx-scope-option');
+    clearHabit = ctxEl('input', 'ctx-habit-clear');
+    clearHabit.type = 'checkbox';
+    label.append(clearHabit, ' 改為適用全部聊天（目前：' + memoryHabitScope(row) + '）');
+    card.appendChild(label);
+  }
+  card.appendChild(actions);
   const focusEdit = '.ctx-memory[data-id="' + row.id + '"] .ctx-memory-edit';
   const close = () => {
     memoryUi.editingId = null;
@@ -228,6 +245,7 @@ function buildMemoryEditorCard(row) {
     for (const [name, value] of Object.entries(fields.values())) {
       if (value !== (row[name] || '')) body[name] = value;
     }
+    if (clearHabit && clearHabit.checked) body.clear_habit_chat = true;
     if (Object.keys(body).length === 0) { close(); return; }
     ctxSetError(card, '');
     save.disabled = true;
@@ -264,6 +282,8 @@ function buildMemoryCard(row, key) {
   }
   if (memoryHasThread(row)) meta.appendChild(ctxEl('span', 'ctx-thread', 'thread ' + row.message_thread_id));
   if (meta.childNodes.length) main.appendChild(meta);
+  const habitScope = memoryHabitScope(row);
+  if (habitScope) main.appendChild(ctxEl('span', 'ctx-memory-habit', '適用：' + habitScope));
   const expiry = !row.expires_at ? '永久'
     : row.expired ? memoryDayLabel(row.expires_at) + ' 已過期'
     : '到 ' + memoryDayLabel(row.expires_at);

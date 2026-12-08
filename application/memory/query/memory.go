@@ -4,6 +4,7 @@ package query
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"telebrain/domain/memory"
@@ -65,6 +66,13 @@ func (query *ListActiveMemories) Handle(ctx context.Context, viewer memory.Scope
 		return nil, fmt.Errorf("list active memories: %w", err)
 	}
 	return memories, nil
+}
+
+// HandleWithoutHabits is Handle without the memories tagged memory.TagHabit, for a viewer that must not read the habits
+// of the owner.
+func (query *ListActiveMemories) HandleWithoutHabits(ctx context.Context, viewer memory.Scope) ([]memory.Memory, error) {
+	memories, err := query.Handle(ctx, viewer)
+	return slices.DeleteFunc(memories, func(stored memory.Memory) bool { return stored.Tag == memory.TagHabit }), err
 }
 
 // ListMemoryTags lists the tags in use.

@@ -574,6 +574,7 @@ var memoRefusals = []struct {
 	{memory.ErrTagTooLong, "標籤最多 30 字"},
 	{memory.ErrExpiryFormat, "有效期格式錯誤"},
 	{memory.ErrAtLimit, "此範圍記憶筆數已達上限"},
+	{memory.ErrHabit, "「習慣」只能從每天的提議採用，不能用「記下來」存或覆寫"},
 }
 
 // SaveMemo is POST /api/inbox/advice/{id}/memo: the memo the operator confirmed becomes a long-term memory; dismissed

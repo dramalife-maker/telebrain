@@ -236,7 +236,7 @@ func (runner *AdviceRunner) runGroup(ctx context.Context, members []domain.Advic
 	inboundIDs := inboundIDsOf(triggers)
 	photos, keepPhotos, dropStaged := runner.groupPhotos(ctx, members, triggers, now)
 	defer dropStaged()
-	raw, err := runner.Analyzer.ReevaluateGroup(ctx, input, levels, taiwanDay(now), photos)
+	raw, err := runner.Analyzer.ReevaluateGroup(ctx, input, levels, taiwanDay(now), photos, runner.OwnerHabits.For(ctx, members[0].SourceChatID)...)
 	var parsed domain.GroupReevalOutcome
 	if err == nil {
 		parsed, err = domain.ParseGroupReevalOutput(raw, ids, inboundIDs, levels)
@@ -359,7 +359,7 @@ func (runner *AdviceRunner) runSingle(ctx context.Context, batch domain.AdviceBa
 		slog.ErrorContext(ctx, "inbox advice re-evaluation failed", "batch", batch.ID, "error", cause)
 		return err
 	}
-	raw, err := runner.Analyzer.Reevaluate(ctx, input, level, taiwanDay(now), runner.storedPhotos(ctx, batch, records))
+	raw, err := runner.Analyzer.Reevaluate(ctx, input, level, taiwanDay(now), runner.storedPhotos(ctx, batch, records), runner.OwnerHabits.For(ctx, batch.SourceChatID)...)
 	var outcome domain.ReevalOutcome
 	if err == nil {
 		outcome, err = domain.ParseReevalOutput(raw, level)

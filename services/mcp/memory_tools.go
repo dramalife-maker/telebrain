@@ -17,6 +17,10 @@ import (
 
 const emptyChatIDMessage = "錯誤：chat_id 不能是空的。"
 
+// habitRefusal answers a write that would create or change a habit: the memories tagged memory.TagHabit are written
+// only by the buttons of the habit proposals and the console.
+const habitRefusal = "錯誤：「習慣」記憶只能由擁有者採用提議，或在控制台的記憶頁修改。"
+
 // Bounds of the read tools.
 const (
 	maxReadIDs       = 10
@@ -31,7 +35,8 @@ type MemoryNotifier interface {
 }
 
 // MemoryTools are the memory_* tools. Every method answers with the text the brain reads, errors included;
-// the brain only ever reaches the memories of the chat and thread it names, plus the global ones for reading.
+// the brain only ever reaches the memories of the chat and thread it names, plus the global ones for reading, and
+// writes no habit.
 type MemoryTools struct {
 	addMemory    *command.AddMemory
 	updateMemory *command.UpdateMemory
@@ -120,12 +125,34 @@ func scopeOf(chatID, threadID FlexibleID) (memory.Scope, bool) {
 	return scope, true
 }
 
+// namesHabit reports whether a tag, once cleaned, is the one of a habit.
+func namesHabit(tag string) bool {
+	cleaned, err := memory.Changes{Tag: &tag}.Clean()
+	return err == nil && *cleaned.Tag == memory.TagHabit
+}
+
+// habitWriteRefusal is the answer to a change of the memory of id when the caller sees it as a habit, or cannot be told
+// whether it is one; empty lets the change go on.
+func (tools *MemoryTools) habitWriteRefusal(ctx context.Context, scope memory.Scope, id int64) string {
+	visible, err := tools.listVisible.Handle(ctx, scope)
+	if err != nil {
+		return "錯誤：" + err.Error()
+	}
+	if slices.ContainsFunc(visible, func(one memory.Memory) bool { return one.ID == id && one.Tag == memory.TagHabit }) {
+		return habitRefusal
+	}
+	return ""
+}
+
 // Add stores a memory bound to the caller's chat and thread, the brain cannot write a global one, and names the
 // memories that resemble it.
 func (tools *MemoryTools) Add(ctx context.Context, arguments MemoryAddArguments) string {
 	scope, hasChat := scopeOf(arguments.ChatID, arguments.ThreadID)
 	if !hasChat {
 		return emptyChatIDMessage
+	}
+	if namesHabit(arguments.Tag) {
+		return habitRefusal
 	}
 	stored, err := tools.addMemory.Handle(ctx, command.AddInput{
 		Content: arguments.Content, Scope: scope, Title: arguments.Title, Tag: arguments.Tag, ExpiresAt: arguments.ExpiresAt,
@@ -276,6 +303,12 @@ func (tools *MemoryTools) Update(ctx context.Context, arguments MemoryUpdateArgu
 	if !hasChat {
 		return emptyChatIDMessage
 	}
+	if arguments.Tag != nil && namesHabit(*arguments.Tag) {
+		return habitRefusal
+	}
+	if refusal := tools.habitWriteRefusal(ctx, scope, arguments.MemoryID); refusal != "" {
+		return refusal
+	}
 	updated, err := tools.updateMemory.Handle(ctx, command.UpdateInput{
 		ID: arguments.MemoryID, Viewer: scope, Access: memory.AccessOwn,
 		Changes: memory.Changes{Content: arguments.Content, Title: arguments.Title, Tag: arguments.Tag, ExpiresAt: arguments.ExpiresAt},
@@ -292,6 +325,9 @@ func (tools *MemoryTools) Remove(ctx context.Context, arguments MemoryRemoveArgu
 	scope, hasChat := scopeOf(arguments.ChatID, arguments.ThreadID)
 	if !hasChat {
 		return emptyChatIDMessage
+	}
+	if refusal := tools.habitWriteRefusal(ctx, scope, arguments.MemoryID); refusal != "" {
+		return refusal
 	}
 	removed, err := tools.removeMemory.Handle(ctx, arguments.MemoryID, scope, memory.AccessOwn)
 	if err != nil {

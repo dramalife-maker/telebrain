@@ -165,6 +165,8 @@ type FeaturesConfig struct {
 	AdviceSend bool `json:"advice_send"`
 	// AdviceAutoAsk lets the assistant ask one short question from the owner's account in the chats that allow it.
 	AdviceAutoAsk bool `json:"advice_auto_ask"`
+	// HabitLearning proposes habits from the owner's daily decisions and applies the confirmed ones to the advice.
+	HabitLearning bool `json:"habit_learning"`
 }
 
 // AgentConfig is one agent: a name for work, the provider it runs on and how it uses it.

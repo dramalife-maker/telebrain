@@ -92,6 +92,9 @@ func (command *SaveConfig) prepare(ctx context.Context, input dto.SaveConfigInpu
 		if !input.HasAdviceAutoAsk {
 			config.Features.AdviceAutoAsk = original.Features.AdviceAutoAsk
 		}
+		if !input.HasHabitLearning {
+			config.Features.HabitLearning = original.Features.HabitLearning
+		}
 		if !input.HasMiniApp {
 			config.MiniApp = original.MiniApp
 		}

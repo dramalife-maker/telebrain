@@ -72,6 +72,8 @@ type AdviceRunner struct {
 	Todos TodoCreator
 	// AutoAsk asks the questions of automatic asking at the end of a tick; nil asks none.
 	AutoAsk *AutoAsker
+	// OwnerHabits are the habits the analysis and the re-evaluations follow; nil gives none.
+	OwnerHabits *OwnerHabits
 	// Now is the clock; time.Now in production.
 	Now func() time.Time
 
@@ -284,7 +286,7 @@ func (runner *AdviceRunner) analyzeBatch(ctx context.Context, batch domain.Advic
 	if err != nil {
 		return err
 	}
-	raw, err := runner.Analyzer.Analyze(ctx, batch.InputSnapshot, open, skipped, runner.batchPhotos(ctx, batch, now))
+	raw, err := runner.Analyzer.Analyze(ctx, batch.InputSnapshot, open, skipped, runner.batchPhotos(ctx, batch, now), runner.OwnerHabits.For(ctx, batch.SourceChatID)...)
 	var parsed domain.AdviceAnalysisResult
 	if err == nil {
 		parsed, err = domain.ParseAndValidateAdvice(raw, allowed)

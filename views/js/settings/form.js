@@ -89,6 +89,7 @@ function collectFields() {
       todo_sync: el('f-features.todo_sync').checked,
       advice_send: el('f-features.advice_send').checked,
       advice_auto_ask: el('f-features.advice_auto_ask').checked,
+      habit_learning: el('f-features.habit_learning').checked,
     },
     miniapp: {
       enabled: el('f-miniapp.enabled').checked,
@@ -146,6 +147,7 @@ function fillForm(config) {
   el('f-features.todo_sync').checked = !!config.features?.todo_sync;
   el('f-features.advice_send').checked = !!config.features?.advice_send;
   el('f-features.advice_auto_ask').checked = !!config.features?.advice_auto_ask;
+  el('f-features.habit_learning').checked = !!config.features?.habit_learning;
   const miniapp = config.miniapp || {};
   el('f-miniapp.enabled').checked = !!miniapp.enabled;
   setVal('f-miniapp.port', miniapp.port ?? 8767);

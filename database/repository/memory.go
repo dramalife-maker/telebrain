@@ -31,12 +31,14 @@ type memoryRow struct {
 	Tag             *string
 	ExpiresAt       *string
 	SourceAdviceID  *int64
+	HabitChatID     *int64
 }
 
 func (row memoryRow) toMemory() memory.Memory {
 	return memory.Memory{
 		ID: row.ID, Content: row.Content, Scope: memory.Scope{ChatID: row.ChatID, ThreadID: row.MessageThreadID},
 		Title: valueOrEmpty(row.Title), Tag: valueOrEmpty(row.Tag), ExpiresAt: valueOrEmpty(row.ExpiresAt), SourceAdviceID: row.SourceAdviceID,
+		HabitChatID: row.HabitChatID,
 	}
 }
 
@@ -55,7 +57,7 @@ func nullIfEmpty(value string) *string {
 	return &value
 }
 
-const memoryColumns = "SELECT id, content, chat_id, message_thread_id, title, tag, expires_at, source_advice_id FROM memories "
+const memoryColumns = "SELECT id, content, chat_id, message_thread_id, title, tag, expires_at, source_advice_id, habit_chat_id FROM memories "
 
 // activeMemory keeps the memories whose expiry day, bound as today, has not passed.
 const activeMemory = "(expires_at IS NULL OR expires_at >= ?)"
@@ -71,9 +73,9 @@ func insertMemory(db *gorm.DB, stored memory.Memory, at time.Time) (int64, error
 	scope := stored.Scope.Normalize()
 	var id int64
 	err := db.Raw(
-		"INSERT INTO memories (content, chat_id, message_thread_id, title, tag, expires_at, source_advice_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+		"INSERT INTO memories (content, chat_id, message_thread_id, title, tag, expires_at, source_advice_id, habit_chat_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
 		stored.Content, scope.ChatID, scope.ThreadID, nullIfEmpty(stored.Title), nullIfEmpty(stored.Tag), nullIfEmpty(stored.ExpiresAt),
-		stored.SourceAdviceID, stamp, stamp,
+		stored.SourceAdviceID, stored.HabitChatID, stamp, stamp,
 	).Scan(&id).Error
 	if err != nil {
 		return 0, fmt.Errorf("insert memory: %w", err)
@@ -122,6 +124,9 @@ func (repository *MemoryRepository) UpdateFields(ctx context.Context, id int64, 
 		if field.value != nil {
 			assignments, arguments = append(assignments, field.column+" = ?"), append(arguments, nullIfEmpty(*field.value))
 		}
+	}
+	if changes.ClearHabitChat || (changes.Tag != nil && *changes.Tag != memory.TagHabit) {
+		assignments = append(assignments, "habit_chat_id = NULL")
 	}
 	result := repository.db.WithContext(ctx).Exec("UPDATE memories SET "+strings.Join(assignments, ", ")+" WHERE id = ?", append(arguments, id)...)
 	if result.Error != nil {

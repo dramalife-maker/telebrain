@@ -40,8 +40,8 @@ func SummaryOf(batch AdviceBatch) string {
 	return result.Summary
 }
 
-// headingOf is the displayed title of a stored result; empty when there is none to read.
-func headingOf(batch AdviceBatch) string {
+// HeadingOf is the displayed title of a stored result; empty when there is none to read.
+func HeadingOf(batch AdviceBatch) string {
 	var result AdviceAnalysisResult
 	return result.WithStoredTitle(batch.ResultJSON).orSummary(SummaryOf(batch))
 }
@@ -88,7 +88,7 @@ func RelatedCards(target AdviceBatch, others []AdviceBatch, limit int) []Related
 		case other.TodoRef != nil:
 			status = cardInTodos
 		}
-		found = append(found, scored{RelatedCard{ID: other.ID, Title: headingOf(other), Summary: otherSummary, Status: status, Reason: strings.Join(reasons, "、")}, score})
+		found = append(found, scored{RelatedCard{ID: other.ID, Title: HeadingOf(other), Summary: otherSummary, Status: status, Reason: strings.Join(reasons, "、")}, score})
 	}
 	slices.SortFunc(found, func(left, right scored) int {
 		return cmp.Or(cmp.Compare(right.score, left.score), cmp.Compare(right.card.ID, left.card.ID))

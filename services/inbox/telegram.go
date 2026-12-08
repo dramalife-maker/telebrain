@@ -124,6 +124,13 @@ type Buttons struct {
 	AdviceAccept AdviceAcceptor
 	// AutoAsk answers the button that pauses automatic asking; without it that press is answered as not running.
 	AutoAsk AutoAskPauser
+	// Habits answers the buttons of the habit proposals; without it those presses are answered as not running.
+	Habits HabitPresser
+}
+
+// HabitPresser decides a habit proposal for the owner; *HabitRunner implements it.
+type HabitPresser interface {
+	Press(ctx context.Context, press HabitPress) (answer string, alert bool)
 }
 
 // AutoAskPauser pauses automatic asking for the owner.
@@ -157,6 +164,10 @@ func (buttons *Buttons) Handle(ctx context.Context, bot BotAnswerer, allowlist *
 	}
 	if query.Data == PauseAutoAskData {
 		buttons.handlePause(ctx, bot, query)
+		return
+	}
+	if strings.HasPrefix(query.Data, habitDataPrefix) {
+		buttons.handleHabit(ctx, bot, query)
 		return
 	}
 	if strings.HasPrefix(query.Data, adviceDataPrefix) {
@@ -261,6 +272,20 @@ func threadKeyText(key string) string {
 		return noThreadKey
 	}
 	return key
+}
+
+// handleHabit answers a press of a habit button.
+func (buttons *Buttons) handleHabit(ctx context.Context, bot BotAnswerer, query telegram.CallbackQuery) {
+	action, id, valid := parseHabitData(query.Data)
+	switch {
+	case !valid:
+		answer(ctx, bot, query.ID, "", false)
+	case buttons.Habits == nil:
+		answer(ctx, bot, query.ID, answerNotRunning, false)
+	default:
+		text, alert := buttons.Habits.Press(ctx, HabitPress{PresserID: query.From.ID, Action: action, ID: id, ChatID: query.Message.Chat.ID, MessageID: query.Message.MessageID})
+		answer(ctx, bot, query.ID, text, alert)
+	}
 }
 
 // handlePause answers a press of the pause button: only the owner pauses; the answer is the same each time it is pressed.

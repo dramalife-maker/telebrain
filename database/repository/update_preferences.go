@@ -49,8 +49,17 @@ func (repository *UpdatePreferencesRepository) SetSkippedVersion(ctx context.Con
 }
 
 func (repository *UpdatePreferencesRepository) read(ctx context.Context, key string, target any) error {
+	return readStateValue(ctx, repository.db, key, target)
+}
+
+func (repository *UpdatePreferencesRepository) write(ctx context.Context, key string, value any) error {
+	return writeStateValue(ctx, repository.db, key, value)
+}
+
+// readStateValue reads the JSON value of a state key into target; a key without a row has its default.
+func readStateValue(ctx context.Context, db *gorm.DB, key string, target any) error {
 	var values []string
-	if err := repository.db.WithContext(ctx).Model(&models.Setting{}).Where("key = ?", key).Pluck("value", &values).Error; err != nil {
+	if err := db.WithContext(ctx).Model(&models.Setting{}).Where("key = ?", key).Pluck("value", &values).Error; err != nil {
 		return fmt.Errorf("read %s: %w", key, err)
 	}
 	var text string
@@ -66,12 +75,12 @@ func (repository *UpdatePreferencesRepository) read(ctx context.Context, key str
 	return nil
 }
 
-func (repository *UpdatePreferencesRepository) write(ctx context.Context, key string, value any) error {
+func writeStateValue(ctx context.Context, db *gorm.DB, key string, value any) error {
 	text, err := json.Marshal(value)
 	if err != nil {
 		return fmt.Errorf("encode %s: %w", key, err)
 	}
-	if err := repository.db.WithContext(ctx).Exec(upsertSetting, key, string(text)).Error; err != nil {
+	if err := db.WithContext(ctx).Exec(upsertSetting, key, string(text)).Error; err != nil {
 		return fmt.Errorf("write %s: %w", key, err)
 	}
 	return nil

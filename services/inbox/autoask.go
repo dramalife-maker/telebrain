@@ -31,9 +31,9 @@ const (
 )
 
 // QuestionWriter has the assistant write the one question of an automatic ask from the input snapshot of an advice, in a
-// session that holds nothing else; it returns the raw answer.
+// session that holds nothing else but the owner habits for its source chat; it returns the raw answer.
 type QuestionWriter interface {
-	Write(ctx context.Context, snapshot string) (string, error)
+	Write(ctx context.Context, snapshot string, habits ...string) (string, error)
 }
 
 // AutoAskNotifier delivers a notice of automatic asking to the home; pause adds the button that pauses it.
@@ -51,8 +51,10 @@ type AutoAsker struct {
 	Counts   domain.AutoSendCounts
 	Sender   userclient.Sender
 	Writer   QuestionWriter
-	Store    *Store
-	Settings settingsdomain.Repository
+	// OwnerHabits are the habits the question follows; nil gives none.
+	OwnerHabits *OwnerHabits
+	Store       *Store
+	Settings    settingsdomain.Repository
 	// Now is the clock; time.Now in production.
 	Now func() time.Time
 
@@ -175,7 +177,7 @@ func (asker *AutoAsker) ask(ctx context.Context, fact domain.AutoAskFacts, notif
 	} else if owned {
 		send.ReplyToMessageID = &source.MessageID
 	}
-	raw, err := asker.Writer.Write(ctx, batch.InputSnapshot)
+	raw, err := asker.Writer.Write(ctx, batch.InputSnapshot, asker.OwnerHabits.For(ctx, batch.SourceChatID)...)
 	if err != nil {
 		slog.WarnContext(ctx, "the automatic question could not be written", "advice", batch.ID)
 		return asker.reject(ctx, send, "", "rewrite_failed", notifier, now)

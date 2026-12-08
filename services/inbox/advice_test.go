@@ -48,12 +48,15 @@ type adviceScript struct {
 	// levels are the allowed decisions of every group turn and todays the date of every re-evaluation, in order.
 	levels []map[int64]domain.ReevalLevel
 	todays []string
+	// habits are the owner habits of every turn, in order.
+	habits [][]string
 	// photos are the photos of every turn, in order.
 	photos [][]domain.PromptPhoto
 }
 
-func (script *adviceScript) Analyze(ctx context.Context, snapshot string, open, skipped []domain.OpenSuggestion, photos []domain.PromptPhoto) (string, error) {
+func (script *adviceScript) Analyze(ctx context.Context, snapshot string, open, skipped []domain.OpenSuggestion, photos []domain.PromptPhoto, habits ...string) (string, error) {
 	script.mutex.Lock()
+	script.habits = append(script.habits, habits)
 	script.analyzed++
 	script.photos = append(script.photos, photos)
 	script.prompts = append(script.prompts, domain.BuildAdvicePrompt(snapshot, open, skipped))
@@ -62,9 +65,10 @@ func (script *adviceScript) Analyze(ctx context.Context, snapshot string, open, 
 	return call(ctx, snapshot, open)
 }
 
-func (script *adviceScript) Reevaluate(ctx context.Context, input string, level domain.ReevalLevel, today string, photos []domain.PromptPhoto) (string, error) {
+func (script *adviceScript) Reevaluate(ctx context.Context, input string, level domain.ReevalLevel, today string, photos []domain.PromptPhoto, habits ...string) (string, error) {
 	allowResolved := level.AllowsResolved()
 	script.mutex.Lock()
+	script.habits = append(script.habits, habits)
 	script.singled++
 	script.todays = append(script.todays, today)
 	script.photos = append(script.photos, photos)
@@ -73,13 +77,14 @@ func (script *adviceScript) Reevaluate(ctx context.Context, input string, level 
 	return call(ctx, input, allowResolved)
 }
 
-func (script *adviceScript) ReevaluateGroup(ctx context.Context, input string, levels map[int64]domain.ReevalLevel, today string, photos []domain.PromptPhoto) (string, error) {
+func (script *adviceScript) ReevaluateGroup(ctx context.Context, input string, levels map[int64]domain.ReevalLevel, today string, photos []domain.PromptPhoto, habits ...string) (string, error) {
 	allowResolved := false
 	for _, level := range levels {
 		allowResolved = allowResolved || level.AllowsResolved()
 	}
 	script.mutex.Lock()
 	script.grouped++
+	script.habits = append(script.habits, habits)
 	script.levels = append(script.levels, levels)
 	script.todays = append(script.todays, today)
 	script.photos = append(script.photos, photos)

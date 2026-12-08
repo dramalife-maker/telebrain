@@ -23,6 +23,8 @@ var (
 	ErrTooLong  = errors.New("memory content too long")
 	ErrAtLimit  = errors.New("memory scope is full")
 	ErrNotFound = errors.New("memory not found")
+	// ErrHabit refuses a write of a habit by a way that may not change habits.
+	ErrHabit = errors.New("habits are not written this way")
 )
 
 // Scope is where a memory applies: nothing is global, a chat with a nil ThreadID is the chat without topics,
@@ -64,7 +66,12 @@ type Memory struct {
 	Title, Tag, ExpiresAt string
 	// SourceAdviceID is the inbox advice the memory came from; nil is none. The advice may no longer exist.
 	SourceAdviceID *int64
+	// HabitChatID is the inbox source chat a habit applies to; nil is every chat. Only a memory tagged TagHabit has one.
+	HabitChatID *int64
 }
+
+// TagHabit is the tag of a memory that is an adopted habit of the owner.
+const TagHabit = "習慣"
 
 // IsGlobal reports whether the memory applies everywhere.
 func (memory Memory) IsGlobal() bool { return memory.Scope.IsGlobal() }

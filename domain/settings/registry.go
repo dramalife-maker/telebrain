@@ -32,6 +32,10 @@ const (
 	KeyUpdateSkippedVersion = StatePrefix + "update_skipped_version"
 )
 
+// KeyHabitLastRunDate is the Taiwan date of the last daily habit run; its row is read and written only by the habit
+// repository.
+const KeyHabitLastRunDate = StatePrefix + "habit_last_run_date"
+
 // StatePrefix starts the key of every state flag.
 const StatePrefix = "state."
 
@@ -465,6 +469,7 @@ var registry = []Setting{
 	boolSetting("features.todo_sync", false, func(config *Config) *bool { return &config.Features.TodoSync }),
 	boolSetting("features.advice_send", false, func(config *Config) *bool { return &config.Features.AdviceSend }),
 	boolSetting("features.advice_auto_ask", false, func(config *Config) *bool { return &config.Features.AdviceAutoAsk }),
+	boolSetting("features.habit_learning", false, func(config *Config) *bool { return &config.Features.HabitLearning }),
 	boolSetting("miniapp.enabled", false, func(config *Config) *bool { return &config.MiniApp.Enabled }),
 	integerSetting("miniapp.port", DefaultMiniAppPort, 1, math.MaxUint16, func(config *Config) *uint16 { return &config.MiniApp.Port }),
 	stringSetting("miniapp.public_url", "", false, func(config *Config) *string { return &config.MiniApp.PublicURL }),
@@ -477,6 +482,10 @@ var registry = []Setting{
 	}),
 	preference(KeyUpdateSkippedVersion, `""`, func(value json.RawMessage) error {
 		_, err := decodeString(KeyUpdateSkippedVersion, value)
+		return err
+	}),
+	preference(KeyHabitLastRunDate, `""`, func(value json.RawMessage) error {
+		_, err := decodeString(KeyHabitLastRunDate, value)
 		return err
 	}),
 }

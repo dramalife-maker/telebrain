@@ -6829,6 +6829,33 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: habit-learning / Scoped habit applies only to its chat
+    await check('habit memories show where they apply, and a scoped one can be widened to every chat', async () => {
+      const habits = [
+        detailedMemory(50, { title: '打卡不用建卡', tag: '習慣', habit_chat_id: null, habit_chat_label: null }),
+        detailedMemory(51, { title: '報價要處理', tag: '習慣', habit_chat_id: -100222, habit_chat_label: '客戶群 X' }),
+        detailedMemory(52, { title: '一般記憶', tag: 'ProjectX', habit_chat_id: null, habit_chat_label: null }),
+      ];
+      const { context, page, calls, errors } = await openContext(browser, 'memories', { data: { memories: habits } });
+      assert(await contextReady(page), 'context page renders');
+      const card = id => page.locator(`#context-memories .ctx-memory[data-id="${id}"]`);
+      assert.equal(await card(50).locator('.ctx-memory-habit').innerText(), '適用：全部');
+      assert.equal(await card(51).locator('.ctx-memory-habit').innerText(), '適用：客戶群 X');
+      assert.equal(await card(52).locator('.ctx-memory-habit').count(), 0);
+
+      await card(50).locator('.ctx-memory-edit').click();
+      assert.equal(await card(50).locator('.ctx-habit-clear').count(), 0, 'nothing to widen');
+      await card(50).locator('.ctx-cancel').click();
+      await card(51).locator('.ctx-memory-edit').click();
+      assert.match(await card(51).innerText(), /改為適用全部聊天（目前：客戶群 X）/);
+      await card(51).locator('.ctx-habit-clear').check();
+      await card(51).locator('.ctx-save').click();
+      await page.locator('#context-memories .ctx-memory-editing').waitFor({ state: 'detached' });
+      assert.deepEqual(calls.filter(c => c.method === 'PUT').map(c => c.body), [{ clear_habit_chat: true }]);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
     // spectra-scenario: explicit-long-term-memory / Owner extends an expiry in place
     await check('owner extends a memory expiry in place', async () => {
       const { context, page, calls, errors } = await openContext(browser, 'memories', { data: { memories: detailedMemories() } });
@@ -10137,6 +10164,23 @@ async function check(name, body) {
       const saved = calls.filter(call => call.path === '/settings/api/config').at(-1).body;
       assert.equal(saved.features.advice_send, true);
       assert.equal(await page.locator('#settings-summary-features').innerText(), '已開啟 2 項');
+      await context.close();
+    });
+
+    // spectra-scenario: habit-learning / Feature off adds no habits
+    await check('habit learning: the experimental switch is off by default and saved with the settings', async () => {
+      const { context, page, calls } = await fixture(browser, { config });
+      await page.locator('[data-tool="settings"]').click();
+      await page.locator('[data-section="features"]').click();
+      const toggle = page.locator('[id="f-features.habit_learning"]');
+      assert.equal(await toggle.isChecked(), false);
+      const panel = await page.locator('[data-section-panel="features"]').innerText();
+      assert.match(panel, /從我的決定學習習慣（實驗性）/);
+      assert.match(panel, /每天 21:00/);
+      await toggle.check();
+      await page.locator('#save-only').click();
+      await page.waitForFunction(() => document.getElementById('settings-change-count').textContent.startsWith('已儲存的變更尚未套用'));
+      assert.equal(calls.filter(call => call.path === '/settings/api/config').at(-1).body.features.habit_learning, true);
       await context.close();
     });
 
