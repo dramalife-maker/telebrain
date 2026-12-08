@@ -35,3 +35,4 @@
 | 2026-12-08 | [advice-title-stable-field](./2026-12-08/advice-title-stable-field.md) | 卡片標題與 AI 每輪重寫的摘要分開存；沿用舊值寫在 SQL 寫入層；舊資料退回與指紋相容要有測試 |
 | 2026-12-08 | [prompt-markers-not-forgeable](./2026-12-08/prompt-markers-not-forgeable.md) | 給模型的系統標記與行首格式，不受信任的寄件人／內文要剔除或轉換，只有系統寫得出；新增標記時檢查偽造與模仿行首 |
 | 2026-12-08 | [tool-output-matches-checker](./2026-12-08/tool-output-matches-checker.md) | 給 AI 拿去呼叫別的工具的值（路徑、id）要用檢查端同一函式算出並以測試鎖住；清單工具回 JSON；驗收途中規格改掉先清暫存 |
+| 2026-12-08 | [drawer-editing-pattern](./2026-12-08/drawer-editing-pattern.md) | 右側抽屜編輯：未儲存先確認、失敗不關、讀取失敗不能存；按鈕圖示優先，驗收逐顆對 class／圖示；UI 變異失敗可能是 TimeoutError |
