@@ -33,3 +33,4 @@
 | 2026-12-07 | [home-thread-fallback-every-exit](./2026-12-07/home-thread-fallback-every-exit.md) | 家用群組無話題改送主場話題：domain 單一解析、執行開頭解析一次，followup 完成與通知路徑也要套用；0 與 NULL 同義 |
 | 2026-12-07 | [auto-send-from-owner-account](./2026-12-07/auto-send-from-owner-account.md) | 用擁有者帳號自動發訊：驗收只用假 client 與注入錯誤；模型輸出取最後一行再做確定性檢查；模型行為交擁有者實測 |
 | 2026-12-08 | [advice-title-stable-field](./2026-12-08/advice-title-stable-field.md) | 卡片標題與 AI 每輪重寫的摘要分開存；沿用舊值寫在 SQL 寫入層；舊資料退回與指紋相容要有測試 |
+| 2026-12-08 | [prompt-markers-not-forgeable](./2026-12-08/prompt-markers-not-forgeable.md) | 給模型的系統標記與行首格式，不受信任的寄件人／內文要剔除或轉換，只有系統寫得出；新增標記時檢查偽造與模仿行首 |
