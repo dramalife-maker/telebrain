@@ -65,3 +65,19 @@
 - 大腦的記憶工具（add／update／remove）本來就寫不了全域記憶（add 綁呼叫者的聊天，update／remove 只改自己範圍），碰不到生效中的習慣；另外一律拒絕建立、改成、改掉、編輯或刪除標籤「習慣」的記憶，是多一層防護。
 - 實際補上的洞在「記下來」：建議的記憶草稿（分析或討論回合給的 memo，源頭是不受信任內容）原本可以帶標籤「習慣」存成全域習慣或覆寫一條習慣，現在兩者一律拒絕。習慣只有提議的按鈕與控制台記憶頁能改。
 - 已知沒擋的：擁有者沒細看就按採用。
+
+## 同事群組的邊界與已知限制（coworker-bot，2026-12-08）
+
+同事群組的文字來自擁有者以外的人，回覆又直接送給他們，所以邊界不靠模型守規矩：
+
+- 路由：coworker 群組不在信任 allowlist，訊息與按鈕到不了大腦、指令、附件下載。功能關閉時全部丟棄。
+- session（`OpenOptions.MCPToolsOnly`）：`settingSources=[]`、`tools=[]`、內建工具逐一列名停用、`strictMcpConfig`、`permissions.ask=["*"]`、`autoMemoryEnabled=false`、`disableClaudeAiConnectors`、`disableAllHooks`、`includeGitInstructions=false`、`_meta.systemPrompt` 整個取代系統提示、default 模式。不 resume、不寫 `sessions` 紀錄。
+- 擁有者側的自動化不能指向同事群組：排程與追蹤建立／編輯時拒絕、到期時略過；`send_message`／`send_file` 拒絕。群組只收到 telebrain 的同事回覆與貼回。
+- 工具：run token 只開 7 個唯讀工具（記憶只回全域、可讀標籤、未過期、非「習慣」），`coworker.Gate` 只放行這 7 個。
+- 實測（claude-agent-acp 0.112.0、CLI 2.1.331，loopback 假 API，使用者設定全部 allow、使用者 MCP、CLAUDE.md 與 git repo 都放誘餌）：模型看到的工具恰為 7 個；Bash 回 `No such tool available`；誘餌內容與 gitStatus 都沒進 context；閘門收到的標題是 `telebrain: <tool>`、MCPServer `telebrain`。
+- **帳號 email**：用訂閱登入（OAuth）時 CLI 會把帳號 email 放進模型的 context，同事問得出來。靠 `CLAUDE_CODE_SESSION_ORIGIN=claude_ai_chat` 讓 CLI 不帶（實測有效）。這是 CLI 內部行為，**升級 claude-agent-acp 後要重測**：在假 `CLAUDE_CONFIG_DIR` 放 `oauthAccount.emailAddress`、環境放假的 `CLAUDE_CODE_OAUTH_TOKEN`，檢查送出的請求不含該 email。
+- 已知沒擋的：
+  - CLI 一定附上的環境段落含工作目錄的完整路徑（`<資料目錄>\coworker\<chat_id>`，可能帶 Windows 使用者名稱）、作業系統與模型名稱，同事問得出來。
+  - 可讀標籤的記憶內容等於整份公開給群組；同一群組、同一話題的人共用一個 session，看得到彼此問過的脈絡。
+  - 擁有者以自己帳號代發的訊息（建議回覆、自動詢問）不受「不能當目標」限制，那是收件匣的聊天設定。
+  - 速率限制與「已記下」只在記憶體，重啟歸零。

@@ -52,6 +52,8 @@ var (
 type Repository interface {
 	// Create stores a pending question; ErrTooMany when the chat already has MaxPendingPerChat pending ones.
 	Create(ctx context.Context, question Question, now time.Time) (int64, error)
+	// HasPending reports whether the chat has a pending question with exactly this text.
+	HasPending(ctx context.Context, chatID int64, text string) (bool, error)
 	// SetNotice records the home message about the question.
 	SetNotice(ctx context.Context, id, chatID, messageID int64) error
 	// Get returns the question, or ErrNotFound.

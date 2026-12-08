@@ -27,6 +27,8 @@ type Dispatcher struct {
 	botUsername string
 	deliver     func(chat.IncomingMessage)
 	callback    func(CallbackQuery)
+	// coworker takes the messages of the coworker groups.
+	coworker func(message chat.IncomingMessage, senderName string)
 	// homeChatID is the chat whose topics recordTopic is told.
 	homeChatID  int64
 	recordTopic func(chatID int64, threadID *string, name string)
@@ -45,6 +47,12 @@ func NewDispatcher(allowlist *Allowlist, botUsername string, deliver func(chat.I
 
 // OnCallback sets who takes the inline button presses; presses are dropped until it is set.
 func (dispatcher *Dispatcher) OnCallback(handle func(CallbackQuery)) { dispatcher.callback = handle }
+
+// OnCoworker sets who takes the messages of the listed users of coworker groups; they are dropped until it is set and
+// never reach the deliver function. An album is not collected: each of its messages is passed on by itself.
+func (dispatcher *Dispatcher) OnCoworker(handle func(message chat.IncomingMessage, senderName string)) {
+	dispatcher.coworker = handle
+}
 
 // RecordTopics sets what is told the topic of every message an allowed user of homeChatID sends there, whatever the
 // topic allowlist says; name is blank when the message does not carry the topic creation message.
@@ -71,7 +79,12 @@ func (dispatcher *Dispatcher) Handle(update Update) {
 		return
 	}
 	threadID := IncomingThreadID(message.MessageThreadID)
-	if message.From == nil || !dispatcher.allowlist.Admit(message.Chat.ID, message.From.ID, threadID) {
+	isCoworker := dispatcher.allowlist.IsCoworker(message.Chat.ID)
+	admit := dispatcher.allowlist.Admit
+	if isCoworker {
+		admit = dispatcher.allowlist.AdmitCoworker
+	}
+	if message.From == nil || !admit(message.Chat.ID, message.From.ID, threadID) {
 		slog.Warn("dropped message outside the allowlist", "chat_id", message.Chat.ID)
 		return
 	}
@@ -96,6 +109,13 @@ func (dispatcher *Dispatcher) Handle(update Update) {
 	if message.ReplyToMessage != nil {
 		replyTo := strconv.FormatInt(message.ReplyToMessage.MessageID, 10)
 		incoming.ReplyToMessageID = &replyTo
+	}
+	if isCoworker {
+		if dispatcher.coworker != nil {
+			incoming.Text = applyForwardPrefix(incoming.Text, message.ForwardOrigin)
+			dispatcher.coworker(incoming, userSource(message.From))
+		}
+		return
 	}
 	if message.MediaGroupID != "" {
 		dispatcher.collect(message.MediaGroupID, message.ForwardOrigin, incoming)

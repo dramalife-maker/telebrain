@@ -32,6 +32,7 @@ bash.exe.stackdump
 *.session.tmp
 /webview/
 /agents/
+/coworker/
 telegram_user.session*
 .brain/
 # photos of the inbox advice, beside the database

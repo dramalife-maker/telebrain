@@ -57,7 +57,11 @@ func (reader *SettingsReader) Handle(ctx context.Context) (schedule.Settings, er
 	}
 	slices.Sort(settings.Agents)
 	slices.Sort(settings.ConfiguredAgents)
-	for chatID := range config.Chat.Allowed {
+	for chatID, access := range config.Chat.Allowed {
+		if access.IsCoworker() {
+			settings.CoworkerChats = append(settings.CoworkerChats, chatID)
+			continue
+		}
 		settings.AllowedChats = append(settings.AllowedChats, chatID)
 	}
 	return settings, nil

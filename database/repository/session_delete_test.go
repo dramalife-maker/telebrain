@@ -33,3 +33,27 @@ func Test_SessionRepository_Delete(t *testing.T) {
 		t.Fatalf("errors %v %v %v, gone %+v, main %+v, other %+v", firstErr, secondErr, badErr, gone, main, other)
 	}
 }
+
+// Feature: 對話 session 持久化
+//
+//	Scenario: 刪除整個聊天室的紀錄
+//	  Given chat 1001 的主聊天與話題 42，chat 1002 的主聊天
+//	  When 刪除 chat 1001
+//	  Then 只剩 chat 1002 的紀錄
+func Test_SessionRepository_DeleteChat(t *testing.T) {
+	ctx, repository := newSessionFixture(t)
+	topic := "42"
+	for _, record := range []session.Record{{ChatID: "1001"}, {ChatID: "1001", ThreadID: &topic}, {ChatID: "1002"}} {
+		record.AgentSessionID, record.Agent = "acp", stringPointer("claude-code")
+		if err := repository.Upsert(ctx, record, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	err := repository.DeleteChat(ctx, "1001")
+
+	left, listErr := repository.List(ctx)
+	if err != nil || listErr != nil || len(left) != 1 || left[0].ChatID != "1002" {
+		t.Fatalf("%v %v left %+v", err, listErr, left)
+	}
+}

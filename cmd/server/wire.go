@@ -164,6 +164,7 @@ var (
 		commonquery.NewGetChatLabels,
 		wire.Bind(new(memoryctrl.LabelProvider), new(*commonquery.GetChatLabels)),
 		repository.NewInboxHabitRepository,
+		repository.NewCoworkerQuestionRepository,
 		wire.Bind(new(memoryctrl.HabitChats), new(*repository.InboxHabitRepository)),
 		memoryctrl.NewController,
 		provideMemoryCommands,
@@ -322,6 +323,7 @@ var (
 		agenthomecommand.NewManageSkills,
 		agenthomectrl.NewController,
 		provideConversation,
+		provideCoworkerSetup,
 		heartbeat.NewHandle,
 		provideHeartbeatSetup,
 	)
@@ -356,7 +358,7 @@ var (
 	// MCPSet provides the MCP todo tools and the guarded endpoint.
 	MCPSet = wire.NewSet(
 		mcp.NewTodoTools,
-		mcp.NewMessageTools,
+		provideMessageTools,
 		mcp.NewMemoryTools,
 		mcp.NewScheduleTools,
 		mcp.NewRunRegistry,

@@ -95,6 +95,13 @@ type OpenOptions struct {
 	// ReadsImages says that an IsolatedAnalysis turn names image files its agent has to read; without it such a turn
 	// needs no tool at all.
 	ReadsImages bool
+	// MCPToolsOnly marks a session other people talk to: it loads no settings file, memory, connector or MCP server of
+	// the user, has no built-in tool, only the tools of MCPServers, and asks Gate before each of them. A backend that
+	// cannot make its agent ask refuses with ErrUngatedAgent.
+	MCPToolsOnly bool
+	// SystemPrompt, when set, replaces the system prompt of the agent; only a profile that can honour MCPToolsOnly
+	// applies it.
+	SystemPrompt string
 }
 
 // Finished is how a prompt turn ended; StopReason is the ACP stop reason such as "end_turn".

@@ -140,6 +140,18 @@ func (repository *SessionRepository) Delete(ctx context.Context, chatID string, 
 	return nil
 }
 
+// DeleteChat implements session.Repository.
+func (repository *SessionRepository) DeleteChat(ctx context.Context, chatID string) error {
+	chat, err := parseChatID(chatID)
+	if err != nil {
+		return fmt.Errorf("delete the sessions of a chat: %w", err)
+	}
+	if err := repository.db.WithContext(ctx).Exec("DELETE FROM sessions WHERE chat_id = ?", chat).Error; err != nil {
+		return fmt.Errorf("delete the sessions of a chat: %w", err)
+	}
+	return nil
+}
+
 // SetSummary implements session.Repository.
 func (repository *SessionRepository) SetSummary(ctx context.Context, chatID string, threadID *string, summary string, at time.Time) error {
 	chat, thread, err := parseConversation(chatID, threadID)

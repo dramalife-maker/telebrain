@@ -2,6 +2,7 @@ package acp_test
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"reflect"
 	"strings"
@@ -99,5 +100,38 @@ func Test_Backend_IsolatedAnalysisSession_Table(t *testing.T) {
 				t.Fatalf("mode = %v, want %s", mode, testCase.wantMode)
 			}
 		})
+	}
+}
+
+// Feature: 同事群組 session 的開啟參數
+//
+//	Scenario: 只給 MCP 工具的 session 不載入任何設定檔、記憶、連接器與使用者的 MCP，內建工具逐一停用，逐次徵詢，
+//	系統提示整個換掉，並用 default 模式
+//	  Given 假 ACP agent
+//	  When 開 MCPToolsOnly 的 session
+//	  Then session/new 的 _meta 與下列完全一致，set_mode 為 default
+//
+// spectra-scenario: coworker-bot / No owner context in a coworker session
+func Test_Backend_MCPToolsOnlySession(t *testing.T) {
+	builtIn := `["Agent","AskUserQuestion","Bash","BashOutput","CronCreate","CronDelete","CronList","Edit","EnterPlanMode",` +
+		`"EnterWorktree","ExitPlanMode","ExitWorktree","Glob","Grep","KillShell","ListMcpResourcesTool","LSP","Monitor",` +
+		`"NotebookEdit","PowerShell","PushNotification","Read","ReadMcpResourceTool","RemoteTrigger","SendMessage","Skill",` +
+		`"SlashCommand","Task","TaskCreate","TaskGet","TaskList","TaskOutput","TaskStop","TaskUpdate","TodoWrite",` +
+		`"ToolSearch","WebFetch","WebSearch","Workflow","Write"]`
+	want := `{"systemPrompt":"intro","claudeCode":{"options":{"settingSources":[],"tools":[],"disallowedTools":` + builtIn + `,"strictMcpConfig":true,` +
+		`"settings":{"permissions":{"ask":["*"]},"autoMemoryEnabled":false,"disableClaudeAiConnectors":true,"disableAllHooks":true,"includeGitInstructions":false},` +
+		`"env":{"ENABLE_TOOL_SEARCH":"false","CLAUDE_CODE_SESSION_ORIGIN":"claude_ai_chat"}}}}`
+
+	requests := openCaptured(t, domain.OpenOptions{MCPToolsOnly: true, SystemPrompt: "intro"})
+
+	if meta := requests["session/new"]["_meta"]; !reflect.DeepEqual(meta, any(decodedJSON(t, want))) {
+		t.Fatalf("_meta = %v", meta)
+	}
+	if mode := requests["session/set_mode"]["modeId"]; mode != "default" {
+		t.Fatalf("mode = %v", mode)
+	}
+	cursor := acp.NewBackend(os.Args[0], nil, acp.CursorProfile{})
+	if _, err := cursor.Open(t.Context(), domain.OpenOptions{MCPToolsOnly: true}); !errors.Is(err, domain.ErrUngatedAgent) {
+		t.Fatalf("a profile that cannot ask opened: %v", err)
 	}
 }

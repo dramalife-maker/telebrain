@@ -31,6 +31,11 @@ func Test_CoworkerQuestions_Lifecycle(t *testing.T) {
 	}
 	_, full := create(-300)
 	_, other := create(-400)
+	same, sameErr := questions.HasPending(ctx, -400, "要改嗎？")
+	unknown, _ := questions.HasPending(ctx, -400, "別的問題")
+	if sameErr != nil || !same || unknown {
+		t.Fatalf("pending %v %v %v", same, unknown, sameErr)
+	}
 
 	if err := questions.SetNotice(ctx, ids[0], 1001, 90); err != nil {
 		t.Fatal(err)

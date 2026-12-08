@@ -61,3 +61,19 @@ A coworker-group session SHALL never be treated as the main conversation, SHALL 
 
 - **WHEN** a user other than the owner presses `🙈 不用回` on the notice
 - **THEN** nothing changes
+
+### Requirement: Owner-side automation cannot target coworker groups
+
+Schedules, followups, heartbeat delivery and the `send_message` and `send_file` tools of non-coworker sessions SHALL refuse a coworker group as their destination: creating or editing such a schedule or followup SHALL fail with `同事群組不能當排程或通知的目標`, a stored one whose chat became a coworker group SHALL be skipped when it runs (logged, not sent), and the tools SHALL answer the same error without sending. Telebrain's own coworker replies and forwarded answers SHALL be the only messages sent to a coworker group.
+
+#### Scenario: Schedule to a coworker group is refused
+
+- **GIVEN** group -300 is a coworker group
+- **WHEN** a schedule targeting chat -300 is created from the console or by `schedule_add`
+- **THEN** creation fails with `同事群組不能當排程或通知的目標`
+
+#### Scenario: Existing schedule is skipped after the kind change
+
+- **GIVEN** a schedule targeting group -300 created while it was trusted
+- **WHEN** group -300 becomes a coworker group and the schedule runs
+- **THEN** nothing is sent to group -300 and the run is logged as skipped

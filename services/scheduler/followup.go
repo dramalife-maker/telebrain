@@ -14,6 +14,7 @@ import (
 	"telebrain/domain/chat"
 	"telebrain/domain/followup"
 	"telebrain/domain/relay"
+	"telebrain/domain/schedule"
 	"telebrain/services/brain"
 )
 
@@ -74,6 +75,16 @@ func (scheduler *Scheduler) fireFollowup(ctx context.Context, row followup.Follo
 		return
 	}
 	if claimed == nil {
+		return
+	}
+	if scheduler.refuses(claimed.ChatID) {
+		slog.WarnContext(ctx, "skipped a followup that targets a coworker group", "id", claimed.ID, "chat_id", claimed.ChatID)
+		scheduler.audit(ctx, fmt.Sprintf("[followup #%d 略過] %s", claimed.ID, schedule.CoworkerTarget))
+		if claimed.AttemptCount >= followup.MaxAttempts {
+			if _, err := deps.Abandon.Handle(ctx, claimed.ID); err != nil {
+				slog.ErrorContext(ctx, "could not abandon the followup", "id", claimed.ID, "error", err)
+			}
+		}
 		return
 	}
 	slog.InfoContext(ctx, "followup fires", "id", claimed.ID, "due_at", followup.UTCText(row.NextRun))

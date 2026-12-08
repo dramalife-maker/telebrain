@@ -41,6 +41,16 @@ func (repository *CoworkerQuestionRepository) Create(ctx context.Context, questi
 	return ids[0], nil
 }
 
+// HasPending implements coworker.Repository.
+func (repository *CoworkerQuestionRepository) HasPending(ctx context.Context, chatID int64, text string) (bool, error) {
+	var count int64
+	if err := repository.db.WithContext(ctx).Raw(`SELECT COUNT(*) FROM coworker_questions WHERE chat_id = ? AND status = 'pending' AND question = ?`,
+		chatID, text).Scan(&count).Error; err != nil {
+		return false, fmt.Errorf("look for a coworker question: %w", err)
+	}
+	return count > 0, nil
+}
+
 // SetNotice implements coworker.Repository.
 func (repository *CoworkerQuestionRepository) SetNotice(ctx context.Context, id, chatID, messageID int64) error {
 	if err := repository.db.WithContext(ctx).Exec(`UPDATE coworker_questions SET notice_chat_id = ?, notice_message_id = ? WHERE id = ?`,

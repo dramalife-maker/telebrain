@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -24,6 +25,7 @@ import (
 	"telebrain/domain/relay"
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/services/brain"
+	coworkerservice "telebrain/services/coworker"
 	"telebrain/services/downloads"
 	"telebrain/services/mcp"
 	"telebrain/services/scheduler"
@@ -63,6 +65,7 @@ type Service struct {
 	discussion     *Discussion
 	heartbeat      HeartbeatSetup
 	followups      FollowupSetup
+	coworkers      CoworkerSetup
 	// homes are where the sessions of every agent run.
 	homes agenthome.Homes
 	// current is the brain of the running service, nil while it is stopped.
@@ -251,6 +254,7 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 			MCPServer:      domain.MCPServer{Name: mcp.ServerName, URL: fmt.Sprintf("http://%s:%d/mcp", mcpHost, config.MCP.Port), Token: config.MCP.Token},
 			AllowedTitles:  permissionTitles(mcp.ShortLivedTools(false)),
 			FollowupTitles: permissionTitles(mcp.ShortLivedTools(true)),
+			Refuses:        func(chatID int64) bool { return config.Chat.Allowed[chatID].IsCoworker() },
 		})
 	}
 	stopSweep := func() {}
@@ -267,11 +271,16 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 	adminID := strconv.FormatInt(config.Chat.AdminID, 10)
 	var turns sync.WaitGroup
 	allowlist := telegram.NewAllowlist(config.Chat)
+	coworkers := service.startCoworkers(ctx, config, client, toolServer)
 	handle := func(message chat.IncomingMessage, requireMention bool) {
 		turns.Add(1)
 		go func() {
 			defer turns.Done()
-			route(context.WithoutCancel(ctx), conversationBrain, commands, messenger, adminID, requireMention, message)
+			turnCtx := context.WithoutCancel(ctx)
+			if coworkers != nil && coworkers.HandleOwnerReply(turnCtx, message) {
+				return
+			}
+			route(turnCtx, conversationBrain, commands, messenger, adminID, requireMention, message)
 		}()
 	}
 	dispatcher := telegram.NewDispatcher(allowlist, botUsername, func(message chat.IncomingMessage) {
@@ -284,20 +293,32 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 	if service.topics != nil {
 		dispatcher.RecordTopics(config.Chat.GroupID, service.topics.Record)
 	}
+	if coworkers != nil {
+		dispatcher.OnCoworker(func(message chat.IncomingMessage, senderName string) {
+			turns.Add(1)
+			go func() {
+				defer turns.Done()
+				coworkers.Handle(context.WithoutCancel(ctx), message, senderName)
+			}()
+		})
+	}
 	stopHeartbeat := service.startHeartbeat(ctx, conversationBrain)
 	detachDiscussion := func() {}
 	if service.discussion != nil {
 		detachDiscussion = service.discussion.attach(runningBrain{brain: conversationBrain, client: client, deliver: func(message chat.IncomingMessage) { handle(message, false) }})
 	}
-	if service.buttons != nil {
-		dispatcher.OnCallback(func(query telegram.CallbackQuery) {
-			turns.Add(1)
-			go func() {
-				defer turns.Done()
+	dispatcher.OnCallback(func(query telegram.CallbackQuery) {
+		turns.Add(1)
+		go func() {
+			defer turns.Done()
+			switch {
+			case coworkers != nil && strings.HasPrefix(query.Data, coworkerservice.ButtonPrefix):
+				coworkers.Press(context.WithoutCancel(ctx), query)
+			case service.buttons != nil:
 				service.buttons.HandleButtonPress(context.WithoutCancel(ctx), client, allowlist, query)
-			}()
-		})
-	}
+			}
+		}()
+	})
 	polling := make(chan struct{})
 	go func() {
 		defer close(polling)
@@ -332,6 +353,9 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 		closeCtx, cancel := context.WithTimeout(context.Background(), closeTimeout)
 		defer cancel()
 		conversationBrain.Close(closeCtx)
+		if coworkers != nil {
+			coworkers.Close(closeCtx)
+		}
 	}
 }
 

@@ -4,11 +4,15 @@ import (
 	"fmt"
 	"path/filepath"
 
+	memorycommand "telebrain/application/memory/command"
+	sessioncommand "telebrain/application/session/command"
 	settingscommand "telebrain/application/settings/command"
+	"telebrain/database/repository"
 	"telebrain/domain/chat"
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/environment"
 	"telebrain/services/conversation"
+	"telebrain/services/mcp"
 	onboardingservice "telebrain/services/onboarding"
 	"telebrain/services/supervisor"
 )
@@ -25,9 +29,15 @@ func provideTurnLog(options environment.Options) (*onboardingservice.TurnLog, er
 // provideTopicRecord creates the process-wide record of the topics seen in the home group.
 func provideTopicRecord() *chat.TopicRecord { return chat.NewTopicRecord(nil) }
 
-// provideConversation is the conversation the supervisor starts, with the turns of its brain recorded.
-func provideConversation(service *conversation.Service, turns *onboardingservice.TurnLog, topics *chat.TopicRecord) supervisor.Conversation {
-	return service.RecordTopics(topics).RecordTurns(turns)
+// provideConversation is the conversation the supervisor starts, with the turns of its brain recorded and the coworker
+// groups served.
+func provideConversation(service *conversation.Service, turns *onboardingservice.TurnLog, topics *chat.TopicRecord, coworkers conversation.CoworkerSetup) supervisor.Conversation {
+	return service.RecordTopics(topics).RecordTurns(turns).WithCoworkers(coworkers)
+}
+
+// provideCoworkerSetup gives the coworker groups their store, MCP tokens and the two memory and session commands.
+func provideCoworkerSetup(questions *repository.CoworkerQuestionRepository, runs *mcp.RunRegistry, sessions *sessioncommand.DeleteSession, add *memorycommand.AddMemory) conversation.CoworkerSetup {
+	return conversation.CoworkerSetup{Questions: questions, Tokens: runs, Sessions: sessions, Add: add}
 }
 
 // provideSaveConfig saves settings; a first start also forgets the brain turns recorded before it.

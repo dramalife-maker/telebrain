@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -171,6 +172,8 @@ type fixture struct {
 	projects   *projectfake.Projects
 	accessible []int64
 	activity   *scheduler.Activity
+	// coworkers are the chats nothing may be sent to.
+	coworkers []int64
 	// settings are what the home thread is read from; no home group unless a case sets one.
 	settings *settingsfake.Settings
 }
@@ -209,6 +212,7 @@ func (f *fixture) build(files chat.FileSender) *scheduler.Scheduler {
 		Rules: func(_, home string) scheduler.RunRules {
 			return brain.NewHomeGate(home, f.accessible, f.listProjects(), auditcommand.NewAddAuditLog(f.audit, func() time.Time { return f.now }))
 		},
+		Refuses:   func(chatID int64) bool { return slices.Contains(f.coworkers, chatID) },
 		MCPServer: agent.MCPServer{Name: "telebrain", URL: "http://127.0.0.1:1/mcp", Token: "t"}, AllowedTitles: permissionTitles(mcp.ShortLivedTools(false)), FollowupTitles: permissionTitles(mcp.ShortLivedTools(true)),
 		Now: func() time.Time { return f.now },
 	})

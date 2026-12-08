@@ -303,6 +303,21 @@ func (bot *FakeBot) SendText(chatID, userID int64, text string) int64 {
 	return messageID
 }
 
+// SendMention injects a group message that starts by mentioning the bot, followed by text, and returns its message_id.
+func (bot *FakeBot) SendMention(chatID, userID int64, text string) int64 {
+	messageID := bot.allocateMessageID()
+	mention := "@" + BotUsername
+	bot.enqueueUpdate(map[string]any{"message": map[string]any{
+		"message_id": messageID,
+		"date":       time.Now().Unix(),
+		"chat":       buildChat(chatID),
+		"from":       buildUser(userID),
+		"text":       mention + " " + text,
+		"entities":   []any{map[string]any{"type": "mention", "offset": 0, "length": len(mention)}},
+	}})
+	return messageID
+}
+
 // SendTextReply injects a text message that replies to replyToMessageID.
 func (bot *FakeBot) SendTextReply(chatID, userID, replyToMessageID int64, text string) int64 {
 	messageID := bot.allocateMessageID()

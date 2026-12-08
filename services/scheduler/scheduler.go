@@ -105,6 +105,8 @@ type Options struct {
 	MCPServer      domain.MCPServer
 	AllowedTitles  []string
 	FollowupTitles []string
+	// Refuses reports whether nothing may be sent to the chat: a coworker group. Its schedules and followups are not run.
+	Refuses func(chatID int64) bool
 	// Now is time.Now in production.
 	Now func() time.Time
 }
@@ -211,6 +213,12 @@ func (scheduler *Scheduler) fire(ctx context.Context, row schedule.Schedule, now
 	if !claimed || !isReadable {
 		return
 	}
+	if scheduler.refuses(row.ChatID) {
+		slog.WarnContext(ctx, "skipped a schedule that targets a coworker group", "id", row.ID, "chat_id", row.ChatID)
+		scheduler.audit(ctx, fmt.Sprintf("[排程 #%d 略過] %s", row.ID, schedule.CoworkerTarget))
+		scheduler.record(ctx, row, now, schedule.ResultSkipped, nil)
+		return
+	}
 	slog.InfoContext(ctx, "schedule fires", "id", row.ID, "kind", row.Kind, "due_at", schedule.UTCText(dueAt))
 	row.ThreadID = scheduler.thread(ctx, row.ChatID, row.ThreadID)
 	if late := now.Sub(dueAt); late > scheduler.options.MaxLateness {
@@ -220,6 +228,10 @@ func (scheduler *Scheduler) fire(ctx context.Context, row schedule.Schedule, now
 	}
 	outcome, err := scheduler.execute(ctx, row)
 	scheduler.finish(ctx, row, now, outcome, err)
+}
+
+func (scheduler *Scheduler) refuses(chatID int64) bool {
+	return scheduler.options.Refuses != nil && scheduler.options.Refuses(chatID)
 }
 
 // thread is the topic a run of a row of chatID is delivered to. A run resolves it once at its start and puts it in its
@@ -308,6 +320,8 @@ func (scheduler *Scheduler) ExecuteNow(ctx context.Context, id int64) string {
 		return "錯誤：" + err.Error()
 	case row.Status != schedule.StatusActive:
 		return fmt.Sprintf("錯誤：排程 #%d 不是 active（目前 %s）。", id, row.Status)
+	case scheduler.refuses(row.ChatID):
+		return "錯誤：" + schedule.CoworkerTarget
 	}
 	slog.InfoContext(ctx, "schedule is run by hand", "id", row.ID, "kind", row.Kind)
 	row.ThreadID = scheduler.thread(ctx, row.ChatID, row.ThreadID)

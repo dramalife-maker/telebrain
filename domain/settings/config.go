@@ -133,8 +133,8 @@ type BrainConfig struct {
 	Effort             *string `json:"effort"`
 	Briefing           *string `json:"briefing"`
 	OperatorSalutation *string `json:"operator_salutation"`
-	// DisplayName is what the operator calls the assistant in the console and in the messages telebrain sends; agents are
-	// never told it.
+	// DisplayName is what the operator calls the assistant in the console and in the messages telebrain sends; an agent is
+	// told it only in the introduction of a coworker session.
 	DisplayName               string `json:"display_name"`
 	SessionResetAfterHours    uint64 `json:"session_reset_after_hours"`
 	DocDownloadRetentionHours uint64 `json:"doc_download_retention_hours"`

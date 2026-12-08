@@ -3,6 +3,7 @@ package schedule
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -148,12 +149,34 @@ type Settings struct {
 	Agents           []string
 	ConfiguredAgents []string
 	AllowedChats     []int64
-	PollInterval     time.Duration
-	MaxLateness      time.Duration
+	// CoworkerChats are the allowed chats of kind coworker; they are not among AllowedChats and nothing may target them.
+	CoworkerChats []int64
+	PollInterval  time.Duration
+	MaxLateness   time.Duration
 }
 
 // OutsideAllowlist is the text of a target chat that the settings do not allow.
 const OutsideAllowlist = "chat_id 不在允許清單內"
+
+// CoworkerTarget is the text of a target that is a coworker group.
+const CoworkerTarget = "同事群組不能當排程或通知的目標"
+
+// IsCoworkerChat reports whether the chat, written as a decimal number, is a coworker group.
+func (settings Settings) IsCoworkerChat(chatID string) bool {
+	return slices.ContainsFunc(settings.CoworkerChats, func(coworker int64) bool { return strconv.FormatInt(coworker, 10) == chatID })
+}
+
+// RefusedTarget is why a schedule or followup may not target the chat; "" when it may.
+func (settings Settings) RefusedTarget(chatID string) string {
+	switch {
+	case settings.IsCoworkerChat(strings.TrimSpace(chatID)):
+		return CoworkerTarget
+	case !settings.AllowsChat(chatID):
+		return OutsideAllowlist
+	default:
+		return ""
+	}
+}
 
 // AllowsChat reports whether the chat, written as a decimal number, is one of the allowed chats.
 func (settings Settings) AllowsChat(chatID string) bool {

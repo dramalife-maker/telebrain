@@ -58,6 +58,14 @@ type GeneralTools struct {
 	now      func() time.Time
 	// checklist is the path of HEARTBEAT.md; empty offers no heartbeat tools.
 	checklist string
+	// targets tells the chats send_file must not send to.
+	targets TargetSettings
+}
+
+// Refusing sets what tells the chats send_file must not send to and returns the tools.
+func (tools *GeneralTools) Refusing(targets TargetSettings) *GeneralTools {
+	tools.targets = targets
+	return tools
 }
 
 // NewGeneralTools creates the tools; now is time.Now in production.
@@ -262,6 +270,9 @@ func (tools *GeneralTools) SendFile(ctx context.Context, arguments SendFileArgum
 	chatID := strings.TrimSpace(string(arguments.ChatID))
 	if chatID == "" {
 		return "錯誤：chat_id 不能是空的。"
+	}
+	if refusal := refusedTarget(ctx, tools.targets, chatID); refusal != "" {
+		return refusal
 	}
 	path := strings.TrimSpace(arguments.Path)
 	if path == "" {

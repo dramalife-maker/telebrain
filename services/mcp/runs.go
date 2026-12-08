@@ -20,6 +20,8 @@ type Run struct {
 	FollowupID int64
 	// Discussion marks a turn that discusses an inbox advice.
 	Discussion bool
+	// Coworker, when set, marks a session of a coworker group.
+	Coworker *CoworkerRun
 }
 
 // RunRegistry issues the credentials of the agent sessions that get fewer tools than the resident brain: the runs of

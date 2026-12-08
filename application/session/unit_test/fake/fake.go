@@ -94,6 +94,22 @@ func (repository *Sessions) Delete(_ context.Context, chatID string, threadID *s
 	return nil
 }
 
+// DeleteChat implements session.Repository.
+func (repository *Sessions) DeleteChat(_ context.Context, chatID string) error {
+	if repository.FailWith != nil {
+		return repository.FailWith
+	}
+	repository.mutex.Lock()
+	defer repository.mutex.Unlock()
+	for stored, row := range repository.rows {
+		if row.ChatID == chatID {
+			delete(repository.rows, stored)
+			delete(repository.times, stored)
+		}
+	}
+	return nil
+}
+
 // List implements session.Repository.
 func (repository *Sessions) List(context.Context) ([]session.Listing, error) {
 	if repository.FailWith != nil {

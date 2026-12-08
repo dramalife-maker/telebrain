@@ -48,6 +48,8 @@ func NewHandler(todos *TodoTools, messages *MessageTools, memories *MemoryTools,
 		switch {
 		case !isKnown:
 			return none
+		case run.Coworker != nil:
+			return coworkerServer(environment.Version(), memories, general, *run.Coworker)
 		case run.Discussion:
 			return discussion
 		case run.FollowupID == 0:
@@ -123,23 +125,7 @@ func registerGeneralTools(server *toolServer, tools *GeneralTools) {
 	if tools == nil {
 		return
 	}
-	register(server, "datetime_now", "取得目前日期時間與所在時區（telebrain 設定的時區，不是 UTC）。使用者講相對時間（今天/明天/下週/幾分鐘後等）時，先呼叫這個換算成絕對時間再操作。",
-		objectSchema(nil), func(ctx context.Context, _ struct{}) string { return tools.DatetimeNow(ctx) })
-	register(server, "datetime_convert", "把一個日期時間字串從一個 IANA 時區轉換到另一個。日期時間格式須為 'YYYY-MM-DD HH:MM:SS'（例如 '2026-08-25 14:30:00'），時區須為合法 IANA 名稱（例如 'Asia/Taipei'、'America/New_York'）。",
-		objectSchema([]string{"date_time", "from_zone", "to_zone"},
-			property{"date_time", stringSchema("要轉換的日期時間字串，格式 'YYYY-MM-DD HH:MM:SS'。")},
-			property{"from_zone", stringSchema("date_time 所在的 IANA 時區，例如 'Asia/Taipei'。")},
-			property{"to_zone", stringSchema("要轉換到的 IANA 時區，例如 'America/New_York'。")}),
-		tools.DatetimeConvert)
-	register(server, "datetime_add", "調整一個日期時間字串：加減天／小時／分鐘／月／年（皆可為負數）。日期時間格式須為 'YYYY-MM-DD HH:MM:SS'。月／年用日曆加法，先套用再套用天／小時／分鐘。",
-		objectSchema([]string{"date_time"},
-			property{"date_time", stringSchema("要調整的日期時間字串，格式 'YYYY-MM-DD HH:MM:SS'。")},
-			property{"days", integerSchema("要加減的天數，可為負數。")},
-			property{"hours", integerSchema("要加減的小時數，可為負數。")},
-			property{"minutes", integerSchema("要加減的分鐘數，可為負數。")},
-			property{"months", integerSchema("要加減的月數，可為負數；用日曆加法。")},
-			property{"years", integerSchema("要加減的年數，可為負數。")}),
-		tools.DatetimeAdd)
+	registerDatetimeTools(server, tools)
 	register(server, "project_list", "列出已啟用的專案（JSON：name、path、writable、description）。path 是絕對路徑，可直接用來組 send_file 的 path。各 agent 能改哪些專案看它自己的可存取清單（設定 → Agent）。要加新專案用 project_propose。",
 		objectSchema(nil), func(ctx context.Context, _ struct{}) string { return tools.ProjectList(ctx) })
 	register(server, "project_propose", "提議註冊一個新專案，等使用者在聊天軟體上按確認。只能註冊成唯讀；不會直接生效。",
@@ -165,6 +151,30 @@ func registerGeneralTools(server *toolServer, tools *GeneralTools) {
 		objectSchema([]string{"text"}, property{"text", stringSchema("要加入清單的一項事情，一句話。")}), tools.HeartbeatAdd)
 	register(server, "heartbeat_remove", "從心跳清單移除一項（不再持續留意）。item 傳 heartbeat_list 的編號，或與項目完全相同的文字。",
 		objectSchema([]string{"item"}, property{"item", stringSchema("heartbeat_list 的編號，或與項目完全相同的文字。")}), tools.HeartbeatRemove)
+}
+
+// registerDatetimeTools adds the datetime_* tools; nothing without general tools.
+func registerDatetimeTools(server *toolServer, tools *GeneralTools) {
+	if tools == nil {
+		return
+	}
+	register(server, "datetime_now", "取得目前日期時間與所在時區（telebrain 設定的時區，不是 UTC）。使用者講相對時間（今天/明天/下週/幾分鐘後等）時，先呼叫這個換算成絕對時間再操作。",
+		objectSchema(nil), func(ctx context.Context, _ struct{}) string { return tools.DatetimeNow(ctx) })
+	register(server, "datetime_convert", "把一個日期時間字串從一個 IANA 時區轉換到另一個。日期時間格式須為 'YYYY-MM-DD HH:MM:SS'（例如 '2026-08-25 14:30:00'），時區須為合法 IANA 名稱（例如 'Asia/Taipei'、'America/New_York'）。",
+		objectSchema([]string{"date_time", "from_zone", "to_zone"},
+			property{"date_time", stringSchema("要轉換的日期時間字串，格式 'YYYY-MM-DD HH:MM:SS'。")},
+			property{"from_zone", stringSchema("date_time 所在的 IANA 時區，例如 'Asia/Taipei'。")},
+			property{"to_zone", stringSchema("要轉換到的 IANA 時區，例如 'America/New_York'。")}),
+		tools.DatetimeConvert)
+	register(server, "datetime_add", "調整一個日期時間字串：加減天／小時／分鐘／月／年（皆可為負數）。日期時間格式須為 'YYYY-MM-DD HH:MM:SS'。月／年用日曆加法，先套用再套用天／小時／分鐘。",
+		objectSchema([]string{"date_time"},
+			property{"date_time", stringSchema("要調整的日期時間字串，格式 'YYYY-MM-DD HH:MM:SS'。")},
+			property{"days", integerSchema("要加減的天數，可為負數。")},
+			property{"hours", integerSchema("要加減的小時數，可為負數。")},
+			property{"minutes", integerSchema("要加減的分鐘數，可為負數。")},
+			property{"months", integerSchema("要加減的月數，可為負數；用日曆加法。")},
+			property{"years", integerSchema("要加減的年數，可為負數。")}),
+		tools.DatetimeAdd)
 }
 
 // registerFollowupTools adds the followup_* tools; a handler without them does not offer them.

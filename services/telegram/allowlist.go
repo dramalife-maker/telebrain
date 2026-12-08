@@ -19,9 +19,11 @@ func IncomingThreadID(messageThreadID *int64) *string {
 	return &threadID
 }
 
-// Allowlist decides which chats, senders and topics may talk to the brain; a coworker group is in none.
+// Allowlist decides which chats, senders and topics may talk to the brain. A coworker group is not among them: its
+// senders and topics are admitted only by AdmitCoworker.
 type Allowlist struct {
-	chats map[int64]chatAccess
+	chats     map[int64]chatAccess
+	coworkers map[int64]chatAccess
 }
 
 type chatAccess struct {
@@ -32,12 +34,8 @@ type chatAccess struct {
 
 // NewAllowlist builds the allowlist from the saved chat settings.
 func NewAllowlist(config settingsdomain.ChatConfig) *Allowlist {
-	allowlist := &Allowlist{chats: make(map[int64]chatAccess, len(config.Allowed))}
+	allowlist := &Allowlist{chats: make(map[int64]chatAccess, len(config.Allowed)), coworkers: map[int64]chatAccess{}}
 	for chatID, access := range config.Allowed {
-		// a coworker group is not a trusted chat: nothing of it reaches the brain or its buttons
-		if access.IsCoworker() {
-			continue
-		}
 		entry := chatAccess{users: make(map[int64]struct{}, len(access.UserIDs))}
 		for _, userID := range access.UserIDs {
 			entry.users[userID] = struct{}{}
@@ -48,6 +46,11 @@ func NewAllowlist(config settingsdomain.ChatConfig) *Allowlist {
 				entry.threads[threadKey(IncomingThreadID(threadID))] = struct{}{}
 			}
 		}
+		// a coworker group is not a trusted chat: nothing of it reaches the brain or its buttons
+		if access.IsCoworker() {
+			allowlist.coworkers[chatID] = entry
+			continue
+		}
 		allowlist.chats[chatID] = entry
 	}
 	return allowlist
@@ -56,9 +59,22 @@ func NewAllowlist(config settingsdomain.ChatConfig) *Allowlist {
 // Admit reports whether senderID may write in chatID on the topic with the internal threadID (nil is General).
 func (allowlist *Allowlist) Admit(chatID, senderID int64, threadID *string) bool {
 	access, isAllowedChat := allowlist.chats[chatID]
-	if !isAllowedChat {
-		return false
-	}
+	return isAllowedChat && access.admits(senderID, threadID)
+}
+
+// IsCoworker reports whether chatID is a coworker group.
+func (allowlist *Allowlist) IsCoworker(chatID int64) bool {
+	_, isCoworker := allowlist.coworkers[chatID]
+	return isCoworker
+}
+
+// AdmitCoworker reports whether senderID is a listed user of the coworker group chatID writing in an allowed topic.
+func (allowlist *Allowlist) AdmitCoworker(chatID, senderID int64, threadID *string) bool {
+	access, isCoworker := allowlist.coworkers[chatID]
+	return isCoworker && access.admits(senderID, threadID)
+}
+
+func (access chatAccess) admits(senderID int64, threadID *string) bool {
 	if _, isAllowedUser := access.users[senderID]; !isAllowedUser {
 		return false
 	}

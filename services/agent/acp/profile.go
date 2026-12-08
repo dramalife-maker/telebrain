@@ -67,6 +67,31 @@ func (profile ClaudeCodeProfile) SpawnArgs(base []string, mode domain.Mode) []st
 // Read away too.
 var deniedBesideRead = []string{"Write", "Edit", "NotebookEdit", "Bash", "PowerShell", "Monitor", "Task", "Agent", "Glob", "Grep", "WebFetch", "WebSearch", "mcp__*"}
 
+// builtInTools are the built-in tools of Claude Code, refused by name in an MCPToolsOnly session: "*" or "mcp__*" would
+// refuse the tools of its MCP server too.
+var builtInTools = []string{
+	"Agent", "AskUserQuestion", "Bash", "BashOutput", "CronCreate", "CronDelete", "CronList", "Edit", "EnterPlanMode",
+	"EnterWorktree", "ExitPlanMode", "ExitWorktree", "Glob", "Grep", "KillShell", "ListMcpResourcesTool", "LSP", "Monitor",
+	"NotebookEdit", "PowerShell", "PushNotification", "Read", "ReadMcpResourceTool", "RemoteTrigger", "SendMessage", "Skill",
+	"SlashCommand", "Task", "TaskCreate", "TaskGet", "TaskList", "TaskOutput", "TaskStop", "TaskUpdate", "TodoWrite",
+	"ToolSearch", "WebFetch", "WebSearch", "Workflow", "Write",
+}
+
+// mcpToolsOnlySettings are the settings of an MCPToolsOnly session beside the rule to ask before every tool.
+func mcpToolsOnlySettings() map[string]any {
+	return map[string]any{
+		"permissions":       map[string]any{"ask": []string{"*"}},
+		"autoMemoryEnabled": false, "disableClaudeAiConnectors": true, "disableAllHooks": true, "includeGitInstructions": false,
+	}
+}
+
+// mcpToolsOnlyEnv is the environment of an MCPToolsOnly session. With tool search off the MCP tools are listed to the
+// model without ToolSearch. The session origin keeps the email address of the signed-in account out of the context of
+// the model; it must be checked again when the CLI is upgraded (.claude/docs/problems/untrusted-turn-gate-gaps.md).
+func mcpToolsOnlyEnv() map[string]string {
+	return map[string]string{"ENABLE_TOOL_SEARCH": "false", "CLAUDE_CODE_SESSION_ORIGIN": "claude_ai_chat"}
+}
+
 // sessionMeta implements everyToolAsker with _meta.claudeCode.options of claude-agent-acp.
 //
 // AskBeforeEveryTool sets the rule to ask before every tool, which counts over the allow rules of every settings file;
@@ -85,10 +110,24 @@ func (ClaudeCodeProfile) sessionMeta(options domain.OpenOptions) map[string]any 
 			claude["tools"], claude["disallowedTools"] = []string{"Read"}, deniedBesideRead
 		}
 	}
-	if len(claude) == 0 {
+	if options.MCPToolsOnly {
+		claude["settings"] = mcpToolsOnlySettings()
+		claude["settingSources"] = []string{}
+		claude["tools"], claude["disallowedTools"] = []string{}, builtInTools
+		claude["strictMcpConfig"] = true
+		claude["env"] = mcpToolsOnlyEnv()
+	}
+	meta := map[string]any{}
+	if len(claude) > 0 {
+		meta["claudeCode"] = map[string]any{"options": claude}
+	}
+	if options.SystemPrompt != "" {
+		meta["systemPrompt"] = options.SystemPrompt
+	}
+	if len(meta) == 0 {
 		return nil
 	}
-	return map[string]any{"claudeCode": map[string]any{"options": claude}}
+	return meta
 }
 
 // analysisModeID implements everyToolAsker.

@@ -56,8 +56,8 @@ func (command *CreateFollowup) Handle(ctx context.Context, input NewInput) (foll
 	if err != nil {
 		return followup.Followup{}, err
 	}
-	if !settings.AllowsChat(chat) {
-		return followup.Followup{}, rejected(schedule.OutsideAllowlist)
+	if refusal := settings.RefusedTarget(chat); refusal != "" {
+		return followup.Followup{}, rejected(refusal)
 	}
 	if !contains(settings.Agents, agent) {
 		return followup.Followup{}, rejected(fmt.Sprintf("沒有 %q 這個 agent。可用的是：%s", agent, followup.DebugList(settings.Agents)))

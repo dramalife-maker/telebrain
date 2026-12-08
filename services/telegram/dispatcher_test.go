@@ -2,6 +2,8 @@ package telegram_test
 
 import (
 	"encoding/json"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -131,5 +133,33 @@ func Test_Dispatcher_Handle_PrefixesForwardOrigin_Table(t *testing.T) {
 				t.Fatalf("delivered = %+v", delivered)
 			}
 		})
+	}
+}
+
+// Feature: Telegram 收訊分派
+//
+//	Scenario: 同事群組名單內的訊息只交給同事群組的處理者，附上發問者名字；名單外、沒有處理者都丟棄
+//	  Given 同事群組 -300 只列使用者 5
+//	  When 使用者 5 與 6 在群組發言
+//	  Then 一般處理者收不到任何訊息，同事群組處理者只收到使用者 5 的那則
+func Test_Dispatcher_Handle_CoworkerGroups(t *testing.T) {
+	config := settingsdomain.ChatConfig{Allowed: map[int64]settingsdomain.ChatAccess{
+		-300: {UserIDs: []int64{5}, Kind: settingsdomain.ChatCoworker},
+	}}
+	var delivered, coworker []string
+	dispatcher := telegram.NewDispatcher(telegram.NewAllowlist(config), "contract_bot", func(message chat.IncomingMessage) { delivered = append(delivered, message.Text) })
+	say := func(from int, text string) telegram.Update {
+		return decodeUpdate(t, fmt.Sprintf(`{"update_id":1,"message":{"message_id":1,"chat":{"id":-300,"type":"supergroup"},"from":{"id":%d,"first_name":"Paul"},"text":%q,"entities":[{"type":"mention","offset":0,"length":13}]}}`, from, text))
+	}
+
+	dispatcher.Handle(say(5, "@contract_bot 沒有處理者"))
+	dispatcher.OnCoworker(func(message chat.IncomingMessage, sender string) {
+		coworker = append(coworker, fmt.Sprintf("%s %s %v", sender, message.Text, message.Mentioned))
+	})
+	dispatcher.Handle(say(5, "@contract_bot 在嗎"))
+	dispatcher.Handle(say(6, "@contract_bot 我也要"))
+
+	if len(delivered) != 0 || !slices.Equal(coworker, []string{"Paul 在嗎 true"}) {
+		t.Fatalf("delivered %v, coworker %v", delivered, coworker)
 	}
 }

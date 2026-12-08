@@ -158,8 +158,10 @@ func declined(config settingsdomain.Config, reason string) error {
 // contextOf describes the installation to the agent; the allowed chats are listed by id.
 func (command *DraftSchedule) contextOf(config settingsdomain.Config, settings schedule.Settings) scheduledraft.Context {
 	ids := make([]int64, 0, len(config.Chat.Allowed))
-	for id := range config.Chat.Allowed {
-		ids = append(ids, id)
+	for id, access := range config.Chat.Allowed {
+		if !access.IsCoworker() {
+			ids = append(ids, id)
+		}
 	}
 	sort.Slice(ids, func(left, right int) bool { return ids[left] < ids[right] })
 	chats := make([]scheduledraft.ChatLabel, 0, len(ids))

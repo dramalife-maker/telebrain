@@ -107,7 +107,7 @@ func (backend *Backend) Resume(ctx context.Context, id string, options domain.Op
 
 func (backend *Backend) start(ctx context.Context, resumeID string, options domain.OpenOptions) (domain.Session, error) {
 	// 1. 要求每個工具都徵詢而做不到時，不啟動行程
-	if options.AskBeforeEveryTool && !backend.AsksBeforeEveryTool() {
+	if (options.AskBeforeEveryTool || options.MCPToolsOnly) && !backend.AsksBeforeEveryTool() {
 		return nil, fmt.Errorf("this agent cannot be told to ask before every tool: %w", domain.ErrUngatedAgent)
 	}
 
@@ -256,7 +256,7 @@ func (active *session) handshake(ctx context.Context, resumeID string) (string, 
 	} else if err := profile.Resume(ctx, active.conn, resumeID, params); err != nil {
 		return "", err
 	}
-	if canAsk && active.options.IsolatedAnalysis {
+	if canAsk && (active.options.IsolatedAnalysis || active.options.MCPToolsOnly) {
 		if err := setSessionMode(ctx, active.conn, id, asker.analysisModeID()); err != nil {
 			return "", err
 		}

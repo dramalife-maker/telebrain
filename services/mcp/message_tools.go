@@ -7,6 +7,7 @@ import (
 
 	"telebrain/domain/chat"
 	"telebrain/domain/relay"
+	"telebrain/domain/schedule"
 )
 
 // ReplyQueue takes the replies the agent sends.
@@ -16,9 +17,38 @@ type ReplyQueue interface {
 
 var _ ReplyQueue = (*relay.Relay)(nil)
 
+// TargetSettings tells the chats nothing may be sent to.
+type TargetSettings interface {
+	Handle(ctx context.Context) (schedule.Settings, error)
+}
+
+// refusedTarget is the answer of a tool that would send to the chat, "" when it may. Without settings every chat may be
+// sent to; settings that cannot be read refuse.
+func refusedTarget(ctx context.Context, settings TargetSettings, chatID string) string {
+	if settings == nil {
+		return ""
+	}
+	stored, err := settings.Handle(ctx)
+	switch {
+	case err != nil:
+		return "錯誤：讀不到設定，沒有送出。"
+	case stored.IsCoworkerChat(chatID):
+		return "錯誤：" + schedule.CoworkerTarget
+	default:
+		return ""
+	}
+}
+
 // MessageTools is the send_message tool.
 type MessageTools struct {
-	queue ReplyQueue
+	queue   ReplyQueue
+	targets TargetSettings
+}
+
+// Refusing sets what tells the chats the tool must not send to and returns the tool.
+func (tools *MessageTools) Refusing(targets TargetSettings) *MessageTools {
+	tools.targets = targets
+	return tools
 }
 
 // NewMessageTools creates the tool on queue.
@@ -33,10 +63,13 @@ type SendMessageArguments struct {
 }
 
 // Send queues the reply of the conversation; the brain delivers it when the turn ends.
-func (tools *MessageTools) Send(_ context.Context, arguments SendMessageArguments) string {
+func (tools *MessageTools) Send(ctx context.Context, arguments SendMessageArguments) string {
 	chatID := strings.TrimSpace(string(arguments.ChatID))
 	if chatID == "" {
 		return "錯誤：chat_id 不能是空的。"
+	}
+	if refusal := refusedTarget(ctx, tools.targets, chatID); refusal != "" {
+		return refusal
 	}
 	label := string(chat.DetectFormat(arguments.Text))
 	if arguments.Format != nil {

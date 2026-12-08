@@ -20,6 +20,7 @@ import (
 	memoryquery "telebrain/application/memory/query"
 	projectcommand "telebrain/application/project/command"
 	projectquery "telebrain/application/project/query"
+	scheduling "telebrain/application/schedule"
 	schedulecommand "telebrain/application/schedule/command"
 	schedulequery "telebrain/application/schedule/query"
 	appscheduledraft "telebrain/application/scheduledraft"
@@ -300,7 +301,12 @@ func provideHeartbeatSetup(settings settingsdomain.Repository, handle *heartbeat
 // provideGeneralTools serves the datetime, project, send_file and heartbeat tools; the heartbeat checklist lives in the
 // brain working directory.
 func provideGeneralTools(settings settingsdomain.Repository, projects mcp.ProjectLister, propose mcp.ProjectProposer, files mcp.FileQueue, now func() time.Time, workdir conversation.Workdir) *mcp.GeneralTools {
-	return mcp.NewGeneralTools(projects, propose, files, now).WithHeartbeat(string(workdir))
+	return mcp.NewGeneralTools(projects, propose, files, now).WithHeartbeat(string(workdir)).Refusing(scheduling.NewSettingsReader(settings))
+}
+
+// provideMessageTools serves send_message, which refuses coworker groups.
+func provideMessageTools(queue mcp.ReplyQueue, settings *scheduling.SettingsReader) *mcp.MessageTools {
+	return mcp.NewMessageTools(queue).Refusing(settings)
 }
 
 // provideInboxTools serves the inbox_* tools of the brain, with the advice discussion tools.

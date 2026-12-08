@@ -38,6 +38,8 @@ type Repository interface {
 	SetSummary(ctx context.Context, chatID string, threadID *string, summary string, at time.Time) error
 	// Delete removes the record of a conversation; a conversation without a record is not an error.
 	Delete(ctx context.Context, chatID string, threadID *string) error
+	// DeleteChat removes the records of every conversation of a chat.
+	DeleteChat(ctx context.Context, chatID string) error
 	// List returns every session, the most recently updated first.
 	List(ctx context.Context) ([]Listing, error)
 }

@@ -41,8 +41,8 @@ func (command *CreateSchedule) Handle(ctx context.Context, input schedule.NewInp
 	if err != nil {
 		return 0, err
 	}
-	if !settings.AllowsChat(input.ChatID) {
-		return 0, rejected(schedule.OutsideAllowlist)
+	if refusal := settings.RefusedTarget(input.ChatID); refusal != "" {
+		return 0, rejected(refusal)
 	}
 	draft, err := schedule.ValidateNew(input, settings, command.now())
 	if err != nil {
@@ -56,8 +56,8 @@ func (command *CreateSchedule) Handle(ctx context.Context, input schedule.NewInp
 	return id, nil
 }
 
-// guardTarget refuses an update that moves the schedule to a target whose chat is not allowed. An update that leaves
-// the chat and the thread as they are is never refused.
+// guardTarget refuses an update that leaves the schedule on a coworker group, and one that moves it to a target whose
+// chat is not allowed. Any other update that leaves the chat and the thread as they are is not refused.
 func guardTarget(settings schedule.Settings, row schedule.Schedule, update schedule.Update) error {
 	chatID, thread := row.ChatID, row.ThreadID
 	if update.ChatID != nil {
@@ -66,10 +66,14 @@ func guardTarget(settings schedule.Settings, row schedule.Schedule, update sched
 	if update.ThreadID.Set {
 		thread = update.ThreadID.Value
 	}
+	target := strconv.FormatInt(chatID, 10)
+	if settings.IsCoworkerChat(target) {
+		return rejected(schedule.CoworkerTarget)
+	}
 	if chatID == row.ChatID && sameThread(thread, row.ThreadID) {
 		return nil
 	}
-	if !settings.AllowsChat(strconv.FormatInt(chatID, 10)) {
+	if !settings.AllowsChat(target) {
 		return rejected(schedule.OutsideAllowlist)
 	}
 	return nil
