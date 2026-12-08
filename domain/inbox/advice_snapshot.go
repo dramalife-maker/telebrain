@@ -105,28 +105,38 @@ func (r Record) addressMark(senders []string) string {
 // plainParentheses turns full-width parentheses into plain ones.
 var plainParentheses = strings.NewReplacer("（", "(", "）", ")")
 
-// snapshotField is a sender or a text as a snapshot line carries it: sanitised and without full-width parentheses, which
-// only the address marks use.
+// snapshotField is a text as a snapshot line carries it: sanitised and without full-width parentheses, which only the
+// address marks use.
 func snapshotField(text string) string { return plainParentheses.Replace(sanitizeUntrustedField(text)) }
 
+// headCharacters turns the parentheses and colons, of either width, into spaces.
+var headCharacters = strings.NewReplacer("（", " ", "）", " ", "(", " ", ")", " ", "：", " ", ":", " ")
+
+// snapshotSender is a name as a snapshot line carries it: sanitised, without the characters the head of the line and
+// the address marks are made of and at most senderChars runes; "unknown" without a name.
+func snapshotSender(name *string) string {
+	if name != nil {
+		if cleaned := strings.TrimSpace(headCharacters.Replace(sanitizeUntrustedField(*name))); cleaned != "" {
+			return takeRunes(cleaned, senderChars)
+		}
+	}
+	return "unknown"
+}
+
 // FormatLine is the snapshot line "[date] from sender (ID: n, inbound|outbound): text", with the address mark of the
-// record before the colon; senders are the names InboundSenders gives of the records it belongs to. Sender and text pass through
-// snapshotField, so a line is one line and holds no angle bracket. The sender is cut at 128 runes. Text
-// longer than maxTextLen runes is cut there and followed by " [TRUNCATED]".
+// record before the colon; senders are the names InboundSenders gives of the records it belongs to. The sender passes
+// through snapshotSender and the text through snapshotField, so a line is one line and holds no angle bracket. Text longer
+// than maxTextLen runes is cut there and followed by " [TRUNCATED]".
 func (r Record) FormatLine(maxTextLen int, senders ...string) string {
 	direction := "inbound"
 	if r.Direction == Out {
 		direction = "outbound"
 	}
-	sender := "unknown"
-	if r.From != nil {
-		sender = snapshotField(*r.From)
-	}
 	text := snapshotField(r.shownText())
 	if runeCount(text) > maxTextLen {
 		text = takeRunes(text, maxTextLen) + " [TRUNCATED]"
 	}
-	return fmt.Sprintf("[%s] from %s (ID: %d, %s)%s: %s", r.Date, takeRunes(sender, senderChars), r.MessageID, direction, r.addressMark(senders), text)
+	return fmt.Sprintf("[%s] from %s (ID: %d, %s)%s: %s", r.Date, snapshotSender(r.From), r.MessageID, direction, r.addressMark(senders), text)
 }
 
 // BoundedLine is the snapshot line within budget runes, with the text at most 1000 runes. ok is false when the budget

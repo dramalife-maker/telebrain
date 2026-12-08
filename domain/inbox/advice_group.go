@@ -342,11 +342,7 @@ func formatGroupTriggerLine(record Record, maxTextLen int, senders []string) str
 	if record.Direction == Out {
 		direction = "outbound"
 	}
-	sender := "unknown"
-	if record.From != nil {
-		sender = *record.From
-	}
-	sender = takeRunes(snapshotField(sender), senderChars)
+	sender := snapshotSender(record.From)
 	text := snapshotField(record.shownText())
 	if runeCount(text) > maxTextLen {
 		text = takeRunes(text, maxTextLen) + " [TRUNCATED]"

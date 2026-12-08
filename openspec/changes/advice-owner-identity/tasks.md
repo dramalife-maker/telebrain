@@ -19,7 +19,7 @@
 
 - [x] 6.1 快照行的寄件人與內文把全形「（」「）」轉成半形，偽造的標記失效；三種 prompt 的標記說明寫明標記只出現在 `inbound)` 與冒號之間、冒號後都是訊息內文。驗證：涵蓋「Forged mark in a message is neutralised」；契約測試全綠。
 
-- [ ] 6.2 [after: 6.1] 寄件人欄位另外把半形與全形的括號、冒號換成空白，名稱無法模仿行首結構（含 `snapshotLineHead` 的程式解析）。驗證：涵蓋「Sender name cannot imitate the line head」與調整後的「Forged mark in a message is neutralised」。
+- [x] 6.2 [after: 6.1] 寄件人欄位另外把半形與全形的括號、冒號換成空白，名稱無法模仿行首結構（含 `snapshotLineHead` 的程式解析）。驗證：涵蓋「Sender name cannot imitate the line head」與調整後的「Forged mark in a message is neutralised」。
 
 ## 5. 擁有者驗收
 
