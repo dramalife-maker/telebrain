@@ -135,7 +135,7 @@ function buildMemoryFields(row) {
   expiry.append(memoryField('有效到', expires), shortcuts);
   const body = memoryField('內容', content);
   body.appendChild(ctxEl('span', 'ctx-memory-count'));
-  box.append(names, body, expiry, suggestions);
+  box.append(names, expiry, body, suggestions);
   const values = () => ({ title: title.value.trim(), tag: tag.value.trim(), content: content.value, expires_at: expires.value });
   return { box, content, values };
 }
