@@ -91,6 +91,16 @@ CREATE INDEX IF NOT EXISTS idx_cq_created ON coworker_questions (created_at);
 - **貼回不另外確認**（擁有者 2026-12-08 決定：確認太麻煩）：回覆通知即直接貼出；送出前重新檢查該群組仍是 coworker 且功能開著，否則回「這個群組已不是同事群組，沒有貼出」；非文字回覆直接拒絕。
 - **記下來不另外預覽**（同上）：按「📝 記下來」直接存；標題取問題前 60 字（消毒），內容只存擁有者的答案，不存同事的問題原文。
 
+### 實作時的定案（五號回報，pm1 接受）
+
+- 訂閱登入時 Claude Code CLI 會把擁有者帳號 email 放進模型 context：以 `CLAUDE_CODE_SESSION_ORIGIN=claude_ai_chat` 關閉（CLI 內部行為，升級 claude-agent-acp 時要重測，見 problems 文件）。
+- 已知擋不掉：CLI 環境段含工作目錄完整路徑、OS、模型名。
+- 同事介紹文放在 system prompt（取代 Claude Code 預設提示），不是開場回合。
+- 同事 session 完全不寫 session 紀錄，啟動時刪除該群組舊紀錄；sessions 表不改。
+- 固定句：超過 2000 字回「訊息太長了，請縮短到 2000 字以內」；其他指令回「同事群組只支援 /reset」；回覆已標不用回的題目回「這題已標成不用回」。
+- 擁有者帳號代發（一鍵送出、自動詢問）不在「不能當目標」範圍：那是收件匣以擁有者身分回覆對方，不經同事群組 Bot。
+- 控制台排程的聊天下拉不列同事群組（tasks 3.4）。
+
 ### 設定頁
 
 - 照原型 ②：類型分段切換、可讀標籤 chips（來源 `/api/memories/tags`，`習慣` 停用）、coworker 的 mention 列顯示固定文字；摘要列 badge「同事群組」＋標籤 chips。圖示優先，沿用現有 edit／collapse／delete 圖示鈕。
