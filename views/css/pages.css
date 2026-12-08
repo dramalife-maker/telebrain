@@ -2493,25 +2493,25 @@
   .agent-pick i { font-style: normal; color: var(--subtle); white-space: nowrap; }
   .agent-empty { margin: 0; padding: 11px 18px; font-size: var(--font-secondary); color: var(--subtle); }
   .agent-project-list .agent-empty { padding: 0; }
-  #agent-drawer-overlay { position: fixed; inset: 0; z-index: 160; }
-  #agent-drawer-overlay[hidden] { display: none; }
-  #agent-drawer-shade { position: absolute; inset: 0; background: var(--dialog-backdrop); }
-  #agent-drawer { position: absolute; top: 0; right: 0; bottom: 0; display: flex; flex-direction: column; width: min(640px, 100vw); background: var(--surface); box-shadow: -12px 0 32px rgba(0, 0, 0, .14); }
+  #agent-drawer-overlay, #heartbeat-drawer-overlay { position: fixed; inset: 0; z-index: 160; }
+  #agent-drawer-overlay[hidden], #heartbeat-drawer-overlay[hidden] { display: none; }
+  #agent-drawer-shade, #heartbeat-drawer-shade { position: absolute; inset: 0; background: var(--dialog-backdrop); }
+  #agent-drawer, #heartbeat-drawer { position: absolute; top: 0; right: 0; bottom: 0; display: flex; flex-direction: column; width: min(640px, 100vw); background: var(--surface); box-shadow: -12px 0 32px rgba(0, 0, 0, .14); }
   .agent-drawer-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 16px 18px 12px; border-bottom: 1px solid var(--border); }
   .agent-drawer-head > div { min-width: 0; }
   #agent-drawer-kind { font-size: var(--font-small); color: var(--subtle); }
-  #agent-drawer-title { margin: 2px 0 4px; font-size: var(--font-column); overflow-wrap: anywhere; }
-  #agent-drawer-path { margin: 0; font-family: var(--font-mono); font-size: var(--font-small); color: var(--subtle); overflow-wrap: anywhere; }
+  #agent-drawer-title, #heartbeat-drawer-title { margin: 2px 0 4px; font-size: var(--font-column); overflow-wrap: anywhere; }
+  #agent-drawer-path, #heartbeat-drawer-path { margin: 0; font-family: var(--font-mono); font-size: var(--font-small); color: var(--subtle); overflow-wrap: anywhere; }
   #agent-drawer-fields { display: flex; flex-direction: column; gap: 10px; padding: 12px 18px 0; }
   #agent-drawer-fields[hidden] { display: none; }
   #agent-drawer-fields label { display: flex; flex-direction: column; gap: 4px; font-size: var(--font-small); color: var(--subtle); }
   #agent-drawer-fields input { padding: 8px 10px; border: 1px solid var(--input-border); border-radius: var(--radius-input); background: var(--input); color: var(--text); font: inherit; font-size: var(--font-body); }
-  #agent-drawer-body { flex: 1; min-height: 120px; margin: 12px 18px; padding: 12px; resize: none; border: 1px solid var(--input-border); border-radius: var(--radius-input); background: var(--input); color: var(--text); font-family: var(--font-mono); font-size: var(--font-secondary); line-height: 1.65; }
-  #agent-drawer .field-error { margin: 0 18px 8px; }
+  #agent-drawer-body, #heartbeat-checklist { flex: 1; min-height: 120px; margin: 12px 18px; padding: 12px; resize: none; border: 1px solid var(--input-border); border-radius: var(--radius-input); background: var(--input); color: var(--text); font-family: var(--font-mono); font-size: var(--font-secondary); line-height: 1.65; }
+  #agent-drawer .field-error, #heartbeat-drawer .field-error { margin: 0 18px 8px; }
   .agent-drawer-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; padding: 12px 18px; border-top: 1px solid var(--border); font-size: var(--font-small); color: var(--subtle); }
   .agent-drawer-state, .agent-drawer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-  #agent-drawer-dirty { padding: 0 6px; border-radius: var(--radius-pill); background: var(--pending-bg); color: var(--pending-text); }
-  #agent-drawer-dirty[hidden], #agent-skill-delete[hidden] { display: none; }
+  #agent-drawer-dirty, #heartbeat-drawer-dirty { padding: 0 6px; border-radius: var(--radius-pill); background: var(--pending-bg); color: var(--pending-text); }
+  #agent-drawer-dirty[hidden], #heartbeat-drawer-dirty[hidden], #agent-skill-delete[hidden] { display: none; }
   #agent-skill-delete { color: var(--danger); }
   .visually-hidden {
     position: absolute;
@@ -3509,8 +3509,10 @@
   .heartbeat-check b { display: block; font-size: var(--font-body); }
   .heartbeat-check small { display: block; color: var(--subtle); font-size: var(--font-small); }
   .heartbeat-default { margin-left: 6px; font-style: normal; font-size: var(--font-small); font-weight: 600; color: var(--success-text); }
-  #heartbeat-checklist { display: block; width: 100%; max-width: 640px; box-sizing: border-box; font-family: ui-monospace, Consolas, monospace; font-size: var(--font-secondary); padding: 8px 10px; border: 1px solid var(--input-border); border-radius: var(--radius-button); }
-  .heartbeat-checklist-actions { display: flex; align-items: center; gap: 10px; max-width: 640px; margin: 8px 0 6px; }
+  .heartbeat-custom { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; max-width: 640px; margin: 18px 0 6px; font-size: var(--font-secondary); }
+  .heartbeat-custom span { color: var(--subtle); }
+  .heartbeat-custom button { margin: 0 0 0 auto; }
+  #heartbeat-drawer .hint { margin: 12px 18px 0; }
   .heartbeat-meter { display: flex; align-items: center; gap: 10px; max-width: 640px; margin: 14px 0 4px; font-size: var(--font-secondary); }
   .heartbeat-bar { flex: 1; height: 6px; border-radius: 999px; background: var(--divider); overflow: hidden; }
   .heartbeat-bar i { display: block; height: 100%; width: 0; background: var(--accent); }

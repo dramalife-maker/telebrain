@@ -173,43 +173,148 @@ async function refreshHeartbeatToday() {
   } catch (_) {}
 }
 
-// 自訂項目文字框只在沒有未儲存的修改時被新讀到的內容取代。
-async function refreshHeartbeatChecklist(request) {
+// 摘要列顯示已儲存內容的非空白行數；抽屜裡的文字框只在沒有未儲存的修改時被新讀到的內容取代。
+function renderHeartbeatCount() {
+  const count = (heartbeatChecklistSaved || '').split('\n').filter(line => line.trim()).length;
+  setText('heartbeat-checklist-count', count ? count + ' 條' : '尚未設定');
+}
+
+async function requestHeartbeatChecklist(options) {
+  const res = await fetch('/api/heartbeat/checklist', options);
+  let body = {};
+  try { body = await res.json(); } catch (_) {}
+  if (!res.ok || !body.ok) throw new Error(body.error || (options ? '儲存失敗' : '讀取失敗'));
+  return body;
+}
+
+function takeHeartbeatChecklist(content) {
   const box = el('heartbeat-checklist');
+  if (heartbeatChecklistSaved === null || box.value === heartbeatChecklistSaved) box.value = content;
+  heartbeatChecklistSaved = content;
+  renderHeartbeatCount();
+}
+
+async function refreshHeartbeatChecklist(request) {
   try {
-    const res = await fetch('/api/heartbeat/checklist');
-    const body = await res.json();
-    if (request !== heartbeatRequest || !res.ok || !body.ok) return;
-    if (heartbeatChecklistSaved === null || box.value === heartbeatChecklistSaved) box.value = body.content || '';
-    heartbeatChecklistSaved = body.content || '';
+    const body = await requestHeartbeatChecklist();
+    if (request === heartbeatRequest) takeHeartbeatChecklist(body.content || '');
   } catch (_) {}
 }
 
+// heartbeatDrawer 在抽屜開著時是 { loaded, busy }；loaded 之前不能編輯與儲存。
+let heartbeatDrawer = null;
+
+function heartbeatDirty() {
+  return !!heartbeatDrawer?.loaded && el('heartbeat-checklist').value !== heartbeatChecklistSaved;
+}
+
+function renderHeartbeatDrawer() {
+  const dirty = heartbeatDirty();
+  el('heartbeat-drawer-dirty').hidden = !dirty;
+  el('heartbeat-checklist').disabled = !heartbeatDrawer?.loaded;
+  el('heartbeat-checklist-save').disabled = !dirty || heartbeatDrawer.busy;
+}
+
+function showHeartbeatDrawerError(message) {
+  el('heartbeat-drawer-error').hidden = !message;
+  setText('heartbeat-drawer-error', message || '');
+}
+
+async function openHeartbeatDrawer() {
+  const drawer = { loaded: false, busy: false };
+  heartbeatDrawer = drawer;
+  setText('heartbeat-checklist-state', '');
+  showHeartbeatDrawerError('');
+  el('heartbeat-checklist').value = heartbeatChecklistSaved ?? '';
+  el('heartbeat-drawer-overlay').hidden = false;
+  document.querySelector('.shell').inert = true;
+  renderHeartbeatDrawer();
+  el('heartbeat-drawer-close').focus();
+  try {
+    const body = await requestHeartbeatChecklist();
+    if (heartbeatDrawer !== drawer) return;
+    takeHeartbeatChecklist(body.content || '');
+  } catch (err) {
+    if (heartbeatDrawer === drawer) showHeartbeatDrawerError(err.message);
+    return;
+  }
+  drawer.loaded = true;
+  renderHeartbeatDrawer();
+  el('heartbeat-checklist').focus();
+}
+
+function closeHeartbeatDrawer() {
+  if (!heartbeatDrawer) return;
+  heartbeatDrawer = null;
+  el('heartbeat-checklist').value = heartbeatChecklistSaved ?? '';
+  el('heartbeat-drawer-overlay').hidden = true;
+  document.querySelector('.shell').inert = false;
+  // 確認框關閉時也會移動焦點，這裡必須排在它後面
+  setTimeout(() => el('heartbeat-checklist-edit').focus(), 0);
+}
+
+function requestCloseHeartbeatDrawer() {
+  if (!heartbeatDrawer || heartbeatDrawer.busy) return;
+  if (!heartbeatDirty()) {
+    closeHeartbeatDrawer();
+    return;
+  }
+  openConfirmDialog({
+    title: '放棄未儲存的修改？',
+    body: '關閉後這次的修改不會保留。',
+    confirmLabel: '放棄',
+    cancelLabel: '繼續編輯',
+    danger: true,
+    onConfirm: closeHeartbeatDrawer,
+  });
+}
+
+async function saveHeartbeatChecklist() {
+  const drawer = heartbeatDrawer;
+  if (!heartbeatDirty() || drawer.busy) return;
+  const content = el('heartbeat-checklist').value;
+  drawer.busy = true;
+  showHeartbeatDrawerError('');
+  renderHeartbeatDrawer();
+  try {
+    await requestHeartbeatChecklist({ method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content }) });
+  } catch (err) {
+    drawer.busy = false;
+    showHeartbeatDrawerError(err.message);
+    renderHeartbeatDrawer();
+    return;
+  }
+  drawer.busy = false;
+  heartbeatChecklistSaved = content;
+  renderHeartbeatCount();
+  closeHeartbeatDrawer();
+  setText('heartbeat-checklist-state', '已儲存');
+}
+
+el('heartbeat-checklist-edit').onclick = openHeartbeatDrawer;
+el('heartbeat-drawer-close').onclick = requestCloseHeartbeatDrawer;
+el('heartbeat-drawer-shade').onclick = requestCloseHeartbeatDrawer;
+el('heartbeat-checklist-save').onclick = saveHeartbeatChecklist;
+el('heartbeat-checklist').addEventListener('input', renderHeartbeatDrawer);
+el('heartbeat-drawer-overlay').addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || event.isComposing) return;
+  event.preventDefault();
+  event.stopPropagation();
+  requestCloseHeartbeatDrawer();
+});
+// 確認框關閉時解除 .shell 的 inert；抽屜開著時必須維持。
+new MutationObserver(() => {
+  if (heartbeatDrawer && el('settings-apply-overlay').hidden) document.querySelector('.shell').inert = true;
+}).observe(el('settings-apply-overlay'), { attributes: true, attributeFilter: ['hidden'] });
+window.addEventListener('beforeunload', event => {
+  if (heartbeatDirty()) { event.preventDefault(); event.returnValue = ''; }
+});
 function refreshHeartbeatPanel() {
   const request = ++heartbeatRequest;
   refreshHeartbeatToday();
   refreshHeartbeatChecklist(request);
 }
 
-el('heartbeat-checklist-save').addEventListener('click', async () => {
-  const button = el('heartbeat-checklist-save');
-  const status = el('heartbeat-checklist-state');
-  button.disabled = true;
-  status.textContent = '儲存中…';
-  try {
-    const content = el('heartbeat-checklist').value;
-    const res = await fetch('/api/heartbeat/checklist', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content }) });
-    let body = {};
-    try { body = await res.json(); } catch (_) {}
-    if (!res.ok || body.ok === false) throw new Error(body.error || '儲存失敗');
-    heartbeatChecklistSaved = content;
-    status.textContent = '已儲存';
-  } catch (err) {
-    status.textContent = err.message || '儲存失敗';
-  } finally {
-    button.disabled = false;
-  }
-});
 function followupFilterTabs() {
   const container = el('followup-filters');
   container.replaceChildren();

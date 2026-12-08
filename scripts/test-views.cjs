@@ -3599,33 +3599,121 @@ async function check(name, body) {
       await fresh.context.close();
     });
 
-    // spectra-scenario: heartbeat / Heartbeat defaults and settings section
-    await check('heartbeat section shows today\'s count and saves the custom checklist apart from the settings', async () => {
-      const { context, page, calls, errors } = await fixture(browser, {
+    const heartbeatPage = async (checklist) => {
+      const opened = await fixture(browser, {
         config: { ...config, heartbeat: { enabled: true, interval_minutes: 30, active_hours: '08:00-21:00', check_due: true } },
         heartbeatToday: { delivered: 5 },
-        heartbeatChecklist: '- [ ] 每週五寫週報\n',
+        heartbeatChecklist: checklist,
       });
-      await page.locator('nav.tools [data-tool="schedule"]').click();
-      await page.locator('#automation-side [data-automation="heartbeat"]').click();
+      await opened.page.locator('nav.tools [data-tool="schedule"]').click();
+      await opened.page.locator('#automation-side [data-automation="heartbeat"]').click();
+      await opened.page.waitForFunction(() => document.getElementById('heartbeat-checklist-count').textContent !== '…');
+      return opened;
+    };
+    const openChecklist = async (page) => {
+      await page.getByRole('button', { name: '編輯自訂項目' }).click();
+      await page.waitForFunction(() => document.activeElement.id === 'heartbeat-checklist');
+    };
+    const drawerHidden = page => page.locator('#heartbeat-drawer-overlay').isHidden();
+    const focusOnEdit = page => page.waitForFunction(() => document.activeElement.id === 'heartbeat-checklist-edit');
+
+    // spectra-scenario: heartbeat / Heartbeat defaults and settings section
+    // spectra-scenario: heartbeat / Edit and save in the drawer
+    await check('heartbeat checklist: a summary row opens a drawer that saves apart from the settings', async () => {
+      const { context, page, calls, errors } = await heartbeatPage('- [ ] 每週五寫週報\n\n- check mail\n');
       await page.waitForFunction(() => document.getElementById('heartbeat-today').textContent.includes('5/20'));
       assert.equal(await page.locator('#heartbeat-today').textContent(), '今天已發 5/20 則');
       assert.equal(await page.locator('#heartbeat-today-bar').evaluate(node => node.style.width), '25%');
-      await page.waitForFunction(() => document.getElementById('heartbeat-checklist').value !== '');
-      assert.equal(await page.locator('#heartbeat-checklist').inputValue(), '- [ ] 每週五寫週報\n');
-      assert.equal(await page.locator('#heartbeat-save-bar').isHidden(), true, 'reading the checklist is not a settings change');
+      assert.equal(await page.locator('#heartbeat-checklist-count').textContent(), '2 條');
+      assert.equal(await page.locator('#heartbeat-checklist').isVisible(), false, 'no inline text box');
 
-      await page.locator('#heartbeat-checklist').fill('- [ ] 每週五寫週報\n- check mail\n');
+      const edit = page.getByRole('button', { name: '編輯自訂項目' });
+      assert.deepEqual(await edit.evaluate(node => [node.classList.contains('btn-icon'), node.querySelector('use').getAttribute('href'), node.textContent.trim(), node.dataset.tip]), [true, '#i-pencil', '', '編輯自訂項目']);
+      await openChecklist(page);
+      const drawerButton = name => page.locator('#heartbeat-drawer').getByRole('button', { name }).evaluate(node => [node.className, node.querySelector('use').getAttribute('href'), node.textContent.trim()]);
+      assert.deepEqual(await drawerButton('關閉'), ['dialog-close-icon btn-icon', '#i-x', '']);
+      assert.deepEqual(await drawerButton('儲存'), ['btn-icon-text', '#i-save', '儲存']);
+      assert.match(await page.locator('#heartbeat-drawer').innerText(), /自訂項目[\s\S]*HEARTBEAT\.md[\s\S]*每次心跳都會交給助手判斷/);
+      const box = page.locator('#heartbeat-checklist');
+      assert.equal(await box.inputValue(), '- [ ] 每週五寫週報\n\n- check mail\n');
+      assert.match(await box.evaluate(node => getComputedStyle(node).fontFamily), /mono|Consolas/i);
+      assert.equal(await page.locator('#heartbeat-drawer-dirty').isHidden(), true);
+      assert.equal(await page.locator('#heartbeat-checklist-save').isDisabled(), true, 'nothing to save yet');
+      const side = await page.locator('#heartbeat-drawer').boundingBox();
+      assert.equal(Math.round(side.x + side.width), page.viewportSize().width, 'the drawer sits on the right');
+
+      const edited = '- [ ] 每週五寫週報\n\n- check mail\n- 第三條\n';
+      await box.fill(edited);
+      assert.equal(await page.locator('#heartbeat-drawer-dirty').isVisible(), true);
       assert.equal(await page.locator('#heartbeat-save-bar').isHidden(), true, 'the checklist is not part of the settings form');
-      await page.locator('#heartbeat-checklist-save').click();
-      await page.waitForFunction(() => document.getElementById('heartbeat-checklist-state').textContent === '已儲存');
-      const put = calls.filter(call => call.path === '/api/heartbeat/checklist');
-      assert.deepEqual(put.map(call => [call.method, call.body]), [['PUT', { content: '- [ ] 每週五寫週報\n- check mail\n' }]]);
+      await page.locator('#heartbeat-drawer').getByRole('button', { name: '儲存' }).click();
+      await page.locator('#heartbeat-drawer-overlay').waitFor({ state: 'hidden' });
+      await focusOnEdit(page);
+      assert.equal(await page.locator('#heartbeat-checklist-count').textContent(), '3 條');
+      assert.equal(await page.locator('#heartbeat-checklist-state').textContent(), '已儲存');
+      const put = calls.filter(call => call.path === '/api/heartbeat/checklist' && call.method === 'PUT');
+      assert.deepEqual(put.map(call => call.body), [{ content: edited }]);
       assert.equal(lastConfigCall(calls), undefined);
       assert.deepEqual(errors, []);
       await context.close();
     });
 
+    // spectra-scenario: heartbeat / Closing with unsaved changes asks first
+    await check('heartbeat checklist: closing with unsaved changes asks first, by Esc, the backdrop and the close button', async () => {
+      const { context, page, calls, errors } = await heartbeatPage('');
+      assert.equal(await page.locator('#heartbeat-checklist-count').textContent(), '尚未設定');
+      await openChecklist(page);
+      await page.keyboard.press('Escape');
+      assert.equal(await drawerHidden(page), true, 'an untouched drawer closes at once');
+      await focusOnEdit(page);
+
+      const asked = page.locator('#settings-apply-overlay');
+      for (const close of [() => page.keyboard.press('Escape'), () => page.mouse.click(10, 300), () => page.locator('#heartbeat-drawer').getByRole('button', { name: '關閉' }).click()]) {
+        await openChecklist(page);
+        await page.locator('#heartbeat-checklist').fill('- 打到一半');
+        await close();
+        assert.equal(await asked.isVisible(), true);
+        assert.match(await asked.innerText(), /放棄未儲存的修改？/);
+        await page.locator('#cancel-settings-apply').click();
+        assert.equal(await drawerHidden(page), false);
+        assert.equal(await page.locator('#heartbeat-checklist').inputValue(), '- 打到一半');
+        await close();
+        await page.locator('#confirm-settings-apply').click();
+        assert.equal(await drawerHidden(page), true);
+        await focusOnEdit(page);
+      }
+      assert.equal(await page.locator('#heartbeat-checklist-count').textContent(), '尚未設定');
+      assert.equal(calls.some(call => call.method === 'PUT'), false);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('heartbeat checklist: a failed save keeps the drawer, and a failed read cannot be saved over', async () => {
+      const { context, page } = await heartbeatPage('- 原本的');
+      let failing = 'PUT';
+      await page.route('**/api/heartbeat/checklist', route => route.request().method() === failing
+        ? route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ ok: false, error: '磁碟寫入失敗' }) })
+        : route.fallback());
+      await openChecklist(page);
+      await page.locator('#heartbeat-checklist').fill('- 改過');
+      await page.locator('#heartbeat-drawer').getByRole('button', { name: '儲存' }).click();
+      await page.locator('#heartbeat-drawer-error', { hasText: '磁碟寫入失敗' }).waitFor();
+      assert.equal(await drawerHidden(page), false);
+      assert.equal(await page.locator('#heartbeat-checklist').inputValue(), '- 改過');
+      assert.equal(await page.locator('#heartbeat-checklist-save').isEnabled(), true);
+      assert.equal(await page.locator('#heartbeat-checklist-count').textContent(), '1 條');
+      await page.locator('#heartbeat-drawer').getByRole('button', { name: '關閉' }).click();
+      await page.locator('#confirm-settings-apply').click();
+
+      failing = 'GET';
+      await page.getByRole('button', { name: '編輯自訂項目' }).click();
+      await page.locator('#heartbeat-drawer-error', { hasText: '磁碟寫入失敗' }).waitFor();
+      assert.equal(await page.locator('#heartbeat-checklist').isDisabled(), true);
+      assert.equal(await page.locator('#heartbeat-checklist-save').isDisabled(), true);
+      await page.locator('#heartbeat-drawer').getByRole('button', { name: '關閉' }).click();
+      assert.equal(await drawerHidden(page), true);
+      await context.close();
+    });
     // spectra-scenario: settings-web-ui / Empty briefing save clears stored template
     await check('an emptied briefing is saved as null', async () => {
       const { context, page, calls } = await fixture(browser, { config: { ...config, brain: { ...config.brain, briefing: '舊的工作指示' } } });

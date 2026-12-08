@@ -316,10 +316,10 @@
         <label class="heartbeat-check" for="f-heartbeat.check_inbox"><input id="f-heartbeat.check_inbox" type="checkbox"><span><b>收件匣積壓<em class="heartbeat-default">預設開</em></b><small>建議卡片超過 4 小時沒處理（已轉待辦、知會卡不算）。</small></span></label>
         <label class="heartbeat-check" for="f-heartbeat.check_stuck"><input id="f-heartbeat.check_stuck" type="checkbox"><span><b>卡住的進行中</b><small>標成「進行中」超過 3 天沒更新。</small></span></label>
         <label class="heartbeat-check" for="f-heartbeat.check_preview"><input id="f-heartbeat.check_preview" type="checkbox"><span><b>今天的行事曆預告</b><small>每天早上 8 點後的第一次心跳，列出今天的待辦和排程。</small></span></label>
-        <h3 class="heartbeat-sub">自訂項目（進階，同 <code>HEARTBEAT.md</code>）</h3>
-        <textarea id="heartbeat-checklist" rows="4" aria-label="自訂項目" placeholder="- [ ] 每週五下午提醒我寫週報"></textarea>
-        <div class="heartbeat-checklist-actions"><button id="heartbeat-checklist-save" type="button" class="secondary">儲存自訂項目</button><span id="heartbeat-checklist-state" role="status"></span></div>
-        <p class="hint">自訂項目每次心跳都會交給助手判斷，儲存後立即生效；預設項目由系統先查，有事才叫助手。</p>
+        <div class="heartbeat-custom">
+          <b>自訂項目</b><span id="heartbeat-checklist-count">…</span><span id="heartbeat-checklist-state" role="status"></span>
+          <button id="heartbeat-checklist-edit" type="button" class="btn-icon" aria-haspopup="dialog" aria-label="編輯自訂項目" data-tip="編輯自訂項目" data-tip-align="end"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-pencil"/></svg></button>
+        </div>
         <div class="heartbeat-meter"><span id="heartbeat-today">今天已發 — 則</span><div class="heartbeat-bar"><i id="heartbeat-today-bar"></i></div></div>
         <p class="hint">同一件事、同一個狀態只提一次；一次心跳有多件事會合成一則。</p>
         <div id="heartbeat-save-bar" class="settings-save-bar" role="status" hidden>
@@ -1080,6 +1080,22 @@
       <div class="agent-drawer-foot">
         <span class="agent-drawer-state"><span id="agent-drawer-dirty" hidden>未儲存</span><span id="agent-drawer-size"></span><span id="agent-drawer-status" role="status"></span></span>
         <span class="agent-drawer-actions"><button type="button" id="agent-skill-delete" class="secondary btn-icon-text tone-danger"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-trash"/></svg><span class="btn-label">刪除 skill</span></button><button type="button" id="agent-drawer-revert" class="secondary btn-icon-text tone-danger"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-undo"/></svg><span class="btn-label">還原</span></button><button type="button" id="agent-drawer-save" class="btn-icon-text"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-save"/></svg><span class="btn-label">儲存</span></button></span>
+      </div>
+    </aside>
+  </div>
+  <div id="heartbeat-drawer-overlay" hidden>
+    <div id="heartbeat-drawer-shade"></div>
+    <aside id="heartbeat-drawer" role="dialog" aria-modal="true" aria-labelledby="heartbeat-drawer-title">
+      <div class="agent-drawer-head">
+        <div><h2 id="heartbeat-drawer-title">自訂項目</h2><p id="heartbeat-drawer-path">HEARTBEAT.md</p></div>
+        <button type="button" id="heartbeat-drawer-close" class="dialog-close-icon btn-icon" aria-label="關閉" data-tip="關閉" data-tip-align="end"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-x"/></svg></button>
+      </div>
+      <p class="hint">自訂項目每次心跳都會交給助手判斷，儲存後立即生效；預設項目由系統先查，有事才叫助手。</p>
+      <textarea id="heartbeat-checklist" aria-label="自訂項目" placeholder="- [ ] 每週五下午提醒我寫週報" spellcheck="false"></textarea>
+      <p id="heartbeat-drawer-error" class="field-error" role="alert" hidden></p>
+      <div class="agent-drawer-foot">
+        <span class="agent-drawer-state"><span id="heartbeat-drawer-dirty" hidden>未儲存</span></span>
+        <span class="agent-drawer-actions"><button type="button" id="heartbeat-checklist-save" class="btn-icon-text"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-save"/></svg><span class="btn-label">儲存</span></button></span>
       </div>
     </aside>
   </div>
