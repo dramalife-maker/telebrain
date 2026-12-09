@@ -414,7 +414,7 @@
     font-size: 13px;
   }
   .inbox-empty-wrap {
-    max-width: 560px;
+    max-width: 720px;
     padding: 40px 0;
     display: flex;
     flex-direction: column;
