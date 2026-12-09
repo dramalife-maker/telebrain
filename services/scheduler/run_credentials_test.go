@@ -20,8 +20,9 @@ type issuedRun struct {
 
 // fakeRuns is a scheduler.RunTokens that remembers what it issued.
 type fakeRuns struct {
-	mutex  sync.Mutex
-	issued []*issuedRun
+	mutex   sync.Mutex
+	issued  []*issuedRun
+	results map[int64]string
 }
 
 func (runs *fakeRuns) begin(followupID int64) (string, func()) {
@@ -38,6 +39,24 @@ func (runs *fakeRuns) begin(followupID int64) (string, func()) {
 
 func (runs *fakeRuns) BeginScheduled() (string, func())        { return runs.begin(0) }
 func (runs *fakeRuns) BeginFollowup(id int64) (string, func()) { return runs.begin(id) }
+
+// recordResult is what the followup_complete tool tells the registry.
+func (runs *fakeRuns) recordResult(id int64, summary string) {
+	runs.mutex.Lock()
+	defer runs.mutex.Unlock()
+	if runs.results == nil {
+		runs.results = map[int64]string{}
+	}
+	runs.results[id] = summary
+}
+
+func (runs *fakeRuns) TakeFollowupResult(id int64) (string, bool) {
+	runs.mutex.Lock()
+	defer runs.mutex.Unlock()
+	summary, isRecorded := runs.results[id]
+	delete(runs.results, id)
+	return summary, isRecorded
+}
 
 func (runs *fakeRuns) snapshot() []issuedRun {
 	runs.mutex.Lock()

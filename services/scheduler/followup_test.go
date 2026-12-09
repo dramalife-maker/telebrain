@@ -43,6 +43,16 @@ func (f *fixture) followup(t *testing.T, id int64) followup.Followup {
 	return *row
 }
 
+// followupGone reports whether the followup no longer exists.
+func (f *fixture) followupGone(t *testing.T, id int64) bool {
+	t.Helper()
+	row, err := f.followups.Get(t.Context(), id)
+	if err != nil {
+		t.Fatalf("followup %d: %v", id, err)
+	}
+	return row == nil
+}
+
 // complete is what the followup_complete tool does for the agent of a followup.
 func (f *fixture) complete(t *testing.T, id int64, summary string) {
 	t.Helper()
@@ -51,6 +61,7 @@ func (f *fixture) complete(t *testing.T, id int64, summary string) {
 		t.Fatalf("complete %d: %v", id, err)
 	}
 	f.replies.PutIfAbsent("1001", nil, summary, "plain")
+	f.runs.recordResult(id, summary)
 }
 
 // Feature: 交辦追蹤執行
@@ -122,6 +133,36 @@ func Test_Followup_CompletedDeliversTheResultOnce(t *testing.T) {
 
 // Feature: 交辦追蹤執行
 //
+//	Scenario: 追蹤在回合中已完成並交付給 brain 而被刪除，agent 回合以非 end_turn 結束，仍當作完成：只送結果，不報失敗（async-mcp-followup: Complete while brain is idle injects immediately）
+//	  Given 一筆到期的追蹤，agent 呼叫 followup_complete 帶結果「部署完成」，結果當場交付 brain 因此刪除該筆、通知回合並丟掉排給聊天的回覆，agent 回合以 max_tokens 結束
+//	  When tick
+//	  Then 聊天只收到「部署完成」一則、沒有「failed：stop_reason」；追蹤已不存在
+//
+// spectra-scenario: async-mcp-followup / Complete while brain is idle injects immediately
+func Test_Followup_CompletedAndDeliveredDuringTheTurnIsNotReportedAsFailed(t *testing.T) {
+	f := newFixture(t)
+	id := f.putFollowup(followup.Followup{})
+	f.backend.script = func(*fakeSession, string) (agent.Finished, error) {
+		f.complete(t, id, "部署完成")
+		if deleted, err := f.followups.MarkNotified(t.Context(), id); err != nil || !deleted {
+			t.Fatalf("deliver %d: %v %v", id, deleted, err)
+		}
+		f.replies.Pop("1001", nil) // the notice turn of the brain discards the reply queued for the chat
+		return agent.Finished{StopReason: "max_tokens"}, nil
+	}
+
+	f.scheduler().Tick(t.Context())
+
+	if texts := f.messenger.texts(); len(texts) != 1 || texts[0] != "部署完成" {
+		t.Fatalf("sent %q", texts)
+	}
+	if !f.followupGone(t, id) {
+		t.Fatalf("row = %+v", f.followup(t, id))
+	}
+}
+
+// Feature: 交辦追蹤執行
+//
 //	Scenario: 過程進度用 send_message 回報就送進聊天，追蹤仍是 active 等下一次（go-heartbeat-followups: Followup parity）
 //	  Given 一筆到期的追蹤，agent 排了一則回覆「還在跑」、沒有完成
 //	  When tick
@@ -178,10 +219,10 @@ func Test_Followup_FailuresAreReportedAndCounted(t *testing.T) {
 
 // Feature: 交辦追蹤執行
 //
-//	Scenario: 用滿 24 次嘗試仍沒完成就放棄並通知聊天（go-heartbeat-followups: Followup parity）
+//	Scenario: 用滿 24 次嘗試仍沒完成就刪除並通知聊天（go-heartbeat-followups: Followup parity）
 //	  Given 一筆已嘗試 23 次的追蹤、一筆已嘗試 22 次的追蹤，agent 都沒完成
 //	  When tick
-//	  Then 23 次那筆變 abandoned、聊天收到「followup #1（查 CI）已放棄：連續 24 次未完成。」；22 次那筆仍 active 為 23 次，不通知
+//	  Then 23 次那筆被刪除、聊天收到「followup #1（查 CI）已放棄：連續 24 次未完成。」；22 次那筆仍 active 為 23 次，不通知
 func Test_Followup_AbandonedAfterTheLastAttempt(t *testing.T) {
 	f := newFixture(t)
 	last := f.putFollowup(followup.Followup{AttemptCount: followup.MaxAttempts - 1})
@@ -192,8 +233,8 @@ func Test_Followup_AbandonedAfterTheLastAttempt(t *testing.T) {
 	if texts := f.messenger.texts(); len(texts) != 1 || texts[0] != "followup #1（查 CI）已放棄：連續 24 次未完成。" {
 		t.Fatalf("sent %q", texts)
 	}
-	if f.followup(t, last).Status != followup.StatusAbandoned || f.followup(t, earlier).Status != followup.StatusActive || f.followup(t, earlier).AttemptCount != followup.MaxAttempts-1 {
-		t.Fatalf("last %+v, earlier %+v", f.followup(t, last), f.followup(t, earlier))
+	if !f.followupGone(t, last) || f.followup(t, earlier).Status != followup.StatusActive || f.followup(t, earlier).AttemptCount != followup.MaxAttempts-1 {
+		t.Fatalf("last gone %v, earlier %+v", f.followupGone(t, last), f.followup(t, earlier))
 	}
 }
 

@@ -40,7 +40,7 @@ func Test_Scheduler_SkipsCoworkerTargets(t *testing.T) {
 	if err != nil || row.LastResult == nil || *row.LastResult != schedule.ResultSkipped {
 		t.Fatalf("row %+v %v", row, err)
 	}
-	if status := f.followup(t, last).Status; status == followup.StatusActive {
-		t.Fatalf("a followup out of attempts stayed %s", status)
+	if !f.followupGone(t, last) {
+		t.Fatalf("a followup out of attempts stayed: %+v", f.followup(t, last))
 	}
 }

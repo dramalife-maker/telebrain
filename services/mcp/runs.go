@@ -30,10 +30,14 @@ type Run struct {
 type RunRegistry struct {
 	mutex sync.Mutex
 	runs  map[string]Run
+	// results are the results followup_complete accepted that the scheduler has not taken yet, by followup id.
+	results map[int64]string
 }
 
 // NewRunRegistry creates a registry with no run.
-func NewRunRegistry() *RunRegistry { return &RunRegistry{runs: map[string]Run{}} }
+func NewRunRegistry() *RunRegistry {
+	return &RunRegistry{runs: map[string]Run{}, results: map[int64]string{}}
+}
 
 // BeginScheduled issues the token of a scheduled agent run; end revokes it and may be called more than once.
 func (registry *RunRegistry) BeginScheduled() (token string, end func()) {
@@ -42,7 +46,27 @@ func (registry *RunRegistry) BeginScheduled() (token string, end func()) {
 
 // BeginFollowup issues the token of the run of followup id; end revokes it and may be called more than once.
 func (registry *RunRegistry) BeginFollowup(id int64) (token string, end func()) {
+	registry.mutex.Lock()
+	delete(registry.results, id)
+	registry.mutex.Unlock()
 	return registry.begin(Run{FollowupID: id})
+}
+
+// recordResult keeps the result followup_complete accepted for followup id until TakeFollowupResult reads it.
+func (registry *RunRegistry) recordResult(id int64, summary string) {
+	registry.mutex.Lock()
+	defer registry.mutex.Unlock()
+	registry.results[id] = summary
+}
+
+// TakeFollowupResult returns the result followup_complete accepted for followup id since BeginFollowup, and forgets it.
+// The followup itself may be gone by then: handing the result to the brain deletes it.
+func (registry *RunRegistry) TakeFollowupResult(id int64) (string, bool) {
+	registry.mutex.Lock()
+	defer registry.mutex.Unlock()
+	summary, isRecorded := registry.results[id]
+	delete(registry.results, id)
+	return summary, isRecorded
 }
 
 // BeginDiscussion issues the token of a turn that discusses an advice; end revokes it and may be called more than once.

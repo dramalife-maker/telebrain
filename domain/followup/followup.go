@@ -83,15 +83,15 @@ type Repository interface {
 	// Claim counts an attempt of an active followup that is still due at expectedNext and moves its next run to next;
 	// it returns the followup as claimed, or nil when another caller got it, it is no longer active or it was moved.
 	Claim(ctx context.Context, id int64, expectedNext, next time.Time) (*Followup, error)
-	// AbandonAtLimit marks an active followup that has used MaxAttempts abandoned and reports whether it did.
+	// AbandonAtLimit deletes an active followup that has used MaxAttempts and reports whether it did.
 	AbandonAtLimit(ctx context.Context, id int64) (bool, error)
-	// Cancel marks an active followup done and reports whether it did.
+	// Cancel deletes an active followup and reports whether it did.
 	Cancel(ctx context.Context, id int64) (bool, error)
 	// Complete marks an active followup done with its result and returns it, or nil when it is not active.
 	Complete(ctx context.Context, id int64, summary string) (*Followup, error)
 	// PendingNotices returns the done followups whose result the brain has not been given, by id.
 	PendingNotices(ctx context.Context) ([]Followup, error)
-	// MarkNotified records that the brain was given the result of a done followup and reports whether it changed.
+	// MarkNotified deletes a done followup whose result the brain has been given and reports whether it did.
 	MarkNotified(ctx context.Context, id int64) (bool, error)
 }
 

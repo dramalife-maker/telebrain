@@ -57,6 +57,9 @@ func Test_Followup_AddListCancel_AndNotInSchedules(t *testing.T) {
 	if !strings.Contains(cancelled, "已取消") {
 		t.Fatalf("cancel = %q", cancelled)
 	}
+	if afterCancel := inst.CallTool(ctx, t, client, "followup_list", nil); strings.Contains(afterCancel, "查 CI") {
+		t.Fatalf("a cancelled followup is still listed: %q", afterCancel)
+	}
 	again := inst.CallTool(ctx, t, client, "followup_cancel", map[string]any{"followup_id": id})
 	if !strings.Contains(again, "錯誤") {
 		t.Fatalf("cancel again = %q", again)
@@ -136,6 +139,10 @@ func Test_Followup_Due_Complete_NotifiesBrainOnly(t *testing.T) {
 	}
 	// Final user-visible result is delivered (relay put_if_absent of summary).
 	inst.Bot.WaitDelivered(t, inst.ChatID, followupSummary, followupTimeout)
+	// The result was given to the brain, so the followup is gone from the list.
+	harness.Eventually(t, followupTimeout, "completed followup deleted after delivery", func() bool {
+		return !strings.Contains(inst.CallTool(ctx, t, client, "followup_list", nil), "done-soon")
+	})
 
 	for _, mem := range inst.ListMemories(ctx, t) {
 		if strings.Contains(mem.Content, followupSummary) {

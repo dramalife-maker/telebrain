@@ -141,6 +141,9 @@ func Test_ShortLived_FollowupTokenCompletesOnlyItsOwnFollowup(t *testing.T) {
 
 	first, _ := fixture.followups.repository.Get(t.Context(), 1)
 	second, _ := fixture.followups.repository.Get(t.Context(), 2)
+	ownResult, ownRecorded := fixture.runs.TakeFollowupResult(1)
+	_, otherRecorded := fixture.runs.TakeFollowupResult(2)
+	_, takenTwice := fixture.runs.TakeFollowupResult(1)
 	if !slices.Contains(names, "followup_complete") || slices.Contains(names, "followup_add") || slices.Contains(names, "followup_cancel") || slices.Contains(names, "heartbeat_add") {
 		t.Fatalf("followup run tools = %v", names)
 	}
@@ -149,6 +152,28 @@ func Test_ShortLived_FollowupTokenCompletesOnlyItsOwnFollowup(t *testing.T) {
 	}
 	if !strings.Contains(own, "followup #1 已完成") || first.Status != followup.StatusDone || first.ResultSummary == nil || *first.ResultSummary != "好了" {
 		t.Fatalf("completing its own: %s, row %+v", own, first)
+	}
+	if !ownRecorded || ownResult != "好了" || otherRecorded || takenTwice {
+		t.Fatalf("results kept for the scheduler: own %q %v, other %v, taken twice %v", ownResult, ownRecorded, otherRecorded, takenTwice)
+	}
+}
+
+// Feature: 短命 agent 的工具
+//
+//	Scenario: 結案結果只留給這一次執行：新的執行開始就清掉上一次沒被取走的結果，取走後即忘記（go-short-lived-agent-hardening: Followup completion is bound to the running followup）
+//	  Given followup 3 上一次執行留下沒取走的結果
+//	  When 開始 followup 3 的新執行再取結果
+//	  Then 沒有結果
+func Test_RunRegistry_ForgetsTheResultOfAnEarlierRun(t *testing.T) {
+	runs := NewRunRegistry()
+	runs.recordResult(3, "舊結果")
+
+	_, end := runs.BeginFollowup(3)
+	defer end()
+	_, isRecorded := runs.TakeFollowupResult(3)
+
+	if isRecorded {
+		t.Fatal("a new run saw the result of the earlier one")
 	}
 }
 

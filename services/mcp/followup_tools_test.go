@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -76,7 +77,8 @@ func Test_FollowupTools_AddListCancel(t *testing.T) {
 func Test_FollowupTools_Complete(t *testing.T) {
 	fixture := newFollowupFixture(nil)
 	fixture.tools.Add(t.Context(), followupArguments())
-	run := fixture.tools.forRun(1)
+	var recorded []string
+	run := fixture.tools.forRun(1, func(id int64, summary string) { recorded = append(recorded, fmt.Sprintf("%d:%s", id, summary)) })
 
 	blank := run.Complete(t.Context(), FollowupCompleteArguments{FollowupID: 1, ResultSummary: " "})
 	done := run.Complete(t.Context(), FollowupCompleteArguments{FollowupID: 1, ResultSummary: "部署完成"})
@@ -89,5 +91,8 @@ func Test_FollowupTools_Complete(t *testing.T) {
 	}
 	if again != "錯誤：找不到可完成的 active followup #1。" || missing != "錯誤：followup #9 不是這次執行的 followup（#1）。" || fixture.notifier.delivered != 1 || reply.Text != "部署完成" {
 		t.Fatalf("again %q, missing %q, delivered %d, reply %q", again, missing, fixture.notifier.delivered, reply.Text)
+	}
+	if len(recorded) != 1 || recorded[0] != "1:部署完成" {
+		t.Fatalf("results told to the registry: %q; only the completion that was accepted counts", recorded)
 	}
 }

@@ -20,6 +20,8 @@ type FollowupTools struct {
 	threads  ThreadResolver
 	// runID is the followup a short-lived agent session works on; 0 for the resident brain.
 	runID int64
+	// onResult, when set, is told the result a followup_complete of the run accepted.
+	onResult func(id int64, summary string)
 }
 
 // NewFollowupTools creates the tools; threads may be nil.
@@ -112,12 +114,12 @@ func (tools *FollowupTools) Cancel(ctx context.Context, arguments FollowupIDArgu
 }
 
 // forRun is the tools as the short-lived agent of followup id sees them: followup_complete finishes that followup only.
-func (tools *FollowupTools) forRun(id int64) *FollowupTools {
+func (tools *FollowupTools) forRun(id int64, onResult func(id int64, summary string)) *FollowupTools {
 	if tools == nil {
 		return nil
 	}
 	bound := *tools
-	bound.runID = id
+	bound.runID, bound.onResult = id, onResult
 	return &bound
 }
 
@@ -136,6 +138,9 @@ func (tools *FollowupTools) Complete(ctx context.Context, arguments FollowupComp
 		return followupFailure(err)
 	case row == nil:
 		return fmt.Sprintf("錯誤：找不到可完成的 active followup #%d。", arguments.FollowupID)
+	}
+	if tools.onResult != nil && row.ResultSummary != nil {
+		tools.onResult(row.ID, *row.ResultSummary)
 	}
 	return fmt.Sprintf("followup #%d 已完成。\n%s", row.ID, followup.Line(*row, false))
 }

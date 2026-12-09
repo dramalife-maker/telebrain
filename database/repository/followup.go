@@ -113,14 +113,14 @@ func (repository *FollowupRepository) Claim(ctx context.Context, id int64, expec
 	return repository.Get(ctx, id)
 }
 
-// AbandonAtLimit implements followup.Repository.
+// AbandonAtLimit implements followup.Repository: it deletes the followup.
 func (repository *FollowupRepository) AbandonAtLimit(ctx context.Context, id int64) (bool, error) {
-	return repository.exec(ctx, "abandon followup", "UPDATE followups SET status = 'abandoned' WHERE id = ? AND status = 'active' AND attempt_count >= ?", id, followup.MaxAttempts)
+	return repository.exec(ctx, "abandon followup", "DELETE FROM followups WHERE id = ? AND status = 'active' AND attempt_count >= ?", id, followup.MaxAttempts)
 }
 
-// Cancel implements followup.Repository.
+// Cancel implements followup.Repository: it deletes the followup.
 func (repository *FollowupRepository) Cancel(ctx context.Context, id int64) (bool, error) {
-	return repository.exec(ctx, "cancel followup", "UPDATE followups SET status = 'done' WHERE id = ? AND status = 'active'", id)
+	return repository.exec(ctx, "cancel followup", "DELETE FROM followups WHERE id = ? AND status = 'active'", id)
 }
 
 // Complete implements followup.Repository.
@@ -137,9 +137,9 @@ func (repository *FollowupRepository) PendingNotices(ctx context.Context) ([]fol
 	return repository.query(ctx, "WHERE status = 'done' AND brain_notified = 0 AND result_summary IS NOT NULL ORDER BY id")
 }
 
-// MarkNotified implements followup.Repository.
+// MarkNotified implements followup.Repository: it deletes the done followup whose result is still pending.
 func (repository *FollowupRepository) MarkNotified(ctx context.Context, id int64) (bool, error) {
-	return repository.exec(ctx, "mark followup notified", "UPDATE followups SET brain_notified = 1 WHERE id = ? AND status = 'done' AND brain_notified = 0", id)
+	return repository.exec(ctx, "delete delivered followup", "DELETE FROM followups WHERE id = ? AND status = 'done' AND brain_notified = 0", id)
 }
 
 // exec runs a write and reports whether it changed a row.

@@ -55,7 +55,7 @@ func NewHandler(todos *TodoTools, messages *MessageTools, memories *MemoryTools,
 		case run.FollowupID == 0:
 			return scheduled
 		default:
-			return build(allowOnly(ShortLivedTools(true)), followups.forRun(run.FollowupID))
+			return build(allowOnly(ShortLivedTools(true)), followups.forRun(run.FollowupID, runs.recordResult))
 		}
 	}
 	return sdkmcp.NewStreamableHTTPHandler(serverOf, &sdkmcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})

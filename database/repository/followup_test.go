@@ -67,7 +67,7 @@ func Test_FollowupRepository_AddAndGet(t *testing.T) {
 // Feature: daily-planning（Active agent work API）
 //
 //	Scenario: 依狀態列出；active 依 next_run、其餘由新到舊
-//	  Given 兩筆 active、兩筆 done、一筆 abandoned
+//	  Given 兩筆 active、兩筆 done（都有結果）、一筆 abandoned（以 SQL 寫入的舊資料）
 //	  When 依 done、active、abandoned 列出
 //	  Then done 只含兩筆 done 且新的在前；active 只含 active 且 next_run 早的在前、abandoned 只含一筆；limit 生效
 func Test_FollowupRepository_ListByStatus(t *testing.T) {
@@ -80,7 +80,7 @@ func Test_FollowupRepository_ListByStatus(t *testing.T) {
 	if _, err := repository.Complete(ctx, firstDone, "ok"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repository.Cancel(ctx, secondDone); err != nil {
+	if _, err := repository.Complete(ctx, secondDone, "ok2"); err != nil {
 		t.Fatal(err)
 	}
 	if err := repository.db.WithContext(ctx).Exec("UPDATE followups SET status = 'abandoned' WHERE id = ?", gone).Error; err != nil {
@@ -164,10 +164,12 @@ func Test_FollowupRepository_ClaimOnce(t *testing.T) {
 
 // Feature: 交辦追蹤儲存
 //
-//	Scenario: 完成、取消與放棄只作用在 active 的追蹤，完成後等待通知 brain 直到標記（go-heartbeat-followups: Followup parity）
+//	Scenario: 完成留下結果等交付；取消、放棄與交付後刪除，都只作用在符合條件的列（go-heartbeat-followups: Followup parity）
 //	  Given 四筆 active 追蹤，其中一筆已用到 24 次
-//	  When 完成第一筆（兩次）、取消第二筆、對第三筆與用滿的第四筆放棄、再標記第一筆已通知
-//	  Then 第一筆第一次回完成列、第二次回 nil；取消的不能再取消也不能完成；只有用滿的被放棄；待通知清單在標記前只有第一筆、標記後為空且不會重複標記
+//	  When 完成第一筆（兩次）、取消第二筆（兩次）、對第三筆與用滿的第四筆放棄、再交付第一筆（兩次）
+//	  Then 完成後第一筆仍在、是 done 並在待通知清單；取消與放棄用滿的列被刪除，取消不存在的與完成已取消的回 nil／false，未用滿的不放棄；交付第一筆刪除它，再交付回 false
+//
+// spectra-scenario: async-mcp-followup / followup_cancel stops further runs
 func Test_FollowupRepository_Lifecycle(t *testing.T) {
 	ctx, repository := newFollowupFixture(t)
 	var ids []int64
@@ -181,24 +183,67 @@ func Test_FollowupRepository_Lifecycle(t *testing.T) {
 
 	done, _ := repository.Complete(ctx, ids[0], "好了")
 	again, _ := repository.Complete(ctx, ids[0], "又好了")
+	completed, _ := repository.Get(ctx, ids[0])
+	pending, _ := repository.PendingNotices(ctx)
 	cancelled, _ := repository.Cancel(ctx, ids[1])
 	cancelledAgain, _ := repository.Cancel(ctx, ids[1])
 	completeCancelled, _ := repository.Complete(ctx, ids[1], "x")
+	cancelledRow, _ := repository.Get(ctx, ids[1])
 	earlyAbandon, _ := repository.AbandonAtLimit(ctx, ids[2])
+	early, _ := repository.Get(ctx, ids[2])
 	abandoned, _ := repository.AbandonAtLimit(ctx, ids[3])
-	pending, _ := repository.PendingNotices(ctx)
+	abandonedRow, _ := repository.Get(ctx, ids[3])
 	marked, _ := repository.MarkNotified(ctx, ids[0])
 	markedAgain, _ := repository.MarkNotified(ctx, ids[0])
 	afterMark, _ := repository.PendingNotices(ctx)
-	last, _ := repository.Get(ctx, ids[3])
+	deliveredRow, _ := repository.Get(ctx, ids[0])
 
 	if done == nil || done.Status != "done" || *done.ResultSummary != "好了" || done.BrainNotified || again != nil {
 		t.Fatalf("done %+v, again %v", done, again)
 	}
-	if !cancelled || cancelledAgain || completeCancelled != nil || earlyAbandon || !abandoned || last.Status != "abandoned" {
-		t.Fatalf("cancel %v %v, complete %v, abandon %v %v, last %+v", cancelled, cancelledAgain, completeCancelled, earlyAbandon, abandoned, last)
+	if completed == nil || completed.Status != "done" || len(pending) != 1 || pending[0].ID != ids[0] {
+		t.Fatalf("completed %+v, pending %+v: a completed followup waits for its delivery", completed, pending)
 	}
-	if len(pending) != 1 || pending[0].ID != ids[0] || !marked || markedAgain || len(afterMark) != 0 {
-		t.Fatalf("pending %+v, marked %v %v, after %+v", pending, marked, markedAgain, afterMark)
+	if !cancelled || cancelledAgain || completeCancelled != nil || cancelledRow != nil {
+		t.Fatalf("cancel %v %v, complete %v, row %+v", cancelled, cancelledAgain, completeCancelled, cancelledRow)
+	}
+	if earlyAbandon || early == nil || !abandoned || abandonedRow != nil {
+		t.Fatalf("early abandon %v (%+v), abandon %v (%+v)", earlyAbandon, early, abandoned, abandonedRow)
+	}
+	if !marked || markedAgain || len(afterMark) != 0 || deliveredRow != nil {
+		t.Fatalf("delivered %v %v, after %+v, row %+v", marked, markedAgain, afterMark, deliveredRow)
+	}
+}
+
+// Feature: 交辦追蹤儲存
+//
+//	Scenario: 取消只刪 active；交付後刪除只刪 done 且未通知的列（go-heartbeat-followups: Followup parity）
+//	  Given 一筆 active、一筆已完成待交付、一筆已完成且 brain_notified 為 1 的舊資料
+//	  When 取消已完成的、交付 active 的、交付 brain_notified 為 1 的
+//	  Then 三者都回 false 且三列都還在
+func Test_FollowupRepository_DeletesOnlyWhatTheConditionNames(t *testing.T) {
+	ctx, repository := newFollowupFixture(t)
+	active, _ := repository.Add(ctx, followupDraft("active", "2026-08-01 01:00"), at("2026-08-01 00:00"))
+	waiting, _ := repository.Add(ctx, followupDraft("waiting", "2026-08-01 01:00"), at("2026-08-01 00:00"))
+	legacy, _ := repository.Add(ctx, followupDraft("legacy", "2026-08-01 01:00"), at("2026-08-01 00:00"))
+	for _, id := range []int64{waiting, legacy} {
+		if _, err := repository.Complete(ctx, id, "ok"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := repository.db.WithContext(ctx).Exec("UPDATE followups SET brain_notified = 1 WHERE id = ?", legacy).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	cancelDone, _ := repository.Cancel(ctx, waiting)
+	deliverActive, _ := repository.MarkNotified(ctx, active)
+	deliverLegacy, _ := repository.MarkNotified(ctx, legacy)
+
+	var remaining int64
+	if err := repository.db.WithContext(ctx).Raw("SELECT count(*) FROM followups").Scan(&remaining).Error; err != nil {
+		t.Fatal(err)
+	}
+	if cancelDone || deliverActive || deliverLegacy || remaining != 3 {
+		t.Fatalf("cancel done %v, deliver active %v, deliver legacy %v, %d rows left", cancelDone, deliverActive, deliverLegacy, remaining)
 	}
 }

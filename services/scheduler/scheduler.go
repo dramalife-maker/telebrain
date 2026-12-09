@@ -60,6 +60,9 @@ type RunTokens interface {
 	BeginScheduled() (token string, end func())
 	// BeginFollowup issues the token of the run of a followup; end revokes it.
 	BeginFollowup(id int64) (token string, end func())
+	// TakeFollowupResult returns the result the followup_complete of the run of followup id accepted, and forgets it.
+	// The followup itself may be deleted by then.
+	TakeFollowupResult(id int64) (summary string, isCompleted bool)
 }
 
 // ReplySource hands out the reply an agent queued with send_message.

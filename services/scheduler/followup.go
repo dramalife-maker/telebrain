@@ -176,7 +176,14 @@ func (scheduler *Scheduler) runFollowupAgent(ctx context.Context, row followup.F
 	if err != nil {
 		return err
 	}
-	completed := current != nil && current.Status == followup.StatusDone
+	// The result the agent completed with is the one followup_complete accepted: handing it to the brain deletes the
+	// followup, and a notice turn of the brain discards the reply queued for the chat.
+	result, isRecorded := scheduler.deps.Runs.TakeFollowupResult(row.ID)
+	if !isRecorded && current != nil && current.ResultSummary != nil {
+		result, isRecorded = *current.ResultSummary, true
+	}
+	// A followup that is no longer active has ended during the turn: completed, cancelled, or completed and delivered.
+	completed := isRecorded || current == nil || current.Status == followup.StatusDone
 	switch {
 	case finished.StopReason != "end_turn" && !completed:
 		headline := "failed：stop_reason=" + finished.StopReason
@@ -186,8 +193,8 @@ func (scheduler *Scheduler) runFollowupAgent(ctx context.Context, row followup.F
 		scheduler.reportFollowup(ctx, row, headline)
 	case hasReply:
 		scheduler.deliverFollowupReply(ctx, row, reply)
-	case completed && current.ResultSummary != nil:
-		scheduler.reportFollowup(ctx, row, *current.ResultSummary)
+	case isRecorded:
+		scheduler.reportFollowup(ctx, row, result)
 	}
 	return nil
 }

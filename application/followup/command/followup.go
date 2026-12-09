@@ -116,7 +116,7 @@ func optionalIdentifier(text *string) (*int64, error) {
 	return &number, nil
 }
 
-// CancelFollowup stops an active followup.
+// CancelFollowup deletes an active followup.
 type CancelFollowup struct{ repository followup.Repository }
 
 // NewCancelFollowup creates the command.
@@ -124,7 +124,7 @@ func NewCancelFollowup(repository followup.Repository) *CancelFollowup {
 	return &CancelFollowup{repository: repository}
 }
 
-// Handle reports whether an active followup was cancelled.
+// Handle reports whether an active followup was deleted.
 func (command *CancelFollowup) Handle(ctx context.Context, id int64) (bool, error) {
 	return command.repository.Cancel(ctx, id)
 }
@@ -190,7 +190,7 @@ func (command *ClaimFollowup) Handle(ctx context.Context, id int64, expectedNext
 	return command.repository.Claim(ctx, id, expectedNext, next)
 }
 
-// AbandonFollowup gives up a followup that has used every attempt.
+// AbandonFollowup gives up, by deleting it, a followup that has used every attempt.
 type AbandonFollowup struct{ repository followup.Repository }
 
 // NewAbandonFollowup creates the command.
@@ -198,12 +198,12 @@ func NewAbandonFollowup(repository followup.Repository) *AbandonFollowup {
 	return &AbandonFollowup{repository: repository}
 }
 
-// Handle reports whether an active followup with every attempt used was abandoned.
+// Handle reports whether an active followup with every attempt used was deleted.
 func (command *AbandonFollowup) Handle(ctx context.Context, id int64) (bool, error) {
 	return command.repository.AbandonAtLimit(ctx, id)
 }
 
-// MarkFollowupNotified records that the brain was given the result of a followup.
+// MarkFollowupNotified deletes a followup whose result the brain was given.
 type MarkFollowupNotified struct{ repository followup.Repository }
 
 // NewMarkFollowupNotified creates the command.
@@ -211,7 +211,7 @@ func NewMarkFollowupNotified(repository followup.Repository) *MarkFollowupNotifi
 	return &MarkFollowupNotified{repository: repository}
 }
 
-// Handle reports whether the followup changed.
+// Handle reports whether the followup was deleted.
 func (command *MarkFollowupNotified) Handle(ctx context.Context, id int64) (bool, error) {
 	return command.repository.MarkNotified(ctx, id)
 }

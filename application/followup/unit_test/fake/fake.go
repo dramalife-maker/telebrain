@@ -168,28 +168,31 @@ func (repository *Followups) Claim(_ context.Context, id int64, expectedNext, ne
 	})
 }
 
-// AbandonAtLimit implements followup.Repository.
-func (repository *Followups) AbandonAtLimit(_ context.Context, id int64) (bool, error) {
-	row, err := repository.change(id, func(row *followup.Followup) bool {
-		if row.Status != followup.StatusActive || row.AttemptCount < followup.MaxAttempts {
-			return false
-		}
-		row.Status = followup.StatusAbandoned
-		return true
-	})
-	return row != nil, err
+// take deletes the row when matches accepts it and reports whether it did.
+func (repository *Followups) take(id int64, matches func(followup.Followup) bool) (bool, error) {
+	if repository.FailWith != nil {
+		return false, repository.FailWith
+	}
+	repository.mutex.Lock()
+	defer repository.mutex.Unlock()
+	row, isStored := repository.rows[id]
+	if !isStored || !matches(row) {
+		return false, nil
+	}
+	delete(repository.rows, id)
+	return true, nil
 }
 
-// Cancel implements followup.Repository.
-func (repository *Followups) Cancel(_ context.Context, id int64) (bool, error) {
-	row, err := repository.change(id, func(row *followup.Followup) bool {
-		if row.Status != followup.StatusActive {
-			return false
-		}
-		row.Status = followup.StatusDone
-		return true
+// AbandonAtLimit implements followup.Repository: it deletes the followup.
+func (repository *Followups) AbandonAtLimit(_ context.Context, id int64) (bool, error) {
+	return repository.take(id, func(row followup.Followup) bool {
+		return row.Status == followup.StatusActive && row.AttemptCount >= followup.MaxAttempts
 	})
-	return row != nil, err
+}
+
+// Cancel implements followup.Repository: it deletes the followup.
+func (repository *Followups) Cancel(_ context.Context, id int64) (bool, error) {
+	return repository.take(id, func(row followup.Followup) bool { return row.Status == followup.StatusActive })
 }
 
 // Complete implements followup.Repository.
@@ -213,14 +216,7 @@ func (repository *Followups) PendingNotices(context.Context) ([]followup.Followu
 	}), nil
 }
 
-// MarkNotified implements followup.Repository.
+// MarkNotified implements followup.Repository: it deletes the done followup whose result is still pending.
 func (repository *Followups) MarkNotified(_ context.Context, id int64) (bool, error) {
-	row, err := repository.change(id, func(row *followup.Followup) bool {
-		if row.Status != followup.StatusDone || row.BrainNotified {
-			return false
-		}
-		row.BrainNotified = true
-		return true
-	})
-	return row != nil, err
+	return repository.take(id, func(row followup.Followup) bool { return row.Status == followup.StatusDone && !row.BrainNotified })
 }
