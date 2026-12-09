@@ -5,7 +5,7 @@
 - [x] 1.3 [after: 1.1] 來源行：收件匣建議時顯示可點的「收件匣建議 #<id> <標題>」，該建議另有其他待辦時附「（這張建議另有待辦 #12）」；`看 JSON` 改圖示優先。驗證：test-views 涵蓋來源行兩種情況與 JSON 切換鈕。
 - [x] 1.2 [after: 1.1] 落實 mini-app-ui「Mini App todo sheet shows a parameter table」（design「手機版」）。驗證：`scripts/test-mini.cjs` 涵蓋「Edit a parameter on the phone」「Remove an extra key on the phone」；閘道允許清單測試確認回應不含 token／URL。
 
-- [ ] 1.4 [after: 1.2] 參數刪除鈕只留 aria-label，不顯示 tooltip（擁有者 2026-12-09：tooltip 被彈窗右緣切掉）；控制台與手機都一樣，不改 setButtonLabel 的全域行為。驗證：test-views 斷言刪除鈕沒有 data-tip。
+- [x] 1.4 [after: 1.2] 參數刪除鈕只留 aria-label，不顯示 tooltip（擁有者 2026-12-09：tooltip 被彈窗右緣切掉）；控制台與手機都一樣，不改 setButtonLabel 的全域行為。驗證：test-views 斷言刪除鈕沒有 data-tip。
 
 ## 2. 整體驗證
 
