@@ -3,6 +3,7 @@ package repository
 import (
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"telebrain/domain/inbox"
@@ -135,9 +136,9 @@ func followTodoStatus(tx *gorm.DB, todoID int64, from, to string, now time.Time)
 	return recomputeAdvice(tx, adviceID, now)
 }
 
-// todoIDOf reads the reference of a todo as its id.
+// todoIDOf reads the reference of a todo as its id; a reference may start with #.
 func todoIDOf(reference string) (int64, error) {
-	id, err := strconv.ParseInt(reference, 10, 64)
+	id, err := strconv.ParseInt(strings.TrimLeft(strings.TrimSpace(reference), "#"), 10, 64)
 	if err != nil {
 		return 0, fmt.Errorf("todo reference %q is not a todo id", reference)
 	}

@@ -48,7 +48,7 @@ func newAcceptFixture(t *testing.T) *adviceAcceptFixture {
 	thread, text, title := "42", "請安排簡報", "工作群"
 	records := recordsFake{records: map[int64]inbox.Record{7: {MessageID: 7, ChatID: -100, ThreadID: &thread, Direction: inbox.In, Text: &text, ChatTitle: &title, Date: "2026-11-22T11:30:00+08:00"}}}
 	_, reference := realTodo(ctx, t, db)
-	sink := &sinkFake{entered: make(chan struct{}, 4), release: make(chan struct{}), reference: reference}
+	sink := &sinkFake{entered: make(chan struct{}, 4), release: make(chan struct{}), reference: "#" + reference}
 	close(sink.release)
 	add := command.NewAddCandidate(candidates, records, sink, func() time.Time { return adviceNow })
 	return &adviceAcceptFixture{
@@ -62,7 +62,7 @@ func newAcceptFixture(t *testing.T) *adviceAcceptFixture {
 //	Scenario: 沒有候選列的建議也能加入待辦：以原始訊息建立候選、呼叫目的地、把 ref 寫回建議；再按一次回 AlreadyAdded 且不再呼叫目的地（go-inbox-advice: Telegram add-to-todo from the Advice notice）
 //	  Given 一個 sent 建議持有訊息 7，沒有對應的候選
 //	  When 加入待辦兩次
-//	  Then 第一次 Added 帶 ref 1，建議連到待辦 1，候選為 captured；第二次 AlreadyAdded；目的地只被呼叫一次
+//	  Then 第一次 Added 帶 ref #1，建議連到待辦 1，候選為 captured；第二次 AlreadyAdded；目的地只被呼叫一次
 func Test_AcceptAdvice_AddsASourceThatHasNoCandidate(t *testing.T) {
 	fixture := newAcceptFixture(t)
 
@@ -71,7 +71,7 @@ func Test_AcceptAdvice_AddsASourceThatHasNoCandidate(t *testing.T) {
 
 	advice, _ := fixture.advice.Get(fixture.ctx, fixture.id)
 	candidate, _ := fixture.candidates.FindByKey(fixture.ctx, -100, "42", 7)
-	if firstErr != nil || secondErr != nil || first.Outcome != command.AdviceAdded || first.Ref != "1" || second.Outcome != command.AdviceAlreadyAdded || second.Ref != "#1" {
+	if firstErr != nil || secondErr != nil || first.Outcome != command.AdviceAdded || first.Ref != "#1" || second.Outcome != command.AdviceAlreadyAdded || second.Ref != "#1" {
 		t.Fatalf("first %+v %v, second %+v %v", first, firstErr, second, secondErr)
 	}
 	if !slices.Equal(advice.TodoIDs, []int64{1}) || candidate.Status != inbox.Captured || fixture.sink.calls() != 1 {
@@ -95,14 +95,14 @@ func Test_AcceptAdvice_BackfillsTheTodoRefOfACapturedSource(t *testing.T) {
 	}
 	secondID, secondRef := realTodo(fixture.ctx, t, fixture.db)
 	claim, _ := fixture.candidates.Claim(fixture.ctx, candidate.ID, adviceNow)
-	if err := fixture.candidates.Complete(fixture.ctx, candidate.ID, claim, secondRef, adviceNow); err != nil {
+	if err := fixture.candidates.Complete(fixture.ctx, candidate.ID, claim, "#"+secondRef, adviceNow); err != nil {
 		t.Fatal(err)
 	}
 
 	result, err := fixture.accept.Handle(fixture.ctx, fixture.id)
 
 	advice, _ := fixture.advice.Get(fixture.ctx, fixture.id)
-	if err != nil || result.Outcome != command.AdviceAlreadyAdded || result.Ref != secondRef || !slices.Equal(advice.TodoIDs, []int64{secondID}) || fixture.sink.calls() != 0 {
+	if err != nil || result.Outcome != command.AdviceAlreadyAdded || result.Ref != "#"+secondRef || !slices.Equal(advice.TodoIDs, []int64{secondID}) || fixture.sink.calls() != 0 {
 		t.Fatalf("result %+v %v, advice %+v, calls %d", result, err, advice, fixture.sink.calls())
 	}
 }

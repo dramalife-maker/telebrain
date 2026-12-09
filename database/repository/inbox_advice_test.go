@@ -358,7 +358,7 @@ func Test_InboxAdviceRepository_TodoLinkedOnce(t *testing.T) {
 	_, two := realTodo(ctx, t, db)
 	_, three := realTodo(ctx, t, db)
 
-	first, _ := repository.SetTodoRef(ctx, open, one, adviceNow)
+	first, _ := repository.SetTodoRef(ctx, open, "#"+one, adviceNow)
 	second, _ := repository.SetTodoRef(ctx, open, two, adviceNow)
 	onClosed, _ := repository.SetTodoRef(ctx, closed, three, adviceNow)
 
