@@ -83,7 +83,7 @@ code:
 ---
 ### Requirement: Brain can create cancel and list followups via MCP
 
-The telebrain MCP server SHALL expose `followup_add`, `followup_list`, and `followup_cancel`. `followup_add` SHALL require non-empty `title`, `prompt`, `chat_id`, and a catalog-valid `agent_type`; it SHALL accept optional `message_thread_id`, `interval_seconds` (default 300, minimum 60), and `agent_model`, and SHALL NOT accept a project. On success it SHALL set `next_run` to approximately now plus `interval_seconds` and `attempt_count` to 0. `followup_list` SHALL return followup rows only. `followup_cancel` SHALL mark an `active` followup as cancelled or done-equivalent so it is no longer due; unknown ids SHALL return an error string without affecting other rows. These tool names SHALL be included in the brain tool allowlist and permission-title generation.
+The telebrain MCP server SHALL expose `followup_add`, `followup_list`, and `followup_cancel`. `followup_add` SHALL require non-empty `title`, `prompt`, `chat_id`, and a catalog-valid `agent_type`; it SHALL accept optional `message_thread_id`, `interval_seconds` (default 300, minimum 60), and `agent_model`, and SHALL NOT accept a project. On success it SHALL set `next_run` to approximately now plus `interval_seconds` and `attempt_count` to 0. `followup_list` SHALL return followup rows only. `followup_cancel` SHALL delete an `active` followup so it is no longer due and no longer listed; unknown ids SHALL return an error string without affecting other rows. These tool names SHALL be included in the brain tool allowlist and permission-title generation.
 
 #### Scenario: followup_add schedules the first check about five minutes out
 
@@ -108,128 +108,36 @@ The telebrain MCP server SHALL expose `followup_add`, `followup_list`, and `foll
 
 - **WHEN** an `active` followup id `N` exists
 - **AND** a caller invokes `followup_cancel` for `N`
-- **THEN** followup `N` is no longer selected as due by the followup runner
+- **THEN** followup `N` is deleted, no longer selected as due by the followup runner and no longer listed
 
 
 <!-- @trace
-source: 03-schedule-agent-projects
-updated: 2026-12-04
+source: followup-delete-on-finish
+updated: 2026-12-09
 code:
   - AGENTS.md
   - CHANGELOG.md
-  - README.md
   - application/followup/command/followup.go
-  - application/followup/query/followup.go
   - application/followup/unit_test/fake/fake.go
-  - application/project/query/project.go
-  - application/schedule/command/schedule.go
-  - application/schedule/query/schedule.go
-  - application/schedule/settings.go
-  - application/schedule/unit_test/fake/fake.go
-  - application/scheduledraft/scheduledraft.go
-  - cmd/rdbms/migrate/files/1796316000_drop_schedule_project.go
+  - cmd/rdbms/migrate/files/1796800000_delete_finished_followups.go
   - cmd/rdbms/migrate/version.go
-  - cmd/server/app.go
-  - cmd/server/providers.go
-  - cmd/server/tray_windows.go
-  - cmd/server/wire.go
-  - cmd/server/wire_gen.go
-  - contract-tests/harness/schedule.go
-  - controllers/followup/controller.go
-  - controllers/schedule/controller.go
-  - controllers/schedule/dto/dto.go
-  - controllers/scheduledraft/controller.go
-  - controllers/selfupdate/controller.go
-  - controllers/status/controller.go
-  - database/models/followup.go
-  - database/models/schedule.go
   - database/repository/followup.go
-  - database/repository/schedule.go
-  - database/repository/update_preferences.go
-  - docs/design/frontend.md
-  - domain/agent/agent.go
   - domain/followup/followup.go
-  - domain/permission/permission.go
-  - domain/schedule/schedule.go
-  - domain/scheduledraft/scheduledraft.go
-  - domain/settings/registry.go
-  - domain/settings/update.go
-  - main.go
-  - routers/console.go
-  - scripts/test-views.cjs
-  - services/agent/acp/ask.go
-  - services/agent/acp/backend.go
-  - services/brain/brain.go
-  - services/brain/config_files.go
-  - services/brain/gate.go
-  - services/conversation/service.go
-  - services/desktop/selfupdate/busy.go
-  - services/desktop/selfupdate/cleanup.go
-  - services/desktop/selfupdate/endpoint.go
-  - services/desktop/selfupdate/endpoint_updatetest.go
-  - services/desktop/selfupdate/manager.go
-  - services/desktop/selfupdate/previous.go
-  - services/desktop/selfupdate/schedule.go
-  - services/desktop/selfupdate/source.go
-  - services/desktop/shell_windows.go
-  - services/events/sources.go
   - services/mcp/followup_tools.go
-  - services/mcp/schedule_tools.go
+  - services/mcp/runs.go
   - services/mcp/server.go
-  - services/scheduler/activity.go
-  - services/scheduler/agent.go
   - services/scheduler/followup.go
-  - services/scheduler/gate.go
   - services/scheduler/scheduler.go
-  - views/css/pages.css
-  - views/index.html
-  - views/js/schedule/automation.js
-  - views/js/schedule/create.js
-  - views/js/schedule/detail.js
-  - views/js/settings/chat.js
-  - views/js/settings/readfirst.js
-  - views/js/settings/updates.js
-  - views/js/shell/status.js
-  - views/js/shell/url.js
 tests:
-  - application/followup/unit_test/command/command_test.go
-  - application/project/unit_test/query/query_test.go
-  - application/schedule/unit_test/command/command_test.go
-  - application/schedule/unit_test/command/target_guard_test.go
-  - application/scheduledraft/unit_test/draft_test.go
-  - contract-tests/batch11_helpers_test.go
-  - contract-tests/console_api_batch11_test.go
-  - controllers/followup/controller_test.go
-  - controllers/schedule/controller_test.go
-  - controllers/scheduledraft/controller_test.go
-  - controllers/selfupdate/controller_test.go
+  - cmd/rdbms/migrate/followups_cleanup_test.go
+  - contract-tests/followup_test.go
   - database/repository/followup_test.go
-  - database/repository/schedule_test.go
-  - database/repository/update_preferences_test.go
-  - domain/permission/permission_test.go
-  - domain/schedule/schedule_test.go
-  - domain/scheduledraft/scheduledraft_test.go
-  - domain/settings/registry_test.go
-  - services/agent/acp/ask_internal_test.go
-  - services/brain/home_gate_test.go
-  - services/brain/working_test.go
-  - services/desktop/selfupdate/busy_test.go
-  - services/desktop/selfupdate/cleanup_test.go
-  - services/desktop/selfupdate/export_test.go
-  - services/desktop/selfupdate/fixture_test.go
-  - services/desktop/selfupdate/manager_test.go
-  - services/desktop/selfupdate/previous_test.go
-  - services/desktop/selfupdate/schedule_test.go
-  - services/events/sources_test.go
+  - services/brain/followup_test.go
   - services/mcp/followup_tools_test.go
-  - services/mcp/no_project_test.go
-  - services/mcp/schedule_tools_test.go
   - services/mcp/short_lived_test.go
-  - services/scheduler/activity_test.go
-  - services/scheduler/config_files_test.go
+  - services/scheduler/coworker_test.go
   - services/scheduler/followup_test.go
-  - services/scheduler/scheduler_test.go
-  - services/scheduler/unattended_test.go
+  - services/scheduler/run_credentials_test.go
 -->
 
 ---
@@ -458,21 +366,21 @@ code:
 ---
 ### Requirement: Completing a followup notifies the resident brain with the final result only
 
-The telebrain MCP server SHALL expose `followup_complete` that accepts a followup id and a non-empty `result_summary`. When invoked for an `active` followup, the system SHALL mark that followup `done`, SHALL ensure the bound chat/thread receives a final user-visible result (using the agent's already-relayed reply if present, otherwise sending `result_summary`), and SHALL deliver exactly one followup-result silent prompt containing `result_summary` to the resident brain session for that exact `(chat_id, message_thread_id)`, including non-main-chat task topics. If that brain session is live and not holding an in-flight `prompt()` lock, the silent prompt SHALL be delivered immediately. If the session is busy or not currently live, the system SHALL persist the pending summary and SHALL deliver the silent prompt once when the session is next able to accept it, then record that brain notification as done. The system SHALL NOT write followup results into the `memories` table as part of this path. Calls for unknown or non-`active` ids SHALL return an error string and SHALL NOT change other rows.
+The telebrain MCP server SHALL expose `followup_complete` that accepts a followup id and a non-empty `result_summary`. When invoked for an `active` followup, the system SHALL mark that followup `done`, SHALL ensure the bound chat/thread receives a final user-visible result (using the agent's already-relayed reply if present, otherwise sending `result_summary`), and SHALL deliver exactly one followup-result silent prompt containing `result_summary` to the resident brain session for that exact `(chat_id, message_thread_id)`, including non-main-chat task topics. If that brain session is live and not holding an in-flight `prompt()` lock, the silent prompt SHALL be delivered immediately and the followup then deleted. If the session is busy or not currently live, the system SHALL persist the pending summary and SHALL deliver the silent prompt once when the session is next able to accept it, then delete the followup. A followup SHALL be deleted only after its silent prompt was delivered to that session; when delivery fails the followup SHALL stay with its pending summary and be retried at that session's next turn. The system SHALL NOT write followup results into the `memories` table as part of this path. Calls for unknown or non-`active` ids SHALL return an error string and SHALL NOT change other rows.
 
 #### Scenario: Complete while brain is idle injects immediately
 
 - **WHEN** `followup_complete` succeeds for a followup bound to chat `C` thread `T`
 - **AND** the resident brain session for `(C, T)` is live and not in an in-flight `prompt()`
 - **THEN** that session receives one silent prompt containing the `result_summary`
-- **AND** the followup status is `done`
+- **AND** the followup is deleted
 
 #### Scenario: Complete while brain is busy queues then drains
 
 - **WHEN** `followup_complete` succeeds for `(C, T)`
 - **AND** that session currently has an in-flight `prompt()`
 - **THEN** the followup is stored as `done` with brain notification still pending
-- **AND** after that in-flight prompt finishes, the session receives one silent prompt containing the `result_summary`
+- **AND** after that in-flight prompt finishes, the session receives one silent prompt containing the `result_summary` and the followup is deleted
 
 #### Scenario: Task topic receives the final silent notify
 
@@ -485,59 +393,79 @@ The telebrain MCP server SHALL expose `followup_complete` that accepts a followu
 - **WHEN** `followup_complete` succeeds with any `result_summary`
 - **THEN** no new row is inserted into `memories` solely because of that completion
 
+#### Scenario: Failed delivery keeps the followup
+
+- **GIVEN** followup `N` is done with a pending summary for `(C, T)`
+- **WHEN** the silent prompt to that session fails
+- **THEN** followup `N` is kept with its pending summary
+- **AND** it is delivered and deleted at that session's next successful turn
+
+
 <!-- @trace
-source: async-mcp-followup
-updated: 2026-09-08
+source: followup-delete-on-finish
+updated: 2026-12-09
 code:
-  - src/chat/rich_message.rs
-  - src/followup.rs
-  - src/placeholder_status.rs
-  - src/inbox/runtime.rs
-  - src/agents/acp.rs
-  - src/bin/acp_shim.rs
-  - src/inbox/record.rs
-  - src/logging.rs
-  - src/inbox/confirm.rs
-  - src/permissions.rs
-  - src/telegram_user/session_store.rs
-  - src/mcp/tools.rs
-  - tauri.conf.json
-  - src/projects.rs
-  - Cargo.toml
-  - src/mcp/relay.rs
-  - src/inbox/digest.rs
-  - src/telegram_user/receive.rs
-  - src/inbox/candidates.rs
-  - src/inbox/mention.rs
-  - src/inbox/summary.rs
-  - src/settings/handlers.rs
-  - src/telegram_user/grammers_login.rs
-  - src/db/schema.sql
-  - src/brain.rs
-  - src/lib.rs
-  - src/inbox/names.rs
-  - src/settings/state.rs
-  - src/inbox/schedule.rs
-  - src/inbox/mod.rs
-  - examples/mcp_smoke.rs
-  - src/inbox/store.rs
-  - src/inbox/gate.rs
-  - src/db/userdata.rs
-  - src/settings/tests.rs
-  - src/agents/profiles/kiro.rs
-  - src/inbox/capture.rs
-  - src/db/settings.rs
-  - src/telegram_user/auth.rs
-  - src/telegram_user/mod.rs
-  - src/agents/profiles/claude_code.rs
-  - src/inbox/classifier.rs
-  - src/agents/profiles/cursor.rs
-  - src/agents/profiles/codex.rs
-  - src/main.rs
-  - src/chat/telegram.rs
-  - src/inbox/pipeline.rs
-  - src/db/store.rs
+  - AGENTS.md
   - CHANGELOG.md
-  - src/scheduler.rs
-  - src/mcp/server.rs
+  - application/followup/command/followup.go
+  - application/followup/unit_test/fake/fake.go
+  - cmd/rdbms/migrate/files/1796800000_delete_finished_followups.go
+  - cmd/rdbms/migrate/version.go
+  - database/repository/followup.go
+  - domain/followup/followup.go
+  - services/mcp/followup_tools.go
+  - services/mcp/runs.go
+  - services/mcp/server.go
+  - services/scheduler/followup.go
+  - services/scheduler/scheduler.go
+tests:
+  - cmd/rdbms/migrate/followups_cleanup_test.go
+  - contract-tests/followup_test.go
+  - database/repository/followup_test.go
+  - services/brain/followup_test.go
+  - services/mcp/followup_tools_test.go
+  - services/mcp/short_lived_test.go
+  - services/scheduler/coworker_test.go
+  - services/scheduler/followup_test.go
+  - services/scheduler/run_credentials_test.go
+-->
+
+---
+### Requirement: Abandoned followups are deleted and old finished rows are cleaned once
+
+When a followup uses its last attempt it SHALL be deleted instead of being kept as `abandoned`. A one-time migration SHALL delete every `abandoned` followup and every `done` followup except those with `brain_notified = 0` and a non-null `result_summary`, in one statement without batching; it SHALL be idempotent and rely on the automatic pre-migration backup for rollback.
+
+#### Scenario: Cleanup keeps undelivered results
+
+- **GIVEN** followups: active #5; done #1 with an undelivered result; done #2 without a result; done #3 already delivered; abandoned #4
+- **WHEN** the migration runs twice
+- **THEN** #5 and #1 remain, #2, #3 and #4 are deleted, and the second run changes nothing
+
+<!-- @trace
+source: followup-delete-on-finish
+updated: 2026-12-09
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - application/followup/command/followup.go
+  - application/followup/unit_test/fake/fake.go
+  - cmd/rdbms/migrate/files/1796800000_delete_finished_followups.go
+  - cmd/rdbms/migrate/version.go
+  - database/repository/followup.go
+  - domain/followup/followup.go
+  - services/mcp/followup_tools.go
+  - services/mcp/runs.go
+  - services/mcp/server.go
+  - services/scheduler/followup.go
+  - services/scheduler/scheduler.go
+tests:
+  - cmd/rdbms/migrate/followups_cleanup_test.go
+  - contract-tests/followup_test.go
+  - database/repository/followup_test.go
+  - services/brain/followup_test.go
+  - services/mcp/followup_tools_test.go
+  - services/mcp/short_lived_test.go
+  - services/scheduler/coworker_test.go
+  - services/scheduler/followup_test.go
+  - services/scheduler/run_credentials_test.go
 -->

@@ -10,4 +10,4 @@
 
 ## 3. 擁有者驗收
 
-- [ ] 3.1 [after: 2.1] 擁有者看到 followup 完成或取消後，`followup_list` 不再列出它，且完成結果仍有回報到對話。
+- [x] 3.1 [after: 2.1] 擁有者看到 followup 完成或取消後，`followup_list` 不再列出它，且完成結果仍有回報到對話。
