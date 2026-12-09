@@ -10,7 +10,7 @@
 - **取消**：`Cancel` 改為 `DELETE FROM followups WHERE id = ? AND status = 'active'`，回傳是否刪到。
 - **完成**：`Complete` 不變（改 `done`＋存結果），因為結果要等交付。
 - **交付後刪除**：`MarkNotified` 改為 `DELETE FROM followups WHERE id = ? AND status = 'done' AND brain_notified = 0`（語意改為「交付完成並刪除」，介面名稱可改成 `DeleteDelivered`）。仍只在 `drainFollowups` 的 silentTurn 成功之後呼叫，所以**刪除一定在交付之後**；silentTurn 失敗時不呼叫，該筆保留在 `PendingNotices`，等該 session 下一回合重試。
-- 對話裡給使用者看的回覆（`PutIfAbsent`）在完成當下就排進佇列，與 followup 列是否存在無關，不受刪除影響。
+- 對話裡給使用者看的回覆（`PutIfAbsent`）會被 brain 通知回合（silentTurn）Pop 掉；原本由排程器回合結束後讀 followup 列的 `result_summary` 補送。列刪除後改由 `RunRegistry` 記下 `followup_complete` 的結果、排程器回合後取用，且「列已不存在」視為已結束（實作時補上，契約測試涵蓋）。
 - `brain_notified` 欄位保留不刪（不改 schema）。
 - **放棄**：擁有者 2026-12-09 決定已放棄的也刪。`AbandonAtLimit` 改為 `DELETE FROM followups WHERE id = ? AND status = 'active' AND attempt_count >= ?`。
 - 所有刪除都用單一條件式 DELETE，並以 `RowsAffected` 判斷結果；`MarkNotified` 的 UPDATE 改成刪除，不得留下 `brain_notified=1` 的列；`followup_list` 的排序與 `idx_followups_pending_notify` 隨之檢查。
