@@ -63,7 +63,7 @@ tests:
 ---
 ### Requirement: Update notice in the console
 
-When an update is available and not skipped, the console version label SHALL show a "有新版" marker, and the top bar SHALL show a solid accent-colored pill button between the runtime status and the assistant button. The pill SHALL read `有新版 v<version>` with a download icon while the state is `available`, `下載中 <n>%` while `downloading`, and `重新啟動並更新` while `ready`; choosing it SHALL open Settings › 更新 and SHALL NOT start a download or restart by itself. The pill SHALL be hidden in every other state and when the latest version is skipped. The settings page SHALL have an 更新 section in the 系統 group showing the current version, latest version, last check time, state, the release notes formatted like the changelog dialog, the 自動檢查更新 toggle, and the buttons 檢查更新, 下載, 重新啟動並更新 and 略過這一版, each enabled only in the states where it applies.
+When an update is available and not skipped, the console version label SHALL show a "有新版" marker, and the top bar SHALL show a solid accent-colored pill button between the runtime status and the assistant button. The pill SHALL read `有新版 v<version>` with a download icon while the state is `available`, `下載中 <n>%` while `downloading`, and `重新啟動並更新` while `ready`; choosing it SHALL act in place as required by "Top bar pill acts in place" and SHALL NOT navigate. The pill SHALL be hidden in every other state and when the latest version is skipped. The settings page SHALL have an 更新 section in the 系統 group showing the current version, latest version, last check time, state, the release notes formatted like the changelog dialog, the 自動檢查更新 toggle, and the buttons 檢查更新, 下載, 重新啟動並更新 and 略過這一版, each enabled only in the states where it applies.
 
 #### Scenario: Marker shown
 
@@ -85,12 +85,6 @@ When an update is available and not skipped, the console version label SHALL sho
 - **WHEN** the user clicks 略過這一版 for 0.16.1
 - **THEN** the marker disappears and stays hidden until a release newer than 0.16.1 is found
 
-#### Scenario: Top bar pill opens the update section
-
-- **GIVEN** version 0.18.0 is available and not skipped
-- **WHEN** the operator chooses the top bar pill reading `有新版 v0.18.0`
-- **THEN** Settings › 更新 opens and no download request is sent
-
 ##### Example: pill text by state
 
 | State | Skipped | Pill |
@@ -104,14 +98,11 @@ When an update is available and not skipped, the console version label SHALL sho
 
 
 <!-- @trace
-source: top-bar-update-pill
-updated: 2026-12-05
+source: update-pill-actions
+updated: 2026-12-09
 code:
-  - CHANGELOG.md
   - docs/design/frontend.md
   - scripts/test-views.cjs
-  - views/css/shell.css
-  - views/index.html
   - views/js/settings/updates.js
   - views/js/shell/nav.js
   - views/js/shell/status.js
@@ -504,4 +495,37 @@ tests:
   - services/scheduler/activity_test.go
   - services/scheduler/config_files_test.go
   - services/scheduler/scheduler_test.go
+-->
+
+---
+### Requirement: Top bar pill acts in place
+
+Choosing the top bar update pill SHALL NOT navigate. When it reads `有新版 v<version>` it SHALL start the download as the update section does and then show the download progress; while it reads `下載中 N%` choosing it SHALL do nothing, with the tooltip `下載中，完成後按一下重新啟動`; when it reads `重新啟動並更新` it SHALL restart as the update section does, first changing to `重新啟動中…` and becoming disabled. A second choice while a request is in flight SHALL be ignored. A failed action SHALL show `更新失敗` with the error as the tooltip for 3 seconds and then return to the current state. The update section in settings SHALL keep its actions.
+
+#### Scenario: Available version downloads in place
+
+- **GIVEN** the pill reads `有新版 v0.26.0` while the inbox is open
+- **WHEN** the operator chooses it
+- **THEN** the download request is sent once, the inbox stays open, and the pill shows `下載中 0%`
+
+#### Scenario: Ready update restarts in place
+
+- **GIVEN** the pill reads `重新啟動並更新`
+- **WHEN** the operator chooses it
+- **THEN** the restart request is sent, the page does not navigate, and the pill reads `重新啟動中…` and is disabled
+
+#### Scenario: Failed download recovers
+
+- **WHEN** the download request fails
+- **THEN** the pill reads `更新失敗` for 3 seconds and then `有新版 v0.26.0` again
+
+<!-- @trace
+source: update-pill-actions
+updated: 2026-12-09
+code:
+  - docs/design/frontend.md
+  - scripts/test-views.cjs
+  - views/js/settings/updates.js
+  - views/js/shell/nav.js
+  - views/js/shell/status.js
 -->
