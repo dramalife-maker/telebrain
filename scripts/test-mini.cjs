@@ -871,9 +871,12 @@ async function goto(page, hash) {
         ],
       } });
       await goto(page, 'todo');
+      const toggle = page.locator('.todo-params-fold-toggle');
       const open = async title => {
         await page.locator('#mini-body .row', { hasText: title }).locator('.t').click();
         await page.locator('#mini-sheet').waitFor({ state: 'visible' });
+        await toggle.waitFor();
+        if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
         await page.locator('.todo-params-box tr[data-param-row]').first().waitFor();
       };
       const save = async () => {
@@ -955,10 +958,90 @@ async function goto(page, hash) {
       } });
       await goto(page, 'todo');
       await page.locator('#mini-body .row', { hasText: '回覆 Ben 報價單' }).locator('.t').click();
+      await page.locator('.todo-params-fold-toggle').click();
       await page.locator('.todo-params-box tr[data-param-row]').first().waitFor();
       assert.deepEqual(await page.locator('.todo-params-box .todo-param-key').evaluateAll(list => list.map(node => node.value)), ['ticket_url']);
       assert.equal(await page.locator('.todo-params-box .todo-param-add').isVisible(), true);
       assert.equal(apiCalls(state, 'GET', '/todo-param-defs').length, 1);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: mini-app-ui / Note comes first and parameters are folded
+    await check('mini todo sheet puts the note under the type and folds the parameters into 參數（N）', async () => {
+      const connectors = [{ id: 3, params: [
+        { name: 'assignee', label: '指派人', description: '', required: true, default: null, options: [] },
+      ] }];
+      const longNote = Array.from({ length: 14 }, (_, index) => '第 ' + (index + 1) + ' 行備註').join('\n');
+      const { context, page, state, errors } = await openMini(browser, { state: {
+        connectors,
+        types: [{ id: 1, name: '工作', connector_id: 3 }, { id: 2, name: '生活', connector_id: null }],
+        todos: [
+          todoRow({ id: 1, title: '寫週報', type: { id: 2, name: '生活' }, content: longNote, params: { a: '1', b: '2', c: '3' } }),
+          todoRow({ id: 2, title: '回覆 Ben 報價單', type: { id: 1, name: '工作' }, content: '短備註', params: {} }),
+          todoRow({ id: 3, title: '整理檔案', type: { id: 1, name: '工作' }, content: '', params: { assignee: 'wynne' } }),
+        ],
+      } });
+      await goto(page, 'todo');
+      const toggle = page.locator('.todo-params-fold-toggle');
+      const box = page.locator('.todo-params-box');
+      const open = async title => {
+        await page.locator('#mini-body .row', { hasText: title }).locator('.t').click();
+        await page.locator('#mini-sheet').waitFor({ state: 'visible' });
+        await toggle.waitFor();
+      };
+
+      await open('寫週報');
+      const layout = await page.evaluate(() => {
+        const fields = [...document.querySelectorAll('#mini-sheet-body > div > label.f')].map(node => node.firstElementChild.textContent);
+        const note = document.querySelector('#mini-sheet-body textarea');
+        const lineHeight = parseFloat(getComputedStyle(note).lineHeight) || parseFloat(getComputedStyle(note).fontSize) * 1.2;
+        return { fields, rows: note.rows, noteHeight: note.clientHeight, noteScroll: note.scrollHeight, lineHeight };
+      });
+      assert.deepEqual(layout.fields, ['標題', '到期日', '類型', '備註']);
+      assert.ok(layout.rows >= 6, 'the note shows at least 6 lines');
+      assert.ok(layout.noteHeight >= layout.lineHeight * 6, 'the note is at least 6 lines tall');
+      assert.ok(layout.noteScroll <= layout.noteHeight + 1, 'a long note grows instead of scrolling inside the field');
+      const longer = Array.from({ length: 24 }, (_, index) => '更長的第 ' + (index + 1) + ' 行').join('\n');
+      await page.locator('#mini-sheet-body textarea').fill(longer);
+      assert.equal(await page.locator('#mini-sheet-body textarea').evaluate(node => node.scrollHeight <= node.clientHeight + 1), true, 'typing grows the note');
+      assert.equal(await page.locator('#mini-sheet-body .todo-params-fold').count(), 1);
+      assert.equal(await toggle.innerText(), '參數（3）');
+      assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+      assert.equal(await toggle.locator('use').getAttribute('href'), '#i-chevron-down');
+      assert.equal(await box.isVisible(), false);
+      assert.equal(await page.locator('#mini-sheet-body .todo-params-fold').evaluate(node => node.previousElementSibling.textContent.startsWith('備註')), true);
+      await toggle.click();
+      assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+      assert.equal(await toggle.locator('use').getAttribute('href'), '#i-chevron-up');
+      assert.equal(await box.locator('tr[data-param-row]').count(), 3);
+      await shot(page, 'todo-note-first-params-folded');
+
+      // N 跟著新增與刪除的列走
+      await box.locator('.todo-param-add').click();
+      assert.equal(await toggle.innerText(), '參數（4）');
+      await box.locator('tr[data-param-row]:last-child .todo-param-remove').click();
+      assert.equal(await toggle.innerText(), '參數（3）');
+
+      // 收合後 key 空白擋下存檔並展開區塊
+      await box.locator('.todo-param-add').click();
+      await toggle.click();
+      assert.equal(await box.isVisible(), false);
+      await page.locator('#mini-sheet-body .full', { hasText: '儲存' }).click();
+      assert.equal(await box.isVisible(), true);
+      assert.equal(await box.locator('.todo-params-error').innerText(), '參數的 key 不能空白');
+      assert.deepEqual(apiCalls(state, 'PATCH', '/todos/1'), []);
+      await page.evaluate(() => miniCloseSheet());
+
+      // 必填的連接器參數空白時自動展開；填了就收合
+      await open('回覆 Ben 報價單');
+      assert.equal(await toggle.innerText(), '參數（1）');
+      assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+      assert.equal(await box.locator('input[data-param="assignee"]').isVisible(), true);
+      await page.evaluate(() => miniCloseSheet());
+      await open('整理檔案');
+      assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+      assert.equal(await box.isVisible(), false);
       assert.deepEqual(errors, []);
       await context.close();
     });

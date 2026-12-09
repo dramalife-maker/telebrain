@@ -281,8 +281,14 @@ async function miniTodoSheet(todo, defs = { connectors: [], defaultId: null }) {
   for (const entry of types) type.appendChild(new Option(entry.name, String(entry.id)));
   type.value = todo && todo.type ? String(todo.type.id) : '';
   const content = miniEl('textarea');
-  content.rows = 4;
+  content.rows = 6;
   content.value = todo ? todo.content || '' : '';
+  // 備註至少 6 行，內容多了往下長高。
+  const growContent = () => {
+    content.style.height = 'auto';
+    content.style.height = content.scrollHeight + 'px';
+  };
+  content.addEventListener('input', growContent);
   const error = miniEl('p', 'form-error');
   error.setAttribute('role', 'alert');
   error.hidden = true;
@@ -290,15 +296,35 @@ async function miniTodoSheet(todo, defs = { connectors: [], defaultId: null }) {
   const body = miniEl('div');
   const fail = message => { error.textContent = message; error.hidden = false; };
   if (todo && todo.status !== 'cancelled') body.appendChild(miniStatusControl(todo, fail, () => { error.hidden = true; }));
-  // 類型下面的參數表格：和控制台同一支 shared/todo-params.js；換類型時帶著目前的值重畫
+  // 備註下面的「參數（N）」區塊：表格和控制台同一支 shared/todo-params.js；預設收合，
+  // 必填的連接器參數空白或存檔被參數錯誤擋下時展開；換類型時帶著目前的值重畫。
   const params = miniEl('div', 'todo-params-box');
-  const drawParams = values => renderTodoParamTable(params, { defs: miniParamDefsOf(types, defs, type.value), values });
+  const fold = miniEl('div', 'todo-params-fold');
+  const foldToggle = iconButton({ icon: 'chevron-down', label: '參數（0）', withText: true });
+  foldToggle.classList.add('todo-params-fold-toggle', 'secondary');
+  const setFold = open => {
+    params.hidden = !open;
+    foldToggle.setAttribute('aria-expanded', String(open));
+    setButtonIcon(foldToggle, open ? 'chevron-up' : 'chevron-down');
+  };
+  const refreshFold = () => setButtonLabel(foldToggle, '參數（' + todoParamRows(params).length + '）');
+  const drawParams = values => {
+    renderTodoParamTable(params, { defs: miniParamDefsOf(types, defs, type.value), values });
+    refreshFold();
+    const missing = todoParamRows(params).some(({ row, fixed, value }) => fixed && value === '' && row.querySelector('.todo-param-required'));
+    if (missing) setFold(true);
+  };
+  fold.append(foldToggle, params);
+  setFold(false);
   if (todo) {
     drawParams(todo.params);
     type.addEventListener('change', () => drawParams(todoParamValues(params)));
+    foldToggle.addEventListener('click', () => setFold(params.hidden));
+    for (const name of ['input', 'change', 'click']) params.addEventListener(name, refreshFold);
   }
-  body.append(miniField('標題', title), miniField('到期日', date), miniField('類型', type), ...(todo ? [params] : []), miniField('備註', content), error, save);
+  body.append(miniField('標題', title), miniField('到期日', date), miniField('類型', type), miniField('備註', content), ...(todo ? [fold] : []), error, save);
   const close = miniOpenSheet(todo ? '編輯待辦' : '新增待辦', body);
+  growContent();
 
   save.addEventListener('click', async () => {
     error.hidden = true;
@@ -306,7 +332,10 @@ async function miniTodoSheet(todo, defs = { connectors: [], defaultId: null }) {
     if (!text) return fail('標題不能空白');
     const typeId = type.value ? Number(type.value) : null;
     const paramError = todo ? todoParamError(params) : '';
-    if (paramError) return todoParamShowError(params, paramError);
+    if (paramError) {
+      setFold(true);
+      return todoParamShowError(params, paramError);
+    }
     save.disabled = true;
     try {
       if (!todo) {

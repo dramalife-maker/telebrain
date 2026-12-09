@@ -17,7 +17,7 @@ views/
 │   ├── api.js          # 通行證（只在記憶體）、續期、帶通行證的 fetch、圖片轉 blob:
 │   ├── sheet.js        # 疊層（詳情頁、下方面板）與 Telegram BackButton、提示列、觸覺回饋、確認框
 │   ├── calendar.js     # 行事曆頁籤（月／週格、當天行程）
-│   ├── todos.js        # 待辦頁籤與待辦編輯／新增面板；編輯面板在類型下有參數表格（shared/todo-params.js，定義讀 `GET /mini/api/todo-param-defs`，讀不到就只列已存的參數）
+│   ├── todos.js        # 待辦頁籤與待辦編輯／新增面板；編輯面板的備註在類型下（至少 6 行、隨內容長高），備註下是預設收合的「參數（N）」區塊（必填連接器參數空白或存檔被參數錯誤擋下時展開），區塊內是參數表格（shared/todo-params.js，定義讀 `GET /mini/api/todo-param-defs`，讀不到就只列已存的參數）
 │   ├── inbox.js        # 收件匣頁籤、建議詳情（記憶草稿、相關、提議、底部按鈕列）
 │   ├── thread.js       # 建議討論面板（開著才每 3 秒輪詢）；討論裡併入代發紀錄（你代發）
 │   ├── send.js         # 建議一鍵代發：回覆草稿旁的「送出」、每題的「代問」與從下方滑出的確認面板（`POST /mini/api/inbox/advice/{id}/send`，通行證即授權）

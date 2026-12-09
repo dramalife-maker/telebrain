@@ -7,6 +7,8 @@
 
 - [x] 1.4 [after: 1.2] 參數刪除鈕只留 aria-label，不顯示 tooltip（擁有者 2026-12-09：tooltip 被彈窗右緣切掉）；控制台與手機都一樣，不改 setButtonLabel 的全域行為。驗證：test-views 斷言刪除鈕沒有 data-tip。
 
+- [x] 1.5 [after: 1.4] 手機編輯待辦改兩段：類型下面先放備註（至少 6 行、隨內容長高），參數表格收進可展開的「參數（N）」區塊，預設收合，必填連接器參數空白時自動展開（擁有者 2026-12-09：備註太擠、使用者重點在備註）。驗證：`scripts/test-mini.cjs` 涵蓋「Note comes first and parameters are folded」與必填空白自動展開。
+
 ## 2. 整體驗證
 
 - [x] 2.1 [after: 1.2] `CHANGELOG.md` Changed 一句白話（編輯待辦改成左右兩欄，參數用表格列出全部 key，可以新增、改名、刪除）；`make build`、`make test`、test-views、test-mini 通過。
