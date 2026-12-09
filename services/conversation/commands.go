@@ -11,6 +11,7 @@ import (
 	memoryquery "telebrain/application/memory/query"
 	"telebrain/domain/chat"
 	"telebrain/domain/command"
+	"telebrain/domain/entityref"
 	"telebrain/domain/memory"
 	"telebrain/domain/project"
 	settingsdomain "telebrain/domain/settings"
@@ -197,6 +198,9 @@ func (commands *Commands) addProject(ctx context.Context, parsed command.Command
 }
 
 func (commands *Commands) runRemember(ctx context.Context, message chat.IncomingMessage, remember command.Remember) string {
+	if remember.Problem != "" {
+		return "錯誤：" + remember.Problem
+	}
 	viewer := memory.Scope{ChatID: &message.ConversationID, ThreadID: message.ThreadID}
 	switch remember.Action {
 	case command.ActionAdd:
@@ -209,7 +213,7 @@ func (commands *Commands) runRemember(ctx context.Context, message chat.Incoming
 			return rememberFailure(err)
 		}
 		commands.changes.Added(ctx, stored.Content, stored.Scope)
-		return fmt.Sprintf("已新增長期記憶 #%d：%s", stored.ID, stored.Content)
+		return fmt.Sprintf("已新增長期記憶 %s：%s", entityref.Format(entityref.Memory, stored.ID), stored.Content)
 	case command.ActionList:
 		memories, err := commands.listVisible.Handle(ctx, viewer)
 		if err != nil {
@@ -230,7 +234,7 @@ func (commands *Commands) runRemember(ctx context.Context, message chat.Incoming
 			return rememberFailure(err)
 		}
 		commands.changes.Updated(ctx, updated.Content, updated.Scope)
-		return fmt.Sprintf("已更新長期記憶 #%d：%s", remember.ID, updated.Content)
+		return fmt.Sprintf("已更新長期記憶 %s：%s", entityref.Format(entityref.Memory, remember.ID), updated.Content)
 	default:
 		removed, err := commands.removeMemory.Handle(ctx, remember.ID, viewer, memory.AccessVisible)
 		if err != nil {
@@ -239,7 +243,7 @@ func (commands *Commands) runRemember(ctx context.Context, message chat.Incoming
 		if !removed {
 			return memory.NotFoundText(remember.ID)
 		}
-		return fmt.Sprintf("已刪除長期記憶 #%d。", remember.ID)
+		return fmt.Sprintf("已刪除長期記憶 %s。", entityref.Format(entityref.Memory, remember.ID))
 	}
 }
 

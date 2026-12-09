@@ -13,9 +13,9 @@ function adviceHasTodo(advice) {
   return adviceTodoIds(advice).length > 0;
 }
 
-// 連著的全部待辦，例如「#12、#15」。
+// 連著的全部待辦，例如「T-12、T-15」。
 function adviceTodoLabel(advice) {
-  return adviceTodoIds(advice).map(id => '#' + id).join('、');
+  return adviceTodoIds(advice).map(id => formatEntityRef('todo', id)).join('、');
 }
 
 function adviceKindLabel(kind) {

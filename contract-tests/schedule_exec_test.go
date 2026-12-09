@@ -38,7 +38,7 @@ func Test_Schedule_ExecuteStaticAndAgent(t *testing.T) {
 	beforeNext := ptrString(static.NextRun)
 	beforeStatus := static.Status
 	reply := inst.MCPScheduleExecute(ctx, t, client, static.ID)
-	if !strings.Contains(reply, "已執行排程 #") || !strings.Contains(reply, strconvID(static.ID)) {
+	if !strings.Contains(reply, "已執行排程 S-") || !strings.Contains(reply, strconvID(static.ID)) {
 		t.Fatalf("execute reply = %q", reply)
 	}
 	if strings.Contains(reply, waterReminder) && len([]rune(reply)) > 80 {
@@ -60,7 +60,7 @@ func Test_Schedule_ExecuteStaticAndAgent(t *testing.T) {
 	agentBefore := inst.GetSchedule(ctx, t, agent.ID)
 	inst.Agent.ClearLog(t)
 	agentReply := inst.MCPScheduleExecute(ctx, t, client, agent.ID)
-	if !strings.Contains(agentReply, "已執行排程 #") {
+	if !strings.Contains(agentReply, "已執行排程 S-") {
 		t.Fatalf("agent execute = %q", agentReply)
 	}
 	inst.Bot.WaitExactDelivered(t, inst.ChatID, agentScheduleReply, scheduleExecTimeout)
@@ -163,7 +163,7 @@ func Test_Schedule_FailureReportedAndOutcomeRecorded(t *testing.T) {
 	if !strings.Contains(msg, "錯誤") {
 		t.Fatalf("execute should surface failure: %q", msg)
 	}
-	inst.Bot.WaitDelivered(t, inst.ChatID, "排程 #", scheduleExecTimeout)
+	inst.Bot.WaitDelivered(t, inst.ChatID, "排程 S-", scheduleExecTimeout)
 	failed := inst.GetSchedule(ctx, t, row.ID)
 	if ptrString(failed.LastResult) != "failed" || ptrString(failed.LastError) == "" {
 		t.Fatalf("failed row = %+v", failed)
@@ -173,7 +173,7 @@ func Test_Schedule_FailureReportedAndOutcomeRecorded(t *testing.T) {
 		harness.AgentScheduleReplyRule(agentSchedulePrompt, itoa(inst.ChatID), agentScheduleReply),
 	}})
 	okMsg := inst.MCPScheduleExecute(ctx, t, client, row.ID)
-	if !strings.Contains(okMsg, "已執行排程 #") {
+	if !strings.Contains(okMsg, "已執行排程 S-") {
 		t.Fatalf("success execute = %q", okMsg)
 	}
 	inst.Bot.WaitExactDelivered(t, inst.ChatID, agentScheduleReply, scheduleExecTimeout)

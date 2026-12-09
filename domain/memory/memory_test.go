@@ -84,14 +84,14 @@ func Test_CleanContent_Table(t *testing.T) {
 //	Scenario: 每筆一行，全域加標記（go-commands-memory: Long-term memory parity）
 //	  Given 一筆全域與一筆話題記憶
 //	  When 呼叫 FormatList
-//	  Then 得到「#1: [全域] …」與「#2: …」兩行
+//	  Then 得到「M-1: [全域] …」與「M-2: …」兩行
 func Test_FormatList(t *testing.T) {
 	got := memory.FormatList([]memory.Memory{
 		{ID: 1, Content: "全域規則"},
 		{ID: 2, Content: "話題的事", Scope: memory.Scope{ChatID: text("1001")}},
 	})
 
-	if got != "#1: [全域] 全域規則\n#2: 話題的事" {
+	if got != "M-1: [全域] 全域規則\nM-2: 話題的事" {
 		t.Fatalf("FormatList = %q", got)
 	}
 }

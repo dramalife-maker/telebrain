@@ -5,9 +5,9 @@ import (
 	"slices"
 	"strings"
 
+	"telebrain/domain/entityref"
 	"telebrain/domain/memory"
 
-	"github.com/google/jsonschema-go/jsonschema"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -42,7 +42,7 @@ func coworkerServer(version string, memories *MemoryTools, general *GeneralTools
 		register(server, "memory_list", "列出這個群組可讀的長期記憶（#id [標籤] 標題）。", objectSchema(nil),
 			func(ctx context.Context, _ struct{}) string { return shared.list(ctx) })
 		register(server, "memory_get", "依 id 讀長期記憶全文，一次最多 10 筆。",
-			objectSchema([]string{"ids"}, property{"ids", &jsonschema.Schema{Type: "array", Items: &jsonschema.Schema{Type: "integer"}, Description: "要讀的記憶 id。"}}), shared.get)
+			objectSchema([]string{"ids"}, property{"ids", entityIDsSchema(entityref.Memory, "要讀的記憶編號（例如 M-9）。")}), shared.get)
 		register(server, "memory_search", "以關鍵字搜尋這個群組可讀的長期記憶。",
 			objectSchema([]string{"keyword"}, property{"keyword", stringSchema("標題或內容要包含的字。")}), shared.search)
 	}

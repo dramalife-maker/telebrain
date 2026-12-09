@@ -3,6 +3,8 @@ package inbox
 import (
 	"fmt"
 	"strings"
+
+	"telebrain/domain/entityref"
 )
 
 // titleChars is the rune limit of a chat or topic title in a notification.
@@ -63,7 +65,7 @@ func FormatInboxAdviceNotification(batch AdviceBatch, suggestion AdviceAnalysisR
 		draft = "\n\n回覆草稿：\n" + *suggestion.ReplyDraft
 	}
 
-	first := fmt.Sprintf("💡 [Inbox 建議 #%d]", batch.ID)
+	first := fmt.Sprintf("💡 [Inbox 建議 %s]", entityref.Format(entityref.Advice, batch.ID))
 	heading := suggestion.Heading()
 	if title, ok := DisplayTitle(&heading); ok {
 		first += " " + title
@@ -91,6 +93,6 @@ func FormatInboxAdviceNotification(batch AdviceBatch, suggestion AdviceAnalysisR
 // FormatResolvedAdviceNotice is the short home notice of a finished advice, at most maxLen runes. It names the advice id
 // and the source, not the advice content.
 func FormatResolvedAdviceNotice(batch AdviceBatch, maxLen int) string {
-	text := fmt.Sprintf("💡 [Inbox 建議 #%d]\n來源：%s\n\n這則建議已結束，因為你已在來源聊天處理。", batch.ID, sourceLabel(batch))
+	text := fmt.Sprintf("💡 [Inbox 建議 %s]\n來源：%s\n\n這則建議已結束，因為你已在來源聊天處理。", entityref.Format(entityref.Advice, batch.ID), sourceLabel(batch))
 	return takeRunes(text, maxLen)
 }

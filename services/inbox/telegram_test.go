@@ -96,7 +96,7 @@ func Test_ButtonData_RoundTrip(t *testing.T) {
 //	Scenario: 按鈕結果的回答與鍵盤標記與 Rust 一致（go-inbox-candidates: Digest and inbox API parity）
 //	  Given 被允許的使用者按下進 todo／略過，結果為成功、已處理、處理中、找不到、失敗
 //	  When 處理按鈕
-//	  Then 回答依序為「已加入待辦 #12」「已略過」「這則已處理過」「處理中」「找不到這則訊息」「加入待辦失敗，請到控制台查看」（最後一個是彈窗，不洩漏原因）；成功／略過／已處理會把該列換成單顆 inbox:done 狀態按鈕，其餘不動鍵盤
+//	  Then 回答依序為「已加入待辦 T-12」「已略過」「這則已處理過」「處理中」「找不到這則訊息」「加入待辦失敗，請到控制台查看」（最後一個是彈窗，不洩漏原因）；成功／略過／已處理會把該列換成單顆 inbox:done 狀態按鈕，其餘不動鍵盤
 func Test_Buttons_AnswerAndMarkTheKeyboard(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -107,7 +107,7 @@ func Test_Buttons_AnswerAndMarkTheKeyboard(t *testing.T) {
 		alert     bool
 		wantLabel string
 	}{
-		{name: "added", data: "inbox:add:-100777:42:9001", add: &adderFake{reference: "12"}, dismiss: &dismisserFake{}, answer: "已加入待辦 #12", wantLabel: "✅ 已加入待辦 #12"},
+		{name: "added", data: "inbox:add:-100777:42:9001", add: &adderFake{reference: "12"}, dismiss: &dismisserFake{}, answer: "已加入待辦 T-12", wantLabel: "✅ 已加入待辦 T-12"},
 		{name: "added with a link as reference", data: "inbox:add:-100777:42:9001", add: &adderFake{reference: "https://example.test/1"}, dismiss: &dismisserFake{}, answer: "已加入待辦 https://example.test/1", wantLabel: "✅ 已加入待辦 https://example.test/1"},
 		{name: "dismissed", data: "inbox:dismiss:-100777:42:9001", add: &adderFake{}, dismiss: &dismisserFake{}, answer: "已略過", wantLabel: "⏭ 已略過"},
 		{name: "already processed", data: "inbox:add:-100777:42:9001", add: &adderFake{err: domain.ErrAlreadyProcessed}, dismiss: &dismisserFake{}, answer: "這則已處理過", wantLabel: "✔ 已處理過"},

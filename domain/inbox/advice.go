@@ -2,8 +2,9 @@ package inbox
 
 import (
 	"fmt"
-	"strconv"
 	"time"
+
+	"telebrain/domain/entityref"
 )
 
 // AdviceStatus is the state of an advice batch.
@@ -72,15 +73,15 @@ type AdviceBatch struct {
 // HasTodo reports whether the advice is linked to a todo.
 func (batch AdviceBatch) HasTodo() bool { return len(batch.TodoIDs) > 0 }
 
-// TodoLabel is how the todos of an advice are named in a short line: "#12" for one, "#12 等 2 筆" for several.
+// TodoLabel is how the todos of an advice are named in a short line: "T-12" for one, "T-12 等 2 筆" for several.
 func TodoLabel(ids []int64) string {
 	switch len(ids) {
 	case 0:
 		return ""
 	case 1:
-		return "#" + strconv.FormatInt(ids[0], 10)
+		return entityref.Format(entityref.Todo, ids[0])
 	default:
-		return fmt.Sprintf("#%d 等 %d 筆", ids[0], len(ids))
+		return fmt.Sprintf("%s 等 %d 筆", entityref.Format(entityref.Todo, ids[0]), len(ids))
 	}
 }
 

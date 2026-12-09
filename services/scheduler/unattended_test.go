@@ -91,7 +91,7 @@ func Test_Unattended_UnusableHomeIsReported(t *testing.T) {
 	f.scheduler().Tick(t.Context())
 
 	texts := strings.Join(f.messenger.texts(), "|")
-	if len(f.backend.sessions) != 0 || !strings.Contains(texts, "排程 #1（t）觸發失敗：\n家不是資料夾") || !strings.Contains(texts, "followup #1（查 CI）執行失敗：家不是資料夾") {
+	if len(f.backend.sessions) != 0 || !strings.Contains(texts, "排程 S-1（t）觸發失敗：\n家不是資料夾") || !strings.Contains(texts, "followup F-1（查 CI）執行失敗：家不是資料夾") {
 		t.Fatalf("sessions %d, sent %q", len(f.backend.sessions), texts)
 	}
 }

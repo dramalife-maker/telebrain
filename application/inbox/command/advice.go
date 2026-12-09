@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strconv"
+	"strings"
 	"time"
 
 	"telebrain/domain/inbox"
@@ -14,9 +16,9 @@ type AdviceOutcome int
 
 // Outcomes of AcceptAdvice.
 const (
-	// AdviceAdded is a source added to the todos now; Ref is its reference.
+	// AdviceAdded is a source added to the todos now; Ref is the todo id as digits.
 	AdviceAdded AdviceOutcome = iota
-	// AdviceAlreadyAdded is an advice whose source is already a todo; Ref is its reference.
+	// AdviceAlreadyAdded is an advice whose source is already a todo; Ref is the id of its latest todo as digits.
 	AdviceAlreadyAdded
 	// AdviceProcessing is an add of the source that is still in progress.
 	AdviceProcessing
@@ -65,7 +67,7 @@ func (command *AcceptAdvice) Handle(ctx context.Context, id int64) (AdviceAccept
 	case !advice.Open():
 		return AdviceAccepted{Outcome: AdviceInvalidState}, nil
 	case advice.HasTodo():
-		return AdviceAccepted{Outcome: AdviceAlreadyAdded, Ref: inbox.TodoLabel(advice.TodoIDs)}, nil
+		return AdviceAccepted{Outcome: AdviceAlreadyAdded, Ref: strconv.FormatInt(advice.TodoIDs[len(advice.TodoIDs)-1], 10)}, nil
 	}
 	source, owned, err := command.advice.LatestOwnedInbound(ctx, id)
 	if err != nil {
@@ -131,7 +133,7 @@ func (command *AcceptAdvice) record(ctx context.Context, id int64, reference str
 	if !written {
 		return AdviceAccepted{Outcome: AdviceInvalidState}, nil
 	}
-	return AdviceAccepted{Outcome: outcome, Ref: reference}, nil
+	return AdviceAccepted{Outcome: outcome, Ref: strings.TrimPrefix(reference, "#")}, nil
 }
 
 // adopt takes the todo of a source that was already added from the digest as the todo of the advice.

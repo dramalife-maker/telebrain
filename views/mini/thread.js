@@ -146,7 +146,7 @@ async function miniThreadOpen(advice) {
     }
   });
 
-  miniOpenSheet('討論 · 建議 #' + advice.id, body, () => {
+  miniOpenSheet('討論 · 建議 ' + formatEntityRef('advice', advice.id), body, () => {
     thread.closed = true;
     clearInterval(thread.timer);
   });

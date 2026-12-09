@@ -20,11 +20,11 @@ func Test_Line(t *testing.T) {
 	active := followup.Followup{ID: 3, Title: "查 CI", Prompt: "看 pipeline", ChatID: -100, NextRun: next, IntervalSeconds: 300, AgentType: "fake", Status: followup.StatusActive}
 	done := followup.Followup{ID: 4, Title: "查", Prompt: strings.Repeat("長", 70), ChatID: -100, ThreadID: &thread, NextRun: next, IntervalSeconds: 60, AttemptCount: 2, AgentType: "fake", AgentModel: &model, Status: followup.StatusDone, ResultSummary: &summary}
 
-	if got, want := followup.Line(active, false), "#3 查 CI → 下次 2026-08-01 01:10:00 UTC · every 300s · attempt 0 · chat=-100 · agent=fake · prompt=看 pipeline"; got != want {
+	if got, want := followup.Line(active, false), "F-3 查 CI → 下次 2026-08-01 01:10:00 UTC · every 300s · attempt 0 · chat=-100 · agent=fake · prompt=看 pipeline"; got != want {
 		t.Fatalf("active = %q, want %q", got, want)
 	}
 	listed := followup.Line(done, true)
-	if want := "#4 [done] 查 → 下次 2026-08-01 01:10:00 UTC · every 60s · attempt 2 · chat=-100 thread=7 · agent=fake/fast · prompt=" + strings.Repeat("長", 60) + "… · result=好了"; listed != want {
+	if want := "F-4 [done] 查 → 下次 2026-08-01 01:10:00 UTC · every 60s · attempt 2 · chat=-100 thread=7 · agent=fake/fast · prompt=" + strings.Repeat("長", 60) + "… · result=好了"; listed != want {
 		t.Fatalf("done = %q, want %q", listed, want)
 	}
 	if whole := followup.Line(done, false); !strings.Contains(whole, strings.Repeat("長", 70)) {

@@ -4,7 +4,9 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
+	"telebrain/application/inbox/command"
 	"telebrain/domain/todo"
 )
 
@@ -182,5 +184,28 @@ func Test_Advice_DismissedAndResolvedKeepTheirStateWhenLinked(t *testing.T) {
 
 	if got := []string{f.resolution(dismissed), f.resolution(resolved)}; !slices.Equal(got, []string{"open", "reeval"}) || statusOf(f.ctx, t, f.advice, dismissed).DismissedAt == nil || len(f.listed()) != 0 {
 		t.Fatalf("resolutions %v, listed %v", got, f.listed())
+	}
+}
+
+// Feature: 收件匣加入待辦的 ref
+//
+//	Scenario: 建議已連著多筆待辦時，加入待辦回 AlreadyAdded 與最近一筆待辦的純數字 ref（entity-id-prefix: Prefixed ids supersede bare #N in other specs）
+//	  Given 建議連著待辦一與待辦二
+//	  When 按加入待辦
+//	  Then 回 AlreadyAdded，ref 是待辦二的純數字（不是「T-1 等 2 筆」或帶 #）
+//
+// spectra-scenario: entity-id-prefix / Console and Mini App show the same id as the AI
+func Test_Advice_AcceptReplyCarriesThePlainNumberOfTheLatestTodo(t *testing.T) {
+	f := newFollowFixture(t)
+	advice, _ := f.linked(1)
+	second, err := f.createFor(advice)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	accepted, acceptErr := command.NewAcceptAdvice(f.advice, nil, nil, nil, func() time.Time { return adviceNow }).Handle(f.ctx, advice)
+
+	if acceptErr != nil || accepted.Outcome != command.AdviceAlreadyAdded || accepted.Ref != itoa(second) {
+		t.Fatalf("accepted %+v %v, want the plain number %d", accepted, acceptErr, second)
 	}
 }

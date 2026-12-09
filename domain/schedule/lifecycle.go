@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"telebrain/domain/entityref"
 )
 
 // ErrNothingToChange is an edit that carries no field to change.
@@ -13,7 +15,9 @@ var ErrNothingToChange = errors.New("沒有帶任何要改的欄位")
 type NotFoundError struct{ ID int64 }
 
 // Error implements error.
-func (err *NotFoundError) Error() string { return fmt.Sprintf("找不到排程 #%d", err.ID) }
+func (err *NotFoundError) Error() string {
+	return fmt.Sprintf("找不到排程 %s", entityref.Format(entityref.Schedule, err.ID))
+}
 
 // FinishedError is an action on a schedule that is already done.
 type FinishedError struct {
@@ -23,7 +27,7 @@ type FinishedError struct {
 
 // Error implements error.
 func (err *FinishedError) Error() string {
-	return fmt.Sprintf("排程 #%d 已經是 %s", err.ID, err.Status)
+	return fmt.Sprintf("排程 %s 已經是 %s", entityref.Format(entityref.Schedule, err.ID), err.Status)
 }
 
 // PauseResult is what pausing a schedule did.

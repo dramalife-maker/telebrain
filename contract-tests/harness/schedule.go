@@ -311,11 +311,11 @@ func AgentScheduleFailRule(match, message string) Rule {
 
 // ParseScheduleIDFromMCP extracts the first "#N" schedule id from an MCP create/list line.
 func ParseScheduleIDFromMCP(text string) (int64, bool) {
-	index := strings.Index(text, "#")
+	index := strings.Index(text, "S-")
 	if index < 0 {
 		return 0, false
 	}
-	rest := text[index+1:]
+	rest := text[index+2:]
 	var id int64
 	for _, character := range rest {
 		if character < '0' || character > '9' {

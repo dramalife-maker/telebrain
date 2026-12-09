@@ -59,10 +59,12 @@ func newAcceptFixture(t *testing.T) *adviceAcceptFixture {
 
 // Feature: 主動建議加入待辦
 //
+// spectra-scenario: entity-id-prefix / Console and Mini App show the same id as the AI
+//
 //	Scenario: 沒有候選列的建議也能加入待辦：以原始訊息建立候選、呼叫目的地、把 ref 寫回建議；再按一次回 AlreadyAdded 且不再呼叫目的地（go-inbox-advice: Telegram add-to-todo from the Advice notice）
 //	  Given 一個 sent 建議持有訊息 7，沒有對應的候選
 //	  When 加入待辦兩次
-//	  Then 第一次 Added 帶 ref #1，建議連到待辦 1，候選為 captured；第二次 AlreadyAdded；目的地只被呼叫一次
+//	  Then 第一次 Added 帶純數字 ref 1（目的地回 #1 也去掉 #），建議連到待辦 1，候選為 captured；第二次 AlreadyAdded 帶 ref 1；目的地只被呼叫一次
 func Test_AcceptAdvice_AddsASourceThatHasNoCandidate(t *testing.T) {
 	fixture := newAcceptFixture(t)
 
@@ -71,7 +73,7 @@ func Test_AcceptAdvice_AddsASourceThatHasNoCandidate(t *testing.T) {
 
 	advice, _ := fixture.advice.Get(fixture.ctx, fixture.id)
 	candidate, _ := fixture.candidates.FindByKey(fixture.ctx, -100, "42", 7)
-	if firstErr != nil || secondErr != nil || first.Outcome != command.AdviceAdded || first.Ref != "#1" || second.Outcome != command.AdviceAlreadyAdded || second.Ref != "#1" {
+	if firstErr != nil || secondErr != nil || first.Outcome != command.AdviceAdded || first.Ref != "1" || second.Outcome != command.AdviceAlreadyAdded || second.Ref != "1" {
 		t.Fatalf("first %+v %v, second %+v %v", first, firstErr, second, secondErr)
 	}
 	if !slices.Equal(advice.TodoIDs, []int64{1}) || candidate.Status != inbox.Captured || fixture.sink.calls() != 1 {
@@ -84,7 +86,7 @@ func Test_AcceptAdvice_AddsASourceThatHasNoCandidate(t *testing.T) {
 //	Scenario: 來源已被 digest 按鈕加入待辦時，補寫建議的 todo_ref 並回 AlreadyAdded，不再呼叫目的地（go-inbox-advice: Advice state writes are conditional）
 //	  Given 一個 sent 建議，其來源訊息 7 的候選已是 captured、todo_ref 為 #5
 //	  When 加入待辦
-//	  Then 回 AlreadyAdded 帶 #5；建議的 todo_ref 為 #5；目的地沒有被呼叫
+//	  Then 回 AlreadyAdded 帶純數字 ref 5；建議連到待辦；目的地沒有被呼叫
 func Test_AcceptAdvice_BackfillsTheTodoRefOfACapturedSource(t *testing.T) {
 	fixture := newAcceptFixture(t)
 	text, title := "請安排簡報", "工作群"
@@ -102,7 +104,7 @@ func Test_AcceptAdvice_BackfillsTheTodoRefOfACapturedSource(t *testing.T) {
 	result, err := fixture.accept.Handle(fixture.ctx, fixture.id)
 
 	advice, _ := fixture.advice.Get(fixture.ctx, fixture.id)
-	if err != nil || result.Outcome != command.AdviceAlreadyAdded || result.Ref != "#"+secondRef || !slices.Equal(advice.TodoIDs, []int64{secondID}) || fixture.sink.calls() != 0 {
+	if err != nil || result.Outcome != command.AdviceAlreadyAdded || result.Ref != secondRef || !slices.Equal(advice.TodoIDs, []int64{secondID}) || fixture.sink.calls() != 0 {
 		t.Fatalf("result %+v %v, advice %+v, calls %d", result, err, advice, fixture.sink.calls())
 	}
 }

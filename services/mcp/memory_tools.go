@@ -12,6 +12,7 @@ import (
 
 	"telebrain/application/memory/command"
 	"telebrain/application/memory/query"
+	"telebrain/domain/entityref"
 	"telebrain/domain/memory"
 )
 
@@ -161,7 +162,7 @@ func (tools *MemoryTools) Add(ctx context.Context, arguments MemoryAddArguments)
 		return memoryWriteMessage(err, "memory_remove")
 	}
 	tools.notifier.Added(ctx, stored.Content, stored.Scope)
-	return fmt.Sprintf("已新增長期記憶 #%d。", stored.ID) + tools.similarNote(ctx, stored)
+	return fmt.Sprintf("已新增長期記憶 %s。", entityref.Format(entityref.Memory, stored.ID)) + tools.similarNote(ctx, stored)
 }
 
 // similarNote is the line naming the visible memories, expired ones included, that resemble added; empty when none
@@ -190,7 +191,7 @@ func (tools *MemoryTools) similarNote(ctx context.Context, added memory.Memory) 
 
 // memoryLine is the one-line name of a memory: id, global mark, tag and display title.
 func memoryLine(stored memory.Memory) string {
-	line := fmt.Sprintf("#%d ", stored.ID)
+	line := fmt.Sprintf("%s ", entityref.Format(entityref.Memory, stored.ID))
 	if stored.IsGlobal() {
 		line += "[全域] "
 	}
@@ -266,7 +267,7 @@ func memoryBlock(stored memory.Memory, active []memory.Memory, today string) str
 	}
 	names := make([]string, 0, len(related))
 	for _, one := range related {
-		names = append(names, fmt.Sprintf("#%d %s", one.ID, one.DisplayTitle()))
+		names = append(names, fmt.Sprintf("%s %s", entityref.Format(entityref.Memory, one.ID), one.DisplayTitle()))
 	}
 	return block + "\n相關：" + strings.Join(names, "、")
 }
@@ -317,7 +318,7 @@ func (tools *MemoryTools) Update(ctx context.Context, arguments MemoryUpdateArgu
 		return memoryWriteMessage(err, "memory_remove", arguments.MemoryID)
 	}
 	tools.notifier.Updated(ctx, updated.Content, updated.Scope)
-	return fmt.Sprintf("已更新長期記憶 #%d：%s", arguments.MemoryID, updated.Content)
+	return fmt.Sprintf("已更新長期記憶 %s：%s", entityref.Format(entityref.Memory, arguments.MemoryID), updated.Content)
 }
 
 // Remove deletes a memory of exactly the caller's scope.
@@ -336,7 +337,7 @@ func (tools *MemoryTools) Remove(ctx context.Context, arguments MemoryRemoveArgu
 	if !removed {
 		return notFoundMemoryMessage(arguments.MemoryID)
 	}
-	return fmt.Sprintf("已刪除長期記憶 #%d。", arguments.MemoryID)
+	return fmt.Sprintf("已刪除長期記憶 %s。", entityref.Format(entityref.Memory, arguments.MemoryID))
 }
 
 func notFoundMemoryMessage(id int64) string { return memory.NotFoundText(id) }

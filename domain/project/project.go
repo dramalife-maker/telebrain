@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"telebrain/domain/entityref"
 )
 
 // Project is a registered project.
@@ -54,7 +56,7 @@ func NotFoundName(name string) error {
 
 // NotFoundID is the failure of an id no project has.
 func NotFoundID(id int64) error {
-	return &Error{message: fmt.Sprintf("找不到專案 #%d。", id), notFound: true}
+	return &Error{message: fmt.Sprintf("找不到專案 %s。", entityref.Format(entityref.Project, id)), notFound: true}
 }
 
 // DuplicateName is the failure of a name another project already has.

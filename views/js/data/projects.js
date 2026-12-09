@@ -277,7 +277,7 @@ function buildProjectSection(project) {
 
 function confirmDeleteProject(project) {
   openConfirmDialog({
-    title: '刪除專案『' + (project.name || '#' + project.id) + '』？',
+    title: '刪除專案『' + (project.name || formatEntityRef('project', project.id)) + '』？',
     body: '只會從 telebrain 移除這個專案的設定，不會刪除資料夾裡的檔案。無法復原。',
     confirmLabel: '刪除',
     danger: true,

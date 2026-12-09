@@ -97,22 +97,22 @@ func Test_Commands_Remember_Lifecycle(t *testing.T) {
 	removed := run("/remember remove 1", "11")
 	empty := run("/remember list", "13")
 
-	if added != "已新增長期記憶 #1：回覆要短" || global != "已新增長期記憶 #2：全域規則" || other != "已新增長期記憶 #3：另一個話題的事" {
+	if added != "已新增長期記憶 M-1：回覆要短" || global != "已新增長期記憶 M-2：全域規則" || other != "已新增長期記憶 M-3：另一個話題的事" {
 		t.Fatalf("add replies: %q %q %q", added, global, other)
 	}
 	if !stored.Scope.Equal(memory.Scope{ChatID: text("1001"), ThreadID: text("11")}) || !globalStored.IsGlobal() {
 		t.Fatalf("scopes: %+v %+v", stored.Scope, globalStored.Scope)
 	}
-	if list != "#1: 回覆要短\n#2: [全域] 全域規則" {
+	if list != "M-1: 回覆要短\nM-2: [全域] 全域規則" {
 		t.Fatalf("list = %q", list)
 	}
-	if updated != "已更新長期記憶 #1：回覆要更短" || updatedGlobal != "已更新長期記憶 #2：全域改過" {
+	if updated != "已更新長期記憶 M-1：回覆要更短" || updatedGlobal != "已更新長期記憶 M-2：全域改過" {
 		t.Fatalf("update replies: %q %q", updated, updatedGlobal)
 	}
-	if hidden != "錯誤：找不到長期記憶 #3。" || hiddenRemove != "錯誤：找不到長期記憶 #3。" || unknown != "錯誤：找不到長期記憶 #99。" {
+	if hidden != "錯誤：找不到長期記憶 M-3。" || hiddenRemove != "錯誤：找不到長期記憶 M-3。" || unknown != "錯誤：找不到長期記憶 M-99。" {
 		t.Fatalf("hidden: %q %q %q", hidden, hiddenRemove, unknown)
 	}
-	if removed != "已刪除長期記憶 #1。" || empty != "#2: [全域] 全域改過" {
+	if removed != "已刪除長期記憶 M-1。" || empty != "M-2: [全域] 全域改過" {
 		t.Fatalf("removed = %q, list from a topic with only the global one = %q", removed, empty)
 	}
 }
@@ -171,3 +171,33 @@ func Test_Commands_UnsupportedUnknownAndBadQuote(t *testing.T) {
 }
 
 func text(value string) *string { return &value }
+
+// Feature: 斜線指令執行
+//
+//	Scenario: /remember update|remove 接受 M-N、m-N、#N 與數字；別種編號回錯誤且不動記憶（entity-id-prefix: Id inputs accept prefixed and bare forms）
+//	  Given 話題 11 的三筆記憶
+//	  When 以 M-1 更新、以 #2 與 3 刪除，再以 S-1、T-1 更新與刪除
+//	  Then 前者成功；後者回「錯誤：S-1 是排程編號，這裡要記憶編號（M-…）」等，記憶沒變
+//
+// spectra-scenario: entity-id-prefix / Id inputs accept prefixed and bare forms
+func Test_Commands_Remember_AcceptsPrefixedIDs(t *testing.T) {
+	runner, _, repository := newRunner(t)
+	run := func(text string) string { return runner.Run(t.Context(), topicMessage(text, "11")) }
+	for _, content := range []string{"一", "二", "三"} {
+		run("/remember add " + content)
+	}
+
+	updated := run("/remember update M-1 一改")
+	removedHash := run("/remember remove #2")
+	removedBare := run("/remember remove 3")
+	refusedRemove := run("/remember remove S-1")
+	refusedUpdate := run("/remember update T-1 不該改")
+
+	stored, _ := repository.Get(t.Context(), 1)
+	if updated != "已更新長期記憶 M-1：一改" || removedHash != "已刪除長期記憶 M-2。" || removedBare != "已刪除長期記憶 M-3。" {
+		t.Fatalf("updated %q, removed %q %q", updated, removedHash, removedBare)
+	}
+	if refusedRemove != "錯誤：S-1 是排程編號，這裡要記憶編號（M-…）" || refusedUpdate != "錯誤：T-1 是待辦編號，這裡要記憶編號（M-…）" || stored.Content != "一改" {
+		t.Fatalf("refused %q %q, memory 1 = %+v", refusedRemove, refusedUpdate, stored)
+	}
+}

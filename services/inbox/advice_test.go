@@ -254,7 +254,7 @@ func (fixture *adviceFixture) delivered(t *testing.T) domain.AdviceBatch {
 //	Scenario: 分析一次、送到主場一次，來源標籤與按鈕帶上，第二次 tick 不重送（go-inbox-advice: Proactive advice parity）
 //	  Given 白名單群組的一則請求，建議已啟用
 //	  When tick 兩次
-//	  Then 主場只收到一則通知：文字含「Inbox 建議 #」「來源：」「工作群」，按鈕為 advice:add:<id>，送到主場聊天；分析只跑一次；批次為 sent，帶訊息 id
+//	  Then 主場只收到一則通知：文字含「Inbox 建議 A-」「來源：」「工作群」，按鈕為 advice:add:<id>，送到主場聊天；分析只跑一次；批次為 sent，帶訊息 id
 //
 // spectra-scenario: inbox-proactive-advice / Request needs clarification
 func Test_AdviceRunner_DeliversOnceToTheHome(t *testing.T) {
@@ -271,7 +271,7 @@ func Test_AdviceRunner_DeliversOnceToTheHome(t *testing.T) {
 		t.Fatalf("delivered %d then %d, notices %d, analyzed %d, active %d", first, second, len(notices), analyzed, len(active))
 	}
 	notice := notices[0]
-	if !strings.Contains(notice.text, "Inbox 建議 #") || !strings.Contains(notice.text, "來源：") || !strings.Contains(notice.text, "工作群") || notice.chatID != homeChatID {
+	if !strings.Contains(notice.text, "Inbox 建議 A-") || !strings.Contains(notice.text, "來源：") || !strings.Contains(notice.text, "工作群") || notice.chatID != homeChatID {
 		t.Fatalf("notice = %+v", notice)
 	}
 	wantData := fmt.Sprintf("advice:add:%d", active[0].ID)
@@ -469,7 +469,7 @@ func Test_AdviceRunner_InboundOnlyCannotResolve(t *testing.T) {
 //	Scenario: 對方追問使建議更新時，編輯主場通知並回覆一則進展訊息，文字固定（go-inbox-advice: Proactive advice parity）
 //	  Given 已送出的建議，之後對方追問一則
 //	  When tick，群組重新評估把追問指派給該建議並更新摘要
-//	  Then 主場通知被編輯成新內容；對原通知回覆「建議 #<id> 有新進展：<摘要>」；該建議持有追問訊息；沒有新的建議通知
+//	  Then 主場通知被編輯成新內容；對原通知回覆「建議 A-<id> 有新進展：<摘要>」；該建議持有追問訊息；沒有新的建議通知
 func Test_AdviceRunner_CounterpartFollowUpPingsTheOperator(t *testing.T) {
 	fixture := newAdviceFixture(t)
 	advice := fixture.delivered(t)
@@ -487,7 +487,7 @@ func Test_AdviceRunner_CounterpartFollowUpPingsTheOperator(t *testing.T) {
 		t.Fatalf("replies %d, edits %d, notices %d", len(fixture.chat.replies), len(fixture.chat.edits), len(fixture.chat.notices()))
 	}
 	reply := fixture.chat.replies[0]
-	want := fmt.Sprintf("建議 #%d 有新進展：%s", advice.ID, summary)
+	want := fmt.Sprintf("建議 A-%d 有新進展：%s", advice.ID, summary)
 	if reply.text != want || reply.replyTo != *advice.SentMessageID || reply.chatID != homeChatID {
 		t.Fatalf("reply = %+v, want %q", reply, want)
 	}

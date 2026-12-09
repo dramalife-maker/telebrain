@@ -150,7 +150,7 @@ func Test_ShortLived_FollowupTokenCompletesOnlyItsOwnFollowup(t *testing.T) {
 	if !strings.Contains(other, "不是這次執行的 followup") || second.Status != followup.StatusActive || second.ResultSummary != nil {
 		t.Fatalf("completing another followup: %s, row %+v", other, second)
 	}
-	if !strings.Contains(own, "followup #1 已完成") || first.Status != followup.StatusDone || first.ResultSummary == nil || *first.ResultSummary != "好了" {
+	if !strings.Contains(own, "followup F-1 已完成") || first.Status != followup.StatusDone || first.ResultSummary == nil || *first.ResultSummary != "好了" {
 		t.Fatalf("completing its own: %s, row %+v", own, first)
 	}
 	if !ownRecorded || ownResult != "好了" || otherRecorded || takenTwice {

@@ -230,7 +230,7 @@ func Test_Inbox_Advice_CounterpartProgressPing(t *testing.T) {
 	forceAdviceTick(ctx, t, inst)
 
 	progress := inst.Bot.WaitDelivered(t, inst.ChatID, "有新進展", adviceTimeout)
-	want := "建議 #" + formatTodoID(float64(id)) + " 有新進展：" + summary
+	want := "建議 A-" + formatTodoID(float64(id)) + " 有新進展：" + summary
 	if progress.Text() != want {
 		t.Fatalf("progress = %q want %q", progress.Text(), want)
 	}

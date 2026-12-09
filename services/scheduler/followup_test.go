@@ -69,9 +69,10 @@ func (f *fixture) complete(t *testing.T, id int64, summary string) {
 //	Scenario: 到期的追蹤在全新 session 跑短命 agent，沒完成就累計次數並排下一次（go-heartbeat-followups: Followup parity）
 //	  Given 現在 2026-08-01 01:10 UTC；一筆到期的追蹤（model opus、間隔 300 秒）、一筆未到期、一筆已完成；agent 這一輪什麼都沒做
 //	  When tick 兩次
-//	  Then 只開一個新 session（不 resume、已關閉）；cwd 是 agent 的家、model 是追蹤指定的、MCP 伺服器帶入；prompt 含「這是 followup 自動追蹤（id=1）」、followup_complete 與 followup_id=1、原 prompt；到期那筆 attempt_count 為 1、next_run 是現在加 300 秒、仍是 active；聊天沒有收到任何訊息；第二次 tick 不再跑
+//	  Then 只開一個新 session（不 resume、已關閉）；cwd 是 agent 的家、model 是追蹤指定的、MCP 伺服器帶入；prompt 含「這是 followup 自動追蹤（id=F-1）」、followup_complete 與 followup_id=F-1、原 prompt；到期那筆 attempt_count 為 1、next_run 是現在加 300 秒、仍是 active；聊天沒有收到任何訊息；第二次 tick 不再跑
 //
 // spectra-scenario: async-mcp-followup / A due followup opens a fresh agent with telebrain MCP attached
+// spectra-scenario: entity-id-prefix / Ids given in prompts round-trip
 func Test_Followup_DueRunsAFreshAgentAndWaitsForTheNextRun(t *testing.T) {
 	f := newFixture(t)
 	model := "opus"
@@ -91,7 +92,7 @@ func Test_Followup_DueRunsAFreshAgentAndWaitsForTheNextRun(t *testing.T) {
 		t.Fatalf("options = %+v", options)
 	}
 	prompt := f.backend.prompts[0]
-	for _, want := range []string{"這是 followup 自動追蹤（id=1）", "telebrain 的 followup_complete", "followup_id=1", "chat_id=1001，不要帶 thread", "---\n\n看 pipeline"} {
+	for _, want := range []string{"這是 followup 自動追蹤（id=F-1）", "telebrain 的 followup_complete", "followup_id=F-1", "chat_id=1001，不要帶 thread", "---\n\n看 pipeline"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("prompt lacks %q: %q", want, prompt)
 		}
@@ -190,7 +191,7 @@ func Test_Followup_ProgressReplyIsDeliveredWithoutCompleting(t *testing.T) {
 //	Scenario: 執行失敗與非 end_turn 結束都通知聊天並計一次嘗試（go-heartbeat-followups: Followup parity）
 //	  Given 一筆 agent 無法解析的追蹤、一筆 agent 以 max_tokens 結束且說了「半截」的追蹤
 //	  When tick
-//	  Then 聊天收到「followup #1（查 CI）執行失敗：…」與「failed：stop_reason=max_tokens」附 agent 說的話；兩筆都 attempt_count 1 且仍 active；審計紀錄寫了 #1 的錯誤
+//	  Then 聊天收到「followup F-1（查 CI）執行失敗：…」與「failed：stop_reason=max_tokens」附 agent 說的話；兩筆都 attempt_count 1 且仍 active；審計紀錄寫了 F-1 的錯誤
 func Test_Followup_FailuresAreReportedAndCounted(t *testing.T) {
 	f := newFixture(t)
 	f.resolver.err["broken"] = errors.New("agent 壞了")
@@ -204,7 +205,7 @@ func Test_Followup_FailuresAreReportedAndCounted(t *testing.T) {
 	f.scheduler().Tick(t.Context())
 
 	texts := f.messenger.texts()
-	if len(texts) != 2 || texts[0] != "followup #1（查 CI）執行失敗：agent 壞了" || texts[1] != "failed：stop_reason=max_tokens\n\n半截" {
+	if len(texts) != 2 || texts[0] != "followup F-1（查 CI）執行失敗：agent 壞了" || texts[1] != "failed：stop_reason=max_tokens\n\n半截" {
 		t.Fatalf("sent %q", texts)
 	}
 	for _, id := range []int64{broken, stopped} {
@@ -212,7 +213,7 @@ func Test_Followup_FailuresAreReportedAndCounted(t *testing.T) {
 			t.Fatalf("followup %d = %+v", id, row)
 		}
 	}
-	if lines, _ := f.audit.Recent(t.Context(), 10); len(lines) != 1 || !strings.Contains(lines[0], "[followup #1 錯誤]") {
+	if lines, _ := f.audit.Recent(t.Context(), 10); len(lines) != 1 || !strings.Contains(lines[0], "[followup F-1 錯誤]") {
 		t.Fatalf("audit = %q", lines)
 	}
 }
@@ -222,7 +223,7 @@ func Test_Followup_FailuresAreReportedAndCounted(t *testing.T) {
 //	Scenario: 用滿 24 次嘗試仍沒完成就刪除並通知聊天（go-heartbeat-followups: Followup parity）
 //	  Given 一筆已嘗試 23 次的追蹤、一筆已嘗試 22 次的追蹤，agent 都沒完成
 //	  When tick
-//	  Then 23 次那筆被刪除、聊天收到「followup #1（查 CI）已放棄：連續 24 次未完成。」；22 次那筆仍 active 為 23 次，不通知
+//	  Then 23 次那筆被刪除、聊天收到「followup F-1（查 CI）已放棄：連續 24 次未完成。」；22 次那筆仍 active 為 23 次，不通知
 func Test_Followup_AbandonedAfterTheLastAttempt(t *testing.T) {
 	f := newFixture(t)
 	last := f.putFollowup(followup.Followup{AttemptCount: followup.MaxAttempts - 1})
@@ -230,7 +231,7 @@ func Test_Followup_AbandonedAfterTheLastAttempt(t *testing.T) {
 
 	f.scheduler().Tick(t.Context())
 
-	if texts := f.messenger.texts(); len(texts) != 1 || texts[0] != "followup #1（查 CI）已放棄：連續 24 次未完成。" {
+	if texts := f.messenger.texts(); len(texts) != 1 || texts[0] != "followup F-1（查 CI）已放棄：連續 24 次未完成。" {
 		t.Fatalf("sent %q", texts)
 	}
 	if !f.followupGone(t, last) || f.followup(t, earlier).Status != followup.StatusActive || f.followup(t, earlier).AttemptCount != followup.MaxAttempts-1 {

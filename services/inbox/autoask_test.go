@@ -180,7 +180,7 @@ func Test_AutoAsker_RejectsAQuestionThatFailsTheChecksOnlyOnce(t *testing.T) {
 	if len(fixture.sender.sent()) != 0 || len(fixture.writer.snapshots) != 1 || len(records) != 1 || records[0].Status != domain.OutboundRejected || records[0].Error == nil || *records[0].Error != "digits" {
 		t.Fatalf("sent %v, written %d, records %+v", fixture.sender.sent(), len(fixture.writer.snapshots), records)
 	}
-	if len(fixture.notifier.notices) != 1 || !fixture.notifier.notices[0].pause || strings.Contains(fixture.notifier.notices[0].text, "0912") || !strings.Contains(fixture.notifier.notices[0].text, "#") {
+	if len(fixture.notifier.notices) != 1 || !fixture.notifier.notices[0].pause || strings.Contains(fixture.notifier.notices[0].text, "0912") || !strings.Contains(fixture.notifier.notices[0].text, "建議 A-") {
 		t.Fatalf("notices %+v", fixture.notifier.notices)
 	}
 }
@@ -513,7 +513,7 @@ func Test_AutoAsker_SendsOneDigestAfterAnHourWithAutomaticSends(t *testing.T) {
 		t.Fatalf("notices at start %d, after the hour %v, same hour %d, quiet hour %d", atStart, afterTheHour, sameHour, len(fixture.notifier.notices))
 	}
 	digest := afterTheHour[0]
-	for _, want := range []string{"14:00–15:00", "工作群", goodQuestion, "建議 #", "2/3", "今天已代問 2/50"} {
+	for _, want := range []string{"14:00–15:00", "工作群", goodQuestion, "建議 A-", "2/3", "今天已代問 2/50"} {
 		if !strings.Contains(digest.text, want) {
 			t.Errorf("the digest lacks %q:\n%s", want, digest.text)
 		}

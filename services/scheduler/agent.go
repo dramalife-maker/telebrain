@@ -11,6 +11,7 @@ import (
 
 	domain "telebrain/domain/agent"
 	"telebrain/domain/chat"
+	"telebrain/domain/entityref"
 	"telebrain/domain/relay"
 	"telebrain/domain/schedule"
 	"telebrain/services/brain"
@@ -102,7 +103,7 @@ func (scheduler *Scheduler) failedWithTranscript(ctx context.Context, row schedu
 	if body == "" {
 		body = "（agent 沒有輸出文字）"
 	}
-	_ = scheduler.report(ctx, row, fmt.Sprintf("⏰ 排程 #%d（%s）%s\n%s", row.ID, label(row), headline, body))
+	_ = scheduler.report(ctx, row, fmt.Sprintf("⏰ 排程 %s（%s）%s\n%s", entityref.Format(entityref.Schedule, row.ID), label(row), headline, body))
 	detail := headline
 	if transcript != "" {
 		detail += "\n" + transcript
@@ -124,7 +125,7 @@ func (scheduler *Scheduler) deliverReply(ctx context.Context, row schedule.Sched
 			continue
 		}
 		slog.WarnContext(ctx, "could not send the file of a schedule", "id", row.ID, "file", brain.FileDisplayName(file.Path), "error", err)
-		notice := fmt.Sprintf("⏰ 排程 #%d（%s）檔案送出失敗：%s", row.ID, label(row), brain.FileDisplayName(file.Path))
+		notice := fmt.Sprintf("⏰ 排程 %s（%s）檔案送出失敗：%s", entityref.Format(entityref.Schedule, row.ID), label(row), brain.FileDisplayName(file.Path))
 		if reportErr := scheduler.report(ctx, row, notice); reportErr != nil && undelivered == nil {
 			undelivered = reportErr
 		}
@@ -140,7 +141,7 @@ func (scheduler *Scheduler) deliverText(ctx context.Context, row schedule.Schedu
 	}
 	slog.WarnContext(ctx, "the schedule output was refused, sending it as plain text", "id", row.ID, "format", reply.Format, "error", err)
 	headline := fmt.Sprintf("格式 %s 被 Telegram 拒絕，以純文字重送", reply.Format)
-	return scheduler.report(ctx, row, fmt.Sprintf("⏰ 排程 #%d（%s）%s\n%s", row.ID, label(row), headline, strings.TrimSpace(reply.Text)))
+	return scheduler.report(ctx, row, fmt.Sprintf("⏰ 排程 %s（%s）%s\n%s", entityref.Format(entityref.Schedule, row.ID), label(row), headline, strings.TrimSpace(reply.Text)))
 }
 
 // sendFile uploads a file the agent queued to the chat of the schedule.

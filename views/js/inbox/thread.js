@@ -196,7 +196,7 @@ async function renderAdviceThread(adviceId) {
   const title = document.createElement('h3');
   title.className = 'inbox-thread-title';
   const titleText = document.createElement('span');
-  titleText.append('和', assistantNameNode(), '討論 #' + adviceId);
+  titleText.append('和', assistantNameNode(), '討論 ' + formatEntityRef('advice', adviceId));
   title.appendChild(titleText);
 
   const countSpan = document.createElement('span');
@@ -207,7 +207,7 @@ async function renderAdviceThread(adviceId) {
 
   const sub = document.createElement('span');
   sub.className = 'inbox-thread-sub';
-  sub.textContent = `與 Telegram 的「建議 #${adviceId}」同一串，兩邊同步`;
+  sub.textContent = `與 Telegram 的「建議 ${formatEntityRef('advice', adviceId)}」同一串，兩邊同步`;
 
   head.append(title, sub);
 
@@ -257,7 +257,7 @@ async function renderAdviceThread(adviceId) {
   const label = document.createElement('label');
   label.htmlFor = 'inbox-thread-input';
   label.className = 'visually-hidden';
-  label.textContent = `回覆建議 #${adviceId}`;
+  label.textContent = `回覆建議 ${formatEntityRef('advice', adviceId)}`;
 
   const textarea = document.createElement('textarea');
   textarea.id = 'inbox-thread-input';

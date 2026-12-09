@@ -840,7 +840,7 @@ func Test_ScheduleHelpers_BuildAndParse(t *testing.T) {
 	if agentBody["agent_type"] != "fake" || agentBody["agent_model"] != "sonnet" {
 		t.Fatalf("agent asMap = %v", agentBody)
 	}
-	id, ok := ParseScheduleIDFromMCP("已建立排程 #12。\n#12 [personal] static 喝水")
+	id, ok := ParseScheduleIDFromMCP("已建立排程 S-12。\nS-12 [personal] static 喝水")
 	if !ok || id != 12 {
 		t.Fatalf("ParseScheduleIDFromMCP = %d %v", id, ok)
 	}
@@ -1260,7 +1260,7 @@ VALUES (1, 't', 'p', '1001', 'fake', '2099-01-01 00:00:00', 60),
 	if IsFollowupEpoch("2099-01-01 00:00:00") || IsFollowupEpoch("2026-08-01 09:00:00+08:00") || IsFollowupEpoch("") {
 		t.Fatal("IsFollowupEpoch accepted a time that is not the epoch")
 	}
-	id, err := ParseFollowupID("已建立 followup #42。\n#42 t")
+	id, err := ParseFollowupID("已建立 followup F-42。\nS-42 t")
 	if err != nil || id != 42 {
 		t.Fatalf("ParseFollowupID = %d, %v", id, err)
 	}

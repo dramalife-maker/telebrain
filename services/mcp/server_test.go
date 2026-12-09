@@ -77,7 +77,7 @@ func Test_Handler_CallsTool_WithNumericChatID(t *testing.T) {
 	broken := post(t, handler, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"mytodo_complete","arguments":{"todo_id":"x"}}}`)
 
 	row, err := fixture.todos.Get(context.Background(), 1)
-	if !strings.Contains(added, "已新增待辦 #1") || err != nil || row.SourceType == nil || *row.SourceType != "chat" {
+	if !strings.Contains(added, "已新增待辦 T-1") || err != nil || row.SourceType == nil || *row.SourceType != "chat" {
 		t.Fatalf("added: %s (row %+v, err %v)", added, row, err)
 	}
 	if !strings.Contains(broken, `"isError":true`) {

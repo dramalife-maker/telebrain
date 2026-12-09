@@ -13,6 +13,7 @@ import (
 	tododto "telebrain/application/todo/dto"
 	todoquery "telebrain/application/todo/query"
 	typequery "telebrain/application/todotype/query"
+	"telebrain/domain/entityref"
 	"telebrain/domain/todo"
 	"telebrain/domain/todosync"
 
@@ -78,7 +79,7 @@ func (tools *TodoTools) Add(ctx context.Context, arguments AddArguments) string 
 	if err != nil {
 		return writeMessage(err, arguments.AdviceID, 0)
 	}
-	return tools.card(ctx, actionAdd, id, fmt.Sprintf("已新增待辦 #%d", id))
+	return tools.card(ctx, actionAdd, id, fmt.Sprintf("已新增待辦 %s", entityref.Format(entityref.Todo, id)))
 }
 
 // List answers with one line per todo, or a notice when nothing matches.
@@ -157,7 +158,7 @@ func (tools *TodoTools) Update(ctx context.Context, arguments UpdateArguments) s
 	if err := tools.updateTodo.Handle(ctx, input); err != nil {
 		return writeMessage(err, adviceID, arguments.TodoID)
 	}
-	return tools.card(ctx, actionUpdate, arguments.TodoID, fmt.Sprintf("待辦 #%d 已更新。", arguments.TodoID))
+	return tools.card(ctx, actionUpdate, arguments.TodoID, fmt.Sprintf("待辦 %s 已更新。", entityref.Format(entityref.Todo, arguments.TodoID)))
 }
 
 // Start marks a todo as doing.
@@ -235,9 +236,9 @@ func (tools *TodoTools) changeStatus(ctx context.Context, id int64, status strin
 	}
 	switch {
 	case result.Changed:
-		return tools.card(ctx, action, id, fmt.Sprintf("待辦 #%d 已%s。", id, action.label))
+		return tools.card(ctx, action, id, fmt.Sprintf("待辦 %s 已%s。", entityref.Format(entityref.Todo, id), action.label))
 	case result.Exists:
-		return fmt.Sprintf("待辦 #%d 本來就是這個狀態，沒有改動。", id)
+		return fmt.Sprintf("待辦 %s 本來就是這個狀態，沒有改動。", entityref.Format(entityref.Todo, id))
 	default:
 		return notFoundMessage(id)
 	}
@@ -321,7 +322,9 @@ func optionalText(value *string) todo.OptionalString {
 	return todo.OptionalString{Set: true, Value: value}
 }
 
-func notFoundMessage(id int64) string { return fmt.Sprintf("錯誤：找不到待辦 #%d。", id) }
+func notFoundMessage(id int64) string {
+	return fmt.Sprintf("錯誤：找不到待辦 %s。", entityref.Format(entityref.Todo, id))
+}
 
 // writeMessage is the error answer of a failed write; adviceID and todoID name what a failure refers to.
 func writeMessage(err error, adviceID *int64, todoID int64) string {
@@ -344,7 +347,7 @@ func writeMessage(err error, adviceID *int64, todoID int64) string {
 	case errors.Is(err, todo.ErrInvalidStatus):
 		return "錯誤：狀態不正確。"
 	case errors.Is(err, todo.ErrUnknownAdvice) && adviceID != nil:
-		return fmt.Sprintf("錯誤：找不到建議 #%d。", *adviceID)
+		return fmt.Sprintf("錯誤：找不到建議 %s。", entityref.Format(entityref.Advice, *adviceID))
 	default:
 		return "錯誤：" + err.Error()
 	}
@@ -360,7 +363,7 @@ const completedLayout = "2006-01-02 15:04"
 
 // formatTodoLine is one line of mytodo_list and mytodo_completed.
 func formatTodoLine(row todo.Todo) string {
-	line := fmt.Sprintf("#%d [%s] %s", row.ID, row.Status, row.DisplayTitle())
+	line := fmt.Sprintf("%s [%s] %s", entityref.Format(entityref.Todo, row.ID), row.Status, row.DisplayTitle())
 	if row.TypeName != nil && *row.TypeName != "" {
 		line += fmt.Sprintf(" [類型 %s]", *row.TypeName)
 	}

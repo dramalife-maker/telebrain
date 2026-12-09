@@ -54,7 +54,7 @@ func Test_ResolvePath_Table(t *testing.T) {
 //	Scenario: 找不到專案的錯誤可被辨識，文字與 Rust 版一致（go-project-system-prompt: Project API parity）
 //	  Given 依名稱與依 id 找不到、名稱重複與名稱為空
 //	  When 取得錯誤文字與是否為找不到
-//	  Then 文字為「找不到專案 "x"。」「找不到專案 #7。」「已經有一個專案叫 "x" 了。」「name 不能是空的。」，只有前兩個是找不到
+//	  Then 文字為「找不到專案 "x"。」「找不到專案 P-7。」「已經有一個專案叫 "x" 了。」「name 不能是空的。」，只有前兩個是找不到
 func Test_Errors(t *testing.T) {
 	tests := []struct {
 		err          error
@@ -62,7 +62,7 @@ func Test_Errors(t *testing.T) {
 		wantNotFound bool
 	}{
 		{err: project.NotFoundName("x"), wantText: `找不到專案 "x"。`, wantNotFound: true},
-		{err: project.NotFoundID(7), wantText: "找不到專案 #7。", wantNotFound: true},
+		{err: project.NotFoundID(7), wantText: "找不到專案 P-7。", wantNotFound: true},
 		{err: project.DuplicateName("x"), wantText: `已經有一個專案叫 "x" 了。`},
 		{err: project.ErrEmptyName, wantText: "name 不能是空的。"},
 	}

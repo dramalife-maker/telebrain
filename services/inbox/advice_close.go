@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"telebrain/application/todo/dto"
+	"telebrain/domain/entityref"
 	domain "telebrain/domain/inbox"
 
 	"pkg/taipei"
@@ -20,7 +21,7 @@ type TodoCreator interface {
 }
 
 // todoTextPattern is the reply to the notice of an advice that became a todo: advice id, todo id and title.
-const todoTextPattern = "建議 #%d 已轉待辦 #%s：%s"
+const todoTextPattern = "建議 %s 已轉待辦 %s：%s"
 
 // taiwanDay is the date a re-evaluation prompt is told.
 func taiwanDay(now time.Time) string { return taipei.In(now).Format(time.DateOnly) }
@@ -84,5 +85,5 @@ func (runner *AdviceRunner) addTodo(ctx context.Context, adviceID int64, todo do
 		slog.ErrorContext(ctx, "inbox advice todo was created but not linked", "batch", adviceID, "todo", todoID, "error", err)
 		return
 	}
-	runner.replyToNotice(ctx, batch, fmt.Sprintf(todoTextPattern, adviceID, reference, todo.Title), now)
+	runner.replyToNotice(ctx, batch, fmt.Sprintf(todoTextPattern, entityref.Format(entityref.Advice, adviceID), displayReference(reference), todo.Title), now)
 }

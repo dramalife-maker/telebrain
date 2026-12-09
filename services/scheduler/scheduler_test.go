@@ -338,7 +338,7 @@ func Test_Tick_TwoSchedulersFireADueScheduleOnce(t *testing.T) {
 //	Scenario: 遲到超過允許時間就跳過、通知聊天並記 skipped，但仍推進到下一次（go-schedules: Scheduler execution parity）
 //	  Given 現在 2026-08-01 01:10 UTC，一筆原定 2026-07-31 23:00 UTC 的每日排程（晚了 2 小時 10 分鐘，上限 30 分鐘）
 //	  When tick
-//	  Then 聊天收到「排程 #1（喝水）錯過了：原定 2026-07-31 23:00:00 UTC，晚了 2 小時 10 分鐘，這次跳過。下次照常。」；不送出原文；記 skipped；next_run 推進到下一次
+//	  Then 聊天收到「排程 S-1（喝水）錯過了：原定 2026-07-31 23:00:00 UTC，晚了 2 小時 10 分鐘，這次跳過。下次照常。」；不送出原文；記 skipped；next_run 推進到下一次
 func Test_Tick_SkipsALateSchedule(t *testing.T) {
 	f := newFixture(t)
 	f.put(schedule.Schedule{ID: 1, Title: "喝水", Prompt: "記得喝水", Cron: "0 9 * * *", IsRecurring: true, NextRun: at("2026-07-31 23:00")})
@@ -347,7 +347,7 @@ func Test_Tick_SkipsALateSchedule(t *testing.T) {
 
 	row := f.get(t, 1)
 	texts := f.messenger.texts()
-	if len(texts) != 1 || texts[0] != "排程 #1（喝水）錯過了：原定 2026-07-31 23:00:00 UTC，晚了 2 小時 10 分鐘，這次跳過。下次照常。" {
+	if len(texts) != 1 || texts[0] != "排程 S-1（喝水）錯過了：原定 2026-07-31 23:00:00 UTC，晚了 2 小時 10 分鐘，這次跳過。下次照常。" {
 		t.Fatalf("sent %q", texts)
 	}
 	if *row.LastResult != "skipped" || row.LastError != nil || !row.NextRun.Equal(utc("2026-08-02 01:00")) {
@@ -360,7 +360,7 @@ func Test_Tick_SkipsALateSchedule(t *testing.T) {
 //	Scenario: 規則壞掉的週期排程被取消並寫稽核，不執行（go-schedules: Scheduler execution parity）
 //	  Given 一筆到期、cron 讀不懂的週期排程
 //	  When tick
-//	  Then 排程轉 done、稽核紀錄有「[排程 #1 已取消] …」，沒有送出任何訊息
+//	  Then 排程轉 done、稽核紀錄有「[排程 S-1 已取消] …」，沒有送出任何訊息
 func Test_Tick_CancelsAScheduleWithABrokenRule(t *testing.T) {
 	f := newFixture(t)
 	f.put(schedule.Schedule{ID: 1, Title: "壞", Prompt: "x", Cron: "每天九點", IsRecurring: true, NextRun: at("2026-08-01 01:00")})
@@ -368,7 +368,7 @@ func Test_Tick_CancelsAScheduleWithABrokenRule(t *testing.T) {
 	f.scheduler().Tick(t.Context())
 
 	lines, _ := f.audit.Recent(t.Context(), 10)
-	if f.get(t, 1).Status != "done" || len(f.messenger.texts()) != 0 || len(lines) != 1 || !strings.HasPrefix(lines[0], "[排程 #1 已取消] cron 規格看不懂：") {
+	if f.get(t, 1).Status != "done" || len(f.messenger.texts()) != 0 || len(lines) != 1 || !strings.HasPrefix(lines[0], "[排程 S-1 已取消] cron 規格看不懂：") {
 		t.Fatalf("status %s, sent %q, audit %q", f.get(t, 1).Status, f.messenger.texts(), lines)
 	}
 }
@@ -459,15 +459,15 @@ func Test_Tick_ReportsAgentFailures_Table(t *testing.T) {
 		wantNotice string
 		wantDetail string
 	}{
-		{name: "turn error", script: func(*fakeSession, string) (agent.Finished, error) { return agent.Finished{}, errors.New("agent boom") }, wantNotice: "排程 #1（t）觸發失敗：\nagent boom", wantDetail: "agent boom"},
+		{name: "turn error", script: func(*fakeSession, string) (agent.Finished, error) { return agent.Finished{}, errors.New("agent boom") }, wantNotice: "排程 S-1（t）觸發失敗：\nagent boom", wantDetail: "agent boom"},
 		{name: "no send_message", script: func(session *fakeSession, _ string) (agent.Finished, error) {
 			session.options.OnEvent(agent.Event{Kind: agent.EventText, Text: "我只是說說"})
 			return agent.Finished{StopReason: "end_turn"}, nil
-		}, wantNotice: "⏰ 排程 #1（t）failed：agent 沒有呼叫 send_message\n我只是說說", wantDetail: "failed：agent 沒有呼叫 send_message\n我只是說說"},
+		}, wantNotice: "⏰ 排程 S-1（t）failed：agent 沒有呼叫 send_message\n我只是說說", wantDetail: "failed：agent 沒有呼叫 send_message\n我只是說說"},
 		{name: "stop reason", script: func(*fakeSession, string) (agent.Finished, error) {
 			return agent.Finished{StopReason: "max_tokens"}, nil
-		}, wantNotice: "⏰ 排程 #1（t）failed：stop_reason=max_tokens\n（agent 沒有輸出文字）", wantDetail: "failed：stop_reason=max_tokens"},
-		{name: "unknown agent", resolveErr: errors.New(`agent "fake" 已停用`), wantNotice: "排程 #1（t）觸發失敗：\nagent \"fake\" 已停用", wantDetail: `agent "fake" 已停用`},
+		}, wantNotice: "⏰ 排程 S-1（t）failed：stop_reason=max_tokens\n（agent 沒有輸出文字）", wantDetail: "failed：stop_reason=max_tokens"},
+		{name: "unknown agent", resolveErr: errors.New(`agent "fake" 已停用`), wantNotice: "排程 S-1（t）觸發失敗：\nagent \"fake\" 已停用", wantDetail: `agent "fake" 已停用`},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -497,7 +497,7 @@ func ptr[T any](value T) *T { return &value }
 //	Scenario: 送出的格式被平台拒絕時以純文字重送，並遮蔽錯誤裡的 bot token（go-schedules: Schedule trigger failures are reported via chat）
 //	  Given agent 排入 richMessage 回覆，平台拒絕 richMessage
 //	  When tick
-//	  Then 聊天收到「⏰ 排程 #1（t）格式 richMessage 被 Telegram 拒絕，以純文字重送」加原文；結果記 ok
+//	  Then 聊天收到「⏰ 排程 S-1（t）格式 richMessage 被 Telegram 拒絕，以純文字重送」加原文；結果記 ok
 func Test_Tick_FallsBackToPlainText_WhenTheFormatIsRefused(t *testing.T) {
 	f := newFixture(t)
 	f.messenger.failFor = chat.FormatRichMessage
@@ -510,7 +510,7 @@ func Test_Tick_FallsBackToPlainText_WhenTheFormatIsRefused(t *testing.T) {
 	f.scheduler().Tick(t.Context())
 
 	texts := f.messenger.texts()
-	if len(texts) != 1 || texts[0] != "⏰ 排程 #1（t）格式 richMessage 被 Telegram 拒絕，以純文字重送\n**重點**" || *f.get(t, 1).LastResult != "ok" {
+	if len(texts) != 1 || texts[0] != "⏰ 排程 S-1（t）格式 richMessage 被 Telegram 拒絕，以純文字重送\n**重點**" || *f.get(t, 1).LastResult != "ok" {
 		t.Fatalf("sent %q, row %+v", texts, f.get(t, 1))
 	}
 }
@@ -539,7 +539,7 @@ func Test_Tick_RecordsAFailedDelivery_WithoutTheBotToken(t *testing.T) {
 //	Scenario: 立即執行 active 排程（含暫停中的）但不推進 next_run、不改 status、不改暫停狀態；回短字串並記 ok（go-schedules: Caller can force-execute an active schedule immediately without advancing lifecycle）
 //	  Given 一筆 active 的 static 排程與一筆暫停中的排程
 //	  When ExecuteNow 兩筆，再 ExecuteNow 不存在的與已結束的
-//	  Then 原文送出；回「已執行排程 #1（喝水）。」；next_run、status、paused_at 都不變且記 ok；不存在回「錯誤：找不到排程 #999。」；已結束回「錯誤：排程 #3 不是 active（目前 done）。」
+//	  Then 原文送出；回「已執行排程 S-1（喝水）。」；next_run、status、paused_at 都不變且記 ok；不存在回「錯誤：找不到排程 S-999。」；已結束回「錯誤：排程 S-3 不是 active（目前 done）。」
 func Test_ExecuteNow_DoesNotAdvanceTheLifecycle(t *testing.T) {
 	f := newFixture(t)
 	f.put(schedule.Schedule{ID: 1, Title: "喝水", Prompt: "記得喝水", Cron: "0 9 * * *", IsRecurring: true, NextRun: at("2026-08-02 01:00")})
@@ -553,7 +553,7 @@ func Test_ExecuteNow_DoesNotAdvanceTheLifecycle(t *testing.T) {
 	finished := runner.ExecuteNow(t.Context(), 3)
 
 	row, paused := f.get(t, 1), f.get(t, 2)
-	if first != "已執行排程 #1（喝水）。" || second != "已執行排程 #2（暫停）。" || missing != "錯誤：找不到排程 #999。" || finished != "錯誤：排程 #3 不是 active（目前 done）。" {
+	if first != "已執行排程 S-1（喝水）。" || second != "已執行排程 S-2（暫停）。" || missing != "錯誤：找不到排程 S-999。" || finished != "錯誤：排程 S-3 不是 active（目前 done）。" {
 		t.Fatalf("replies %q %q %q %q", first, second, missing, finished)
 	}
 	if texts := f.messenger.texts(); len(texts) != 2 || texts[0] != "記得喝水" || texts[1] != "暫停內容" {
@@ -569,7 +569,7 @@ func Test_ExecuteNow_DoesNotAdvanceTheLifecycle(t *testing.T) {
 //	Scenario: agent 排程執行失敗時通知聊天、記 failed 並回「錯誤：…」；之後成功就清掉原因（go-schedules: Schedule run outcome is recorded）
 //	  Given 一筆會失敗的 agent 排程
 //	  When ExecuteNow、修好後再 ExecuteNow
-//	  Then 第一次回「錯誤：排程 #1 執行失敗：agent boom」、聊天收到「排程 #1（t）觸發失敗：」、記 failed 與原因；第二次回「已執行排程 #1（t）。」、記 ok 且原因清掉
+//	  Then 第一次回「錯誤：排程 S-1 執行失敗：agent boom」、聊天收到「排程 S-1（t）觸發失敗：」、記 failed 與原因；第二次回「已執行排程 S-1（t）。」、記 ok 且原因清掉
 func Test_ExecuteNow_ReportsAFailureAndClearsItAfterASuccess(t *testing.T) {
 	f := newFixture(t)
 	f.backend.script = func(*fakeSession, string) (agent.Finished, error) { return agent.Finished{}, errors.New("agent boom") }
@@ -585,10 +585,10 @@ func Test_ExecuteNow_ReportsAFailureAndClearsItAfterASuccess(t *testing.T) {
 	succeeded := runner.ExecuteNow(t.Context(), 1)
 	okRow := f.get(t, 1)
 
-	if failed != "錯誤：排程 #1 執行失敗：agent boom" || succeeded != "已執行排程 #1（t）。" {
+	if failed != "錯誤：排程 S-1 執行失敗：agent boom" || succeeded != "已執行排程 S-1（t）。" {
 		t.Fatalf("replies %q, %q", failed, succeeded)
 	}
-	if texts := f.messenger.texts(); len(texts) != 2 || texts[0] != "排程 #1（t）觸發失敗：\nagent boom" || texts[1] != "好了" {
+	if texts := f.messenger.texts(); len(texts) != 2 || texts[0] != "排程 S-1（t）觸發失敗：\nagent boom" || texts[1] != "好了" {
 		t.Fatalf("sent %q", texts)
 	}
 	if *failedRow.LastResult != "failed" || *failedRow.LastError != "agent boom" || *okRow.LastResult != "ok" || okRow.LastError != nil {
@@ -644,7 +644,7 @@ func Test_Service_StartsTicksAndStops(t *testing.T) {
 	stop()
 	after := executor.ExecuteNow(t.Context(), 1)
 
-	if before != "錯誤：排程執行器未就緒。" || during != "已執行排程 #1（喝水）。" || after != "錯誤：排程執行器未就緒。" {
+	if before != "錯誤：排程執行器未就緒。" || during != "已執行排程 S-1（喝水）。" || after != "錯誤：排程執行器未就緒。" {
 		t.Fatalf("before %q, during %q, after %q", before, during, after)
 	}
 	if texts := f.messenger.texts(); len(texts) != 2 || texts[0] != "記得喝水" {

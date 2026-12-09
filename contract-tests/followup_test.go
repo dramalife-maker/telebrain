@@ -26,7 +26,7 @@ func Test_Followup_AddListCancel_AndNotInSchedules(t *testing.T) {
 		"chat_id":    strconv.FormatInt(inst.ChatID, 10),
 		"agent_type": "fake",
 	})
-	if !strings.Contains(added, "已建立 followup #") {
+	if !strings.Contains(added, "已建立 followup F-") {
 		t.Fatalf("followup_add = %q", added)
 	}
 	id, err := harness.ParseFollowupID(added)
@@ -34,7 +34,7 @@ func Test_Followup_AddListCancel_AndNotInSchedules(t *testing.T) {
 		t.Fatal(err)
 	}
 	listed := inst.CallTool(ctx, t, client, "followup_list", nil)
-	if !strings.Contains(listed, "#"+strconv.FormatInt(id, 10)) && !strings.Contains(listed, strconv.FormatInt(id, 10)) {
+	if !strings.Contains(listed, "F-"+strconv.FormatInt(id, 10)) && !strings.Contains(listed, strconv.FormatInt(id, 10)) {
 		t.Fatalf("followup_list missing id: %q", listed)
 	}
 	if !strings.Contains(listed, "300") && !strings.Contains(added, "300") {

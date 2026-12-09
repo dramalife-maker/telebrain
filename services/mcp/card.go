@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"telebrain/domain/entityref"
 	"telebrain/domain/todo"
 )
 
@@ -60,7 +61,7 @@ func statusLabel(status string) string {
 // buildCard renders the confirmation card of a todo; connector is the connector its type routes to, or nil.
 func buildCard(action cardAction, row todo.Todo, connector *todo.Connector) string {
 	lines := []string{
-		fmt.Sprintf("%s 已%s待辦 #%d", action.icon, action.label, row.ID),
+		fmt.Sprintf("%s 已%s待辦 %s", action.icon, action.label, entityref.Format(entityref.Todo, row.ID)),
 		escapeRichMarkdown(row.DisplayTitle()),
 	}
 	segments := []string{"狀態：" + statusLabel(row.Status)}

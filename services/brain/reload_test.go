@@ -65,7 +65,7 @@ func Test_Brain_Handle_InjectsVisibleMemoriesAfterBriefing(t *testing.T) {
 	_ = fixture.brain.Handle(t.Context(), message("ping"))
 
 	prompts := fixture.backend.snapshotPrompts()
-	wantList := memoryListPrefix + "[未分類]\n#1 [全域] 全域規則\n#2 主聊天的事"
+	wantList := memoryListPrefix + "[未分類]\nM-1 [全域] 全域規則\nM-2 主聊天的事"
 	if len(prompts) != 3 || !strings.Contains(prompts[0], "你是 telebrain 的協調者") || prompts[1] != wantList || prompts[2] != "[chat_id=1001 thread=]\nping" {
 		t.Fatalf("prompts = %q", prompts)
 	}
@@ -109,7 +109,7 @@ func Test_Brain_Handle_SkipsMemoryList_Table(t *testing.T) {
 		sessions := fixture.backend.sessions
 		homePrompts := strings.Join(promptsOf(fixture, 0), "\n")
 		generalPrompts := strings.Join(promptsOf(fixture, 1), "\n")
-		if len(sessions) != 2 || !strings.Contains(homePrompts, memoryListPrefix+"[未分類]\n#1 home 的事") || strings.Contains(generalPrompts, memoryListPrefix) {
+		if len(sessions) != 2 || !strings.Contains(homePrompts, memoryListPrefix+"[未分類]\nM-1 home 的事") || strings.Contains(generalPrompts, memoryListPrefix) {
 			t.Fatalf("home %q, General %q", homePrompts, generalPrompts)
 		}
 	})
@@ -371,8 +371,8 @@ func Test_Brain_Handle_InjectsTitleIndex(t *testing.T) {
 	_ = fixture.brain.Handle(t.Context(), message("ping"))
 
 	prompts := fixture.backend.snapshotPrompts()
-	want := memoryListPrefix + "[ProjectX]\n#2 ProjectX v2.3 部署時間（到 2026-12-12）\n#5 ProjectX 測試環境網址\n" +
-		"[部門]\n#4 部門例會地點\n[未分類]\n#1 " + untitled + "\n#3 [全域] 週報每週五交"
+	want := memoryListPrefix + "[ProjectX]\nM-2 ProjectX v2.3 部署時間（到 2026-12-12）\nM-5 ProjectX 測試環境網址\n" +
+		"[部門]\nM-4 部門例會地點\n[未分類]\nM-1 " + untitled + "\nM-3 [全域] 週報每週五交"
 	if len(prompts) != 3 || prompts[1] != want {
 		t.Fatalf("injection = %q, want %q", prompts, want)
 	}

@@ -23,7 +23,7 @@ func Test_ScheduleTools_Edit_TargetOutsideTheAllowlist_IsRejected(t *testing.T) 
 	if rejected != "錯誤：chat_id 不在允許清單內" || untouched.ChatID != 1001 {
 		t.Fatalf("rejected %q, stored %+v", rejected, untouched)
 	}
-	if !strings.HasPrefix(moved, "排程 #1 已更新。") || stored.ThreadID == nil || *stored.ThreadID != 77 {
+	if !strings.HasPrefix(moved, "排程 S-1 已更新。") || stored.ThreadID == nil || *stored.ThreadID != 77 {
 		t.Fatalf("moved %q, stored %+v", moved, stored)
 	}
 }
@@ -47,7 +47,7 @@ func Test_ScheduleTools_Add_RespectsTheAllowlist(t *testing.T) {
 	if rejected != "錯誤：chat_id 不在允許清單內" || len(stored) != 0 {
 		t.Fatalf("rejected %q, stored %d", rejected, len(stored))
 	}
-	if !strings.HasPrefix(accepted, "已建立排程 #1") || len(afterAccepted) != 1 || afterAccepted[0].ChatID != 1001 {
+	if !strings.HasPrefix(accepted, "已建立排程 S-1") || len(afterAccepted) != 1 || afterAccepted[0].ChatID != 1001 {
 		t.Fatalf("accepted %q, stored %+v", accepted, afterAccepted)
 	}
 }

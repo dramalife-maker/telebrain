@@ -125,15 +125,15 @@ func Test_Line_Table(t *testing.T) {
 		truncate bool
 		want     string
 	}{
-		{name: "active agent", row: base, want: "#5 [work] agent 晨會 (cron:0 9 * * *) → 下次 2026-08-02 01:00:00 UTC · chat=1001 agent=fake · prompt=整理待辦"},
-		{name: "paused", row: paused, want: "#5 [paused] [work] agent 晨會 (cron:0 9 * * *) → 下次 2026-08-02 01:00:00 UTC · chat=1001 agent=fake · prompt=整理待辦"},
-		{name: "done", row: done, want: "#5 [done] [work] agent 晨會 (cron:0 9 * * *) → 下次 2026-08-02 01:00:00 UTC · chat=1001 agent=fake · prompt=整理待辦"},
-		{name: "failed last run", row: failed, want: "#5 [work] agent 晨會 (cron:0 9 * * *) → 下次 2026-08-02 01:00:00 UTC · 上次 2026-08-01 02:00:00 UTC failed（boom） · chat=1001 agent=fake · prompt=整理待辦"},
-		{name: "thread and model", row: routed, want: "#5 [work] agent 晨會 (cron:0 9 * * *) → 下次 2026-08-02 01:00:00 UTC · chat=1001 thread=1348 agent=fake model=opus · prompt=整理待辦"},
-		{name: "static", row: static, want: "#5 [work] static 晨會 (cron:0 9 * * *) → 下次 2026-08-02 01:00:00 UTC · chat=1001 · prompt=整理待辦"},
-		{name: "one time without a next run", row: once, want: "#5 [work] agent 晨會 (once:2026-08-03 09:00) → 下次 未排定 UTC · chat=1001 agent=fake · prompt=整理待辦"},
-		{name: "long prompt in a list", row: long, truncate: true, want: "#5 [work] agent 晨會 (cron:0 9 * * *) → 下次 2026-08-02 01:00:00 UTC · chat=1001 agent=fake · prompt=" + strings.Repeat("字", 60) + "…"},
-		{name: "long prompt in one schedule", row: long, want: "#5 [work] agent 晨會 (cron:0 9 * * *) → 下次 2026-08-02 01:00:00 UTC · chat=1001 agent=fake · prompt=" + strings.Repeat("字", 70)},
+		{name: "active agent", row: base, want: "S-5 [work] agent 晨會 (cron:0 9 * * *) → 下次 2026-08-02 01:00:00 UTC · chat=1001 agent=fake · prompt=整理待辦"},
+		{name: "paused", row: paused, want: "S-5 [paused] [work] agent 晨會 (cron:0 9 * * *) → 下次 2026-08-02 01:00:00 UTC · chat=1001 agent=fake · prompt=整理待辦"},
+		{name: "done", row: done, want: "S-5 [done] [work] agent 晨會 (cron:0 9 * * *) → 下次 2026-08-02 01:00:00 UTC · chat=1001 agent=fake · prompt=整理待辦"},
+		{name: "failed last run", row: failed, want: "S-5 [work] agent 晨會 (cron:0 9 * * *) → 下次 2026-08-02 01:00:00 UTC · 上次 2026-08-01 02:00:00 UTC failed（boom） · chat=1001 agent=fake · prompt=整理待辦"},
+		{name: "thread and model", row: routed, want: "S-5 [work] agent 晨會 (cron:0 9 * * *) → 下次 2026-08-02 01:00:00 UTC · chat=1001 thread=1348 agent=fake model=opus · prompt=整理待辦"},
+		{name: "static", row: static, want: "S-5 [work] static 晨會 (cron:0 9 * * *) → 下次 2026-08-02 01:00:00 UTC · chat=1001 · prompt=整理待辦"},
+		{name: "one time without a next run", row: once, want: "S-5 [work] agent 晨會 (once:2026-08-03 09:00) → 下次 未排定 UTC · chat=1001 agent=fake · prompt=整理待辦"},
+		{name: "long prompt in a list", row: long, truncate: true, want: "S-5 [work] agent 晨會 (cron:0 9 * * *) → 下次 2026-08-02 01:00:00 UTC · chat=1001 agent=fake · prompt=" + strings.Repeat("字", 60) + "…"},
+		{name: "long prompt in one schedule", row: long, want: "S-5 [work] agent 晨會 (cron:0 9 * * *) → 下次 2026-08-02 01:00:00 UTC · chat=1001 agent=fake · prompt=" + strings.Repeat("字", 70)},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {

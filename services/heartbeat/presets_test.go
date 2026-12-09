@@ -218,7 +218,7 @@ func Test_Tick_StaleAdviceIsRemindedOncePerDay(t *testing.T) {
 	morning := len(f.runner.prompts)
 	f.tick(t, time.Date(2026, 11, 23, 10, 0, 0, 0, taipei.Location))
 
-	if morning != 1 || len(f.runner.prompts) != 1 || !strings.Contains(f.runner.prompts[0], "#215") {
+	if morning != 1 || len(f.runner.prompts) != 1 || !strings.Contains(f.runner.prompts[0], "A-215") {
 		t.Fatalf("morning calls %d, prompts %q", morning, f.runner.prompts)
 	}
 }
@@ -239,7 +239,7 @@ func Test_Tick_TwoFindingsMakeOneTurn(t *testing.T) {
 
 	_, turn := f.tick(t, f.now)
 
-	if turn != domain.Delivered || len(f.runner.prompts) != 1 || !strings.Contains(f.runner.prompts[0], "備 release note") || !strings.Contains(f.runner.prompts[0], "#215") || !strings.Contains(f.runner.prompts[0], domain.ToneInstruction) {
+	if turn != domain.Delivered || len(f.runner.prompts) != 1 || !strings.Contains(f.runner.prompts[0], "備 release note") || !strings.Contains(f.runner.prompts[0], "A-215") || !strings.Contains(f.runner.prompts[0], domain.ToneInstruction) {
 		t.Fatalf("turn %v, prompts %q", turn, f.runner.prompts)
 	}
 	if !f.store.has("todo:42", domain.DueSoon) || !f.store.has("advice:215", domain.InboxStale) || len(f.store.deliveries) != 1 {

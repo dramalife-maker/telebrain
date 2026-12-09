@@ -8,6 +8,7 @@ import (
 
 	followupcommand "telebrain/application/followup/command"
 	followupquery "telebrain/application/followup/query"
+	"telebrain/domain/entityref"
 	"telebrain/domain/followup"
 )
 
@@ -82,7 +83,7 @@ func (tools *FollowupTools) Add(ctx context.Context, arguments FollowupAddArgume
 	if err != nil {
 		return followupFailure(err)
 	}
-	return fmt.Sprintf("已建立 followup #%d。\n%s", row.ID, followup.Line(row, false))
+	return fmt.Sprintf("已建立 followup %s。\n%s", entityref.Format(entityref.Followup, row.ID), followup.Line(row, false))
 }
 
 // List shows up to 50 followups, one line each with the prompt cut to 60 characters.
@@ -108,9 +109,9 @@ func (tools *FollowupTools) Cancel(ctx context.Context, arguments FollowupIDArgu
 	case err != nil:
 		return followupFailure(err)
 	case !cancelled:
-		return fmt.Sprintf("錯誤：找不到可取消的 followup #%d。", arguments.FollowupID)
+		return fmt.Sprintf("錯誤：找不到可取消的 followup %s。", entityref.Format(entityref.Followup, arguments.FollowupID))
 	}
-	return fmt.Sprintf("followup #%d 已取消。", arguments.FollowupID)
+	return fmt.Sprintf("followup %s 已取消。", entityref.Format(entityref.Followup, arguments.FollowupID))
 }
 
 // forRun is the tools as the short-lived agent of followup id sees them: followup_complete finishes that followup only.
@@ -130,17 +131,17 @@ func (tools *FollowupTools) Complete(ctx context.Context, arguments FollowupComp
 	case tools.runID == 0:
 		return "錯誤：followup_complete 只給 followup 的執行 agent 使用。"
 	case arguments.FollowupID != tools.runID:
-		return fmt.Sprintf("錯誤：followup #%d 不是這次執行的 followup（#%d）。", arguments.FollowupID, tools.runID)
+		return fmt.Sprintf("錯誤：followup %s 不是這次執行的 followup（%s）。", entityref.Format(entityref.Followup, arguments.FollowupID), entityref.Format(entityref.Followup, tools.runID))
 	}
 	row, err := tools.complete.Handle(ctx, arguments.FollowupID, arguments.ResultSummary)
 	switch {
 	case err != nil:
 		return followupFailure(err)
 	case row == nil:
-		return fmt.Sprintf("錯誤：找不到可完成的 active followup #%d。", arguments.FollowupID)
+		return fmt.Sprintf("錯誤：找不到可完成的 active followup %s。", entityref.Format(entityref.Followup, arguments.FollowupID))
 	}
 	if tools.onResult != nil && row.ResultSummary != nil {
 		tools.onResult(row.ID, *row.ResultSummary)
 	}
-	return fmt.Sprintf("followup #%d 已完成。\n%s", row.ID, followup.Line(*row, false))
+	return fmt.Sprintf("followup %s 已完成。\n%s", entityref.Format(entityref.Followup, row.ID), followup.Line(*row, false))
 }

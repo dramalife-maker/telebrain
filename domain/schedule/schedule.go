@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"telebrain/domain/agent"
+	"telebrain/domain/entityref"
 )
 
 // Schedule kinds, spheres, statuses and run results.
@@ -334,8 +335,8 @@ func Line(row Schedule, truncate bool) string {
 	if runes := []rune(prompt); truncate && len(runes) > promptListLimit {
 		prompt = string(runes[:promptListLimit]) + "…"
 	}
-	return fmt.Sprintf("#%d%s [%s] %s %s (%s:%s) → 下次 %s UTC%s · %s%s · prompt=%s",
-		row.ID, state, row.Sphere, row.Kind, row.Title, recurrence, row.Cron, next, lastRun, destination, agent, prompt)
+	return fmt.Sprintf("%s%s [%s] %s %s (%s:%s) → 下次 %s UTC%s · %s%s · prompt=%s",
+		entityref.Format(entityref.Schedule, row.ID), state, row.Sphere, row.Kind, row.Title, recurrence, row.Cron, next, lastRun, destination, agent, prompt)
 }
 
 // errorPreview is the first line of a failure reason, cut to 80 characters.

@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"pkg/taipei"
+
+	"telebrain/domain/entityref"
 )
 
 // HabitInput is what the daily habit turn reads: the decisions of the day, the adopted habits in the order of their
@@ -80,7 +82,7 @@ func decisionLine(decision OwnerDecision) string {
 		if decision.Kind == KindFYI {
 			kind = "知會"
 		}
-		line += fmt.Sprintf(" | 建議 #%d %s（目前分類：%s）", *decision.AdviceID, sanitizeUntrustedField(decision.AdviceTitle), kind)
+		line += fmt.Sprintf(" | 建議 %s %s（目前分類：%s）", entityref.Format(entityref.Advice, *decision.AdviceID), sanitizeUntrustedField(decision.AdviceTitle), kind)
 	}
 	return line + " | " + decisionText(decision)
 }

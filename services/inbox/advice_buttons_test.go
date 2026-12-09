@@ -75,9 +75,9 @@ func Test_Buttons_AdviceRefusesAnUnauthorizedPresser(t *testing.T) {
 // Feature: 建議通知按鈕
 //
 //	Scenario: 加入待辦的按鈕結果：成功與已加入換成「已加入待辦」狀態鈕；處理中、各種不能加入的狀態與失敗各有回答（go-inbox-advice: Telegram add-to-todo from the Advice notice）
-//	  Given 授權使用者按 advice:add:5，加入待辦依序回 Added #12、AlreadyAdded、Processing、InvalidState、NoSource、NotFound、SourceMissing、Failed、資料庫錯誤
+//	  Given 授權使用者按 advice:add:5，加入待辦依序回 Added T-12、AlreadyAdded、Processing、InvalidState、NoSource、NotFound、SourceMissing、Failed、資料庫錯誤
 //	  When 逐一按
-//	  Then 前兩個回「已加入待辦 #12」且鍵盤換成 advice:done:5 的狀態鈕；Processing 回「正在加入，請稍候」不動鍵盤；InvalidState／NoSource／NotFound／SourceMissing 回對應文字且鍵盤清空；Failed 與資料庫錯誤都回彈窗「加入待辦失敗，請到控制台查看」，不洩漏原因、不動鍵盤
+//	  Then 前兩個回「已加入待辦 T-12」且鍵盤換成 advice:done:5 的狀態鈕；Processing 回「正在加入，請稍候」不動鍵盤；InvalidState／NoSource／NotFound／SourceMissing 回對應文字且鍵盤清空；Failed 與資料庫錯誤都回彈窗「加入待辦失敗，請到控制台查看」，不洩漏原因、不動鍵盤
 func Test_Buttons_AdviceAddOutcomes(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -87,7 +87,7 @@ func Test_Buttons_AdviceAddOutcomes(t *testing.T) {
 		alert    bool
 		keyboard string
 	}{
-		{name: "added", result: command.AdviceAccepted{Outcome: command.AdviceAdded, Ref: "12"}, text: "已加入待辦 #12", keyboard: "advice:done:5"},
+		{name: "added", result: command.AdviceAccepted{Outcome: command.AdviceAdded, Ref: "12"}, text: "已加入待辦 T-12", keyboard: "advice:done:5"},
 		{name: "already added", result: command.AdviceAccepted{Outcome: command.AdviceAlreadyAdded, Ref: "https://notion.example/p1"}, text: "已加入待辦 https://notion.example/p1", keyboard: "advice:done:5"},
 		{name: "processing", result: command.AdviceAccepted{Outcome: command.AdviceProcessing}, text: "正在加入，請稍候"},
 		{name: "invalid state", result: command.AdviceAccepted{Outcome: command.AdviceInvalidState}, text: "狀態不符", keyboard: "empty"},
@@ -131,7 +131,7 @@ func Test_Buttons_AdviceAddOutcomes(t *testing.T) {
 //	Scenario: 按鈕必須按在該建議的主場通知上；狀態鈕只回報目前狀態，不加入待辦（go-inbox-advice: Telegram add-to-todo from the Advice notice）
 //	  Given 建議 5 的通知是訊息 77；已加入、尚未加入、已結案與不存在的建議的狀態鈕
 //	  When 在別的訊息（78）上按 advice:add:5；按 advice:done:5（已加入／尚未／已結案）與 advice:done:9（不存在）
-//	  Then 別的訊息回「這個按鈕已失效」且不呼叫加入待辦；已加入回「已加入待辦 #7」；尚未回「尚未加入待辦」並還原加入鈕；已結案回「狀態不符」鍵盤清空；不存在的建議沒有主場通知可比對，回「這個按鈕已失效」；加入待辦從未被呼叫
+//	  Then 別的訊息回「這個按鈕已失效」且不呼叫加入待辦；已加入回「已加入待辦 T-7」；尚未回「尚未加入待辦」並還原加入鈕；已結案回「狀態不符」鍵盤清空；不存在的建議沒有主場通知可比對，回「這個按鈕已失效」；加入待辦從未被呼叫
 func Test_Buttons_AdviceNoticeMatchAndStatusButton(t *testing.T) {
 	ref := "7"
 	resolved := at("2026-11-22 14:00:00")
@@ -148,7 +148,7 @@ func Test_Buttons_AdviceNoticeMatchAndStatusButton(t *testing.T) {
 	adviceButtons(accept, closed).Handle(t.Context(), bot, buttonAllowlist, pressQuery("advice:done:5", 42))
 	adviceButtons(accept, sentAdvice(&ref)).Handle(t.Context(), bot, buttonAllowlist, pressQuery("advice:done:9", 42))
 
-	want := []string{"這個按鈕已失效", "已加入待辦 #7", "尚未加入待辦", "狀態不符", "這個按鈕已失效"}
+	want := []string{"這個按鈕已失效", "已加入待辦 T-7", "尚未加入待辦", "狀態不符", "這個按鈕已失效"}
 	if len(accept.calls) != 0 || len(bot.answers) != len(want) {
 		t.Fatalf("calls %v, answers %v", accept.calls, bot.answers)
 	}
@@ -181,10 +181,10 @@ func Test_Buttons_AdviceWithoutHandlers(t *testing.T) {
 
 // Feature: 建議通知按鈕
 //
-//	Scenario: 連著多筆待辦時，狀態鈕與鍵盤寫「已加入待辦 #12 等 2 筆」
+//	Scenario: 連著多筆待辦時，狀態鈕與鍵盤寫「已加入待辦 T-12 等 2 筆」
 //	  Given 建議 5 連著待辦 12 與 15
 //	  When 按 advice:done:5
-//	  Then 回「已加入待辦 #12 等 2 筆」，鍵盤上的狀態鈕是同一句
+//	  Then 回「已加入待辦 T-12 等 2 筆」，鍵盤上的狀態鈕是同一句
 func Test_Buttons_AdviceStatusNamesSeveralTodos(t *testing.T) {
 	batch := sentAdvice(nil)
 	batch.TodoIDs = []int64{12, 15}
@@ -192,7 +192,7 @@ func Test_Buttons_AdviceStatusNamesSeveralTodos(t *testing.T) {
 
 	adviceButtons(&adviceAcceptFake{}, batch).Handle(t.Context(), bot, buttonAllowlist, pressQuery("advice:done:5", 42))
 
-	if len(bot.answers) != 1 || bot.answers[0] != "已加入待辦 #12 等 2 筆" || len(bot.keyboards) != 1 || bot.keyboards[0].InlineKeyboard[0][0].Text != "已加入待辦 #12 等 2 筆" {
+	if len(bot.answers) != 1 || bot.answers[0] != "已加入待辦 T-12 等 2 筆" || len(bot.keyboards) != 1 || bot.keyboards[0].InlineKeyboard[0][0].Text != "已加入待辦 T-12 等 2 筆" {
 		t.Fatalf("answers %v, keyboards %+v", bot.answers, bot.keyboards)
 	}
 }

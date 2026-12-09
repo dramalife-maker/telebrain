@@ -163,7 +163,7 @@ func Test_Brain_Discussion_RunsInTheAgentHome(t *testing.T) {
 // Feature: 建議討論
 //
 //	Scenario: 控制台送出的訊息進該則建議的專屬 session，不進主對話的 session（advice-discussion-session: Each advice discussion has its own brain session）
-//	  Given 建議 #7 已送出，沒有任何主對話 session
+//	  Given 建議 A-7 已送出，沒有任何主對話 session
 //	  When 使用者回覆建議通知「補一句」
 //	  Then 專屬 session 收到前綴（thread 為 advice-7）、外部參考與使用者文字，不帶專案讀取附註；佔位訊息回覆那則訊息；回覆記進討論一次；主對話沒有 session 紀錄
 //
@@ -180,7 +180,7 @@ func Test_Brain_Handle_DiscussesAnAdviceInItsOwnSession(t *testing.T) {
 	if len(prompts) != 1 {
 		t.Fatalf("the agent received %d prompts: %q", len(prompts), prompts)
 	}
-	for _, want := range []string{"[chat_id=1001 thread=advice-7]", "[外部參考：這則使用者訊息直接回覆了 Inbox 主動建議 #7]", "建議摘要：對方請確認交期", "inbox_advice_dismiss（advice_id 為 7）", "inbox_advice_propose（advice_id 為 7", "補一句：請讀專案"} {
+	for _, want := range []string{"[chat_id=1001 thread=advice-7]", "[外部參考：這則使用者訊息直接回覆了 Inbox 主動建議 A-7]", "建議摘要：對方請確認交期", "inbox_advice_dismiss（advice_id 為 A-7）", "inbox_advice_propose（advice_id 為 A-7", "補一句：請讀專案"} {
 		if !strings.Contains(prompts[0], want) {
 			t.Fatalf("prompt lacks %q:\n%s", want, prompts[0])
 		}
@@ -204,7 +204,7 @@ func Test_Brain_Handle_DiscussesAnAdviceInItsOwnSession(t *testing.T) {
 // Feature: 建議討論
 //
 //	Scenario: 每輪結束保存 agent 與 session id 並關閉 agent 行程；下一輪以紀錄的 session id 恢復，上下文接續（advice-discussion-session: Advice sessions resume across turns and restarts）
-//	  Given 建議 #7 的第一輪結束
+//	  Given 建議 A-7 的第一輪結束
 //	  When 使用者再回覆一次
 //	  Then 第一輪的 session 已關閉、紀錄為 fake 與 acp-1；第二輪恢復 acp-1，沒有再開新 session；第二輪結束後同樣關閉並保存
 //
@@ -236,7 +236,7 @@ func Test_Brain_Discussion_ResumesTheRecordedSessionAndClosesAfterEachTurn(t *te
 // Feature: 建議討論
 //
 //	Scenario: 紀錄的 agent 已不是啟用中的 agent 時，用設定的大腦 agent 開新 session 並覆寫紀錄（advice-discussion-session: Advice sessions resume across turns and restarts）
-//	  Given 建議 #7 的紀錄寫 cursor／old-1，cursor 不在啟用的 agent 裡，大腦 agent 是 fake
+//	  Given 建議 A-7 的紀錄寫 cursor／old-1，cursor 不在啟用的 agent 裡，大腦 agent 是 fake
 //	  When 使用者回覆
 //	  Then 沒有恢復 old-1，開了新 session；紀錄改為 fake 與新 session id
 //
@@ -260,7 +260,7 @@ func Test_Brain_Discussion_ReplacesARecordOfADisabledAgent(t *testing.T) {
 // Feature: 建議討論
 //
 //	Scenario: 恢復失敗時改開新 session 並覆寫紀錄（advice-discussion-session: Advice sessions resume across turns and restarts）
-//	  Given 建議 #7 的紀錄寫 fake／old-1，恢復會失敗
+//	  Given 建議 A-7 的紀錄寫 fake／old-1，恢復會失敗
 //	  When 使用者回覆
 //	  Then 試過恢復 old-1，開了新 session 並收到討論 prompt；紀錄改為新 session id
 func Test_Brain_Discussion_OpensANewSessionWhenResumingFails(t *testing.T) {
@@ -303,7 +303,7 @@ func Test_Brain_Discussion_AFailedRecordWriteDoesNotLoseTheAnswer(t *testing.T) 
 //
 //	Scenario: 專屬 session 開新時不帶主對話的 briefing、memories、摘要與 system prompt（advice-discussion-session: Advice sessions start without home context）
 //	  Given 主對話有長期記憶、延續摘要與 system prompt 的紀錄，且主對話的 session 已開過
-//	  When 建議 #7 的第一輪開新 session
+//	  When 建議 A-7 的第一輪開新 session
 //	  Then 專屬 session 只收到一則 prompt（外部參考加使用者文字），沒有記憶、摘要、system prompt，工作目錄為大腦工作目錄
 //
 // spectra-scenario: advice-discussion-session / New session gets no memories
@@ -339,7 +339,7 @@ func Test_Brain_Discussion_NewSessionStartsWithoutHomeContext(t *testing.T) {
 //
 //	Scenario: 專屬 session 以未綁專案的主對話 session 相同的方式開啟：同樣的 gate、MCP、啟動參數，不要求每個工具都徵詢（advice-discussion-session: Advice sessions have the permissions of the home conversation）
 //	  Given 主對話的 session 已開過
-//	  When 建議 #7 的專屬 session 開啟
+//	  When 建議 A-7 的專屬 session 開啟
 //	  Then 工作目錄、gate、MCP 伺服器、模式、AskBeforeEveryTool 都與主對話 session 相同（gate 是同一個物件，沒有被包起來）
 //
 // spectra-scenario: advice-discussion-session / Discussion can edit a file
@@ -519,7 +519,7 @@ func Test_Brain_Busy(t *testing.T) {
 // Feature: 重開建議討論 session
 //
 //	Scenario: 紀錄清掉後，下一則討論開新 session，不接續舊的（inbox-advice-thread: Reset an advice discussion session from the panel）
-//	  Given 建議 #7 已經回答過一則，有 session 紀錄
+//	  Given 建議 A-7 已經回答過一則，有 session 紀錄
 //	  When 閒置時清掉紀錄，再送「更新摘要」
 //	  Then 清除有執行；第二則開了新 session，沒有任何 resume，紀錄換成新的 id
 //

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"telebrain/domain/entityref"
 )
 
 // Limits of the memory store.
@@ -150,9 +152,9 @@ func FormatList(memories []Memory) string {
 	lines := make([]string, 0, len(memories))
 	for _, stored := range memories {
 		if stored.IsGlobal() {
-			lines = append(lines, fmt.Sprintf("#%d: [全域] %s", stored.ID, stored.Content))
+			lines = append(lines, fmt.Sprintf("%s: [全域] %s", entityref.Format(entityref.Memory, stored.ID), stored.Content))
 		} else {
-			lines = append(lines, fmt.Sprintf("#%d: %s", stored.ID, stored.Content))
+			lines = append(lines, fmt.Sprintf("%s: %s", entityref.Format(entityref.Memory, stored.ID), stored.Content))
 		}
 	}
 	return strings.Join(lines, "\n")
@@ -182,4 +184,6 @@ func FailureText(err error, removeHint string) (text string, ok bool) {
 }
 
 // NotFoundText is the error text for a memory id that is missing or not the caller's to change.
-func NotFoundText(id int64) string { return fmt.Sprintf("錯誤：找不到長期記憶 #%d。", id) }
+func NotFoundText(id int64) string {
+	return fmt.Sprintf("錯誤：找不到長期記憶 %s。", entityref.Format(entityref.Memory, id))
+}

@@ -56,7 +56,7 @@ function appendTodoRowDetails(main, todo) {
   if (todo.id != null) {
     const idLabel = document.createElement('span');
     idLabel.className = 'todo-id-label';
-    idLabel.textContent = '#' + todo.id;
+    idLabel.textContent = formatEntityRef('todo', todo.id);
     main.appendChild(idLabel);
   }
   const typeName = todo.type && String(todo.type.name || '').trim();
@@ -562,7 +562,7 @@ function todoSourceLabel(todo) {
   if (kind === 'inbox_advice') {
     const id = todo.source && todo.source.advice_id;
     if (id == null || id === '') return '';
-    return '收件匣建議 #' + id;
+    return '收件匣建議 ' + formatEntityRef('advice', id);
   }
   return '';
 }
@@ -573,7 +573,7 @@ function todoSourceAdviceId(todo) {
   return id == null || id === '' ? null : id;
 }
 
-// 收件匣建議來源：先是純文字；讀到那張建議後換成可點的「收件匣建議 #id 標題」，這張建議另有待辦時附「（這張建議另有待辦 #12）」。
+// 收件匣建議來源：先是純文字；讀到那張建議後換成可點的「收件匣建議 A-id 標題」，這張建議另有待辦時附「（這張建議另有待辦 T-12）」。
 // 讀不到就維持純文字。
 async function fillTodoEditorAdviceSource(todo, seq) {
   const adviceId = todoSourceAdviceId(todo);
@@ -586,10 +586,10 @@ async function fillTodoEditorAdviceSource(todo, seq) {
   if (!body || seq !== todoEditorSeq) return;
   const link = document.createElement('a');
   link.href = '/?view=inbox&section=advice-' + encodeURIComponent(adviceId);
-  link.textContent = ['收件匣建議 #' + adviceId, body.title].filter(Boolean).join(' ');
+  link.textContent = ['收件匣建議 ' + formatEntityRef('advice', adviceId), body.title].filter(Boolean).join(' ');
   const others = (Array.isArray(body.todo_ids) ? body.todo_ids : []).filter(id => String(id) !== String(todo.id));
   const nodes = [link];
-  if (others.length) nodes.push(document.createTextNode('（這張建議另有待辦 ' + others.map(id => '#' + id).join('、') + '）'));
+  if (others.length) nodes.push(document.createTextNode('（這張建議另有待辦 ' + others.map(id => formatEntityRef('todo', id)).join('、') + '）'));
   el('todo-editor-source').replaceChildren(...nodes);
 }
 

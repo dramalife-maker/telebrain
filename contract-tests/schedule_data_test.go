@@ -39,7 +39,7 @@ func Test_Schedule_CreateValidation(t *testing.T) {
 
 	okAgent := inst.DefaultAgentSchedule("合法 agent", agentSchedulePrompt, "0 9 * * *", "fake", true)
 	createdText := inst.MCPScheduleAdd(ctx, t, client, okAgent)
-	if !strings.Contains(createdText, "已建立排程 #") {
+	if !strings.Contains(createdText, "已建立排程 S-") {
 		t.Fatalf("agent create = %q", createdText)
 	}
 	id, ok := harness.ParseScheduleIDFromMCP(createdText)
@@ -60,7 +60,7 @@ func Test_Schedule_CreateValidation(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Fatalf("schedule #%d not listed", id)
+		t.Fatalf("schedule S-%d not listed", id)
 	}
 
 	panel := inst.CreateSchedule(ctx, t, inst.DefaultStaticSchedule("面板", waterReminder, futureOnceCron(2*time.Hour), false))
@@ -196,7 +196,7 @@ func Test_Schedule_SummaryGetDeleteFilter(t *testing.T) {
 	}
 	for _, row := range inst.ListSchedules(ctx, t, "failed") {
 		if row.ID == failing.ID {
-			t.Fatalf("failed filter must exclude paused #%d", failing.ID)
+			t.Fatalf("failed filter must exclude paused S-%d", failing.ID)
 		}
 	}
 

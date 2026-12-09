@@ -9,7 +9,7 @@ function adviceDismissButton(advice) {
   decorateButton(dismissBtn, { icon: 'x', label: '略過' });
   dismissBtn.addEventListener('click', () => {
     if (typeof handleDismissItem === 'function') {
-      handleDismissItem('advice', advice.id, adviceHeading(advice) || ('建議 #' + advice.id));
+      handleDismissItem('advice', advice.id, adviceHeading(advice) || ('建議 ' + formatEntityRef('advice', advice.id)));
     }
   });
   return dismissBtn;
@@ -739,7 +739,7 @@ function renderAdviceDetail(advice, container, tz) {
 
   const tag = document.createElement('span');
   tag.className = 'inbox-tag';
-  tag.textContent = '建議 #' + advice.id;
+  tag.textContent = '建議 ' + formatEntityRef('advice', advice.id);
 
   const src = document.createElement('span');
   src.className = 'inbox-card-source';
@@ -749,7 +749,7 @@ function renderAdviceDetail(advice, container, tz) {
 
   const h2 = document.createElement('h2');
   h2.className = 'inbox-detail-title';
-  h2.textContent = adviceHeading(advice) || ('建議 #' + advice.id);
+  h2.textContent = adviceHeading(advice) || ('建議 ' + formatEntityRef('advice', advice.id));
 
   head.append(metaRow, h2);
   mainCol.appendChild(head);
@@ -947,7 +947,7 @@ window.renderInboxDetail = function(section) {
       if (typeof renderAdviceDetail === 'function') {
         renderAdviceDetail(a, detail, tz);
       } else {
-        detail.textContent = '#' + a.id + ' ' + adviceHeading(a);
+        detail.textContent = formatEntityRef('advice', a.id) + ' ' + adviceHeading(a);
       }
       return;
     }

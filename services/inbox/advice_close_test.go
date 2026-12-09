@@ -129,7 +129,7 @@ func Test_Reeval_CounterpartCannotCloseOrCreateATodo(t *testing.T) {
 //	Scenario: 擁有者答應會做時建立待辦、連到建議、內容不變，並在通知下回一句
 //	  Given 擁有者回「好，我明天重編一版給你」
 //	  When 分析回 todo（標題與明天的日期）
-//	  Then 一個待辦（標題、到期日、來源為這張建議）；建議的 todo_ref 指向它、仍開著、內容不變；通知下回「建議 #id 已轉待辦 #ref：標題」
+//	  Then 一個待辦（標題、到期日、來源為這張建議）；建議的 todo_ref 指向它、仍開著、內容不變；通知下回「建議 A-id 已轉待辦 T-ref：標題」
 //
 // spectra-scenario: inbox-proactive-advice / Owner commitment becomes a todo
 func Test_Reeval_OwnerCommitmentBecomesATodo(t *testing.T) {
@@ -151,7 +151,7 @@ func Test_Reeval_OwnerCommitmentBecomesATodo(t *testing.T) {
 	if !slices.Equal(after.TodoIDs, []int64{created.ID}) || !after.Open() || *after.ResultJSON == "" || !strings.Contains(*after.ResultJSON, "對方請確認範圍") {
 		t.Fatalf("advice %+v", after)
 	}
-	want := fmt.Sprintf("建議 #%d 已轉待辦 #%d：重編 mock 給 Paul", advice.ID, created.ID)
+	want := fmt.Sprintf("建議 A-%d 已轉待辦 T-%d：重編 mock 給 Paul", advice.ID, created.ID)
 	if len(fixture.chat.replies) != 1 || fixture.chat.replies[0].text != want || fixture.chat.replies[0].replyTo != *advice.SentMessageID {
 		t.Fatalf("replies %+v, want %q", fixture.chat.replies, want)
 	}

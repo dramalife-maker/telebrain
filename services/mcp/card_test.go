@@ -44,7 +44,7 @@ func Test_EscapeRichMarkdown_EscapesControlCharacters_Table(t *testing.T) {
 func Test_BuildCard_OmitsEmptyFields(t *testing.T) {
 	card := buildCard(actionAdd, todo.Todo{ID: 1, Title: "純待辦", Status: todo.StatusOpen}, nil)
 
-	want := strings.Join([]string{"✅ 已新增待辦 #1", "純待辦", "狀態：未開始", cardRelayInstruction}, "\n")
+	want := strings.Join([]string{"✅ 已新增待辦 T-1", "純待辦", "狀態：未開始", cardRelayInstruction}, "\n")
 	if card != want {
 		t.Fatalf("card:\n%s\nwant:\n%s", card, want)
 	}
@@ -56,6 +56,8 @@ func Test_BuildCard_OmitsEmptyFields(t *testing.T) {
 //	  Given 五種動作與對應狀態
 //	  When 建立確認卡
 //	  Then 第一行與狀態行符合 Rust 版
+//
+// spectra-scenario: entity-id-prefix / Reply card heading
 func Test_BuildCard_ActionHeaders_Table(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -63,11 +65,11 @@ func Test_BuildCard_ActionHeaders_Table(t *testing.T) {
 		status string
 		want   string
 	}{
-		{name: "add", action: actionAdd, status: todo.StatusOpen, want: "✅ 已新增待辦 #7\n標題\n狀態：未開始"},
-		{name: "update", action: actionUpdate, status: todo.StatusOpen, want: "✏️ 已更新待辦 #7\n標題\n狀態：未開始"},
-		{name: "start", action: actionStart, status: todo.StatusDoing, want: "▶️ 已開始待辦 #7\n標題\n狀態：進行中"},
-		{name: "complete", action: actionComplete, status: todo.StatusDone, want: "✔️ 已完成待辦 #7\n標題\n狀態：已完成"},
-		{name: "cancel", action: actionCancel, status: todo.StatusCancelled, want: "✖️ 已取消待辦 #7\n標題\n狀態：已取消"},
+		{name: "add", action: actionAdd, status: todo.StatusOpen, want: "✅ 已新增待辦 T-7\n標題\n狀態：未開始"},
+		{name: "update", action: actionUpdate, status: todo.StatusOpen, want: "✏️ 已更新待辦 T-7\n標題\n狀態：未開始"},
+		{name: "start", action: actionStart, status: todo.StatusDoing, want: "▶️ 已開始待辦 T-7\n標題\n狀態：進行中"},
+		{name: "complete", action: actionComplete, status: todo.StatusDone, want: "✔️ 已完成待辦 T-7\n標題\n狀態：已完成"},
+		{name: "cancel", action: actionCancel, status: todo.StatusCancelled, want: "✖️ 已取消待辦 T-7\n標題\n狀態：已取消"},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -94,7 +96,7 @@ func Test_BuildCard_StatusLineSegments(t *testing.T) {
 
 	card := buildCard(actionStart, row, nil)
 
-	want := "▶️ 已開始待辦 #2\n\\*內文\\*\n狀態：進行中｜類型：工作｜開始：2026-12-01 09:00｜期限：2026-12-02\n" + cardRelayInstruction
+	want := "▶️ 已開始待辦 T-2\n\\*內文\\*\n狀態：進行中｜類型：工作｜開始：2026-12-01 09:00｜期限：2026-12-02\n" + cardRelayInstruction
 	if card != want {
 		t.Fatalf("card:\n%s\nwant:\n%s", card, want)
 	}

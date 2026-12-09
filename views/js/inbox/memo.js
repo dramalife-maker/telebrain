@@ -120,7 +120,7 @@ function adviceMemoReplaceChoices(advice, state) {
   if (memories.length === 0) return null;
   const box = memoElement('fieldset', 'inbox-memo-similar');
   box.appendChild(memoElement('legend', null, '相似的記憶'));
-  const choices = [[null, '新增一筆'], ...memories.map(memory => [memory.id, '取代 #' + memory.id + ' ' + memory.display_title + (memory.expired ? '（已過期）' : '')])];
+  const choices = [[null, '新增一筆'], ...memories.map(memory => [memory.id, '取代 ' + formatEntityRef('memory', memory.id) + ' ' + memory.display_title + (memory.expired ? '（已過期）' : '')])];
   for (const [id, label] of choices) {
     const row = memoElement('label', 'inbox-memo-choice');
     const radio = memoElement('input');
@@ -233,7 +233,7 @@ function savedMemoryCard(advice, memory, isLast) {
   card.dataset.id = String(memory.id);
   const head = memoElement('div', 'inbox-saved-head');
   const mark = memoElement('span', 'inbox-saved-mark');
-  mark.append(iconSvg('check'), document.createTextNode(row === null ? '已記下 #' + memory.id + '（這筆記憶已刪除）' : '已記下 #' + memory.id));
+  mark.append(iconSvg('check'), document.createTextNode(row === null ? '已記下 ' + formatEntityRef('memory', memory.id) + '（這筆記憶已刪除）' : '已記下 ' + formatEntityRef('memory', memory.id)));
   head.appendChild(mark);
   if (row !== null) {
     const link = memoButton('在情境頁查看', 'inbox-saved-link');
@@ -345,7 +345,7 @@ async function saveAdviceMemo(advice) {
   // 即時事件可能已經換掉清單資料
   const listed = ((currentInboxData && currentInboxData.advice) || []).find(entry => entry.id === advice.id) || advice;
   if (data.dismissed) {
-    finishDismiss('advice', advice.id, listed, '已記下 #' + data.memory_id + ' · 卡片已收進已處理');
+    finishDismiss('advice', advice.id, listed, '已記下 ' + formatEntityRef('memory', data.memory_id) + ' · 卡片已收進已處理');
     return;
   }
   const memory = { id: data.memory_id, display_title: draft.title || Array.from(draft.content).slice(0, 30).join('') };
@@ -400,7 +400,7 @@ function renderAdviceRelated(advice) {
     peek.hidden = false;
   };
   for (const memory of related.memories) {
-    add('記憶', '#' + memory.id + ' ' + memory.display_title, memory.reason + (memory.expired ? ' · 已過期' : ''), memory.expired, peek => toggle(peek, async () => {
+    add('記憶', formatEntityRef('memory', memory.id) + ' ' + memory.display_title, memory.reason + (memory.expired ? ' · 已過期' : ''), memory.expired, peek => toggle(peek, async () => {
       try {
         const data = await (await fetch('/api/memories')).json();
         const found = (data.memories || []).find(entry => entry.id === memory.id);
@@ -411,7 +411,7 @@ function renderAdviceRelated(advice) {
     }));
   }
   for (const card of related.advice) {
-    add('卡片', '#' + card.id + ' ' + adviceHeading(card), card.reason + ' · ' + card.status, card.status === '已處理', peek => {
+    add('卡片', formatEntityRef('advice', card.id) + ' ' + adviceHeading(card), card.reason + ' · ' + card.status, card.status === '已處理', peek => {
       const listed = ((currentInboxData && currentInboxData.advice) || []).some(entry => entry.id === card.id);
       if (!listed) {
         // 已處理的建議不在清單裡，只能就地展開摘要

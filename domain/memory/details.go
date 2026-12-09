@@ -12,6 +12,8 @@ import (
 	"unicode/utf8"
 
 	"pkg/taipei"
+
+	"telebrain/domain/entityref"
 )
 
 // Limits of the optional fields.
@@ -67,7 +69,7 @@ const untaggedHeading = "未分類"
 func FormatIndex(memories []Memory) string {
 	groups := map[string][]string{}
 	for _, stored := range memories {
-		line := fmt.Sprintf("#%d ", stored.ID)
+		line := fmt.Sprintf("%s ", entityref.Format(entityref.Memory, stored.ID))
 		if stored.IsGlobal() {
 			line += "[全域] "
 		}

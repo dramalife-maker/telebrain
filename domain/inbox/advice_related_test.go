@@ -60,11 +60,13 @@ func Test_RelatedCards_ScoresReasonsAndStatus(t *testing.T) {
 
 // Feature: 建議連著的待辦
 //
-//	Scenario: 一筆顯示「#12」，多筆顯示「#12 等 2 筆」，沒有則為空
+//	Scenario: 一筆顯示「T-12」，多筆顯示「T-12 等 2 筆」，沒有則為空
+//
+// spectra-scenario: entity-id-prefix / Several todos for one advice
 func Test_TodoLabel(t *testing.T) {
 	got := []string{inbox.TodoLabel(nil), inbox.TodoLabel([]int64{12}), inbox.TodoLabel([]int64{12, 15}), inbox.TodoLabel([]int64{3, 4, 9})}
 
-	if !slices.Equal(got, []string{"", "#12", "#12 等 2 筆", "#3 等 3 筆"}) {
+	if !slices.Equal(got, []string{"", "T-12", "T-12 等 2 筆", "T-3 等 3 筆"}) {
 		t.Fatalf("labels %q", got)
 	}
 }

@@ -13,6 +13,7 @@ import (
 
 	domain "telebrain/domain/agent"
 	"telebrain/domain/chat"
+	"telebrain/domain/entityref"
 	"telebrain/domain/relay"
 	"telebrain/domain/schedule"
 	"telebrain/services/brain"
@@ -218,14 +219,14 @@ func (scheduler *Scheduler) fire(ctx context.Context, row schedule.Schedule, now
 	}
 	if scheduler.refuses(row.ChatID) {
 		slog.WarnContext(ctx, "skipped a schedule that targets a coworker group", "id", row.ID, "chat_id", row.ChatID)
-		scheduler.audit(ctx, fmt.Sprintf("[排程 #%d 略過] %s", row.ID, schedule.CoworkerTarget))
+		scheduler.audit(ctx, fmt.Sprintf("[排程 %s 略過] %s", entityref.Format(entityref.Schedule, row.ID), schedule.CoworkerTarget))
 		scheduler.record(ctx, row, now, schedule.ResultSkipped, nil)
 		return
 	}
 	slog.InfoContext(ctx, "schedule fires", "id", row.ID, "kind", row.Kind, "due_at", schedule.UTCText(dueAt))
 	row.ThreadID = scheduler.thread(ctx, row.ChatID, row.ThreadID)
 	if late := now.Sub(dueAt); late > scheduler.options.MaxLateness {
-		_ = scheduler.report(ctx, row, fmt.Sprintf("排程 #%d（%s）錯過了：原定 %s UTC，晚了 %s，這次跳過。下次照常。", row.ID, label(row), schedule.UTCText(dueAt), humanDuration(late)))
+		_ = scheduler.report(ctx, row, fmt.Sprintf("排程 %s（%s）錯過了：原定 %s UTC，晚了 %s，這次跳過。下次照常。", entityref.Format(entityref.Schedule, row.ID), label(row), schedule.UTCText(dueAt), humanDuration(late)))
 		scheduler.record(ctx, row, now, schedule.ResultSkipped, nil)
 		return
 	}
@@ -259,7 +260,7 @@ func (scheduler *Scheduler) advance(ctx context.Context, row schedule.Schedule, 
 			reason = err.Error()
 		}
 		slog.WarnContext(ctx, "the schedule rule is broken, cancelling it", "id", row.ID, "error", reason)
-		scheduler.audit(ctx, fmt.Sprintf("[排程 #%d 已取消] %s", row.ID, reason))
+		scheduler.audit(ctx, fmt.Sprintf("[排程 %s 已取消] %s", entityref.Format(entityref.Schedule, row.ID), reason))
 		return schedule.Advance{IsDone: true}, false
 	}
 	return schedule.Advance{NextRun: next}, true
@@ -318,11 +319,11 @@ func (scheduler *Scheduler) ExecuteNow(ctx context.Context, id int64) string {
 	var missing *schedule.NotFoundError
 	switch {
 	case errors.As(err, &missing):
-		return fmt.Sprintf("錯誤：找不到排程 #%d。", id)
+		return fmt.Sprintf("錯誤：找不到排程 %s。", entityref.Format(entityref.Schedule, id))
 	case err != nil:
 		return "錯誤：" + err.Error()
 	case row.Status != schedule.StatusActive:
-		return fmt.Sprintf("錯誤：排程 #%d 不是 active（目前 %s）。", id, row.Status)
+		return fmt.Sprintf("錯誤：排程 %s 不是 active（目前 %s）。", entityref.Format(entityref.Schedule, id), row.Status)
 	case scheduler.refuses(row.ChatID):
 		return "錯誤：" + schedule.CoworkerTarget
 	}
@@ -333,16 +334,16 @@ func (scheduler *Scheduler) ExecuteNow(ctx context.Context, id int64) string {
 	if err != nil {
 		var timeout *domain.TimeoutError
 		if errors.As(err, &timeout) {
-			return fmt.Sprintf("錯誤：排程 #%d 執行逾時（%s，超過 %d 秒無活動），已終止並清理底層 process。", row.ID, timeout.Phase, timeout.Seconds)
+			return fmt.Sprintf("錯誤：排程 %s 執行逾時（%s，超過 %d 秒無活動），已終止並清理底層 process。", entityref.Format(entityref.Schedule, row.ID), timeout.Phase, timeout.Seconds)
 		}
-		return fmt.Sprintf("錯誤：排程 #%d 執行失敗：%v", row.ID, err)
+		return fmt.Sprintf("錯誤：排程 %s 執行失敗：%v", entityref.Format(entityref.Schedule, row.ID), err)
 	}
-	return fmt.Sprintf("已執行排程 #%d（%s）。", row.ID, row.Title)
+	return fmt.Sprintf("已執行排程 %s（%s）。", entityref.Format(entityref.Schedule, row.ID), row.Title)
 }
 
 func label(row schedule.Schedule) string {
 	if row.Title == "" {
-		return "#" + strconv.FormatInt(row.ID, 10)
+		return entityref.Format(entityref.Schedule, row.ID)
 	}
 	return row.Title
 }
@@ -413,5 +414,5 @@ func (scheduler *Scheduler) report(ctx context.Context, row schedule.Schedule, t
 
 func (scheduler *Scheduler) reportFailure(ctx context.Context, row schedule.Schedule, err error) {
 	slog.ErrorContext(ctx, "schedule run failed", "id", row.ID, "error", err)
-	_ = scheduler.report(ctx, row, fmt.Sprintf("排程 #%d（%s）觸發失敗：\n%s", row.ID, label(row), failureDetail(err)))
+	_ = scheduler.report(ctx, row, fmt.Sprintf("排程 %s（%s）觸發失敗：\n%s", entityref.Format(entityref.Schedule, row.ID), label(row), failureDetail(err)))
 }

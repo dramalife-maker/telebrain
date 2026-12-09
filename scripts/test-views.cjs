@@ -5375,7 +5375,7 @@ async function check(name, body) {
       const titleBtn = page.locator('#calendar-day-detail .todo-row[data-id="7"] .todo-content');
       await titleBtn.click();
       await dialog.waitFor({ state: 'visible' });
-      assert.equal(await page.locator('#todo-editor-source').textContent(), '收件匣建議 #56');
+      assert.equal(await page.locator('#todo-editor-source').textContent(), '收件匣建議 A-56');
       assert.equal(await page.locator('#todo-editor-status-line').isHidden(), true, 'an open todo has no status line');
       assert.equal(await page.locator('#todo-editor-status [data-status="open"]').getAttribute('aria-pressed'), 'true');
       await page.waitForFunction(() => [...document.querySelectorAll('#todo-editor-type option')].some(option => option.textContent === '工作'));
@@ -6968,7 +6968,7 @@ async function check(name, body) {
       assert.equal(await card(231).locator('.ctx-memory-body').innerText(), 'v2.3 部署時間');
       assert.equal(await card(231).locator('.ctx-memory-expiry').innerText(), '到 2999/12/12');
       assert.equal(await card(198).locator('.ctx-memory-expiry').innerText(), '永久');
-      assert.equal(await card(231).locator('.ctx-memory-source').innerText(), '建議 #212');
+      assert.equal(await card(231).locator('.ctx-memory-source').innerText(), '建議 A-212');
       assert.equal(await card(198).locator('.ctx-memory-source').count(), 0, 'no link to an advice that is gone');
 
       const search = page.locator('#context-memory-search');
@@ -9801,13 +9801,14 @@ async function check(name, body) {
     });
 
     // spectra-scenario: inbox-proactive-advice / New Advice shows its title
+    // spectra-scenario: entity-id-prefix / Console and Mini App show the same id as the AI
     await check('advice shows its short title in the list and the detail heading, keeps the summary in the body and uses the title for the memo draft', async () => {
       const titled = memoAdvice(216, { kind: 'action', memo: null, next_step: '回覆', title: 'Paul 要新版 mock', summary: 'Paul 要求用最新版重做 mock，本週內要給。' });
       const old = memoAdvice(217, { kind: 'action', memo: null, next_step: '回覆', summary: '舊卡只有摘要' });
       const { context, page, errors } = await openAdvice('advice-216', [titled, old]);
-      assert.match(await page.locator('#inbox-list-items [data-section="advice-216"]').innerText(), /#216 Paul 要新版 mock/);
+      assert.match(await page.locator('#inbox-list-items [data-section="advice-216"]').innerText(), /A-216 Paul 要新版 mock/);
       assert.doesNotMatch(await page.locator('#inbox-list-items [data-section="advice-216"]').innerText(), /本週內要給/);
-      assert.match(await page.locator('#inbox-list-items [data-section="advice-217"]').innerText(), /#217 舊卡只有摘要/);
+      assert.match(await page.locator('#inbox-list-items [data-section="advice-217"]').innerText(), /A-217 舊卡只有摘要/);
       assert.equal(await page.locator('#inbox-detail h2').first().innerText(), 'Paul 要新版 mock');
       assert.match(await page.locator('#inbox-detail').innerText(), /Paul 要求用最新版重做 mock，本週內要給。/);
       assert.deepEqual(await page.evaluate(() => memoDraftOf({ title: 'Paul 要新版 mock', summary: '長摘要', facts: [] }).title), 'Paul 要新版 mock');
@@ -9829,7 +9830,7 @@ async function check(name, body) {
       await page.locator('#inbox-advice-memo-save').click();
       await page.waitForFunction(() => !document.querySelector('#inbox-list-items [data-section="advice-212"]'));
       assert.deepEqual(calls.at(-1), { path: '/api/inbox/advice/212/memo', method: 'POST', body: { title: 'ProjectX v2.3 部署時間', content: '2026-12-11 18:00 部署', tag: 'ProjectX', expires_at: '2999-12-12' } });
-      assert.equal(await page.locator('#todo-toast-text').textContent(), '已記下 #231 · 卡片已收進已處理');
+      assert.equal(await page.locator('#todo-toast-text').textContent(), '已記下 M-231 · 卡片已收進已處理');
       await page.locator('#todo-toast-undo').click();
       await page.locator('#inbox-list-items [data-section="advice-212"]').waitFor();
       assert.equal(calls.at(-1).path, '/api/inbox/advice/212/restore');
@@ -9848,7 +9849,7 @@ async function check(name, body) {
       const related = { '/api/inbox/advice/212/related': { memories: [{ id: 17, display_title: 'ProjectX v2.2 部署時間', tag: 'ProjectX', expired: true, reason: '同標籤、標題相近' }] } };
       const { context, page, calls, errors } = await openAdvice('advice-212', [memoAdvice(212)], { write, related, memoryTags: ['ProjectX', '部門'] });
       const card = page.locator('#inbox-memo-card');
-      await card.locator('label', { hasText: '取代 #17 ProjectX v2.2 部署時間（已過期）' }).waitFor();
+      await card.locator('label', { hasText: '取代 M-17 ProjectX v2.2 部署時間（已過期）' }).waitFor();
       assert.equal(await card.getByRole('radio', { name: '新增一筆' }).isChecked(), true);
 
       await card.locator('.inbox-memo-edit').click();
@@ -9864,7 +9865,7 @@ async function check(name, body) {
       await card.getByRole('button', { name: '完成編輯' }).click();
       assert.equal(await card.locator('.inbox-memo-title').textContent(), 'v2.3 部署改週日');
       assert.equal(calls.length, 0, 'finishing the edit sends nothing');
-      await card.locator('label', { hasText: '取代 #17' }).click();
+      await card.locator('label', { hasText: '取代 M-17' }).click();
 
       await page.locator('#inbox-advice-memo-save').click();
       await card.locator('.inbox-error', { hasText: '標題最多 60 字' }).waitFor();
@@ -9894,7 +9895,7 @@ async function check(name, body) {
       assert.equal(calls.length, 0, 'the first press only opens the form');
 
       await page.locator('#inbox-advice-memo-save').click();
-      await page.locator('.inbox-saved-card', { hasText: '已記下 #232' }).waitFor();
+      await page.locator('.inbox-saved-card', { hasText: '已記下 M-232' }).waitFor();
       assert.deepEqual(calls.at(-1).body, { title: summary.slice(0, 60), content: summary + '\n事實一\n事實二', tag: '部署', expires_at: '' });
       assert.equal(await page.locator('#inbox-list-items [data-section="advice-215"]').count(), 1);
       await page.locator('.inbox-saved-card button', { hasText: '在情境頁查看' }).click();
@@ -9919,7 +9920,7 @@ async function check(name, body) {
       const card = page.locator('.inbox-saved-card');
       await card.locator('.inbox-saved-title').waitFor();
       assert.equal(await card.count(), 1);
-      assert.equal(await card.locator('.inbox-saved-head').innerText().then(text => text.replace(/\s+/g, ' ').trim()), '已記下 #233 在情境頁查看');
+      assert.equal(await card.locator('.inbox-saved-head').innerText().then(text => text.replace(/\s+/g, ' ').trim()), '已記下 M-233 在情境頁查看');
       assert.equal(await card.locator('.inbox-saved-title').textContent(), 'ACME 採購窗口改為 Cathy');
       assert.equal(await card.locator('.inbox-saved-content').textContent(), 'ACME 採購窗口由 Ben 改為 Cathy（cathy@acme.example）。');
       assert.deepEqual(await card.locator('.inbox-memo-chip').allTextContents(), ['# ACME', '有效到 2999/12/12']);
@@ -9931,7 +9932,7 @@ async function check(name, body) {
       await page.locator('#inbox-memo-more').click();
       const form = page.locator('#inbox-memo-card');
       assert.equal(await form.locator('.inbox-memo-input-title').inputValue(), 'ProjectX v2.3 部署時間', 'prefilled from the draft');
-      assert.deepEqual(await form.locator('.inbox-memo-choice').allTextContents(), ['新增一筆', '取代 #17 ACME 舊窗口（已過期）'], 'the memory saved from this advice is not offered for replacing');
+      assert.deepEqual(await form.locator('.inbox-memo-choice').allTextContents(), ['新增一筆', '取代 M-17 ACME 舊窗口（已過期）'], 'the memory saved from this advice is not offered for replacing');
       await page.locator('.inbox-saved-card button', { hasText: '在情境頁查看' }).click();
       await page.waitForFunction(() => new URL(location.href).searchParams.get('view') === 'data');
       assert.equal(calls.some(call => call.method === 'POST'), false);
@@ -9965,7 +9966,7 @@ async function check(name, body) {
     await check('a saved memory that was deleted is shown as deleted', async () => {
       const { context, page, errors } = await openAdvice('advice-215', [savedAdvice()], { memories: [] });
       await page.locator('.inbox-saved-card', { hasText: '這筆記憶已刪除' }).waitFor();
-      assert.equal(await page.locator('.inbox-saved-card').innerText().then(text => text.replace(/\s+/g, ' ').trim()), '已記下 #233（這筆記憶已刪除） 再記一筆');
+      assert.equal(await page.locator('.inbox-saved-card').innerText().then(text => text.replace(/\s+/g, ' ').trim()), '已記下 M-233（這筆記憶已刪除） 再記一筆');
       assert.equal(await page.locator('.inbox-saved-card button', { hasText: '在情境頁查看' }).count(), 0);
       assert.deepEqual(errors, []);
       await context.close();
@@ -9984,11 +9985,11 @@ async function check(name, body) {
       assert.deepEqual(await section.locator('.inbox-related-item').evaluateAll(nodes => nodes.map(node => [node.querySelector('.inbox-related-kind').textContent, node.querySelector('.inbox-related-reason').textContent, node.classList.contains('is-old')])),
         [['記憶', '同標籤', false], ['卡片', '同群組 · 待處理', false], ['卡片', '同話題 · 已處理', true]]);
 
-      await section.locator('.inbox-related-item', { hasText: '#198' }).click();
+      await section.locator('.inbox-related-item', { hasText: 'M-198' }).click();
       await section.locator('.inbox-related-peek', { hasText: '帳號找 Amy' }).waitFor();
-      await section.locator('.inbox-related-item', { hasText: '#188' }).click();
+      await section.locator('.inbox-related-item', { hasText: 'A-188' }).click();
       await section.locator('.inbox-related-peek', { hasText: 'v2.2 部署通知全文' }).waitFor();
-      await section.locator('.inbox-related-item', { hasText: '#209' }).click();
+      await section.locator('.inbox-related-item', { hasText: 'A-209' }).click();
       await page.waitForFunction(() => document.querySelector('#inbox-list-items [aria-current="true"]')?.dataset.section === 'advice-209');
       assert.deepEqual(errors, []);
       await context.close();
@@ -10035,11 +10036,11 @@ async function check(name, body) {
       assert.equal(await page.locator('#overview-inbox-summary').textContent(), '0 個待確認 · 1 則建議');
       await page.goto('http://telebrain.test/?view=inbox&section=advice-198');
       await page.locator('#inbox-advice-accept').waitFor();
-      assert.deepEqual(await layout(), ['待確認 0', '建議 1', 'advice-198', '已轉待辦 2', 'advice-197 #58', 'advice-150 #41']);
+      assert.deepEqual(await layout(), ['待確認 0', '建議 1', 'advice-198', '已轉待辦 2', 'advice-197 T-58', 'advice-150 T-41']);
 
       await page.locator('#inbox-advice-accept').click();
       await page.waitForFunction(() => document.getElementById('inbox-group-advice-title').textContent === '建議 0');
-      assert.deepEqual(await layout(), ['待確認 0', '建議 0', '已轉待辦 3', 'advice-198 #60', 'advice-197 #58', 'advice-150 #41']);
+      assert.deepEqual(await layout(), ['待確認 0', '建議 0', '已轉待辦 3', 'advice-198 T-60', 'advice-197 T-58', 'advice-150 T-41']);
       assert.equal(await page.locator('#inbox-badge').isVisible(), false, 'nothing is pending');
       assert.equal(await page.locator('#inbox-list-items [data-section="advice-198"]').getAttribute('aria-current'), 'true');
 
@@ -10052,6 +10053,7 @@ async function check(name, body) {
     });
 
     // spectra-scenario: inbox-proactive-advice / Two todos for one Advice
+    // spectra-scenario: entity-id-prefix / Several todos for one advice
     await check('advice with several todos shows all of them in the card and the list and is not pending', async () => {
       const { context, page } = await fixture(browser, {
         inbox: {
@@ -10067,9 +10069,9 @@ async function check(name, body) {
       });
       await page.goto('http://telebrain.test/?view=inbox&section=advice-80');
       await page.locator('#inbox-advice-todo').waitFor();
-      assert.equal(await page.locator('#inbox-advice-todo').textContent(), '已加入待辦 #12、#15');
+      assert.equal(await page.locator('#inbox-advice-todo').textContent(), '已加入待辦 T-12、T-15');
       assert.equal(await page.locator('#inbox-advice-accept').count(), 0);
-      assert.equal(await page.locator('.inbox-item-todo').innerText(), '#12、#15');
+      assert.equal(await page.locator('.inbox-item-todo').innerText(), 'T-12、T-15');
       assert.equal(await page.locator('.inbox-item-todo').evaluate(node => node.closest('.inbox-item') !== null), true);
       await context.close();
     });
@@ -10095,7 +10097,7 @@ async function check(name, body) {
         write: async route => route.fulfill({
           status: 200,
           contentType: 'application/json',
-          body: '{"ok":true,"ref":"#42"}'
+          body: '{"ok":true,"ref":"42"}'
         })
       });
       await page.goto('http://telebrain.test/?view=inbox&section=advice-70');
@@ -10114,7 +10116,7 @@ async function check(name, body) {
       assert.deepEqual(await page.locator('#inbox-advice-accept, #inbox-advice-dismiss').evaluateAll(nodes => nodes.map(node => [node.textContent, node.getAttribute('aria-label'), node.querySelector('use').getAttribute('href')])), [['加入待辦', null, '#i-plus'], ['', '略過', '#i-x']]);
       await page.locator('#inbox-advice-accept').click();
       await page.waitForFunction(() => document.getElementById('inbox-advice-todo'));
-      assert.equal(await page.locator('#inbox-advice-todo').textContent(), '已加入待辦 #42');
+      assert.equal(await page.locator('#inbox-advice-todo').textContent(), '已加入待辦 T-42');
       assert.equal(await page.locator('#inbox-advice-accept').count(), 0);
       const addedRow = await page.locator('#inbox-advice-todo').evaluate(node => {
         const row = node.closest('.inbox-actions-row');
@@ -10151,7 +10153,7 @@ async function check(name, body) {
       });
       await page.goto('http://telebrain.test/?view=inbox&section=advice-70');
       await page.waitForFunction(() => document.getElementById('inbox-advice-todo'));
-      assert.equal(await page.locator('#inbox-advice-todo').textContent(), '已加入待辦 #42');
+      assert.equal(await page.locator('#inbox-advice-todo').textContent(), '已加入待辦 T-42');
       assert.equal(await page.locator('#inbox-advice-accept').count(), 0);
       const addedRow = await page.locator('#inbox-advice-todo').evaluate(node => {
         const row = node.closest('.inbox-actions-row');
@@ -10737,11 +10739,23 @@ async function check(name, body) {
       await page.locator('#schedule-nav, nav.tools').first().waitFor();
       const order = await page.evaluate(() => [...document.scripts].map(script => new URL(script.src).pathname).filter(Boolean));
       const shared = order.filter(name => name.startsWith('/static/js/shared/'));
-      assert.deepEqual(shared, ['timezone', 'date', 'icons', 'todo-store', 'draft-diff', 'advice-memo', 'advice-send', 'todo-params'].map(name => `/static/js/shared/${name}.js`));
+      assert.deepEqual(shared, ['timezone', 'date', 'icons', 'todo-store', 'draft-diff', 'entity-ref', 'advice-memo', 'advice-send', 'todo-params'].map(name => `/static/js/shared/${name}.js`));
       assert.deepEqual(order.slice(0, shared.length), shared, 'the shared files come first');
       const missing = await page.evaluate(() => ['scheduleTimeText', 'ymd', 'parseYmd', 'monthGridWeeks', 'monthRange', 'weekDays', 'memoryToday', 'memoryExtended', 'iconSvg', 'decorateButton', 'todoRecord', 'todoStoreSet', 'todoStoreReload', 'diffDraftProposal', 'memoDraftOf', 'adviceKindLabel', 'isInformationalAdvice', 'advicePlaceholderCount', 'adviceSendProblem', 'adviceThreadEntries']
         .filter(name => typeof window[name] !== 'function').concat(typeof TAIWAN_TIMEZONE === 'string' && TAIWAN_TIMEZONE === 'Asia/Taipei' ? [] : ['TAIWAN_TIMEZONE']));
       assert.deepEqual(missing, []);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+    // spectra-scenario: entity-id-prefix / Console and Mini App show the same id as the AI
+    await check('entity ref table is the one Go has and formats one letter, a hyphen and the id', async () => {
+      const { context, page, errors } = await fixture(browser, {});
+      await page.goto('http://telebrain.test/?view=overview');
+      await page.locator('#schedule-nav, nav.tools').first().waitFor();
+      // 與 domain/entityref 的 Test_Table_IsTheFixedTextTheScriptIsComparedWith 同一個字串
+      assert.equal(await page.evaluate(() => entityRefTableText()), 'T:待辦;S:排程;A:建議;F:followup;M:記憶;P:專案');
+      assert.deepEqual(await page.evaluate(() => ['todo', 'schedule', 'advice', 'followup', 'memory', 'project'].map(kind => formatEntityRef(kind, 42))), ['T-42', 'S-42', 'A-42', 'F-42', 'M-42', 'P-42']);
+      assert.equal(await page.evaluate(() => { try { formatEntityRef('habit', 1); return ''; } catch (error) { return error.message; } }), '沒有這種編號類型：habit');
       assert.deepEqual(errors, []);
       await context.close();
     });
@@ -11247,7 +11261,7 @@ async function check(name, body) {
       await page.locator('[data-tool="inbox"]').click();
       await page.locator('#inbox-list-items button[data-section="advice-20"]').click();
       await page.locator('section[aria-label="和小美討論"]').waitFor();
-      assert.equal((await page.locator('.inbox-thread-title').innerText()), '和小美討論 #20\n0 則');
+      assert.equal((await page.locator('.inbox-thread-title').innerText()), '和小美討論 A-20\n0 則');
 
       await page.locator('[data-tool="settings"]').click();
       await page.locator('[data-section="brain"]').click();
@@ -11262,7 +11276,7 @@ async function check(name, body) {
       assert.equal(await page.locator('#brain-current').innerText(), 'cursor / cursor-model');
       assert.equal(await page.locator('#brain-card-who h3').textContent(), '誰當阿福');
       // 開著的畫面就地換名，子元素（討論則數）保留
-      assert.equal(await page.locator('.inbox-thread-title').textContent(), '和阿福討論 #200 則');
+      assert.equal(await page.locator('.inbox-thread-title').textContent(), '和阿福討論 A-200 則');
       assert.equal(await page.locator('.inbox-thread-panel').getAttribute('aria-label'), '和阿福討論');
       await context.close();
     });
@@ -11362,8 +11376,8 @@ async function check(name, body) {
       await page.waitForSelector('section[aria-label="和助理討論"]');
 
       const panel = page.locator('section[aria-label="和助理討論"]');
-      assert.equal(await panel.locator('h3').innerText(), '和助理討論 #20\n0 則');
-      assert.equal(await panel.locator('.inbox-thread-sub').innerText(), '與 Telegram 的「建議 #20」同一串，兩邊同步');
+      assert.equal(await panel.locator('h3').innerText(), '和助理討論 A-20\n0 則');
+      assert.equal(await panel.locator('.inbox-thread-sub').innerText(), '與 Telegram 的「建議 A-20」同一串，兩邊同步');
       assert.equal(await panel.locator('.inbox-thread-empty').innerText(), '還沒有討論。回答左邊的問題或要求改草稿，助理會提議新版草稿；在 Telegram 回覆那則訊息也會出現在這裡。');
       await context.close();
     });
@@ -11945,7 +11959,7 @@ async function check(name, body) {
       });
       const openAdvice = async id => {
         await page.locator(`#inbox-list-items button.inbox-item[data-section="advice-${id}"]`).click();
-        await page.waitForFunction(id => document.querySelector('.inbox-thread-title')?.textContent.startsWith(`和助理討論 #${id}`) && !isThreadFetching, id);
+        await page.waitForFunction(id => document.querySelector('.inbox-thread-title')?.textContent.startsWith(`和助理討論 A-${id}`) && !isThreadFetching, id);
       };
 
       await page.goto('http://telebrain.test/?view=inbox&section=advice-12');
@@ -14764,6 +14778,7 @@ async function check(name, body) {
       await context.close();
     });
     // spectra-scenario: daily-planning / Source line
+    // spectra-scenario: entity-id-prefix / Console and Mini App show the same id as the AI
     await check('todo dialog source line links the advice with its title and names the other todos of that advice', async () => {
       const todos = [
         { id: 7, title: '報價單', content: '', status: 'open', type: null, params: {}, source_type: 'inbox_advice', source: { advice_id: 56 }, due_at: '2026-11-20', due_date: '2026-11-20' },
@@ -14789,21 +14804,21 @@ async function check(name, body) {
 
       await open(7);
       await page.waitForFunction(() => document.querySelector('#todo-editor-source a'));
-      assert.equal(await page.locator('#todo-editor-source').textContent(), '收件匣建議 #56 Paul 要新版 mock（這張建議另有待辦 #12）');
+      assert.equal(await page.locator('#todo-editor-source').textContent(), '收件匣建議 A-56 Paul 要新版 mock（這張建議另有待辦 T-12）');
       assert.equal(await page.locator('#todo-editor-source a').getAttribute('href'), '/?view=inbox&section=advice-56');
-      assert.equal(await page.locator('#todo-editor-source a').textContent(), '收件匣建議 #56 Paul 要新版 mock');
+      assert.equal(await page.locator('#todo-editor-source a').textContent(), '收件匣建議 A-56 Paul 要新版 mock');
       await close();
 
       await open(8);
       await page.waitForFunction(() => document.querySelector('#todo-editor-source a'));
-      assert.equal(await page.locator('#todo-editor-source').textContent(), '收件匣建議 #57', 'no title and no other todo: just the id, still a link');
+      assert.equal(await page.locator('#todo-editor-source').textContent(), '收件匣建議 A-57', 'no title and no other todo: just the id, still a link');
       await close();
 
       const unreadable = page.waitForResponse(response => response.url().endsWith('/api/inbox/advice/58'));
       await open(9);
       await unreadable;
       await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 0)));
-      assert.equal(await page.locator('#todo-editor-source').textContent(), '收件匣建議 #58');
+      assert.equal(await page.locator('#todo-editor-source').textContent(), '收件匣建議 A-58');
       assert.equal(await page.locator('#todo-editor-source a').count(), 0, 'an advice that cannot be read leaves the plain text');
       await context.close();
     });

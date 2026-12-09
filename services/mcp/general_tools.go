@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"telebrain/application/project/command"
+	"telebrain/domain/entityref"
 	"telebrain/domain/project"
 	"telebrain/domain/relay"
 
@@ -249,7 +250,7 @@ func (tools *GeneralTools) ProjectPropose(ctx context.Context, arguments Project
 	proposed, err := tools.propose.Handle(ctx, arguments.Name, arguments.Path, description, arguments.Reason)
 	switch {
 	case err == nil:
-		return fmt.Sprintf("已送出提議 #%d：%s → %s（唯讀）。使用者確認之前不能派工到這個專案。", proposed.ID, proposed.Name, proposed.Path)
+		return fmt.Sprintf("已送出提議 %s：%s → %s（唯讀）。使用者確認之前不能派工到這個專案。", entityref.Format(entityref.Project, proposed.ID), proposed.Name, proposed.Path)
 	case errors.Is(err, command.ErrProposalPending):
 		return fmt.Sprintf("%q %s", proposed.Name, err)
 	default:

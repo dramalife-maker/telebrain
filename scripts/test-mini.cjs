@@ -152,7 +152,7 @@ async function fakeApi(state, route) {
     }
     if (method === 'POST' && action === '/dismiss') { state.advice = state.advice.filter(a => a.id !== id); state.dismissed = item; return json(route, { ok: true }); }
     if (method === 'POST' && action === '/restore') { state.advice.unshift(state.dismissed); return json(route, { ok: true }); }
-    if (method === 'POST' && action === '/accept') { item.todo_ref = '#58'; return json(route, { ok: true, ref: '#58' }); }
+    if (method === 'POST' && action === '/accept') { item.todo_ref = '#58'; return json(route, { ok: true, ref: '58' }); }
     if (method === 'POST' && action === '/messages') {
       state.thread.messages.push({ id: state.thread.messages.length + 1, role: 'user', text: body.text, via: 'console', created_at: '2026-12-07 02:00:00' });
       state.thread.busy = true;
@@ -760,7 +760,7 @@ async function goto(page, hash) {
       await page.locator('#mini-memo-save').click();
       await page.locator('#mini-toast-text', { hasText: '已記下' }).waitFor();
       assert.deepEqual(apiCalls(state, 'POST', '/inbox/advice/212/memo').map(call => call.body), [{ title: 'ProjectX v2.3 部署時間', content: 'v2.3 於 12/11（五）18:00 部署', tag: 'ProjectX', expires_at: '2026-12-12' }]);
-      assert.equal(await page.locator('#mini-toast-text').innerText(), '已記下 #231 · 卡片已收進已處理');
+      assert.equal(await page.locator('#mini-toast-text').innerText(), '已記下 M-231 · 卡片已收進已處理');
       assert.equal(await page.locator('#mini-detail').isVisible(), false, 'back on the list');
       assert.equal(await page.locator('#mini-body .row[data-id="212"]').count(), 0, 'gone from the list');
       assert.equal(await page.evaluate(() => window.__tg.haptics.join()), 'success');
@@ -787,7 +787,7 @@ async function goto(page, hash) {
       await goto(page, 'inbox/213');
       await page.locator('.saved .mt').waitFor();
       assert.equal(await page.locator('.saved').count(), 1);
-      assert.equal(await page.locator('.saved .hd').innerText(), '已記下 #233');
+      assert.equal(await page.locator('.saved .hd').innerText(), '已記下 M-233');
       assert.equal(await page.locator('.saved .mt').innerText(), 'ACME 採購窗口改為 Cathy');
       assert.equal(await page.locator('.saved .mc').innerText(), '窗口由 Ben 改為 Cathy（cathy@acme.example）');
       assert.deepEqual(await page.locator('.saved .chip').allInnerTexts(), ['# ACME', '永久']);
@@ -801,7 +801,7 @@ async function goto(page, hash) {
       await page.locator('#mini-sheet').waitFor({ state: 'visible' });
       assert.equal(await page.locator('#mini-sheet-title').innerText(), '再記一筆');
       assert.equal(await page.getByLabel('標題').inputValue(), 'ACME 採購窗口改為 Cathy', 'prefilled from the draft');
-      assert.deepEqual(await page.locator('#mini-sheet .sim label').allInnerTexts(), ['新增一筆', '取代 #17 ACME 舊窗口（已過期）'], 'the memory saved from this advice is not offered');
+      assert.deepEqual(await page.locator('#mini-sheet .sim label').allInnerTexts(), ['新增一筆', '取代 M-17 ACME 舊窗口（已過期）'], 'the memory saved from this advice is not offered');
       await page.getByLabel('標題').fill('ACME 第二筆');
       await page.locator('#mini-sheet-body .full', { hasText: '記下來' }).click();
       await page.locator('#mini-sheet').waitFor({ state: 'hidden' });
@@ -818,7 +818,7 @@ async function goto(page, hash) {
       const { context, page } = await openMini(browser, { state: { ...savedFixture(), memories: [] } });
       await goto(page, 'inbox/213');
       await page.locator('.saved .hd', { hasText: '這筆記憶已刪除' }).waitFor();
-      assert.equal(await page.locator('.saved .hd').innerText(), '已記下 #233（這筆記憶已刪除）');
+      assert.equal(await page.locator('.saved .hd').innerText(), '已記下 M-233（這筆記憶已刪除）');
       assert.equal(await page.locator('.saved .mt').count(), 0);
       await context.close();
     });
@@ -834,11 +834,13 @@ async function goto(page, hash) {
       assert.equal(await page.locator('#mini-memo-save').innerText(), '記下來');
       await page.locator('#mini-accept').click();
       await page.locator('#mini-todo-ref').waitFor();
-      assert.equal(await page.locator('#mini-todo-ref').innerText(), '已加入待辦 #58');
+      assert.equal(await page.locator('#mini-todo-ref').innerText(), '已加入待辦 T-58');
       await context.close();
     });
 
     // spectra-scenario: inbox-proactive-advice / Two todos for one Advice
+    // spectra-scenario: entity-id-prefix / Console and Mini App show the same id as the AI
+    // spectra-scenario: entity-id-prefix / Several todos for one advice
     await check('mini lists every todo of an advice in the list and the detail', async () => {
       const { context, page, state } = await openMini(browser);
       state.advice.push({
@@ -848,10 +850,10 @@ async function goto(page, hash) {
       await goto(page, 'inbox');
       const row = page.locator('#mini-body .row[data-id="214"]');
       await row.waitFor();
-      assert.equal(await row.locator('.pill.todo').innerText(), '#12、#15');
+      assert.equal(await row.locator('.pill.todo').innerText(), 'T-12、T-15');
       await row.click();
       await page.locator('#mini-todo-ref').waitFor();
-      assert.equal(await page.locator('#mini-todo-ref').innerText(), '已加入待辦 #12、#15');
+      assert.equal(await page.locator('#mini-todo-ref').innerText(), '已加入待辦 T-12、T-15');
       await context.close();
     });
 
@@ -1068,7 +1070,7 @@ async function goto(page, hash) {
       await goto(page, 'todo');
       await page.locator('#mini-body .row', { hasText: '重編 mock' }).locator('.t').click();
       await page.locator('.todo-source-link').waitFor();
-      assert.equal(await page.locator('.todo-source').innerText(), '來源：收件匣建議 #213 Paul 要新版 mock（另有待辦 #12）');
+      assert.equal(await page.locator('.todo-source').innerText(), '來源：收件匣建議 A-213 Paul 要新版 mock（另有待辦 T-12）');
       const order = await page.evaluate(() => [...document.querySelectorAll('#mini-sheet-body > div > *')].map(node => node.classList.contains('todo-params-fold') ? 'fold' : node.classList.contains('todo-source') ? 'source' : node.classList.contains('full') && node.textContent === '儲存' ? 'save' : ''));
       assert.deepEqual(order.filter(Boolean), ['fold', 'source', 'save']);
       await page.locator('.todo-params-fold-toggle').click();
@@ -1080,7 +1082,7 @@ async function goto(page, hash) {
       await page.evaluate(() => miniCloseSheet());
       await page.locator('#mini-body .row', { hasText: '回報價單' }).locator('.t').click();
       await page.locator('.todo-source-link').waitFor();
-      assert.equal(await page.locator('.todo-source').innerText(), '來源：收件匣建議 #214 回覆報價', 'no other todos, no suffix');
+      assert.equal(await page.locator('.todo-source').innerText(), '來源：收件匣建議 A-214 回覆報價', 'no other todos, no suffix');
       await page.evaluate(() => miniCloseSheet());
       await page.locator('#mini-body .row', { hasText: '重編 mock' }).locator('.t').click();
       await page.locator('.todo-source-link').click();
@@ -1117,7 +1119,7 @@ async function goto(page, hash) {
       assert.equal(imageCall.auth.startsWith('Bearer token-'), true);
       assert.equal(state.calls.some(call => call.path.includes('token=')), false, 'no token in any URL');
       await page.locator('#mini-related').waitFor();
-      await page.locator('#mini-related .ritem', { hasText: '#198' }).click();
+      await page.locator('#mini-related .ritem', { hasText: 'M-198' }).click();
       await page.locator('#mini-related .peek').first().waitFor({ state: 'visible' });
       assert.equal(await page.locator('#mini-related .peek').first().innerText(), 'https://test.example.com');
       assert.deepEqual(errors, []);

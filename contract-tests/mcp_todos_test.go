@@ -30,15 +30,15 @@ func Test_MCPTodoTools_ReturnConfirmationCard_Sequence(t *testing.T) {
 	}{
 		{
 			name: "add", tool: "mytodo_add", arguments: map[string]any{"title": "買菜"},
-			wantPrefix: "✅ 已新增待辦 #1\n買菜\n狀態：未開始", wantRelaySuffix: true,
+			wantPrefix: "✅ 已新增待辦 T-1\n買菜\n狀態：未開始", wantRelaySuffix: true,
 		},
 		{
 			name: "update", tool: "mytodo_update", arguments: map[string]any{"todo_id": 1, "title": "買好菜"},
-			wantPrefix: "✏️ 已更新待辦 #1\n買好菜\n狀態：未開始",
+			wantPrefix: "✏️ 已更新待辦 T-1\n買好菜\n狀態：未開始",
 		},
 		{
 			name: "complete", tool: "mytodo_complete", arguments: map[string]any{"todo_id": 1},
-			wantPrefix: "✔️ 已完成待辦 #1\n買好菜\n狀態：已完成",
+			wantPrefix: "✔️ 已完成待辦 T-1\n買好菜\n狀態：已完成",
 		},
 	}
 	for _, step := range steps {
@@ -88,7 +88,7 @@ func Test_MCPTodoTools_Add_AppearsInConsole(t *testing.T) {
 
 	card := inst.CallTool(ctx, t, client, "mytodo_add", map[string]any{"title": "從 MCP 新增", "chat_id": fmt.Sprint(inst.ChatID)})
 
-	if !strings.HasPrefix(card, "✅ 已新增待辦 #") {
+	if !strings.HasPrefix(card, "✅ 已新增待辦 T-") {
 		t.Fatalf("card:\n%s", card)
 	}
 	todo := findActiveTodo(ctx, t, inst, 1)

@@ -208,7 +208,7 @@ function openMemoryDrawer(row, key) {
     if (key === 'memories') body.appendChild(buildMemoryScope());
   }
   setText('memory-drawer-title', row ? '編輯記憶' : '新增記憶');
-  setText('memory-drawer-path', row ? '#' + row.id + ' · ' + memoryScopeLabel(row)
+  setText('memory-drawer-path', row ? formatEntityRef('memory', row.id) + ' · ' + memoryScopeLabel(row)
     : key === 'global' ? '全域' : key.startsWith('chat-') ? 'chat ' + key.slice(5) : '');
   el('memory-drawer-delete').hidden = !row;
   ctxSetError(el('memory-drawer-error'), '');
@@ -334,7 +334,7 @@ function buildMemoryCard(row, key) {
   card.dataset.id = String(row.id);
   if (row.expired) card.classList.add('ctx-memory-old');
   const main = ctxEl('div', 'ctx-memory-main');
-  main.append(ctxEl('span', 'ctx-memory-id', '#' + row.id), ctxEl('p', 'ctx-memory-body', row.display_title || row.content || ''));
+  main.append(ctxEl('span', 'ctx-memory-id', formatEntityRef('memory', row.id)), ctxEl('p', 'ctx-memory-body', row.display_title || row.content || ''));
   const meta = ctxEl('div', 'ctx-memory-meta');
   if (key === 'memories') {
     const link = ctxButton(contextIsGlobal(row) ? '全域' : '聊天 · ' + contextChatName(row.chat_id), 'ctx-scope-link');
@@ -357,7 +357,7 @@ function buildMemoryCard(row, key) {
   const actions = ctxEl('div', 'ctx-memory-actions');
   // 建議還在收件匣清單裡才給連結
   if (row.source_advice_id != null && contextStore.advice.some(advice => advice.id === row.source_advice_id)) {
-    const source = ctxButton('建議 #' + row.source_advice_id, 'ctx-memory-source');
+    const source = ctxButton('建議 ' + formatEntityRef('advice', row.source_advice_id), 'ctx-memory-source');
     source.addEventListener('click', () => showTool('inbox', 'advice-' + row.source_advice_id));
     actions.appendChild(source);
   }

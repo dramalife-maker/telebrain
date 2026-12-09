@@ -52,9 +52,9 @@ func edited(fixture *fixture, text string) bool {
 // Feature: 建議討論
 //
 //	Scenario: 一則建議的回合卡住時，另一則建議與主對話照常回答；同一則建議的訊息依序回答；忙碌只屬於回答中的建議（advice-discussion-session: Advice sessions answer concurrently）
-//	  Given 建議 #7 的第一輪被卡住（agent 在回合中等待放行）
-//	  When 此時回覆建議 #8、送主對話的一般訊息、再送 #7 的第二則訊息，最後放行 #7
-//	  Then #7 回答中 #7 busy、#8 不 busy；#8 與主對話在放行前就回答完；#7 的第二輪在第一輪結束後才開始；全部結束後都不 busy
+//	  Given 建議 A-7 的第一輪被卡住（agent 在回合中等待放行）
+//	  When 此時回覆建議 A-8、送主對話的一般訊息、再送 A-7 的第二則訊息，最後放行 A-7
+//	  Then A-7 回答中 A-7 busy、A-8 不 busy；A-8 與主對話在放行前就回答完；A-7 的第二輪在第一輪結束後才開始；全部結束後都不 busy
 //
 // spectra-scenario: advice-discussion-session / Two advice at once
 // spectra-scenario: advice-discussion-session / Home conversation is not blocked
@@ -84,7 +84,7 @@ func Test_Brain_Discussion_AnswersConcurrentlyAndInOrderPerAdvice(t *testing.T) 
 	firstDone, secondDone := make(chan error, 1), make(chan error, 1)
 
 	go func() { firstDone <- fixture.brain.Handle(t.Context(), replyMessageTo(7, "第一句")) }()
-	waitFor(t, entered, "the first turn of #7")
+	waitFor(t, entered, "the first turn of A-7")
 	busySeven, busyEight, busyHome := fixture.brain.AdviceBusy(7), fixture.brain.AdviceBusy(8), fixture.brain.Busy("1001", nil)
 	eightErr := fixture.brain.Handle(t.Context(), replyMessageTo(8, "八號的話"))
 	homeErr := fixture.brain.Handle(t.Context(), message("主對話的話"))
@@ -92,11 +92,11 @@ func Test_Brain_Discussion_AnswersConcurrentlyAndInOrderPerAdvice(t *testing.T) 
 	time.Sleep(100 * time.Millisecond)
 	beforeRelease := log.snapshot()
 	close(release)
-	waitFor(t, doneSignal(firstDone), "the first turn of #7 to end")
-	waitFor(t, doneSignal(secondDone), "the second turn of #7 to end")
+	waitFor(t, doneSignal(firstDone), "the first turn of A-7 to end")
+	waitFor(t, doneSignal(secondDone), "the second turn of A-7 to end")
 
 	if !busySeven || busyEight || busyHome {
-		t.Fatalf("busy while #7 answers: #7 %v, #8 %v, home %v", busySeven, busyEight, busyHome)
+		t.Fatalf("busy while A-7 answers: A-7 %v, A-8 %v, home %v", busySeven, busyEight, busyHome)
 	}
 	if eightErr != nil || homeErr != nil || !slices.Equal(beforeRelease, []string{"start 7 第一句", "answered 8", "answered home"}) {
 		t.Fatalf("errors %v %v, turns before the release: %q", eightErr, homeErr, beforeRelease)
@@ -124,8 +124,8 @@ func doneSignal(result chan error) <-chan struct{} {
 //
 //	Scenario: 主對話回答中時，建議不是 busy（inbox-advice-thread: Busy belongs to one advice）
 //	  Given 主對話的回合被卡住
-//	  When 查建議 #7 的 busy 與主對話的 Busy
-//	  Then #7 不 busy、主對話 busy
+//	  When 查建議 A-7 的 busy 與主對話的 Busy
+//	  Then A-7 不 busy、主對話 busy
 //
 // spectra-scenario: inbox-advice-thread / Busy belongs to one advice
 func Test_Brain_AdviceBusy_IgnoresTheHomeConversation(t *testing.T) {
@@ -157,9 +157,9 @@ func Test_Brain_AdviceBusy_IgnoresTheHomeConversation(t *testing.T) {
 // Feature: 建議討論
 //
 //	Scenario: 建議回合與主對話回合同時用 send_message 排入回覆時，各自拿到自己的（advice-discussion-session: Advice sessions answer concurrently）
-//	  Given 建議 #7 的回合與主對話的回合同時進行，兩邊都已排入回覆之後才有一邊結束
+//	  Given 建議 A-7 的回合與主對話的回合同時進行，兩邊都已排入回覆之後才有一邊結束
 //	  When 兩個回合結束
-//	  Then #7 的回覆記進 #7 的討論，主對話的回覆改寫主對話的佔位訊息；兩者沒有互換
+//	  Then A-7 的回覆記進 A-7 的討論，主對話的回覆改寫主對話的佔位訊息；兩者沒有互換
 //
 // spectra-scenario: advice-discussion-session / Replies do not cross
 func Test_Brain_Discussion_RepliesQueuedAtTheSameTimeDoNotCross(t *testing.T) {
@@ -209,9 +209,9 @@ func Test_Brain_Discussion_RepliesQueuedAtTheSameTimeDoNotCross(t *testing.T) {
 // Feature: 建議討論
 //
 //	Scenario: 一則建議沒有回覆時不會取走別的對話排入的回覆（advice-discussion-session: Advice sessions answer concurrently）
-//	  Given 主對話已排入回覆，建議 #7 的回合沒有排入任何回覆
-//	  When #7 的回合結束
-//	  Then #7 的回覆是它串流的文字，主對話的回覆還在
+//	  Given 主對話已排入回覆，建議 A-7 的回合沒有排入任何回覆
+//	  When A-7 的回合結束
+//	  Then A-7 的回覆是它串流的文字，主對話的回覆還在
 func Test_Brain_Discussion_NeverTakesTheReplyOfTheHomeConversation(t *testing.T) {
 	discussion := discussed()
 	fixture := discussionFixture(t, discussion)
@@ -229,9 +229,9 @@ func Test_Brain_Discussion_NeverTakesTheReplyOfTheHomeConversation(t *testing.T)
 // Feature: 重開建議討論 session
 //
 //	Scenario: 回答中的建議不執行清除，其他建議照常執行（inbox-advice-thread: Reset an advice discussion session from the panel）
-//	  Given 建議 #7 的回合被卡住
-//	  When 對 #7 與 #8 要求閒置時執行
-//	  Then #7 回不閒置且沒執行，#8 有執行
+//	  Given 建議 A-7 的回合被卡住
+//	  When 對 A-7 與 A-8 要求閒置時執行
+//	  Then A-7 回不閒置且沒執行，A-8 有執行
 //
 // spectra-scenario: inbox-advice-thread / Reset while answering
 func Test_Brain_WhileAdviceIdle_RefusesAnAnsweringAdvice(t *testing.T) {
@@ -244,7 +244,7 @@ func Test_Brain_WhileAdviceIdle_RefusesAnAnsweringAdvice(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() { done <- fixture.brain.Handle(t.Context(), replyMessageTo(7, "第一句")) }()
-	waitFor(t, entered, "the turn of #7")
+	waitFor(t, entered, "the turn of A-7")
 	var ran []int64
 	act := func(id int64) (bool, error) {
 		return fixture.brain.WhileAdviceIdle(id, func() error {
@@ -256,7 +256,7 @@ func Test_Brain_WhileAdviceIdle_RefusesAnAnsweringAdvice(t *testing.T) {
 	seven, sevenErr := act(7)
 	eight, eightErr := act(8)
 	close(release)
-	waitFor(t, doneSignal(done), "the turn of #7 to end")
+	waitFor(t, doneSignal(done), "the turn of A-7 to end")
 
 	if seven || !eight || sevenErr != nil || eightErr != nil || !slices.Equal(ran, []int64{8}) {
 		t.Fatalf("idle %v %v, errors %v %v, ran %v", seven, eight, sevenErr, eightErr, ran)

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"telebrain/domain/entityref"
 )
 
 // Errors of the discussion actions.
@@ -38,7 +40,7 @@ type NotSentError struct {
 
 // Error implements error.
 func (err *NotSentError) Error() string {
-	return fmt.Sprintf("建議 #%d 狀態非 sent（目前為 %s）", err.ID, err.Status)
+	return fmt.Sprintf("建議 %s 狀態非 sent（目前為 %s）", entityref.Format(entityref.Advice, err.ID), err.Status)
 }
 
 // QuestionIndexError is an answer to a question the advice does not have.
@@ -50,7 +52,7 @@ type QuestionIndexError struct {
 
 // Error implements error.
 func (err *QuestionIndexError) Error() string {
-	return fmt.Sprintf("無效的問題序號 %d（建議 #%d 共有 %d 道待釐清問題）", err.Index, err.ID, err.Count)
+	return fmt.Sprintf("無效的問題序號 %d（建議 %s 共有 %d 道待釐清問題）", err.Index, entityref.Format(entityref.Advice, err.ID), err.Count)
 }
 
 // DiscussionPort is the running brain as the discussion sees it.

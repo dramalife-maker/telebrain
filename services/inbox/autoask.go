@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"pkg/taipei"
+	"telebrain/domain/entityref"
 	domain "telebrain/domain/inbox"
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/domain/userclient"
@@ -22,8 +23,8 @@ const PauseAutoAskData = "autoask:pause"
 // Texts of the notices of automatic asking.
 const (
 	autoAskPausedAnswer  = "已暫停自動詢問"
-	autoAskRejectedText  = "⚠️ 這則沒有自動送出\n建議 #%d 重寫後的問題沒通過檢查（%s），已交給你處理，這張卡片不會再自動嘗試。"
-	autoAskFailedText    = "⚠️ 自動詢問沒有送出\n建議 #%d：%s。這張卡片不會再自動嘗試。"
+	autoAskRejectedText  = "⚠️ 這則沒有自動送出\n建議 %s 重寫後的問題沒通過檢查（%s），已交給你處理，這張卡片不會再自動嘗試。"
+	autoAskFailedText    = "⚠️ 自動詢問沒有送出\n建議 %s：%s。這張卡片不會再自動嘗試。"
 	autoAskLimitedText   = "⚠️ 自動詢問已暫停\nTelegram 限制了這個帳號發訊（%s）。自動詢問已關閉，確認沒問題後到設定重新打開。"
 	autoAskDigestHeader  = "🤖 自動詢問彙整（%s–%s）"
 	autoAskDigestTotal   = "今天已代問 %d/%d 則"
@@ -206,7 +207,7 @@ func (asker *AutoAsker) reject(ctx context.Context, send domain.NewOutbound, tex
 	}
 	slog.InfoContext(ctx, "an automatic question was not sent", "advice", send.AdviceID, "code", code)
 	if notifier != nil && code != "paused" {
-		notifier.Notice(ctx, fmt.Sprintf(autoAskRejectedText, send.AdviceID, code), true)
+		notifier.Notice(ctx, fmt.Sprintf(autoAskRejectedText, entityref.Format(entityref.Advice, send.AdviceID), code), true)
 	}
 	return nil
 }
@@ -261,7 +262,7 @@ func (asker *AutoAsker) send(ctx context.Context, send domain.NewOutbound, batch
 		return nil
 	}
 	if notifier != nil {
-		notifier.Notice(ctx, fmt.Sprintf(autoAskFailedText, batch.ID, failureWords(code)), true)
+		notifier.Notice(ctx, fmt.Sprintf(autoAskFailedText, entityref.Format(entityref.Advice, batch.ID), failureWords(code)), true)
 	}
 	return nil
 }
@@ -358,5 +359,5 @@ func (asker *AutoAsker) digestLine(ctx context.Context, send domain.OutboundReco
 			}
 		}
 	}
-	return fmt.Sprintf("• %s：%s（建議 #%d，%d/%d）", chat, question, *send.AdviceID, count, domain.AutoAskMaxPerAdvice)
+	return fmt.Sprintf("• %s：%s（建議 %s，%d/%d）", chat, question, entityref.Format(entityref.Advice, *send.AdviceID), count, domain.AutoAskMaxPerAdvice)
 }

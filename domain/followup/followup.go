@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"telebrain/domain/entityref"
 	"telebrain/domain/untrusted"
 )
 
@@ -144,8 +145,8 @@ func Line(row Followup, truncate bool) string {
 	if row.ResultSummary != nil {
 		result = " · result=" + *row.ResultSummary
 	}
-	return fmt.Sprintf("#%d%s %s → 下次 %s UTC · every %ds · attempt %d · %s · agent=%s%s · prompt=%s%s",
-		row.ID, state, row.Title, UTCText(row.NextRun), row.IntervalSeconds, row.AttemptCount, destination, row.AgentType, model, prompt, result)
+	return fmt.Sprintf("%s%s %s → 下次 %s UTC · every %ds · attempt %d · %s · agent=%s%s · prompt=%s%s",
+		entityref.Format(entityref.Followup, row.ID), state, row.Title, UTCText(row.NextRun), row.IntervalSeconds, row.AttemptCount, destination, row.AgentType, model, prompt, result)
 }
 
 // DebugList writes names as a bracketed list of quoted names, as the error texts of the brain's tools show them.

@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"telebrain/domain/entityref"
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/domain/todo"
 	"telebrain/domain/untrusted"
@@ -156,9 +157,9 @@ func dueClock(due time.Time, today string) string {
 
 func staleFacts(item AdviceItem) string {
 	if chat := clean(item.ChatTitle, ChatTitleChars); chat != "" {
-		return fmt.Sprintf("收件匣建議 #%d（來源：%s）超過 4 小時沒處理。", item.ID, chat)
+		return fmt.Sprintf("收件匣建議 %s（來源：%s）超過 4 小時沒處理。", entityref.Format(entityref.Advice, item.ID), chat)
 	}
-	return fmt.Sprintf("收件匣建議 #%d 超過 4 小時沒處理。", item.ID)
+	return fmt.Sprintf("收件匣建議 %s 超過 4 小時沒處理。", entityref.Format(entityref.Advice, item.ID))
 }
 
 // previewFacts lists today's todos and schedules by time; found is false when there is none.

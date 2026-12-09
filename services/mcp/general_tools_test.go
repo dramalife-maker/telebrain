@@ -200,7 +200,7 @@ func Test_ProjectList_ShowsTheResolvedPath(t *testing.T) {
 //	Scenario: project_propose 把提議的結果轉成大腦讀的文字：成功、已有待確認的提議、各種拒絕（go-mcp-tools: Datetime, project and send_file tool parity）
 //	  Given 可編排結果的提議指令
 //	  When 呼叫 project_propose
-//	  Then 成功為「已送出提議 #7：demo → <路徑>（唯讀）。使用者確認之前不能派工到這個專案。」；待確認為「"demo" 已經有一則待確認的提議了，等使用者回覆。」；其他拒絕以「錯誤：」開頭；描述省略時以空字串交給指令
+//	  Then 成功為「已送出提議 P-7：demo → <路徑>（唯讀）。使用者確認之前不能派工到這個專案。」；待確認為「"demo" 已經有一則待確認的提議了，等使用者回覆。」；其他拒絕以「錯誤：」開頭；描述省略時以空字串交給指令
 func Test_ProjectPropose(t *testing.T) {
 	tools, _, proposer := generalTools(t, nil)
 	arguments := mcp.ProjectProposeArguments{Name: "demo", Path: "/work/demo", Reason: "要放報告檔"}
@@ -214,7 +214,7 @@ func Test_ProjectPropose(t *testing.T) {
 	proposer.err = errors.New("database is locked")
 	failed := tools.ProjectPropose(t.Context(), arguments)
 
-	if ok != "已送出提議 #7：demo → /work/demo（唯讀）。使用者確認之前不能派工到這個專案。" || pending != `"demo" 已經有一則待確認的提議了，等使用者回覆。` ||
+	if ok != "已送出提議 P-7：demo → /work/demo（唯讀）。使用者確認之前不能派工到這個專案。" || pending != `"demo" 已經有一則待確認的提議了，等使用者回覆。` ||
 		refused != "錯誤：name 不能是空的。" || failed != "錯誤：database is locked" || proposer.called[0] != "demo|/work/demo||要放報告檔" {
 		t.Fatalf("texts: %q / %q / %q / %q; called %q", ok, pending, refused, failed, proposer.called)
 	}

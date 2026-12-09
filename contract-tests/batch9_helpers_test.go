@@ -95,7 +95,7 @@ func captureThenAdviceTick(ctx context.Context, t *testing.T, inst *harness.Inst
 // waitAdviceNotice waits for a home sendMessage containing the Advice marker.
 func waitAdviceNotice(t *testing.T, inst *harness.Instance) harness.BotRequest {
 	t.Helper()
-	return inst.Bot.WaitDelivered(t, inst.ChatID, "Inbox 建議 #", adviceTimeout)
+	return inst.Bot.WaitDelivered(t, inst.ChatID, "Inbox 建議 A-", adviceTimeout)
 }
 
 // listAdvice returns GET /api/inbox advice entries.

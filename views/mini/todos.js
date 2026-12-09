@@ -266,11 +266,11 @@ async function miniFillAdviceSource(node, todo, adviceId) {
     return;
   }
   if (!node.isConnected) return;
-  const link = miniEl('button', 'todo-source-link', ['收件匣建議 #' + adviceId, data.title].filter(Boolean).join(' '));
+  const link = miniEl('button', 'todo-source-link', ['收件匣建議 ' + formatEntityRef('advice', adviceId), data.title].filter(Boolean).join(' '));
   link.type = 'button';
   link.addEventListener('click', () => miniShowTab('inbox', Number(adviceId)));
   const others = (Array.isArray(data.todo_ids) ? data.todo_ids : []).filter(id => String(id) !== String(todo.id));
-  node.replaceChildren('來源：', link, ...(others.length ? ['（另有待辦 ' + others.map(id => '#' + id).join('、') + '）'] : []));
+  node.replaceChildren('來源：', link, ...(others.length ? ['（另有待辦 ' + others.map(id => formatEntityRef('todo', id)).join('、') + '）'] : []));
 }
 
 // miniTodoSheet 開待辦面板：todo 為 null 時是新增（沒有參數表格）；defs 是 miniLoadParamDefs 的結果。
@@ -346,9 +346,9 @@ async function miniTodoSheet(todo, defs = { connectors: [], defaultId: null }) {
   };
   fold.append(foldToggle, params);
   setFold(false);
-  // 來源是收件匣建議時：先是純文字，讀到那張建議後換成可點的「收件匣建議 #id 標題」，另有待辦時附「（另有待辦 #12）」；讀不到維持純文字。
+  // 來源是收件匣建議時：先是純文字，讀到那張建議後換成可點的「收件匣建議 A-id 標題」，另有待辦時附「（另有待辦 T-12）」；讀不到維持純文字。
   const adviceId = todo && todo.source_type === 'inbox_advice' && todo.source ? todo.source.advice_id : null;
-  const source = adviceId == null ? null : miniEl('p', 'todo-source', '來源：收件匣建議 #' + adviceId);
+  const source = adviceId == null ? null : miniEl('p', 'todo-source', '來源：收件匣建議 ' + formatEntityRef('advice', adviceId));
   if (source) miniFillAdviceSource(source, todo, adviceId);
   if (todo) {
     drawParams(todo.params);

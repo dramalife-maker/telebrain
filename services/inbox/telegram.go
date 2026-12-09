@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"telebrain/domain/entityref"
 	domain "telebrain/domain/inbox"
 	"telebrain/services/telegram"
 )
@@ -239,10 +240,12 @@ func (buttons *Buttons) run(ctx context.Context, press Press) reply {
 	}
 }
 
-// displayReference puts # before a reference that is a plain number.
+// displayReference shows a reference that is a plain todo number as T-N; any other reference is shown as it is.
 func displayReference(reference string) string {
 	if reference != "" && strings.Trim(reference, "0123456789") == "" {
-		return "#" + reference
+		if id, err := strconv.ParseInt(reference, 10, 64); err == nil {
+			return entityref.Format(entityref.Todo, id)
+		}
 	}
 	return reference
 }

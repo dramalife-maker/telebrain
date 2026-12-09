@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"telebrain/domain/entityref"
 	"telebrain/environment"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -182,7 +183,7 @@ func registerFollowupTools(server *toolServer, tools *FollowupTools) {
 	if tools == nil {
 		return
 	}
-	followupID := objectSchema([]string{"followup_id"}, property{"followup_id", integerSchema("followup_list 裡看到的編號。")})
+	followupID := objectSchema([]string{"followup_id"}, property{"followup_id", entityIDSchema(entityref.Followup, "followup_list 裡看到的編號，例如 F-4。")})
 	register(server, "followup_add",
 		"建立一個交辦後進度追蹤（followup）。用於非阻塞 MCP 交辦後稍後查進度；不是使用者時間提醒——那種用 schedule_add。預設約 5 分鐘後第一次查詢。",
 		objectSchema([]string{"title", "prompt", "chat_id", "agent_type"},
@@ -201,7 +202,7 @@ func registerFollowupTools(server *toolServer, tools *FollowupTools) {
 	register(server, "followup_complete",
 		"標記 followup 已完成並寫入最終結果摘要。僅短命 followup agent 在判定完成時呼叫；會觸發最終回報與原 brain session 通知佇列。",
 		objectSchema([]string{"followup_id", "result_summary"},
-			property{"followup_id", integerSchema("followup_list 裡看到的編號。")},
+			property{"followup_id", entityIDSchema(entityref.Followup, "followup_list 裡看到的編號，例如 F-4。")},
 			property{"result_summary", stringSchema("最終結果摘要；會 silent 注入原 brain session。")},
 		),
 		tools.Complete)
@@ -229,7 +230,7 @@ func registerInboxTools(server *toolServer, tools *InboxTools) {
 	if tools.advice == nil {
 		return
 	}
-	adviceID := property{"advice_id", integerSchema("建議編號。")}
+	adviceID := property{"advice_id", entityIDSchema(entityref.Advice, "建議編號，例如 A-17。")}
 	register(server, "inbox_advice_propose", "為 Inbox 主動建議提議修改（標題、回覆草稿、摘要、已知事實、下一步、待釐清問題、記憶草稿、卡片類型）或標記已回答的問題；提議要使用者在控制台採用才生效。advice_id 為建議編號，其餘可選但至少一項；帶內容欄位時整份取代待處理的提議，沒帶的欄位採用時維持原樣。questions 與 answers 不可同時帶。使用者說要記下或修改記憶內容時用 memo 提議（採用只改草稿，不會寫入長期記憶）。",
 		objectSchema([]string{"advice_id"}, adviceID,
 			property{"reply_draft", stringSchema("提議的回覆草稿。")},
@@ -262,7 +263,7 @@ func textListSchema(description string) *jsonschema.Schema {
 func registerMemoryTools(server *toolServer, tools *MemoryTools) {
 	chatID := property{"chat_id", stringSchema("呼叫當下的 chat_id；原樣帶入使用者訊息前綴裡的 chat_id。")}
 	threadID := property{"thread_id", stringSchema("呼叫當下的 topic；一般對話省略或傳 null。")}
-	memoryID := property{"memory_id", integerSchema("記憶編號。")}
+	memoryID := property{"memory_id", entityIDSchema(entityref.Memory, "記憶編號，例如 M-9。")}
 	title := func(description string) property { return property{"title", stringSchema(description)} }
 	tag := func(description string) property { return property{"tag", stringSchema(description)} }
 	expiresAt := func(description string) property { return property{"expires_at", stringSchema(description)} }
@@ -276,8 +277,7 @@ func registerMemoryTools(server *toolServer, tools *MemoryTools) {
 	register(server, "memory_list", "列出可見且未過期的長期記憶（全域 + 呼叫當下 chat/thread），每筆一行：編號、標籤、標題。內容用 memory_get 讀。",
 		objectSchema([]string{"chat_id"}, chatID, threadID), tools.List)
 	register(server, "memory_get", "依編號讀長期記憶的全文（含已過期的），並附相關記憶的標題。唯讀。",
-		objectSchema([]string{"ids", "chat_id"}, property{"ids", &jsonschema.Schema{Type: "array", Items: &jsonschema.Schema{Type: "integer"},
-			Description: "記憶編號，一次最多 10 筆。"}}, chatID, threadID),
+		objectSchema([]string{"ids", "chat_id"}, property{"ids", entityIDsSchema(entityref.Memory, "記憶編號（例如 M-9），一次最多 10 筆。")}, chatID, threadID),
 		tools.Get)
 	register(server, "memory_search", "用關鍵字找長期記憶：比對標題與內容（不分大小寫），只列未過期的，最多 20 筆（新的在前）。唯讀。",
 		objectSchema([]string{"keyword", "chat_id"}, property{"keyword", stringSchema("要找的文字。")}, tag("只找這個標籤。"), chatID, threadID),
@@ -294,7 +294,7 @@ func registerMemoryTools(server *toolServer, tools *MemoryTools) {
 }
 
 func registerScheduleTools(server *toolServer, tools *ScheduleTools) {
-	scheduleID := objectSchema([]string{"schedule_id"}, property{"schedule_id", integerSchema("schedule_list 裡看到的編號。")})
+	scheduleID := objectSchema([]string{"schedule_id"}, property{"schedule_id", entityIDSchema(entityref.Schedule, "schedule_list 裡看到的編號，例如 S-3。")})
 	register(server, "schedule_add",
 		"建立一個排程。排程觸發時沒有人在線上可以回答權限徵詢，需要人決定的動作會直接被拒絕。要做有風險的事就當場派工。",
 		objectSchema([]string{"title", "kind", "prompt", "cron", "is_recurring", "sphere", "chat_id"},
@@ -316,7 +316,7 @@ func registerScheduleTools(server *toolServer, tools *ScheduleTools) {
 	register(server, "schedule_edit",
 		"修改一個既有排程。只有帶值的參數會被改動，省略的維持原樣。可改 agent_type、agent_model（空字串清掉 model）、prompt、cron 等。改完會回報完整的排程內容。",
 		objectSchema([]string{"schedule_id"},
-			property{"schedule_id", integerSchema("schedule_list 裡看到的編號。")},
+			property{"schedule_id", entityIDSchema(entityref.Schedule, "schedule_list 裡看到的編號，例如 S-3。")},
 			property{"title", stringSchema("新標題。")},
 			property{"kind", stringSchema("'static' 或 'agent'；省略代表不變。")},
 			property{"prompt", stringSchema("新內容。")},
@@ -348,7 +348,7 @@ func registerMessageTools(server *toolServer, tools *MessageTools) {
 }
 
 func registerTodoTools(server *toolServer, tools *TodoTools) {
-	idSchema := objectSchema([]string{"todo_id"}, property{"todo_id", integerSchema("mytodo_list 裡看到的編號。")})
+	idSchema := objectSchema([]string{"todo_id"}, property{"todo_id", entityIDSchema(entityref.Todo, "mytodo_list 裡看到的編號，例如 T-42。")})
 	const whenFormat = "格式 'YYYY-MM-DD' 或 'YYYY-MM-DD HH:MM'。"
 
 	register(server, "mytodo_type_list",
@@ -365,7 +365,7 @@ func registerTodoTools(server *toolServer, tools *TodoTools) {
 			property{"due_at", stringSchema("期限，" + whenFormat + "可省略。")},
 			property{"chat_id", stringSchema("訊息前綴裡的 chat_id。有帶時來源記為 chat。")},
 			property{"thread_id", stringSchema("訊息前綴裡的 thread。沒有 topic 就省略或傳 null。")},
-			property{"advice_id", integerSchema("收件匣建議編號。存在時來源記為 inbox_advice，並連到那張建議；建議已有其他待辦也照樣連上（一張建議可以有多筆待辦）。")},
+			property{"advice_id", entityIDSchema(entityref.Advice, "收件匣建議編號，例如 A-17。存在時來源記為 inbox_advice，並連到那張建議；建議已有其他待辦也照樣連上（一張建議可以有多筆待辦）。")},
 			property{"params", paramsSchema("額外參數。鍵是連接器參數名稱，值是字串。省略表示不帶。")},
 		),
 		tools.Add)
@@ -381,14 +381,14 @@ func registerTodoTools(server *toolServer, tools *TodoTools) {
 	register(server, "mytodo_update",
 		"修改待辦的標題、內文、類型、開始時間、期限，或它連到哪張收件匣建議。省略的欄位不改；空字串清除內文、類型、開始或期限。advice_id 帶建議編號是改連到那張建議（建議已有其他待辦也照樣連上，原本連的建議會重新判斷狀態），空字串是解除連結。",
 		objectSchema([]string{"todo_id"},
-			property{"todo_id", integerSchema("mytodo_list 裡看到的編號。")},
+			property{"todo_id", entityIDSchema(entityref.Todo, "mytodo_list 裡看到的編號，例如 T-42。")},
 			property{"title", stringSchema("新標題。空白會被拒絕。省略表示不改。")},
 			property{"content", stringSchema("內文。空字串清除。省略表示不改。")},
 			property{"type", stringSchema("類型名稱。空字串清除。省略表示不改。")},
 			property{"start_at", stringSchema("計畫開始。空字串清除。省略表示不改。")},
 			property{"due_at", stringSchema("期限。空字串清除。省略表示不改。")},
 			property{"params", paramsSchema("要合併的額外參數。空字串刪除該鍵。省略表示不改。")},
-			property{"advice_id", stringSchema("收件匣建議編號，把待辦改連到那張建議；空字串解除連結。省略表示不改。")},
+			property{"advice_id", entityIDSchema(entityref.Advice, "收件匣建議編號（例如 A-17），把待辦改連到那張建議；空字串解除連結。省略表示不改。")},
 		),
 		tools.Update)
 	register(server, "mytodo_start", "把待辦標記成進行中。", idSchema, tools.Start)
@@ -406,11 +406,16 @@ func register[Arguments any](
 	if !server.allow(name) {
 		return
 	}
+	idFields := idFieldsOf(schema)
 	server.server.AddTool(
 		&sdkmcp.Tool{Name: name, Description: description, InputSchema: schema},
 		func(ctx context.Context, request *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
 			var arguments Arguments
 			if raw := request.Params.Arguments; len(raw) > 0 {
+				raw, refusal := normalizeIDs(raw, idFields)
+				if refusal != "" {
+					return textResult(refusal, true), nil
+				}
 				if err := json.Unmarshal(raw, &arguments); err != nil {
 					return textResult(fmt.Sprintf("錯誤：參數格式不正確：%v", err), true), nil
 				}

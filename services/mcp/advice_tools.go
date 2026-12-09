@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"telebrain/application/inbox/command"
+	"telebrain/domain/entityref"
 	"telebrain/domain/inbox"
 	"telebrain/domain/memory"
 )
@@ -94,7 +95,7 @@ func (tools *AdviceTools) AdvicePropose(ctx context.Context, arguments AdvicePro
 	if err != nil {
 		return adviceFailure(arguments.AdviceID, err)
 	}
-	return fmt.Sprintf("已為建議 #%d 記錄草稿提議與已回答問題。", arguments.AdviceID)
+	return fmt.Sprintf("已為建議 %s 記錄草稿提議與已回答問題。", entityref.Format(entityref.Advice, arguments.AdviceID))
 }
 
 // AdviceAdoptDraft is inbox_advice_adopt_draft.
@@ -102,7 +103,7 @@ func (tools *AdviceTools) AdviceAdoptDraft(ctx context.Context, arguments Advice
 	if err := tools.Adopt.Handle(ctx, arguments.AdviceID); err != nil {
 		return adviceFailure(arguments.AdviceID, err)
 	}
-	return fmt.Sprintf("已採用建議 #%d 的新草稿。", arguments.AdviceID)
+	return fmt.Sprintf("已採用建議 %s 的新草稿。", entityref.Format(entityref.Advice, arguments.AdviceID))
 }
 
 // AdviceDismiss is inbox_advice_dismiss.
@@ -110,9 +111,9 @@ func (tools *AdviceTools) AdviceDismiss(ctx context.Context, arguments AdviceArg
 	err := tools.Dismiss.Handle(ctx, arguments.AdviceID)
 	switch {
 	case err == nil:
-		return fmt.Sprintf("已略過建議 #%d，可在收件匣的「已略過」還原。", arguments.AdviceID)
+		return fmt.Sprintf("已略過建議 %s，可在收件匣的「已略過」還原。", entityref.Format(entityref.Advice, arguments.AdviceID))
 	case errors.Is(err, inbox.ErrAdviceInvalidState):
-		return fmt.Sprintf("錯誤：建議 #%d 目前無法略過。", arguments.AdviceID)
+		return fmt.Sprintf("錯誤：建議 %s 目前無法略過。", entityref.Format(entityref.Advice, arguments.AdviceID))
 	default:
 		return adviceFailure(arguments.AdviceID, err)
 	}
@@ -120,7 +121,7 @@ func (tools *AdviceTools) AdviceDismiss(ctx context.Context, arguments AdviceArg
 
 func adviceFailure(id int64, err error) string {
 	if errors.Is(err, inbox.ErrAdviceNotFound) {
-		return fmt.Sprintf("錯誤：找不到建議 #%d。", id)
+		return fmt.Sprintf("錯誤：找不到建議 %s。", entityref.Format(entityref.Advice, id))
 	}
 	if errors.Is(err, inbox.ErrAdviceKind) {
 		return "錯誤：kind 只能是 action 或 fyi。"
@@ -136,9 +137,9 @@ func adviceFailure(id int64, err error) string {
 		errors.Is(err, inbox.ErrQuestionsWithAnswers):
 		return "錯誤：" + err.Error() + "。"
 	case errors.Is(err, inbox.ErrNoProposal):
-		return fmt.Sprintf("錯誤：建議 #%d %s。", id, err)
+		return fmt.Sprintf("錯誤：建議 %s %s。", entityref.Format(entityref.Advice, id), err)
 	case errors.Is(err, inbox.ErrProposalFormat), errors.Is(err, inbox.ErrProposalNoDraft):
-		return fmt.Sprintf("錯誤：建議 #%d 的%s。", id, err)
+		return fmt.Sprintf("錯誤：建議 %s 的%s。", entityref.Format(entityref.Advice, id), err)
 	default:
 		return "錯誤：" + err.Error()
 	}

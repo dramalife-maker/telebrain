@@ -105,7 +105,7 @@ func Test_Tick_AgentReply_FilesOnly(t *testing.T) {
 //	Scenario: 某個檔案送不出去時在聊天通知（只露檔名），其餘檔案照送，結果仍記 ok（go-attachments: Document attachment parity）
 //	  Given 兩個檔案，第一個（Windows 路徑）會被平台拒絕
 //	  When tick
-//	  Then 聊天收到「⏰ 排程 #1（t）檔案送出失敗：report.pdf」，不含目錄；第二個檔案仍送出；結果記 ok
+//	  Then 聊天收到「⏰ 排程 S-1（t）檔案送出失敗：report.pdf」，不含目錄；第二個檔案仍送出；結果記 ok
 func Test_Tick_AgentReply_FileFailureIsReportedByName(t *testing.T) {
 	f := newFixture(t)
 	failing := `C:\secret\dir\report.pdf`
@@ -116,7 +116,7 @@ func Test_Tick_AgentReply_FileFailureIsReportedByName(t *testing.T) {
 
 	texts := f.messenger.texts()
 	sent := f.files.requests()
-	if len(texts) != 1 || texts[0] != "⏰ 排程 #1（t）檔案送出失敗：report.pdf" || strings.Contains(texts[0], "secret") {
+	if len(texts) != 1 || texts[0] != "⏰ 排程 S-1（t）檔案送出失敗：report.pdf" || strings.Contains(texts[0], "secret") {
 		t.Fatalf("texts %q", texts)
 	}
 	if len(sent) != 1 || sent[0].Path != "/srv/ok.txt" || *f.get(t, 1).LastResult != "ok" {
@@ -149,14 +149,14 @@ func Test_Tick_AgentReply_FileFailureThatCannotBeReported_RecordsFailed(t *testi
 //	Scenario: 沒有送檔能力時當作送檔失敗通知（go-attachments: Document attachment parity）
 //	  Given 排程器沒有設定檔案傳送
 //	  When tick 一筆帶檔案的 agent 排程
-//	  Then 聊天收到「⏰ 排程 #1（t）檔案送出失敗：a.pdf」
+//	  Then 聊天收到「⏰ 排程 S-1（t）檔案送出失敗：a.pdf」
 func Test_Tick_AgentReply_WithoutAFileSender_ReportsFailure(t *testing.T) {
 	f := newFixture(t)
 	f.queueReplyWithFiles("", relay.File{Path: "/srv/a.pdf"})
 
 	f.schedulerWithoutFiles().Tick(t.Context())
 
-	if texts := f.messenger.texts(); len(texts) != 1 || texts[0] != "⏰ 排程 #1（t）檔案送出失敗：a.pdf" {
+	if texts := f.messenger.texts(); len(texts) != 1 || texts[0] != "⏰ 排程 S-1（t）檔案送出失敗：a.pdf" {
 		t.Fatalf("texts %q", texts)
 	}
 }

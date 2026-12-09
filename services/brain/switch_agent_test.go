@@ -73,7 +73,7 @@ func Test_Brain_SwitchAgent_MainChatInjectsInOrder(t *testing.T) {
 
 	fresh := promptsOf(fixture, 1)
 	if reply != switchedReply || len(fresh) != 3 || !strings.Contains(fresh[0], "你是 telebrain 的協調者") ||
-		fresh[1] != memoryListPrefix+"[未分類]\n#1 [全域] 全域規則" || fresh[2] != summaryInjection+"上次在談報價" {
+		fresh[1] != memoryListPrefix+"[未分類]\nM-1 [全域] 全域規則" || fresh[2] != summaryInjection+"上次在談報價" {
 		t.Fatalf("reply %q, new session prompts = %q", reply, fresh)
 	}
 	if !fixture.backend.sessions[0].closed {

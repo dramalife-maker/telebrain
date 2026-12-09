@@ -28,7 +28,7 @@ const (
 	reasonBadResult     = "invalid persisted result_json"
 	reasonHomeChanged   = "home destination changed"
 	reasonNotWhitelist  = "source chat removed from whitelist"
-	progressTextPattern = "建議 #%d 有新進展：%s"
+	progressTextPattern = "建議 %s 有新進展：%s"
 )
 
 // AdviceChat is the part of the bot the advice sends through; *telegram.Client implements it.

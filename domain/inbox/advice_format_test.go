@@ -28,14 +28,14 @@ func Test_FormatInboxAdviceNotification_Layout(t *testing.T) {
 	batch.SourceChatTitle = strPtr("營運討論群")
 	batch.SourceThreadTitle = strPtr("活動名單")
 	got := inbox.FormatInboxAdviceNotification(batch, suggestion(), 4096)
-	want := "💡 [Inbox 建議 #20] 確認範圍\n來源：營運討論群 › 活動名單\n\n摘要：確認範圍\n\n下一步建議：確認活動範圍\n待釐清問題：\n• 哪些模式？\n• 第二題\n\n回覆草稿：\n好的" + noticeFooter
+	want := "💡 [Inbox 建議 A-20] 確認範圍\n來源：營運討論群 › 活動名單\n\n摘要：確認範圍\n\n下一步建議：確認活動範圍\n待釐清問題：\n• 哪些模式？\n• 第二題\n\n回覆草稿：\n好的" + noticeFooter
 	if got != want {
 		t.Fatalf("notification =\n%s\nwant\n%s", got, want)
 	}
 
 	plain := inbox.AdviceAnalysisResult{Decision: inbox.DecisionSuggest, Summary: "s", NextStep: "n", ReplyDraft: strPtr("  ")}
 	got = inbox.FormatInboxAdviceNotification(batch, plain, 4096)
-	want = "💡 [Inbox 建議 #20] s\n來源：營運討論群 › 活動名單\n\n摘要：s\n\n下一步建議：n" + noticeFooter
+	want = "💡 [Inbox 建議 A-20] s\n來源：營運討論群 › 活動名單\n\n摘要：s\n\n下一步建議：n" + noticeFooter
 	if got != want {
 		t.Fatalf("notification without questions and draft =\n%s\nwant\n%s", got, want)
 	}
@@ -107,7 +107,7 @@ func Test_FormatInboxAdviceNotification_TruncatedShape(t *testing.T) {
 	batch.SourceThreadKey = ""
 	result := inbox.AdviceAnalysisResult{Decision: inbox.DecisionSuggest, Title: "短", Summary: strings.Repeat("長", 200), NextStep: "n", Questions: []string{"q"}}
 	got := inbox.FormatInboxAdviceNotification(batch, result, 60)
-	wantPrefix := "💡 [Inbox 建議 #20] 短\n來源：群\n\n摘要：長"
+	wantPrefix := "💡 [Inbox 建議 A-20] 短\n來源：群\n\n摘要：長"
 	if utf8.RuneCountInString(got) != 60 || !strings.HasPrefix(got, wantPrefix) || !strings.HasSuffix(got, "長 [TRUNCATED]"+noticeFooter) {
 		t.Fatalf("notification = %q (%d characters)", got, utf8.RuneCountInString(got))
 	}
@@ -123,13 +123,13 @@ func Test_FormatResolvedAdviceNotice(t *testing.T) {
 	batch := testBatch(20, 500)
 	batch.SourceChatTitle = strPtr("營運討論群")
 	batch.SourceThreadTitle = strPtr("活動名單")
-	if got, want := inbox.FormatResolvedAdviceNotice(batch, 4096), "💡 [Inbox 建議 #20]\n來源：營運討論群 › 活動名單\n\n這則建議已結束，因為你已在來源聊天處理。"; got != want {
+	if got, want := inbox.FormatResolvedAdviceNotice(batch, 4096), "💡 [Inbox 建議 A-20]\n來源：營運討論群 › 活動名單\n\n這則建議已結束，因為你已在來源聊天處理。"; got != want {
 		t.Fatalf("notice = %q", got)
 	}
 	batch.SourceChatTitle = nil
 	batch.SourceChatID = -100
 	batch.SourceThreadKey = ""
-	if got, want := inbox.FormatResolvedAdviceNotice(batch, 4096), "💡 [Inbox 建議 #20]\n來源：Chat -100（名稱暫時無法取得）\n\n這則建議已結束，因為你已在來源聊天處理。"; got != want {
+	if got, want := inbox.FormatResolvedAdviceNotice(batch, 4096), "💡 [Inbox 建議 A-20]\n來源：Chat -100（名稱暫時無法取得）\n\n這則建議已結束，因為你已在來源聊天處理。"; got != want {
 		t.Fatalf("notice without title = %q", got)
 	}
 	if got := inbox.FormatResolvedAdviceNotice(batch, 10); utf8.RuneCountInString(got) != 10 {
@@ -176,7 +176,7 @@ func Test_DisplayTitle(t *testing.T) {
 //	Scenario: 第一行帶短標題，摘要照舊在內文；知會類的前綴不變
 //	  Given 標題「Paul 要新版 mock」、兩句摘要的建議
 //	  When 格式化通知
-//	  Then 第一行是「💡 [Inbox 建議 #20] Paul 要新版 mock」，內文有「摘要：」與完整摘要
+//	  Then 第一行是「💡 [Inbox 建議 A-20] Paul 要新版 mock」，內文有「摘要：」與完整摘要
 //
 // spectra-scenario: inbox-proactive-advice / New Advice shows its title
 func Test_FormatInboxAdviceNotification_FirstLineCarriesTheTitle(t *testing.T) {
@@ -188,7 +188,7 @@ func Test_FormatInboxAdviceNotification_FirstLineCarriesTheTitle(t *testing.T) {
 	got := inbox.FormatInboxAdviceNotification(testBatch(20, 500), result, 4096)
 	known := inbox.FormatInboxAdviceNotification(testBatch(20, 500), informational, 4096)
 
-	if !strings.HasPrefix(got, "💡 [Inbox 建議 #20] Paul 要新版 mock\n") || !strings.Contains(got, "摘要：Paul 要求用最新版重做 mock。希望本週內給。") || !strings.HasPrefix(known, "【知會】💡 [Inbox 建議 #20] Paul 要新版 mock\n") {
+	if !strings.HasPrefix(got, "💡 [Inbox 建議 A-20] Paul 要新版 mock\n") || !strings.Contains(got, "摘要：Paul 要求用最新版重做 mock。希望本週內給。") || !strings.HasPrefix(known, "【知會】💡 [Inbox 建議 A-20] Paul 要新版 mock\n") {
 		t.Fatalf("notification =\n%s\n%s", got, known)
 	}
 }

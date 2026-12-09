@@ -8,6 +8,7 @@ import (
 
 	schedulecommand "telebrain/application/schedule/command"
 	schedulequery "telebrain/application/schedule/query"
+	"telebrain/domain/entityref"
 	"telebrain/domain/schedule"
 )
 
@@ -115,9 +116,9 @@ func (tools *ScheduleTools) Add(ctx context.Context, arguments ScheduleAddArgume
 	}
 	row, err := tools.get.Handle(ctx, id)
 	if err != nil {
-		return fmt.Sprintf("已建立排程 #%d。", id)
+		return fmt.Sprintf("已建立排程 %s。", entityref.Format(entityref.Schedule, id))
 	}
-	return fmt.Sprintf("已建立排程 #%d。\n%s", id, schedule.Line(row, false))
+	return fmt.Sprintf("已建立排程 %s。\n%s", entityref.Format(entityref.Schedule, id), schedule.Line(row, false))
 }
 
 // List shows up to 50 schedules, one line each with the prompt cut to 60 characters.
@@ -158,7 +159,7 @@ func (tools *ScheduleTools) Edit(ctx context.Context, arguments ScheduleEditArgu
 		}
 		return failureText(err)
 	}
-	return fmt.Sprintf("排程 #%d 已更新。\n%s", arguments.ScheduleID, schedule.Line(updated, false))
+	return fmt.Sprintf("排程 %s 已更新。\n%s", entityref.Format(entityref.Schedule, arguments.ScheduleID), schedule.Line(updated, false))
 }
 
 // Remove cancels a schedule: it is marked done and no longer fires.
@@ -168,9 +169,9 @@ func (tools *ScheduleTools) Remove(ctx context.Context, arguments ScheduleIDArgu
 	case err != nil:
 		return "錯誤：" + err.Error()
 	case !cancelled:
-		return fmt.Sprintf("錯誤：找不到可取消的排程 #%d。", arguments.ScheduleID)
+		return fmt.Sprintf("錯誤：找不到可取消的排程 %s。", entityref.Format(entityref.Schedule, arguments.ScheduleID))
 	}
-	return fmt.Sprintf("排程 #%d 已取消。", arguments.ScheduleID)
+	return fmt.Sprintf("排程 %s 已取消。", entityref.Format(entityref.Schedule, arguments.ScheduleID))
 }
 
 // Pause holds an active schedule.
@@ -181,13 +182,13 @@ func (tools *ScheduleTools) Pause(ctx context.Context, arguments ScheduleIDArgum
 	case err != nil:
 		return "錯誤：" + err.Error()
 	case result == schedule.Paused:
-		return fmt.Sprintf("排程 #%d 已暫停。", id)
+		return fmt.Sprintf("排程 %s 已暫停。", entityref.Format(entityref.Schedule, id))
 	case result == schedule.AlreadyPaused:
-		return fmt.Sprintf("排程 #%d 本來就是暫停中。", id)
+		return fmt.Sprintf("排程 %s 本來就是暫停中。", entityref.Format(entityref.Schedule, id))
 	case result == schedule.PauseOfFinished:
-		return fmt.Sprintf("錯誤：排程 #%d 已結束，無法暫停。", id)
+		return fmt.Sprintf("錯誤：排程 %s 已結束，無法暫停。", entityref.Format(entityref.Schedule, id))
 	default:
-		return fmt.Sprintf("錯誤：找不到排程 #%d。", id)
+		return fmt.Sprintf("錯誤：找不到排程 %s。", entityref.Format(entityref.Schedule, id))
 	}
 }
 
@@ -200,17 +201,17 @@ func (tools *ScheduleTools) Resume(ctx context.Context, arguments ScheduleIDArgu
 	}
 	switch result.Kind {
 	case schedule.Resumed:
-		return fmt.Sprintf("排程 #%d 已恢復，下次 %s UTC。", id, schedule.UTCText(*result.Next))
+		return fmt.Sprintf("排程 %s 已恢復，下次 %s UTC。", entityref.Format(entityref.Schedule, id), schedule.UTCText(*result.Next))
 	case schedule.NotPaused:
-		return fmt.Sprintf("排程 #%d 沒有暫停。", id)
+		return fmt.Sprintf("排程 %s 沒有暫停。", entityref.Format(entityref.Schedule, id))
 	case schedule.ResumeExpired:
 		return "錯誤：" + schedule.ExpiredMessage + "。"
 	case schedule.ResumeBadRule:
 		return "錯誤：" + result.Message
 	case schedule.ResumeOfFinished:
-		return fmt.Sprintf("錯誤：排程 #%d 已結束，無法恢復。", id)
+		return fmt.Sprintf("錯誤：排程 %s 已結束，無法恢復。", entityref.Format(entityref.Schedule, id))
 	default:
-		return fmt.Sprintf("錯誤：找不到排程 #%d。", id)
+		return fmt.Sprintf("錯誤：找不到排程 %s。", entityref.Format(entityref.Schedule, id))
 	}
 }
 
@@ -239,9 +240,9 @@ func failureText(err error) string {
 		}
 		return errorPrefix + ruleErr.Message
 	case errors.As(err, &notFoundErr):
-		return fmt.Sprintf("錯誤：找不到排程 #%d。", notFoundErr.ID)
+		return fmt.Sprintf("錯誤：找不到排程 %s。", entityref.Format(entityref.Schedule, notFoundErr.ID))
 	case errors.As(err, &finishedErr):
-		return fmt.Sprintf("錯誤：排程 #%d 已經是 %s，不能編輯。", finishedErr.ID, finishedErr.Status)
+		return fmt.Sprintf("錯誤：排程 %s 已經是 %s，不能編輯。", entityref.Format(entityref.Schedule, finishedErr.ID), finishedErr.Status)
 	default:
 		return "錯誤：" + err.Error()
 	}

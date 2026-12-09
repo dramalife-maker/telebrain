@@ -12,6 +12,7 @@ import (
 
 	domain "telebrain/domain/agent"
 	"telebrain/domain/chat"
+	"telebrain/domain/entityref"
 	"telebrain/domain/followup"
 	"telebrain/domain/relay"
 	"telebrain/domain/schedule"
@@ -79,7 +80,7 @@ func (scheduler *Scheduler) fireFollowup(ctx context.Context, row followup.Follo
 	}
 	if scheduler.refuses(claimed.ChatID) {
 		slog.WarnContext(ctx, "skipped a followup that targets a coworker group", "id", claimed.ID, "chat_id", claimed.ChatID)
-		scheduler.audit(ctx, fmt.Sprintf("[followup #%d 略過] %s", claimed.ID, schedule.CoworkerTarget))
+		scheduler.audit(ctx, fmt.Sprintf("[followup %s 略過] %s", entityref.Format(entityref.Followup, claimed.ID), schedule.CoworkerTarget))
 		if claimed.AttemptCount >= followup.MaxAttempts {
 			if _, err := deps.Abandon.Handle(ctx, claimed.ID); err != nil {
 				slog.ErrorContext(ctx, "could not abandon the followup", "id", claimed.ID, "error", err)
@@ -91,7 +92,7 @@ func (scheduler *Scheduler) fireFollowup(ctx context.Context, row followup.Follo
 	claimed.ThreadID = scheduler.thread(ctx, claimed.ChatID, claimed.ThreadID)
 	if err := scheduler.runFollowupAgent(ctx, *claimed); err != nil {
 		slog.ErrorContext(ctx, "followup run failed", "id", claimed.ID, "error", err)
-		scheduler.audit(ctx, fmt.Sprintf("[followup #%d 錯誤] %v", claimed.ID, err))
+		scheduler.audit(ctx, fmt.Sprintf("[followup %s 錯誤] %v", entityref.Format(entityref.Followup, claimed.ID), err))
 		scheduler.reportFollowup(ctx, *claimed, followupFailure(*claimed, err))
 	}
 	current, err := deps.Get.Handle(ctx, claimed.ID)
@@ -105,16 +106,16 @@ func (scheduler *Scheduler) fireFollowup(ctx context.Context, row followup.Follo
 	}
 	if abandoned {
 		current.ThreadID = claimed.ThreadID
-		scheduler.reportFollowup(ctx, *current, fmt.Sprintf("followup #%d（%s）已放棄：連續 %d 次未完成。", current.ID, current.Title, followup.MaxAttempts))
+		scheduler.reportFollowup(ctx, *current, fmt.Sprintf("followup %s（%s）已放棄：連續 %d 次未完成。", entityref.Format(entityref.Followup, current.ID), current.Title, followup.MaxAttempts))
 	}
 }
 
 func followupFailure(row followup.Followup, err error) string {
 	var timeout *domain.TimeoutError
 	if errors.As(err, &timeout) {
-		return fmt.Sprintf("followup #%d（%s）執行逾時（%s，超過 %d 秒無活動）。", row.ID, row.Title, timeout.Phase, timeout.Seconds)
+		return fmt.Sprintf("followup %s（%s）執行逾時（%s，超過 %d 秒無活動）。", entityref.Format(entityref.Followup, row.ID), row.Title, timeout.Phase, timeout.Seconds)
 	}
-	return fmt.Sprintf("followup #%d（%s）執行失敗：%v", row.ID, row.Title, err)
+	return fmt.Sprintf("followup %s（%s）執行失敗：%v", entityref.Format(entityref.Followup, row.ID), row.Title, err)
 }
 
 // runFollowupAgent runs the agent of a followup in a new session that is never resumed. The turn ends the attempt:
@@ -250,9 +251,9 @@ func followupPrompt(row followup.Followup, serverName, note string) string {
 	if row.ThreadID != nil {
 		thread = fmt.Sprintf("，thread=%d", *row.ThreadID)
 	}
-	return fmt.Sprintf("這是 followup 自動追蹤（id=%d），沒有人在線上：不要提問、不要要求確認。\n"+
+	return fmt.Sprintf("這是 followup 自動追蹤（id=%s），沒有人在線上：不要提問、不要要求確認。\n"+
 		"用可用工具查進度；過程進度用 %s 的 send_message 回報（chat_id=%d%s）。\n"+
-		"判定完成時必須呼叫 %s 的 followup_complete，帶 followup_id=%d 與 result_summary。\n"+
+		"判定完成時必須呼叫 %s 的 followup_complete，帶 followup_id=%s 與 result_summary。\n"+
 		"權限詢問一律視為拒絕，不要等人回答。\n\n"+
-		"%s---\n\n%s", row.ID, serverName, row.ChatID, thread, serverName, row.ID, note, row.Prompt)
+		"%s---\n\n%s", entityref.Format(entityref.Followup, row.ID), serverName, row.ChatID, thread, serverName, entityref.Format(entityref.Followup, row.ID), note, row.Prompt)
 }

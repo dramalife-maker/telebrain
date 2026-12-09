@@ -28,7 +28,7 @@ func Test_ProjectTools_ListAndPropose(t *testing.T) {
 	ok := inst.CallTool(ctx, t, client, "project_propose", map[string]any{
 		"name": "demo", "path": path, "reason": "要放報告檔", "description": "示範",
 	})
-	if !strings.Contains(ok, "已送出提議 #") || !strings.Contains(ok, "demo") {
+	if !strings.Contains(ok, "已送出提議 P-") || !strings.Contains(ok, "demo") {
 		t.Fatalf("propose = %q", ok)
 	}
 	pending := inst.CallTool(ctx, t, client, "project_propose", map[string]any{

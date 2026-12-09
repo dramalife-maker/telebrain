@@ -79,7 +79,7 @@ func Test_TodoTools_Add_ReturnsCardAndPublishes(t *testing.T) {
 
 	card := fixture.tools.Add(context.Background(), AddArguments{Title: "買菜"})
 
-	if !strings.HasPrefix(card, "✅ 已新增待辦 #1\n買菜\n狀態：未開始") || !strings.HasSuffix(card, cardRelayInstruction) {
+	if !strings.HasPrefix(card, "✅ 已新增待辦 T-1\n買菜\n狀態：未開始") || !strings.HasSuffix(card, cardRelayInstruction) {
 		t.Fatalf("card:\n%s", card)
 	}
 	if topics := fixture.publisher.Topics(); len(topics) != 1 || topics[0] != event.TopicTodos {
@@ -104,7 +104,7 @@ func Test_TodoTools_Add_ReportsErrors_Table(t *testing.T) {
 		{name: "bad date", arguments: AddArguments{Title: "x", DueAt: pointerTo("明天")}, want: "錯誤：日期格式須為 YYYY-MM-DD 或 YYYY-MM-DD HH:MM。"},
 		{name: "start after due", arguments: AddArguments{Title: "x", StartAt: pointerTo("2026-12-02"), DueAt: pointerTo("2026-12-01")}, want: "錯誤：開始時間不可晚於期限。"},
 		{name: "title too long", arguments: AddArguments{Title: strings.Repeat("字", 201)}, want: "錯誤：標題不可超過 200 字。"},
-		{name: "missing advice", arguments: AddArguments{Title: "x", AdviceID: pointerTo(int64(9))}, want: "錯誤：找不到建議 #9。"},
+		{name: "missing advice", arguments: AddArguments{Title: "x", AdviceID: pointerTo(int64(9))}, want: "錯誤：找不到建議 A-9。"},
 		{name: "too many params", arguments: AddArguments{Title: "x", Params: manyParams(21)}, want: "錯誤：參數最多 20 個"},
 	}
 	for _, testCase := range tests {
@@ -142,7 +142,7 @@ func manyParams(count int) map[string]string {
 // Feature: MCP 待辦來源
 //
 //	Scenario: 聊天來源記為 chat，建議編號優先（go-todos-mcp-events: MCP todo tools parity）
-//	  Given 一個存在的建議 #3
+//	  Given 一個存在的建議 A-3
 //	  When 以數字 chat_id 與 thread_id 新增，再以 advice_id 與 chat_id 一起新增
 //	  Then 第一筆 source_type 為 chat 且 chat_id 為數字；第二筆為 inbox_advice
 func Test_TodoTools_Add_RecordsSource(t *testing.T) {
@@ -176,13 +176,13 @@ func Test_TodoTools_Update_PatchesAndReportsErrors(t *testing.T) {
 	missing := fixture.tools.Update(context.Background(), UpdateArguments{TodoID: 99, Title: pointerTo("x")})
 	blank := fixture.tools.Update(context.Background(), UpdateArguments{TodoID: 1, Title: pointerTo(" ")})
 
-	if !strings.HasPrefix(card, "✏️ 已更新待辦 #1\n新\n狀態：未開始\n") {
+	if !strings.HasPrefix(card, "✏️ 已更新待辦 T-1\n新\n狀態：未開始\n") {
 		t.Fatalf("card:\n%s", card)
 	}
 	if strings.Contains(card, "類型") || strings.Contains(card, "期限") {
 		t.Fatalf("cleared fields still on the card:\n%s", card)
 	}
-	if missing != "錯誤：找不到待辦 #99。" || blank != "錯誤：標題不能空白。" {
+	if missing != "錯誤：找不到待辦 T-99。" || blank != "錯誤：標題不能空白。" {
 		t.Fatalf("missing = %q, blank = %q", missing, blank)
 	}
 }
@@ -202,14 +202,14 @@ func Test_TodoTools_ChangeStatus_Sequence(t *testing.T) {
 	again := fixture.tools.Complete(context.Background(), IDArguments{TodoID: 1})
 	missing := fixture.tools.Cancel(context.Background(), IDArguments{TodoID: 424242})
 
-	if !strings.HasPrefix(started, "▶️ 已開始待辦 #1\n報價\n狀態：進行中") || !strings.HasPrefix(completed, "✔️ 已完成待辦 #1\n報價\n狀態：已完成") {
+	if !strings.HasPrefix(started, "▶️ 已開始待辦 T-1\n報價\n狀態：進行中") || !strings.HasPrefix(completed, "✔️ 已完成待辦 T-1\n報價\n狀態：已完成") {
 		t.Fatalf("started:\n%s\ncompleted:\n%s", started, completed)
 	}
-	if again != "待辦 #1 本來就是這個狀態，沒有改動。" || missing != "錯誤：找不到待辦 #424242。" {
+	if again != "待辦 T-1 本來就是這個狀態，沒有改動。" || missing != "錯誤：找不到待辦 T-424242。" {
 		t.Fatalf("again = %q, missing = %q", again, missing)
 	}
 	cancelled := fixture.tools.Cancel(context.Background(), IDArguments{TodoID: 1})
-	if !strings.HasPrefix(cancelled, "✖️ 已取消待辦 #1\n報價\n狀態：已取消") {
+	if !strings.HasPrefix(cancelled, "✖️ 已取消待辦 T-1\n報價\n狀態：已取消") {
 		t.Fatalf("cancelled:\n%s", cancelled)
 	}
 }
@@ -220,6 +220,8 @@ func Test_TodoTools_ChangeStatus_Sequence(t *testing.T) {
 //	  Given open、doing、done 各一筆，其中一筆有類型、開始、期限與參數
 //	  When 以預設、done、all、不合法狀態列出，並在沒有符合時列出
 //	  Then 預設只含 open 與 doing；一行一筆；不合法狀態與空清單有固定文字
+//
+// spectra-scenario: entity-id-prefix / Todo list line uses the prefix
 func Test_TodoTools_List_FiltersAndFormats(t *testing.T) {
 	fixture := newToolsFixture(t, todo.ConnectorCatalog{})
 	fixture.todos.Seed(todo.Todo{Title: "甲", Status: todo.StatusOpen, TypeName: pointerTo("工作"), StartAt: whenOf("2026-12-01 09:00"), DueAt: whenOf("2026-12-02"), Params: pointerTo(`{"a":"b"}`)})
@@ -232,8 +234,8 @@ func Test_TodoTools_List_FiltersAndFormats(t *testing.T) {
 	invalid := fixture.tools.List(context.Background(), ListArguments{Status: pointerTo("bogus")})
 	cancelled := fixture.tools.List(context.Background(), ListArguments{Status: pointerTo("cancelled")})
 
-	wantActive := "#1 [open] 甲 [類型 工作] (開始 2026-12-01 09:00) (期限 2026-12-02) params={\"a\":\"b\"}\n#2 [doing] 乙"
-	if active != wantActive || done != "#3 [done] 丙" || strings.Count(all, "\n") != 2 {
+	wantActive := "T-1 [open] 甲 [類型 工作] (開始 2026-12-01 09:00) (期限 2026-12-02) params={\"a\":\"b\"}\nT-2 [doing] 乙"
+	if active != wantActive || done != "T-3 [done] 丙" || strings.Count(all, "\n") != 2 {
 		t.Fatalf("active:\n%s\ndone: %s\nall:\n%s", active, done, all)
 	}
 	if invalid != `錯誤：status 只能是 'active'、'open'、'doing'、'done'、'cancelled' 或 'all'。` || cancelled != "沒有符合的待辦。" {
@@ -266,11 +268,11 @@ func Test_TodoTools_List_ShowsTheCompletionTime(t *testing.T) {
 	active := fixture.tools.List(context.Background(), ListArguments{})
 	completed := fixture.tools.Completed(context.Background(), CompletedArguments{From: "2026-12-09"})
 
-	wantDone := "#1 [done] 報價 (開始 2026-12-08 18:24) (期限 2026-12-10) （完成 2026-12-09 17:29） params={\"a\":\"b\"}"
+	wantDone := "T-1 [done] 報價 (開始 2026-12-08 18:24) (期限 2026-12-10) （完成 2026-12-09 17:29） params={\"a\":\"b\"}"
 	if done != wantDone || completed != wantDone {
 		t.Fatalf("done:\n%s\ncompleted:\n%s\nwant:\n%s", done, completed, wantDone)
 	}
-	if active != "#2 [open] 開會" {
+	if active != "T-2 [open] 開會" {
 		t.Fatalf("active:\n%s", active)
 	}
 }
@@ -297,10 +299,10 @@ func Test_TodoTools_Completed_FiltersByTaiwanDate(t *testing.T) {
 	backwards := fixture.tools.Completed(ctx, CompletedArguments{From: "2026-12-09", To: "2026-12-08"})
 	blank := fixture.tools.Completed(ctx, CompletedArguments{})
 
-	if want := "#3 [done] 丙 （完成 2026-12-09 17:29）\n#2 [done] 乙 （完成 2026-12-09 00:10）"; day != want || explicitDay != want {
+	if want := "T-3 [done] 丙 （完成 2026-12-09 17:29）\nT-2 [done] 乙 （完成 2026-12-09 00:10）"; day != want || explicitDay != want {
 		t.Fatalf("day:\n%s\nexplicit:\n%s", day, explicitDay)
 	}
-	if strings.Count(span, "\n") != 2 || !strings.Contains(span, "#1 [done] 甲 （完成 2026-12-08 23:30）") {
+	if strings.Count(span, "\n") != 2 || !strings.Contains(span, "T-1 [done] 甲 （完成 2026-12-08 23:30）") {
 		t.Fatalf("span:\n%s", span)
 	}
 	if none != "這段期間沒有完成的待辦。" {
@@ -540,7 +542,7 @@ func Test_TypeListToolDescription_TellsTheBrainToUseTheOptions(t *testing.T) {
 //	Scenario: mytodo_update 的 advice_id：數字改連、空字串解除、省略不改、不存在回「找不到建議」、不是整數被拒
 //	  Given 一筆待辦與存在的建議 3
 //	  When 以 JSON 的數字、數字字串、空字串、省略、null、不存在的編號與壞字串更新
-//	  Then 前兩者改連到 3；空字串解除；省略與 null 不帶連結；不存在回「錯誤：找不到建議 #9。」；壞字串被拒且沒有寫入
+//	  Then 前兩者改連到 3；空字串解除；省略與 null 不帶連結；不存在回「錯誤：找不到建議 A-9。」；壞字串被拒且沒有寫入
 //
 // spectra-scenario: inbox-proactive-advice / Moving a todo to another Advice
 // spectra-scenario: inbox-proactive-advice / Unlinking
@@ -575,7 +577,7 @@ func Test_TodoTools_Update_AdviceID(t *testing.T) {
 	if !linked(number) || !linked(text) || empty == nil || !empty.Advice.Set || empty.Advice.Value != nil || omitted == nil || omitted.Advice.Set || null == nil || null.Advice.Set {
 		t.Fatalf("number %+v, text %+v, empty %+v, omitted %+v, null %+v", number, text, empty, omitted, null)
 	}
-	if unknown != "錯誤：找不到建議 #9。" || unknownPatch != nil || !strings.HasPrefix(bad, "錯誤：advice_id 必須是建議編號") || badPatch != nil {
+	if unknown != "錯誤：找不到建議 A-9。" || unknownPatch != nil || !strings.HasPrefix(bad, "錯誤：advice_id 必須是建議編號") || badPatch != nil {
 		t.Fatalf("unknown %q (%+v), bad %q (%+v)", unknown, unknownPatch, bad, badPatch)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"telebrain/domain/entityref"
 	domain "telebrain/domain/inbox"
 	"telebrain/domain/untrusted"
 )
@@ -433,7 +434,7 @@ func (runner *AdviceRunner) editNotice(ctx context.Context, batch domain.AdviceB
 
 // sendProgressPing replies to the notice of an advice the counterpart's message changed.
 func (runner *AdviceRunner) sendProgressPing(ctx context.Context, batch domain.AdviceBatch, summary string, now time.Time) {
-	runner.replyToNotice(ctx, batch, fmt.Sprintf(progressTextPattern, batch.ID, truncateRunes(summary, domain.ProgressSummaryLimit)), now)
+	runner.replyToNotice(ctx, batch, fmt.Sprintf(progressTextPattern, entityref.Format(entityref.Advice, batch.ID), truncateRunes(summary, domain.ProgressSummaryLimit)), now)
 }
 
 // replyToNotice replies to the notice of an advice and keeps the reply in the discussion of the advice.

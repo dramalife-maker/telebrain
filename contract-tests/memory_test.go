@@ -18,9 +18,9 @@ const (
 	memoryMaxCount = 100
 )
 
-var memoryIDPattern = regexp.MustCompile(`#(\d+)`)
+var memoryIDPattern = regexp.MustCompile(`M-(\d+)`)
 
-// replyID returns the memory id a confirmation such as "已新增長期記憶 #3：…" names.
+// replyID returns the memory id a confirmation such as "已新增長期記憶 M-3：…" names.
 func replyID(t *testing.T, reply string) int64 {
 	t.Helper()
 	match := memoryIDPattern.FindStringSubmatch(reply)
@@ -81,7 +81,7 @@ func Test_Remember_Commands_ManageVisibleMemories(t *testing.T) {
 	}
 
 	list := commandReply(t, inst, firstTopic, "/remember list")
-	if !strings.Contains(list, fmt.Sprintf("#%d: 回覆要短", ownID)) || !strings.Contains(list, fmt.Sprintf("#%d: [全域] 全域規則", globalID)) ||
+	if !strings.Contains(list, fmt.Sprintf("M-%d: 回覆要短", ownID)) || !strings.Contains(list, fmt.Sprintf("M-%d: [全域] 全域規則", globalID)) ||
 		strings.Contains(list, "另一個話題的事") {
 		t.Fatalf("list from the first topic:\n%s", list)
 	}
@@ -122,12 +122,12 @@ func Test_Remember_Commands_RejectInvisibleIDs(t *testing.T) {
 	const unknownID = int64(9999)
 
 	for _, id := range []int64{otherID, unknownID} {
-		wantError := fmt.Sprintf("錯誤：找不到長期記憶 #%d。", id)
+		wantError := fmt.Sprintf("錯誤：找不到長期記憶 M-%d。", id)
 		if got := commandReply(t, inst, firstTopic, fmt.Sprintf("/remember update %d 新內容", id)); got != wantError {
-			t.Fatalf("update #%d reply = %q, want %q", id, got, wantError)
+			t.Fatalf("update M-%d reply = %q, want %q", id, got, wantError)
 		}
 		if got := commandReply(t, inst, firstTopic, fmt.Sprintf("/remember remove %d", id)); got != wantError {
-			t.Fatalf("remove #%d reply = %q, want %q", id, got, wantError)
+			t.Fatalf("remove M-%d reply = %q, want %q", id, got, wantError)
 		}
 	}
 	if other := findMemory(inst.ListMemories(ctx, t), otherID); !isScopedTo(other, chat, harness.ThreadText(secondTopic)) || other.Content != "另一個話題的事" {
@@ -207,7 +207,7 @@ func Test_MemoryTools_ManageOwnScopeOnly(t *testing.T) {
 	}
 
 	listed := callMemoryTool(ctx, t, inst, client, "memory_list", firstTopic, map[string]any{})
-	if !strings.Contains(listed, fmt.Sprintf("#%d 回覆要短", ownID)) || !strings.Contains(listed, fmt.Sprintf("#%d [全域] 全域規則", globalID)) ||
+	if !strings.Contains(listed, fmt.Sprintf("M-%d 回覆要短", ownID)) || !strings.Contains(listed, fmt.Sprintf("M-%d [全域] 全域規則", globalID)) ||
 		strings.Contains(listed, "另一個話題的事") || strings.Contains(listed, "主聊天的事") {
 		t.Fatalf("memory_list result:\n%s", listed)
 	}
@@ -221,12 +221,12 @@ func Test_MemoryTools_ManageOwnScopeOnly(t *testing.T) {
 	}
 
 	for _, id := range []int64{globalID, otherID, 9999} {
-		wantError := fmt.Sprintf("錯誤：找不到長期記憶 #%d。", id)
+		wantError := fmt.Sprintf("錯誤：找不到長期記憶 M-%d。", id)
 		if got := callMemoryTool(ctx, t, inst, client, "memory_update", firstTopic, map[string]any{"memory_id": id, "content": "被改了"}); got != wantError {
-			t.Fatalf("memory_update #%d = %q, want %q", id, got, wantError)
+			t.Fatalf("memory_update M-%d = %q, want %q", id, got, wantError)
 		}
 		if got := callMemoryTool(ctx, t, inst, client, "memory_remove", firstTopic, map[string]any{"memory_id": id}); got != wantError {
-			t.Fatalf("memory_remove #%d = %q, want %q", id, got, wantError)
+			t.Fatalf("memory_remove M-%d = %q, want %q", id, got, wantError)
 		}
 	}
 	stored := inst.ListMemories(ctx, t)
@@ -265,7 +265,7 @@ func Test_MemoryTools_ReadOnlyVisibleMemories(t *testing.T) {
 	got := callMemoryTool(ctx, t, inst, client, "memory_get", firstTopic, map[string]any{"ids": []int64{globalID, ownID, otherID}})
 	found := callMemoryTool(ctx, t, inst, client, "memory_search", firstTopic, map[string]any{"keyword": "部署"})
 
-	for _, want := range []string{"部署的全域規則", "週五晚上部署\n部署前凍結", "有效期：2999-01-01", fmt.Sprintf("錯誤：找不到長期記憶 #%d。", otherID)} {
+	for _, want := range []string{"部署的全域規則", "週五晚上部署\n部署前凍結", "有效期：2999-01-01", fmt.Sprintf("錯誤：找不到長期記憶 M-%d。", otherID)} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("memory_get lacks %q:\n%s", want, got)
 		}
@@ -273,7 +273,7 @@ func Test_MemoryTools_ReadOnlyVisibleMemories(t *testing.T) {
 	if strings.Contains(got, "別人秘密") || strings.Contains(found, "別人秘密") {
 		t.Fatalf("another thread's memory was read:\n%s\n%s", got, found)
 	}
-	if want := fmt.Sprintf("#%d [ProjectX] 部署時間\n#%d [全域] 部署的全域規則", ownID, globalID); found != want {
+	if want := fmt.Sprintf("M-%d [ProjectX] 部署時間\nM-%d [全域] 部署的全域規則", ownID, globalID); found != want {
 		t.Fatalf("memory_search = %q, want %q", found, want)
 	}
 }
@@ -395,7 +395,7 @@ func Test_NewMainChatSession_ReceivesVisibleMemoriesAfterBriefing(t *testing.T) 
 		!strings.HasSuffix(prompts[2], "ping") {
 		t.Fatalf("new session prompts = %q", prompts)
 	}
-	for _, want := range []string{fmt.Sprintf("#%d [全域] 全域規則", globalID), fmt.Sprintf("#%d 主聊天的事", ownID)} {
+	for _, want := range []string{fmt.Sprintf("M-%d [全域] 全域規則", globalID), fmt.Sprintf("M-%d 主聊天的事", ownID)} {
 		if !strings.Contains(prompts[1], want) {
 			t.Fatalf("memory list lacks %q:\n%s", want, prompts[1])
 		}

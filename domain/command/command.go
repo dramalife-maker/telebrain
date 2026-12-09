@@ -3,10 +3,12 @@ package command
 
 import (
 	_ "embed"
+	"errors"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode"
+
+	"telebrain/domain/entityref"
 )
 
 //go:embed usage.txt
@@ -93,6 +95,8 @@ type Remember struct {
 	Content  string
 	ID       int64
 	IsGlobal bool
+	// Problem, when set, is why the id of an update or remove is refused (an id of another kind); nothing is to be changed.
+	Problem string
 }
 
 // Command is a parsed slash command; IsUsage means it was recognised with arguments it does not accept.
@@ -220,20 +224,36 @@ func parseRemember(arguments []string) Command {
 		}
 	case "update":
 		if len(arguments) >= 3 {
-			id, err := strconv.ParseInt(arguments[1], 10, 64)
+			id, err := entityref.Parse(entityref.Memory, arguments[1])
 			content := strings.TrimSpace(strings.Join(arguments[2:], " "))
+			if problem := mismatchOf(err); problem != "" {
+				return remember(Remember{Action: ActionUpdate, Problem: problem})
+			}
 			if err == nil && content != "" {
 				return remember(Remember{Action: ActionUpdate, ID: id, Content: content})
 			}
 		}
 	case "remove":
 		if len(arguments) == 2 {
-			if id, err := strconv.ParseInt(arguments[1], 10, 64); err == nil {
+			id, err := entityref.Parse(entityref.Memory, arguments[1])
+			if problem := mismatchOf(err); problem != "" {
+				return remember(Remember{Action: ActionRemove, Problem: problem})
+			}
+			if err == nil {
 				return remember(Remember{Action: ActionRemove, ID: id})
 			}
 		}
 	}
 	return usageOfRemember()
+}
+
+// mismatchOf is the message of an id of another kind; "" for any other error and for none.
+func mismatchOf(err error) string {
+	var mismatch *entityref.MismatchError
+	if errors.As(err, &mismatch) {
+		return mismatch.Error()
+	}
+	return ""
 }
 
 // verbOf is the lower case command name without the slash and a trailing @botname.

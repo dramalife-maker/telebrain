@@ -122,7 +122,7 @@ function miniRenderInboxList() {
       row.setAttribute('role', 'button');
       row.dataset.id = String(advice.id);
       const text = miniEl('div', 't');
-      text.append(miniEl('div', 'ttl', adviceHeading(advice) || '建議 #' + advice.id), miniEl('div', 'sub', miniAdviceSource(advice)));
+      text.append(miniEl('div', 'ttl', adviceHeading(advice) || '建議 ' + formatEntityRef('advice', advice.id)), miniEl('div', 'sub', miniAdviceSource(advice)));
       row.append(text, adviceHasTodo(advice) ? miniEl('span', 'pill todo', adviceTodoLabel(advice)) : miniKindPill(advice));
       const open = () => miniInboxOpen(advice.id);
       row.addEventListener('click', open);
@@ -210,7 +210,7 @@ function miniDetailHead(advice) {
   kind.setAttribute('aria-label', '知會與待辦切換，目前是' + adviceKindLabel(advice.kind));
   const asked = advice.auto_ask_count > 0 ? [miniEl('span', 'pill asked', '已代問 ' + advice.auto_ask_count + '/3')] : [];
   meta.append(kind, ...asked, miniEl('span', null, miniAdviceSource(advice)));
-  card.append(meta, miniEl('h2', null, adviceHeading(advice) || '建議 #' + advice.id));
+  card.append(meta, miniEl('h2', null, adviceHeading(advice) || '建議 ' + formatEntityRef('advice', advice.id)));
   // 有自己的標題時，摘要放在內文
   if (advice.summary && advice.summary !== adviceHeading(advice)) card.appendChild(miniEl('p', 'summary', advice.summary));
   const facts = Array.isArray(advice.facts) ? advice.facts : advice.facts ? [advice.facts] : [];
@@ -338,7 +338,7 @@ function miniSimilarChoices(advice, state) {
   if (related.length === 0) return null;
   const choices = miniEl('fieldset', 'sim');
   choices.appendChild(miniEl('legend', null, '相似的記憶'));
-  const options = [[null, '新增一筆'], ...related.map(memory => [memory.id, '取代 #' + memory.id + ' ' + memory.display_title + (memory.expired ? '（已過期）' : '')])];
+  const options = [[null, '新增一筆'], ...related.map(memory => [memory.id, '取代 ' + formatEntityRef('memory', memory.id) + ' ' + memory.display_title + (memory.expired ? '（已過期）' : '')])];
   for (const [value, label] of options) {
     const row = miniEl('label');
     const radio = miniEl('input');
@@ -364,7 +364,7 @@ function miniSavedCard(advice, memory, isLast) {
   card.dataset.id = String(memory.id);
   const head = miniEl('div', 'hd');
   head.appendChild(iconSvg('check'));
-  head.appendChild(document.createTextNode(row === null ? '已記下 #' + memory.id + '（這筆記憶已刪除）' : '已記下 #' + memory.id));
+  head.appendChild(document.createTextNode(row === null ? '已記下 ' + formatEntityRef('memory', memory.id) + '（這筆記憶已刪除）' : '已記下 ' + formatEntityRef('memory', memory.id)));
   card.appendChild(head);
   if (row !== null) card.appendChild(miniEl('div', 'mt', row ? row.title || row.display_title : memory.display_title));
   if (row) card.appendChild(miniEl('p', 'mc', row.content || ''));
@@ -446,7 +446,7 @@ function miniRelatedCard() {
     peek.hidden = false;
   };
   for (const memory of related.memories) {
-    add('記憶', true, '#' + memory.id + ' ' + memory.display_title, memory.reason + (memory.expired ? ' · 已過期' : ''), memory.expired, peek => toggle(peek, async () => {
+    add('記憶', true, formatEntityRef('memory', memory.id) + ' ' + memory.display_title, memory.reason + (memory.expired ? ' · 已過期' : ''), memory.expired, peek => toggle(peek, async () => {
       try {
         const data = await miniApi('GET', '/memories');
         const found = (data.memories || []).find(entry => entry.id === memory.id);
@@ -457,7 +457,7 @@ function miniRelatedCard() {
     }));
   }
   for (const entry of related.advice) {
-    add('卡片', false, '#' + entry.id + ' ' + adviceHeading(entry), entry.reason + ' · ' + entry.status, entry.status === '已處理', peek => {
+    add('卡片', false, formatEntityRef('advice', entry.id) + ' ' + adviceHeading(entry), entry.reason + ' · ' + entry.status, entry.status === '已處理', peek => {
       if (miniAdviceList().some(listed => listed.id === entry.id)) miniInboxOpen(entry.id);
       else toggle(peek, async () => entry.summary);
     });
@@ -631,7 +631,7 @@ async function miniAcceptAdvice(advice) {
     advice.todo_ref = data.ref || '待辦';
     advice.todo_ids = [];
     miniHaptic();
-    miniToast('已加入待辦 ' + advice.todo_ref);
+    miniToast('已加入待辦 ' + (data.ref ? formatEntityRef('todo', data.ref) : advice.todo_ref));
   } catch (error) {
     miniError(error);
   } finally {
@@ -670,12 +670,12 @@ async function miniSaveMemo(advice, onError) {
   miniInbox.memoStates.delete(advice.id);
   miniHaptic();
   if (data.dismissed) {
-    miniLeaveAdvice(advice, '已記下 #' + data.memory_id + ' · 卡片已收進已處理');
+    miniLeaveAdvice(advice, '已記下 ' + formatEntityRef('memory', data.memory_id) + ' · 卡片已收進已處理');
     return true;
   }
   const memory = { id: data.memory_id, display_title: draft.title || Array.from(draft.content).slice(0, 30).join('') };
   advice.memories = [...(advice.memories || []).filter(entry => entry.id !== memory.id), memory];
-  miniToast('已記下 #' + memory.id);
+  miniToast('已記下 ' + formatEntityRef('memory', memory.id));
   miniRenderDetail();
   miniLoadSavedMemories(advice);
   return true;

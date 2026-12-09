@@ -57,14 +57,14 @@ func Test_MemoryTools_AddAndList(t *testing.T) {
 	listed := tools.List(context.Background(), MemoryListArguments{ChatID: "1001", ThreadID: "11"})
 	empty := tools.List(context.Background(), MemoryListArguments{ChatID: "9999"})
 
-	if added != "已新增長期記憶 #3。" || mainAdded != "已新增長期記憶 #4。" {
+	if added != "已新增長期記憶 M-3。" || mainAdded != "已新增長期記憶 M-4。" {
 		t.Fatalf("added = %q, %q", added, mainAdded)
 	}
 	stored, _ := repository.Get(context.Background(), 3)
 	if !stored.Scope.Equal(memoryScope("1001", "11")) {
 		t.Fatalf("stored scope = %+v", stored.Scope)
 	}
-	wantList := fmt.Sprintf("#%d [全域] 全域規則\n#3 回覆要短", globalID)
+	wantList := fmt.Sprintf("M-%d [全域] 全域規則\nM-3 回覆要短", globalID)
 	if listed != wantList {
 		t.Fatalf("listed = %q, want %q", listed, wantList)
 	}
@@ -99,27 +99,27 @@ func Test_MemoryTools_UpdateAndRemove_OwnScopeOnly(t *testing.T) {
 	otherID, _ := repository.Insert(context.Background(), memory.Memory{Content: "別人的", Scope: memoryScope("1001", "12")}, time.Now())
 
 	for _, id := range []int64{globalID, otherID, 9999} {
-		wantError := fmt.Sprintf("錯誤：找不到長期記憶 #%d。", id)
+		wantError := fmt.Sprintf("錯誤：找不到長期記憶 M-%d。", id)
 		if got := tools.Update(context.Background(), MemoryUpdateArguments{MemoryID: id, Content: pointerTo("被改了"), ChatID: "1001", ThreadID: "11"}); got != wantError {
-			t.Fatalf("update #%d = %q", id, got)
+			t.Fatalf("update M-%d = %q", id, got)
 		}
 		if got := tools.Remove(context.Background(), MemoryRemoveArguments{MemoryID: id, ChatID: "1001", ThreadID: "11"}); got != wantError {
-			t.Fatalf("remove #%d = %q", id, got)
+			t.Fatalf("remove M-%d = %q", id, got)
 		}
 	}
 	updated := tools.Update(context.Background(), MemoryUpdateArguments{MemoryID: ownID, Content: pointerTo(" 改過 "), ChatID: "1001", ThreadID: "11"})
 	stored, _ := repository.Get(context.Background(), ownID)
 	removed := tools.Remove(context.Background(), MemoryRemoveArguments{MemoryID: ownID, ChatID: "1001", ThreadID: "11"})
 
-	if updated != fmt.Sprintf("已更新長期記憶 #%d：改過", ownID) || stored.Content != "改過" || !stored.Scope.Equal(memoryScope("1001", "11")) {
+	if updated != fmt.Sprintf("已更新長期記憶 M-%d：改過", ownID) || stored.Content != "改過" || !stored.Scope.Equal(memoryScope("1001", "11")) {
 		t.Fatalf("update = %q, stored = %+v", updated, stored)
 	}
-	if removed != fmt.Sprintf("已刪除長期記憶 #%d。", ownID) {
+	if removed != fmt.Sprintf("已刪除長期記憶 M-%d。", ownID) {
 		t.Fatalf("remove = %q", removed)
 	}
 	for _, id := range []int64{globalID, otherID} {
 		if stored, err := repository.Get(context.Background(), id); err != nil || strings.Contains(stored.Content, "被改了") {
-			t.Fatalf("memory #%d changed: %+v %v", id, stored, err)
+			t.Fatalf("memory M-%d changed: %+v %v", id, stored, err)
 		}
 	}
 }
@@ -178,9 +178,9 @@ const pastDay, futureDay = "2000-01-01", "2999-01-01"
 // Feature: MCP 記憶按需讀取
 //
 //	Scenario: memory_get 回全文與相關標題；看不到的 id 回找不到；一次最多 10 筆
-//	  Given 自己的 #1、#2（同標籤）、#3（同標籤但過期）與別的話題的 #4（同標籤）
-//	  When 讀 #1、#4、不存在的 #9，再讀空清單與 11 個 id
-//	  Then #1 有全文、有效期與相關 #2（不含過期與看不到的）；#4、#9 回找不到；空清單與超量各回錯誤
+//	  Given 自己的 M-1、M-2（同標籤）、M-3（同標籤但過期）與別的話題的 M-4（同標籤）
+//	  When 讀 M-1、M-4、不存在的 M-9，再讀空清單與 11 個 id
+//	  Then M-1 有全文、有效期與相關 M-2（不含過期與看不到的）；M-4、M-9 回找不到；空清單與超量各回錯誤
 //
 // spectra-scenario: explicit-long-term-memory / memory_get returns full content with related titles
 // spectra-scenario: explicit-long-term-memory / memory_get hides another thread's memory
@@ -199,8 +199,8 @@ func Test_MemoryTools_Get(t *testing.T) {
 	tooMany := tools.Get(context.Background(), MemoryGetArguments{IDs: make([]int64, 11), ChatID: "1001"})
 	noChat := tools.Get(context.Background(), MemoryGetArguments{IDs: []int64{1}})
 
-	want := "#1 [ProjectX] ProjectX v2.3 部署時間\n有效期：" + futureDay + "\n週五 18:00 部署\n部署前凍結 main\n相關：#2 ProjectX 測試環境網址" +
-		"\n\n錯誤：找不到長期記憶 #4。\n\n錯誤：找不到長期記憶 #9。"
+	want := "M-1 [ProjectX] ProjectX v2.3 部署時間\n有效期：" + futureDay + "\n週五 18:00 部署\n部署前凍結 main\n相關：M-2 ProjectX 測試環境網址" +
+		"\n\n錯誤：找不到長期記憶 M-4。\n\n錯誤：找不到長期記憶 M-9。"
 	if got != want {
 		t.Fatalf("memory_get = %q, want %q", got, want)
 	}
@@ -228,7 +228,7 @@ func Test_MemoryTools_ExpiredIsReadableByIDOnly(t *testing.T) {
 	if listed != "目前沒有長期記憶。" || searched != "沒有符合的記憶" {
 		t.Fatalf("list = %q, search = %q", listed, searched)
 	}
-	if want := "#1 舊的部署時間\n有效期：" + pastDay + "（已過期）\n週一部署"; got != want {
+	if want := "M-1 舊的部署時間\n有效期：" + pastDay + "（已過期）\n週一部署"; got != want {
 		t.Fatalf("memory_get = %q, want %q", got, want)
 	}
 }
@@ -258,10 +258,10 @@ func Test_MemoryTools_Search(t *testing.T) {
 	blank := tools.Search(context.Background(), MemorySearchArguments{Keyword: "  ", ChatID: "1001"})
 	many := strings.Split(tools.Search(context.Background(), MemorySearchArguments{Keyword: "大量", ChatID: "1001"}), "\n")
 
-	if tagged != "#1 [ProjectX] 部署時間" || untagged != "#2 [全域] [部門] 例會\n#1 [ProjectX] 部署時間" {
+	if tagged != "M-1 [ProjectX] 部署時間" || untagged != "M-2 [全域] [部門] 例會\nM-1 [ProjectX] 部署時間" {
 		t.Fatalf("tagged = %q, untagged = %q", tagged, untagged)
 	}
-	if blank != "錯誤：keyword 不能是空的。" || len(many) != 20 || many[0] != "#28 大量" || many[19] != "#9 大量" {
+	if blank != "錯誤：keyword 不能是空的。" || len(many) != 20 || many[0] != "M-28 大量" || many[19] != "M-9 大量" {
 		t.Fatalf("blank = %q, many = %q", blank, many)
 	}
 }
@@ -288,8 +288,8 @@ func Test_MemoryTools_AddReportsSimilar(t *testing.T) {
 	unrelated := tools.Add(context.Background(), MemoryAddArguments{Content: "喝水", Title: "記得喝水", ChatID: "1001"})
 	refused := tools.Add(context.Background(), MemoryAddArguments{Content: "壞日期", ExpiresAt: "2026/12/12", ChatID: "1001"})
 
-	want := "已新增長期記憶 #4。\n相似：#1 [ProjectX] ProjectX v2.2 部署時間（已過期）；同一件事請用 memory_update 更新舊的那筆並刪除重複"
-	if added != want || unrelated != "已新增長期記憶 #5。" || refused != "錯誤：有效期格式錯誤，請用 YYYY-MM-DD。" {
+	want := "已新增長期記憶 M-4。\n相似：M-1 [ProjectX] ProjectX v2.2 部署時間（已過期）；同一件事請用 memory_update 更新舊的那筆並刪除重複"
+	if added != want || unrelated != "已新增長期記憶 M-5。" || refused != "錯誤：有效期格式錯誤，請用 YYYY-MM-DD。" {
 		t.Fatalf("added = %q, unrelated = %q, refused = %q", added, unrelated, refused)
 	}
 	stored, _ := repository.Get(context.Background(), 4)
@@ -315,7 +315,7 @@ func Test_MemoryTools_UpdateFields(t *testing.T) {
 	cleared := tools.Update(context.Background(), MemoryUpdateArguments{MemoryID: 1, Content: pointerTo(""), ChatID: "1001"})
 
 	stored, _ := repository.Get(context.Background(), 1)
-	if updated != "已更新長期記憶 #1：週五部署" || stored.Tag != "" || stored.ExpiresAt != futureDay || stored.Title != "部署時間" || stored.Content != "週五部署" {
+	if updated != "已更新長期記憶 M-1：週五部署" || stored.Tag != "" || stored.ExpiresAt != futureDay || stored.Title != "部署時間" || stored.Content != "週五部署" {
 		t.Fatalf("updated = %q, stored = %+v", updated, stored)
 	}
 	if nothing != "錯誤：至少要給一個要更新的欄位。" || cleared != "錯誤：記憶內容不能是空的。" {

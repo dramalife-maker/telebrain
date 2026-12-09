@@ -139,7 +139,7 @@ func Test_Inbox_Advice_SeveralTodos(t *testing.T) {
 		t.Fatalf("an advice without any todo is not back as pending: %v", items)
 	}
 	unknown := inst.CallTool(ctx, t, client, "mytodo_update", map[string]any{"todo_id": both[1], "advice_id": 99999})
-	if !strings.Contains(unknown, "找不到建議 #99999") {
+	if !strings.Contains(unknown, "找不到建議 A-99999") {
 		t.Fatalf("unknown advice answered %q", unknown)
 	}
 }

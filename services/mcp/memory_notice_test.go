@@ -38,7 +38,7 @@ func Test_MemoryTools_NotifyAfterSuccessOnly(t *testing.T) {
 	blank := tools.Add(t.Context(), MemoryAddArguments{Content: "  ", ChatID: "1001"})
 	missing := tools.Update(t.Context(), MemoryUpdateArguments{MemoryID: 99, Content: pointerTo("x"), ChatID: "1001"})
 
-	if added != "已新增長期記憶 #1。" || updated != "已更新長期記憶 #1：回覆要很短" || blank == "" || missing == "" {
+	if added != "已新增長期記憶 M-1。" || updated != "已更新長期記憶 M-1：回覆要很短" || blank == "" || missing == "" {
 		t.Fatalf("replies = %q %q %q %q", added, updated, blank, missing)
 	}
 	want := []memoryNotice{

@@ -207,7 +207,7 @@ func lastNonEmptyLine(text string) string {
 
 // ParseFollowupID extracts the numeric id from a followup_add success string.
 func ParseFollowupID(text string) (int64, error) {
-	const marker = "已建立 followup #"
+	const marker = "已建立 followup F-"
 	idx := strings.Index(text, marker)
 	if idx < 0 {
 		return 0, fmt.Errorf("no followup id in %q", text)

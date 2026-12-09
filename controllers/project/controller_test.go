@@ -95,7 +95,7 @@ func Test_Controller_ProjectLifecycle(t *testing.T) {
 //	Scenario: 寫入被拒時的狀態碼與文字（go-project-system-prompt: Project API parity）
 //	  Given 專案 alpha 已存在
 //	  When 新增空名稱、不存在的路徑、重複名稱、無法解析的內文，更新與刪除不存在的 id，id 不是整數
-//	  Then 驗證失敗回 400 與 {ok:false,error}；不存在的 id 回 404「找不到專案 #99。」；id 非整數回 400
+//	  Then 驗證失敗回 400 與 {ok:false,error}；不存在的 id 回 404「找不到專案 P-99。」；id 非整數回 400
 func Test_Controller_ProjectWrites_Reject_Table(t *testing.T) {
 	directory := t.TempDir()
 	path := jsonString(directory)
@@ -112,8 +112,8 @@ func Test_Controller_ProjectWrites_Reject_Table(t *testing.T) {
 		{name: "path missing", method: http.MethodPost, path: "/api/projects", body: `{"name":"b","path":` + missingPath + `}`, wantStatus: 400, wantError: " 不是一個存在的目錄。"},
 		{name: "duplicate", method: http.MethodPost, path: "/api/projects", body: `{"name":"ALPHA","path":` + path + `}`, wantStatus: 400, wantError: `已經有一個專案叫 \"ALPHA\" 了。`},
 		{name: "unparsable", method: http.MethodPost, path: "/api/projects", body: `{`, wantStatus: 400, wantError: "請求無法解析"},
-		{name: "update unknown", method: http.MethodPut, path: "/api/projects/99", body: `{"name":"x","path":` + path + `}`, wantStatus: 404, wantError: "找不到專案 #99。"},
-		{name: "delete unknown", method: http.MethodDelete, path: "/api/projects/99", wantStatus: 404, wantError: "找不到專案 #99。"},
+		{name: "update unknown", method: http.MethodPut, path: "/api/projects/99", body: `{"name":"x","path":` + path + `}`, wantStatus: 404, wantError: "找不到專案 P-99。"},
+		{name: "delete unknown", method: http.MethodDelete, path: "/api/projects/99", wantStatus: 404, wantError: "找不到專案 P-99。"},
 		{name: "id must be an integer", method: http.MethodDelete, path: "/api/projects/abc", wantStatus: 400},
 	}
 	for _, testCase := range tests {
