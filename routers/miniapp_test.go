@@ -107,6 +107,7 @@ func Test_MiniApp_RoutesAreExactlyTheAllowlist(t *testing.T) {
 		"GET /mini/api/todos/completed",
 		"GET /mini/api/todos/:id",
 		"GET /mini/api/todo-types",
+		"GET /mini/api/todo-param-defs",
 		"POST /mini/api/todos",
 		"PATCH /mini/api/todos/:id",
 		"GET /mini/api/inbox",

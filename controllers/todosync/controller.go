@@ -259,6 +259,47 @@ func (controller *Controller) List(req *handler.EmptyRequest) error {
 	return req.Ctx.JSON(fiber.Map{"ok": true, "connectors": listed})
 }
 
+// ParamDefJSON is a parameter definition as the Mini App todo sheet reads it: the name, texts, requirement, default and
+// the cached choices; nothing that says where the choices come from or why a fetch failed.
+type ParamDefJSON struct {
+	Name        string            `json:"name"`
+	Label       string            `json:"label"`
+	Description string            `json:"description"`
+	Required    bool              `json:"required"`
+	Default     *string           `json:"default"`
+	Options     []todosync.Option `json:"options"`
+}
+
+// ParamDefs returns, for the todo editor of the Mini App, the parameter definitions of every connector and the default
+// connector: no URL, token, tool or template.
+func (controller *Controller) ParamDefs(req *handler.EmptyRequest) error {
+	views, err := controller.list.Handle(req.Ctx.Context())
+	if err != nil {
+		return describe(err)
+	}
+	settings, err := controller.settings.Handle(req.Ctx.Context())
+	if err != nil {
+		return describe(err)
+	}
+	type connectorDefs struct {
+		ID     int64          `json:"id"`
+		Params []ParamDefJSON `json:"params"`
+	}
+	listed := make([]connectorDefs, 0, len(views))
+	for _, view := range views {
+		params := make([]ParamDefJSON, 0, len(view.Params))
+		for _, param := range view.Params {
+			options := view.Options[param.Name].Options
+			if options == nil {
+				options = []todosync.Option{}
+			}
+			params = append(params, ParamDefJSON{Name: param.Name, Label: param.Label, Description: param.Description, Required: param.Required, Default: param.Default, Options: options})
+		}
+		listed = append(listed, connectorDefs{ID: view.ID, Params: params})
+	}
+	return req.Ctx.JSON(fiber.Map{"ok": true, "connectors": listed, "default_connector_id": settings.DefaultConnectorID})
+}
+
 // Create stores a connector.
 func (controller *Controller) Create(req *handler.BodyRequest[Object]) error {
 	body := req.Body

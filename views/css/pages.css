@@ -2359,6 +2359,8 @@
   #todo-editor-dialog .planning-error { margin: 0; font-size: var(--font-small); color: var(--danger); }
   #todo-editor-dialog .actions { justify-content: flex-end; flex-wrap: wrap; }
   #todo-editor-source { margin: 0; line-height: 1.6; color: var(--muted); font-size: var(--font-small); overflow-wrap: anywhere; }
+  #todo-editor-source a { color: var(--accent); text-decoration: none; }
+  #todo-editor-source a:hover { text-decoration: underline; }
   #todo-editor-type-link { font-size: var(--font-small); color: var(--accent); text-decoration: none; align-self: flex-start; }
   #todo-editor-type-link:hover { text-decoration: underline; }
   #todo-editor-type-link[hidden], #todo-editor-source[hidden] { display: none; }

@@ -733,29 +733,39 @@ type ImageResponse struct {
 	MessageID int64 `json:"message_id"`
 }
 
-// Advice is GET /api/inbox/advice/{id}: the photos the advice holds.
+// Advice is GET /api/inbox/advice/{id}: the heading of the advice, every todo it is linked to and the photos it holds.
 func (controller *Controller) Advice(req *handler.EmptyRequest) error {
 	ctx := req.Ctx
 	id, valid := candidateID(ctx)
 	if !valid {
 		return refuse(ctx, fiber.StatusNotFound, textAdviceNotFound)
 	}
-	photos, err := controller.photos.List(ctx.Context(), id)
-	switch {
-	case errors.Is(err, domain.ErrAdviceNotFound):
+	card, err := controller.photos.Card(ctx.Context(), id)
+	if err == nil {
+		var photos []domain.StoredPhoto
+		photos, err = controller.photos.List(ctx.Context(), id)
+		switch {
+		case errors.Is(err, domain.ErrAdviceNotFound):
+			return refuse(ctx, fiber.StatusNotFound, textAdviceNotFound)
+		case err != nil:
+			return refuse(ctx, fiber.StatusInternalServerError, err.Error())
+		}
+		images := make([]ImageResponse, 0, len(photos))
+		for _, photo := range photos {
+			images = append(images, ImageResponse{MessageID: photo.MessageID})
+		}
+		return ctx.JSON(struct {
+			OK      bool            `json:"ok"`
+			ID      int64           `json:"id"`
+			Title   string          `json:"title"`
+			TodoIDs []int64         `json:"todo_ids"`
+			Images  []ImageResponse `json:"images"`
+		}{true, id, card.Title, nonNilIDs(card.TodoIDs), images})
+	}
+	if errors.Is(err, domain.ErrAdviceNotFound) {
 		return refuse(ctx, fiber.StatusNotFound, textAdviceNotFound)
-	case err != nil:
-		return refuse(ctx, fiber.StatusInternalServerError, err.Error())
 	}
-	images := make([]ImageResponse, 0, len(photos))
-	for _, photo := range photos {
-		images = append(images, ImageResponse{MessageID: photo.MessageID})
-	}
-	return ctx.JSON(struct {
-		OK     bool            `json:"ok"`
-		ID     int64           `json:"id"`
-		Images []ImageResponse `json:"images"`
-	}{true, id, images})
+	return refuse(ctx, fiber.StatusInternalServerError, err.Error())
 }
 
 // Image is GET /api/inbox/advice/{id}/images/{message_id}: the stored JPEG. Both are numbers; anything else is 404.

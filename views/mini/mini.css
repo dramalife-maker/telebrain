@@ -202,3 +202,23 @@ mark { background: color-mix(in srgb, var(--warn) 25%, transparent); color: inhe
 .pill.st-doing { background: var(--doingbg); color: var(--doing); font-weight: 600; }
 .pill.st-open { background: var(--sec); color: var(--hint); font-weight: 600; }
 .pill.asked { background: var(--doingbg); color: var(--doing); font-weight: 600; }
+/* 待辦參數表格（shared/todo-params.js）：每列 key 在上、value 在下 */
+.todo-params-box { display: grid; gap: 6px; margin-bottom: 10px; font-size: 12px; color: var(--hint); }
+.todo-params-box .todo-params-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.todo-params-box button.btn-icon, .todo-params-box button.btn-icon-text { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; border: 0; border-radius: 10px; background: var(--sec); color: var(--text); cursor: pointer; padding: 0 12px; }
+.todo-params-box button.btn-icon { width: 44px; padding: 0; }
+.todo-params-box button.tone-danger { color: var(--danger); }
+.todo-params-box .todo-params-json-toggle { min-height: 32px; font-size: 12px; }
+.todo-params-box .todo-param-add { width: 100%; }
+.todo-params, .todo-params tbody, .todo-params tr, .todo-params td { display: block; width: 100%; }
+.todo-params thead { display: none; }
+.todo-params tr { background: var(--sec); border-radius: 10px; padding: 8px 10px; margin-bottom: 8px; }
+.todo-params td { padding: 2px 0; }
+.todo-params td.k code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: var(--text); overflow-wrap: anywhere; }
+.todo-params .todo-param-required { color: var(--danger); }
+.todo-params input, .todo-params select { font: inherit; font-size: 15px; color: var(--text); background: var(--bg); border: 0; border-radius: 10px; padding: 10px; width: 100%; min-width: 0; min-height: 44px; }
+.todo-params td.a { text-align: right; }
+.todo-params td.a:empty { display: none; }
+.todo-params-box .todo-params-json { margin: 0; padding: 8px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); background: var(--sec); border-radius: 10px; }
+.todo-params-box .todo-params-json[hidden], .todo-params-box .todo-params-error[hidden] { display: none; }
+.todo-params-box .todo-params-error { color: var(--danger); font-size: 13px; margin: 0; }

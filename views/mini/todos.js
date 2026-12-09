@@ -184,14 +184,32 @@ async function miniLoadTodoTypes() {
   return miniTodos.types;
 }
 
+// miniLoadParamDefs 讀連接器的參數定義與預設連接器；外部同步關閉（409）或讀不到時沒有定義，表格只列待辦已有的參數。
+async function miniLoadParamDefs() {
+  try {
+    const data = await miniApi('GET', '/todo-param-defs');
+    return { connectors: data.connectors || [], defaultId: data.default_connector_id == null ? null : data.default_connector_id };
+  } catch (_) {
+    return { connectors: [], defaultId: null };
+  }
+}
+
 // miniOpenTodo 讀回最新的待辦再開編輯面板。
 async function miniOpenTodo(id) {
   try {
-    const [data] = await Promise.all([miniApi('GET', '/todos/' + id), miniLoadTodoTypes()]);
-    miniTodoSheet(todoStoreSet(data.todo));
+    const [data, , defs] = await Promise.all([miniApi('GET', '/todos/' + id), miniLoadTodoTypes(), miniLoadParamDefs()]);
+    miniTodoSheet(todoStoreSet(data.todo), defs);
   } catch (error) {
     miniError(error);
   }
+}
+
+// miniParamDefsOf 是類型所屬連接器（沒有就是預設連接器）定義的參數。
+function miniParamDefsOf(types, defs, typeId) {
+  const entry = types.find(item => String(item.id) === String(typeId));
+  const connectorId = entry ? entry.connector_id : defs.defaultId;
+  const connector = connectorId == null ? null : defs.connectors.find(item => String(item.id) === String(connectorId));
+  return connector && Array.isArray(connector.params) ? connector.params : [];
 }
 
 const MINI_STATUSES = [['open', '未開始'], ['doing', '進行中'], ['done', '已完成']];
@@ -240,8 +258,8 @@ function miniStatusControl(todo, fail, clearError) {
   return group;
 }
 
-// miniTodoSheet 開待辦面板：todo 為 null 時是新增。
-async function miniTodoSheet(todo) {
+// miniTodoSheet 開待辦面板：todo 為 null 時是新增（沒有參數表格）；defs 是 miniLoadParamDefs 的結果。
+async function miniTodoSheet(todo, defs = { connectors: [], defaultId: null }) {
   if (!todo) {
     try {
       await miniLoadTodoTypes();
@@ -272,7 +290,14 @@ async function miniTodoSheet(todo) {
   const body = miniEl('div');
   const fail = message => { error.textContent = message; error.hidden = false; };
   if (todo && todo.status !== 'cancelled') body.appendChild(miniStatusControl(todo, fail, () => { error.hidden = true; }));
-  body.append(miniField('標題', title), miniField('到期日', date), miniField('類型', type), miniField('備註', content), error, save);
+  // 類型下面的參數表格：和控制台同一支 shared/todo-params.js；換類型時帶著目前的值重畫
+  const params = miniEl('div', 'todo-params-box');
+  const drawParams = values => renderTodoParamTable(params, { defs: miniParamDefsOf(types, defs, type.value), values });
+  if (todo) {
+    drawParams(todo.params);
+    type.addEventListener('change', () => drawParams(todoParamValues(params)));
+  }
+  body.append(miniField('標題', title), miniField('到期日', date), miniField('類型', type), ...(todo ? [params] : []), miniField('備註', content), error, save);
   const close = miniOpenSheet(todo ? '編輯待辦' : '新增待辦', body);
 
   save.addEventListener('click', async () => {
@@ -280,6 +305,8 @@ async function miniTodoSheet(todo) {
     const text = title.value.trim();
     if (!text) return fail('標題不能空白');
     const typeId = type.value ? Number(type.value) : null;
+    const paramError = todo ? todoParamError(params) : '';
+    if (paramError) return todoParamShowError(params, paramError);
     save.disabled = true;
     try {
       if (!todo) {
@@ -294,6 +321,8 @@ async function miniTodoSheet(todo) {
         if (typeId !== (todo.type ? todo.type.id : null)) patch.type_id = typeId;
         // 只在日期改了才送，沒改就不送，原有的到期時間才會保留（桌面編輯器同一規則）
         if (date.value !== (todo.due_date || '')) patch.due_at = date.value || null;
+        const changedParams = todoParamPatch(todo.params, params);
+        if (changedParams) patch.params = changedParams;
         if (Object.keys(patch).length > 0) await miniApi('PATCH', '/todos/' + todo.id, patch);
       }
     } catch (failure) {

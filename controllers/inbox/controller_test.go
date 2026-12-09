@@ -738,3 +738,28 @@ func Test_Related_API(t *testing.T) {
 		t.Fatalf("related %d %s, missing %d", status, encoded, missing)
 	}
 }
+
+// Feature: 待辦的來源建議
+//
+//	Scenario: GET /api/inbox/advice/{id} 帶建議的標題與連著的全部待辦編號；不存在是 404
+//	  Given 標題為「部署時間」的建議，連著待辦 1 與 2
+//	  When 讀這張建議與一張不存在的建議
+//	  Then 有 title「部署時間」、todo_ids [1,2]；不存在 404
+func Test_Advice_NamesItsTitleAndTodos(t *testing.T) {
+	f := newFixture(t)
+	f.seed(t, f.now, 7)
+	id := f.informationalAdvice(t)
+	if linked, err := f.advice.SetTodoRef(t.Context(), id, "1", f.now); err != nil || !linked {
+		t.Fatalf("link: %v %v", linked, err)
+	}
+	if err := f.db.Exec(`INSERT INTO inbox_advice_todos (advice_id, todo_id, created_at) VALUES (?, 2, ?)`, id, "2026-11-22 14:20:00+08:00").Error; err != nil {
+		t.Fatal(err)
+	}
+
+	status, body := f.call(t, http.MethodGet, "/api/inbox/advice/"+itoa(id))
+	missing, _ := f.call(t, http.MethodGet, "/api/inbox/advice/9999")
+
+	if status != 200 || body["title"] != "部署時間" || !reflect.DeepEqual(body["todo_ids"], []any{float64(1), float64(2)}) || missing != 404 {
+		t.Fatalf("advice %d %v, missing %d", status, body, missing)
+	}
+}

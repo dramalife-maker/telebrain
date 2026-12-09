@@ -110,7 +110,14 @@ async function fakeApi(state, route) {
     if (state.patchDelay) await new Promise(resolve => setTimeout(resolve, state.patchDelay));
     if (state.patchStatus !== 200) return json(route, { ok: false, error: '寫入待辦失敗' }, state.patchStatus);
     const todo = state.todos.find(t => t.id === Number(todoId));
-    Object.assign(todo, body);
+    const { params: patchedParams, ...fields } = body;
+    Object.assign(todo, fields);
+    if (patchedParams) {
+      // 和伺服器一樣合併：空字串刪除該 key
+      const merged = { ...(todo.params || {}) };
+      for (const [key, value] of Object.entries(patchedParams)) { if (value === '') delete merged[key]; else merged[key] = value; }
+      todo.params = merged;
+    }
     if (body.status === 'done') todo.completed_at = '2026-12-07 10:00:00+08:00';
     if (body.due_at !== undefined) Object.assign(todo, todoRow({ due_at: body.due_at }), { id: todo.id, title: todo.title, status: todo.status });
     return json(route, { ok: true });
@@ -121,6 +128,10 @@ async function fakeApi(state, route) {
     return json(route, { ok: true, id });
   }
   if (method === 'GET' && apiPath === '/todo-types') return json(route, { ok: true, types: state.types });
+  if (method === 'GET' && apiPath === '/todo-param-defs') {
+    if (state.paramDefsStatus) return json(route, { ok: false, error: '外部同步未啟用' }, state.paramDefsStatus);
+    return json(route, { ok: true, connectors: state.connectors || [], default_connector_id: null });
+  }
   if (method === 'GET' && apiPath === '/inbox') return json(route, inboxBody(state));
   const advice = (apiPath.match(/^\/inbox\/advice\/(\d+)/) || [])[1];
   if (advice) {
@@ -841,6 +852,112 @@ async function goto(page, hash) {
       await row.click();
       await page.locator('#mini-todo-ref').waitFor();
       assert.equal(await page.locator('#mini-todo-ref').innerText(), '已加入待辦 #12、#15');
+      await context.close();
+    });
+
+    // spectra-scenario: mini-app-ui / Edit a parameter on the phone
+    // spectra-scenario: mini-app-ui / Remove an extra key on the phone
+    await check('mini todo sheet edits parameters in a table: key above value, extra rows, blocking errors, kept rows on type change', async () => {
+      const connectors = [{ id: 3, params: [
+        { name: 'assignee', label: '指派人', description: '負責的人', required: true, default: null, options: [] },
+        { name: 'project', label: '專案', description: '', required: false, default: null, options: [{ value: 'p-1', label: '工作' }, { value: 'p-2', label: '個人' }] },
+      ] }];
+      const { context, page, state, errors } = await openMini(browser, { state: {
+        connectors,
+        types: [{ id: 1, name: '工作', connector_id: 3 }, { id: 2, name: '生活', connector_id: null }],
+        todos: [
+          todoRow({ id: 1, title: '回覆 Ben 報價單', type: { id: 1, name: '工作' }, params: { ticket_url: 'x' } }),
+          todoRow({ id: 2, title: '買咖啡', type: { id: 2, name: '生活' }, params: { ticket_url: 'https://notion.so/abc' } }),
+        ],
+      } });
+      await goto(page, 'todo');
+      const open = async title => {
+        await page.locator('#mini-body .row', { hasText: title }).locator('.t').click();
+        await page.locator('#mini-sheet').waitFor({ state: 'visible' });
+        await page.locator('.todo-params-box tr[data-param-row]').first().waitFor();
+      };
+      const save = async () => {
+        await page.locator('#mini-sheet-body .full', { hasText: '儲存' }).click();
+        await page.locator('#mini-sheet').waitFor({ state: 'hidden' });
+      };
+      await open('回覆 Ben 報價單');
+      // 在類型下面，每列 key 在上、value 在下；刪除鈕 44px、新增鈕滿寬
+      const geometry = await page.evaluate(() => {
+        const box = document.querySelector('.todo-params-box');
+        const type = [...document.querySelectorAll('#mini-sheet label.f')].find(node => node.textContent.startsWith('類型')).getBoundingClientRect();
+        const row = box.querySelector('tr[data-key="assignee"]');
+        const key = row.querySelector('td.k').getBoundingClientRect();
+        const value = row.querySelector('td.v').getBoundingClientRect();
+        const remove = box.querySelector('.todo-param-remove').getBoundingClientRect();
+        const add = box.querySelector('.todo-param-add').getBoundingClientRect();
+        return { afterType: box.getBoundingClientRect().top >= type.bottom, keyAbove: key.bottom <= value.top + 1, sameLeft: Math.abs(key.left - value.left) < 2, remove: [remove.width, remove.height], addWidth: add.width, boxWidth: box.getBoundingClientRect().width, overflow: document.documentElement.scrollWidth <= innerWidth };
+      });
+      assert.equal(geometry.afterType, true);
+      assert.equal(geometry.keyAbove, true);
+      assert.equal(geometry.sameLeft, true);
+      assert.deepEqual(geometry.remove, [44, 44]);
+      assert.ok(Math.abs(geometry.addWidth - geometry.boxWidth) < 2, 'the add button fills the row');
+      assert.equal(geometry.overflow, true);
+      await shot(page, 'todo-params-sheet');
+      assert.equal(await page.locator('.todo-params-box tr[data-key="assignee"] code').getAttribute('title'), '指派人：負責的人');
+      assert.deepEqual(await page.locator('.todo-params-box tr[data-key="project"] option').allTextContents(), ['不指定', '工作', '個人']);
+
+      // 輸入 assignee 與選專案：只送變更的 key
+      await page.locator('.todo-params-box input[data-param="assignee"]').fill('wynne');
+      await page.locator('.todo-params-box select[data-param="project"]').selectOption('p-2');
+      await save();
+      assert.deepEqual(apiCalls(state, 'PATCH', '/todos/1').at(-1).body, { params: { assignee: 'wynne', project: 'p-2' } });
+
+      // 刪除其他 key
+      await open('回覆 Ben 報價單');
+      await page.locator('.todo-params-box .todo-param-remove').click();
+      await save();
+      assert.deepEqual(apiCalls(state, 'PATCH', '/todos/1').at(-1).body, { params: { ticket_url: '' } });
+
+      // 新增、重複與空白的 key 擋存檔
+      await open('回覆 Ben 報價單');
+      const sent = apiCalls(state, 'PATCH', '/todos/').length;
+      await page.locator('.todo-params-box .todo-param-add').click();
+      await page.locator('.todo-params-box tr[data-param-row]:last-child .todo-param-key').fill('assignee');
+      await page.locator('#mini-sheet-body .full', { hasText: '儲存' }).click();
+      assert.equal(await page.locator('.todo-params-box .todo-params-error').innerText(), '參數的 key 重複：assignee');
+      await page.locator('.todo-params-box tr[data-param-row]:last-child .todo-param-key').fill('');
+      await page.locator('#mini-sheet-body .full', { hasText: '儲存' }).click();
+      assert.equal(await page.locator('.todo-params-box .todo-params-error').innerText(), '參數的 key 不能空白');
+      assert.equal(apiCalls(state, 'PATCH', '/todos/').length, sent, 'nothing is sent');
+      await page.locator('.todo-params-box tr[data-param-row]:last-child .todo-param-key').fill('note');
+      await page.locator('.todo-params-box input[data-param="note"]').fill('急');
+      await page.getByRole('button', { name: '看 JSON' }).click();
+      assert.deepEqual(JSON.parse(await page.locator('.todo-params-box .todo-params-json').innerText()), { assignee: 'wynne', project: 'p-2', note: '急' });
+      await save();
+      assert.deepEqual(apiCalls(state, 'PATCH', '/todos/1').at(-1).body, { params: { note: '急' } });
+
+      // 沒有連接器的類型仍列出已存的參數；換類型時連接器的 key 保留成一般列
+      await open('買咖啡');
+      assert.deepEqual(await page.locator('.todo-params-box tr[data-param-row]').evaluateAll(list => list.map(row => row.dataset.fixed === '1' ? row.dataset.key : 'extra:' + row.querySelector('.todo-param-key').value)), ['extra:ticket_url']);
+      await page.locator('#mini-sheet label.f', { hasText: '類型' }).locator('select').selectOption('1');
+      assert.deepEqual(await page.locator('.todo-params-box tr[data-param-row]').evaluateAll(list => list.map(row => row.dataset.fixed === '1' ? row.dataset.key : 'extra:' + row.querySelector('.todo-param-key').value)), ['assignee', 'project', 'extra:ticket_url']);
+      await page.locator('.todo-params-box input[data-param="assignee"]').fill('wynne');
+      await page.locator('#mini-sheet label.f', { hasText: '類型' }).locator('select').selectOption('2');
+      assert.deepEqual(await page.locator('.todo-params-box tr[data-param-row]').evaluateAll(list => list.map(row => row.querySelector('.todo-param-key').value)), ['assignee', 'ticket_url']);
+      await save();
+      assert.deepEqual(apiCalls(state, 'PATCH', '/todos/2').at(-1).body, { params: { assignee: 'wynne' } });
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('mini todo sheet still lists the stored parameters when the parameter definitions cannot be read', async () => {
+      const { context, page, state, errors } = await openMini(browser, { state: {
+        paramDefsStatus: 409,
+        todos: [todoRow({ id: 1, title: '回覆 Ben 報價單', params: { ticket_url: 'x' } })],
+      } });
+      await goto(page, 'todo');
+      await page.locator('#mini-body .row', { hasText: '回覆 Ben 報價單' }).locator('.t').click();
+      await page.locator('.todo-params-box tr[data-param-row]').first().waitFor();
+      assert.deepEqual(await page.locator('.todo-params-box .todo-param-key').evaluateAll(list => list.map(node => node.value)), ['ticket_url']);
+      assert.equal(await page.locator('.todo-params-box .todo-param-add').isVisible(), true);
+      assert.equal(apiCalls(state, 'GET', '/todo-param-defs').length, 1);
+      assert.deepEqual(errors, []);
       await context.close();
     });
 

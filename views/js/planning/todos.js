@@ -567,6 +567,32 @@ function todoSourceLabel(todo) {
   return '';
 }
 
+function todoSourceAdviceId(todo) {
+  if (String((todo && todo.source_type) || '') !== 'inbox_advice') return null;
+  const id = todo.source && todo.source.advice_id;
+  return id == null || id === '' ? null : id;
+}
+
+// 收件匣建議來源：先是純文字；讀到那張建議後換成可點的「收件匣建議 #id 標題」，這張建議另有待辦時附「（這張建議另有待辦 #12）」。
+// 讀不到就維持純文字。
+async function fillTodoEditorAdviceSource(todo, seq) {
+  const adviceId = todoSourceAdviceId(todo);
+  if (adviceId == null) return;
+  let body = null;
+  try {
+    const res = await fetch('/api/inbox/advice/' + encodeURIComponent(adviceId));
+    if (res.ok) body = await res.json();
+  } catch (_) {}
+  if (!body || seq !== todoEditorSeq) return;
+  const link = document.createElement('a');
+  link.href = '/?view=inbox&section=advice-' + encodeURIComponent(adviceId);
+  link.textContent = ['收件匣建議 #' + adviceId, body.title].filter(Boolean).join(' ');
+  const others = (Array.isArray(body.todo_ids) ? body.todo_ids : []).filter(id => String(id) !== String(todo.id));
+  const nodes = [link];
+  if (others.length) nodes.push(document.createTextNode('（這張建議另有待辦 ' + others.map(id => '#' + id).join('、') + '）'));
+  el('todo-editor-source').replaceChildren(...nodes);
+}
+
 function editorDirtyPatch(todo) {
   const title = el('todo-editor-title-input').value.trim();
   const content = el('todo-editor-content').value.trim();
@@ -765,6 +791,7 @@ function showTodoEditor(todo, titleButton) {
   sourceEl.hidden = !source;
   el('todo-editor-source-section').hidden = !source;
   sourceEl.textContent = source;
+  fillTodoEditorAdviceSource(todo, seq);
   const selected = todo.type && todo.type.id != null ? String(todo.type.id) : '';
   const select = el('todo-editor-type');
   select.replaceChildren();

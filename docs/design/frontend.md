@@ -17,7 +17,7 @@ views/
 │   ├── api.js          # 通行證（只在記憶體）、續期、帶通行證的 fetch、圖片轉 blob:
 │   ├── sheet.js        # 疊層（詳情頁、下方面板）與 Telegram BackButton、提示列、觸覺回饋、確認框
 │   ├── calendar.js     # 行事曆頁籤（月／週格、當天行程）
-│   ├── todos.js        # 待辦頁籤與待辦編輯／新增面板
+│   ├── todos.js        # 待辦頁籤與待辦編輯／新增面板；編輯面板在類型下有參數表格（shared/todo-params.js，定義讀 `GET /mini/api/todo-param-defs`，讀不到就只列已存的參數）
 │   ├── inbox.js        # 收件匣頁籤、建議詳情（記憶草稿、相關、提議、底部按鈕列）
 │   ├── thread.js       # 建議討論面板（開著才每 3 秒輪詢）；討論裡併入代發紀錄（你代發）
 │   ├── send.js         # 建議一鍵代發：回覆草稿旁的「送出」、每題的「代問」與從下方滑出的確認面板（`POST /mini/api/inbox/advice/{id}/send`，通行證即授權）
@@ -49,7 +49,7 @@ views/
     │   └── drilldown.js # 640px 以下清單／詳情單欄點進去與返回控制（drilldownOpen, drilldownBack, isDrilldownViewport）
     ├── planning/       # 規劃工具
     │   ├── todo-store.js # 控制台讀回單筆待辦（todoStoreReload，GET /api/todos/{id}）；待辦資料層本身在 shared/todo-store.js：每個待辦 id 只有一份完整記錄（todoRecord）、清單與月曆只留 id、寫入後 todoStoreReload 讀回
-    │   ├── todos.js    # 待辦狀態、待辦列渲染、快速新增卡片、復原提示（Toast）、右鍵選單、編輯器（打開時一律先 GET /api/todos/{id}）
+    │   ├── todos.js    # 待辦狀態、待辦列渲染、快速新增卡片、復原提示（Toast）、右鍵選單、編輯器（打開時一律先 GET /api/todos/{id}；右欄參數表格先藏起來、連接器定義到齊才一次顯示；來源是收件匣建議時讀 GET /api/inbox/advice/{id} 取標題與連著的待辦）
     │   ├── overview.js # 總覽週列、分欄待辦清單（逾期、選定日、未排日期）、頁內新增、進行中工作渲染
     │   └── calendar.js # 行事曆網格、狀態色條與圖例、日明細狀態循環、頁內新增、規劃資料載入
     ├── schedule/       # 自動化工具（URL `view=schedule`；內含排程、追蹤事項、外部同步三個區塊）

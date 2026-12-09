@@ -53,6 +53,10 @@ func (miniApp *MiniApp) registerAPI(router fiber.Router) {
 	todoTypes := router.Group("/todo-types", middleware.RequireRunning(console.runtime, typesUnavailableMessage))
 	todoTypes.Get("", handler.ResponseHandler(console.todoTypes.List))
 
+	// the parameters a todo takes from the connector of its type; 409 while the external sync is off, as for the console
+	paramDefs := router.Group("/todo-param-defs", middleware.RequireRunning(console.runtime, syncUnavailableMessage), middleware.RequireTodoSync(console.extras.SyncSwitch, syncUnavailableMessage))
+	paramDefs.Get("", handler.EmptyHandler(console.todoSync.ParamDefs))
+
 	calendar := router.Group("/calendar", middleware.RequireRunning(console.runtime, todosUnavailableMessage))
 	calendar.Get("", handler.QueryHandler(console.extras.Calendar.Get))
 

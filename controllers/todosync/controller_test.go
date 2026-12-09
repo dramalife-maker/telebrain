@@ -83,6 +83,7 @@ func newHarness(t *testing.T) *harness {
 	app.Post("/api/todo-connectors/:id/preview", handler.EmptyHandler(controller.Preview))
 	app.Post("/api/todo-connectors/:id/test-push", handler.EmptyHandler(controller.TestPush))
 	app.Post("/api/todo-connectors/:id/params/:name/refresh-options", handler.EmptyHandler(controller.RefreshOptions))
+	app.Get("/api/todo-param-defs", handler.EmptyHandler(controller.ParamDefs))
 	app.Get("/api/todo-sync/settings", handler.EmptyHandler(controller.GetSettings))
 	app.Patch("/api/todo-sync/settings", handler.BodyHandler(controller.PatchSettings, handler.WithUnmarshalMessage("請求無法解析")))
 	app.Get("/api/todo-sync/status", handler.EmptyHandler(controller.Status))
@@ -761,5 +762,36 @@ func Test_Controller_RefreshOptions_AFailedFetchIsShownAsTheStateNotAsAnError(t 
 	decoded := decodeObject(t, body)
 	if status != http.StatusOK || decoded["options_error"] != failure || len(decoded["options"].([]any)) != 1 {
 		t.Fatalf("%d %s", status, body)
+	}
+}
+
+// Feature: 手機版的參數定義
+//
+//	Scenario: 只回連接器的參數定義與預設連接器；連接器的網址、token、工具、範本、選項來源與選項抓取的錯誤都不在回應裡
+//	  Given 帶 token secret-abcd 與一個參數的連接器，設為預設
+//	  When GET 參數定義
+//	  Then 只有 id 與 params（name、label、description、required、default、options），含預設連接器編號；回應不含 secret-abcd 與網址
+//
+// spectra-scenario: mini-app-ui / Mini App todo sheet shows a parameter table
+func Test_Controller_ParamDefs_LeaveOutTheSecrets(t *testing.T) {
+	h := newHarness(t)
+	h.create(t)
+	if status, body := h.send(t, http.MethodPatch, "/api/todo-sync/settings", `{"default_connector_id":1}`); status != http.StatusOK {
+		t.Fatalf("default: %d %s", status, body)
+	}
+
+	status, body := h.send(t, http.MethodGet, "/api/todo-param-defs", "")
+
+	decoded := decodeObject(t, body)
+	connector := decoded["connectors"].([]any)[0].(map[string]any)
+	param := connector["params"].([]any)[0].(map[string]any)
+	if status != http.StatusOK || decoded["default_connector_id"] != float64(1) || len(connector) != 2 || connector["id"] != float64(1) {
+		t.Fatalf("defs: %d %s", status, body)
+	}
+	if strings.Contains(body, "secret-abcd") || strings.Contains(body, "a.example") || strings.Contains(body, "create_tool") || strings.Contains(body, "options_source") || strings.Contains(body, "options_error") {
+		t.Fatalf("the response leaks: %s", body)
+	}
+	if param["name"] != "project" || param["label"] != "專案" || param["description"] != "Notion 專案" || param["required"] != true || param["default"] != "MIR" || len(param["options"].([]any)) != 0 || len(param) != 6 {
+		t.Fatalf("param %v", param)
 	}
 }

@@ -2,6 +2,7 @@ package query
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -19,6 +20,28 @@ type AdvicePhotos struct {
 // NewAdvicePhotos creates the query.
 func NewAdvicePhotos(advice inbox.AdviceRepository, photos inbox.PhotoReader) *AdvicePhotos {
 	return &AdvicePhotos{advice: advice, photos: photos}
+}
+
+// AdviceCard is what a todo says about the advice it came from: its heading and every todo it is linked to.
+type AdviceCard struct {
+	Title   string
+	TodoIDs []int64
+}
+
+// Card is the heading and the linked todos of an advice, whatever its state; inbox.ErrAdviceNotFound when there is no
+// such advice.
+func (query *AdvicePhotos) Card(ctx context.Context, adviceID int64) (AdviceCard, error) {
+	batch, err := query.advice.Get(ctx, adviceID)
+	if err != nil {
+		return AdviceCard{}, err
+	}
+	var suggestion inbox.AdviceAnalysisResult
+	if batch.ResultJSON != nil {
+		if json.Unmarshal([]byte(*batch.ResultJSON), &suggestion) != nil {
+			suggestion = inbox.AdviceAnalysisResult{}
+		}
+	}
+	return AdviceCard{Title: suggestion.Heading(), TodoIDs: batch.TodoIDs}, nil
 }
 
 // List lists the photos of an advice by message id; inbox.ErrAdviceNotFound when there is no such advice.

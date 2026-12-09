@@ -14761,6 +14761,50 @@ async function check(name, body) {
       assert.deepEqual(patches.at(-1).params, { assignee: 'wynne' });
       await context.close();
     });
+    // spectra-scenario: daily-planning / Source line
+    await check('todo dialog source line links the advice with its title and names the other todos of that advice', async () => {
+      const todos = [
+        { id: 7, title: '報價單', content: '', status: 'open', type: null, params: {}, source_type: 'inbox_advice', source: { advice_id: 56 }, due_at: '2026-11-20', due_date: '2026-11-20' },
+        { id: 8, title: '交期', content: '', status: 'open', type: null, params: {}, source_type: 'inbox_advice', source: { advice_id: 57 }, due_at: '2026-11-20', due_date: '2026-11-20' },
+        { id: 9, title: '買牛奶', content: '', status: 'open', type: null, params: {}, source_type: 'inbox_advice', source: { advice_id: 58 }, due_at: '2026-11-20', due_date: '2026-11-20' },
+      ];
+      const { context, page } = await fixture(browser, { planning: true });
+      await context.route('**/api/todos', route => route.fulfill({ json: { ok: true, today: '2026-11-20', timezone: 'Asia/Taipei', todos } }));
+      await context.route('**/api/todos/*', route => fulfillTodoDetail(route, todos));
+      await context.route('**/api/todo-types**', route => route.fulfill({ json: { ok: true, types: [] } }));
+      await context.route('**/api/inbox/advice/56', route => route.fulfill({ json: { ok: true, id: 56, title: 'Paul 要新版 mock', todo_ids: [7, 12], images: [] } }));
+      await context.route('**/api/inbox/advice/57', route => route.fulfill({ json: { ok: true, id: 57, title: '', todo_ids: [8], images: [] } }));
+      await context.route('**/api/inbox/advice/58', route => route.fulfill({ status: 404, json: { ok: false, error: '找不到建議' } }));
+      await page.goto('http://telebrain.test/?view=overview');
+      const open = async id => {
+        await page.locator(`.todo-row[data-id="${id}"] .todo-content`).click();
+        await page.locator('#todo-editor-dialog').waitFor({ state: 'visible' });
+      };
+      const close = async () => {
+        await page.locator('#todo-editor-cancel').click();
+        await page.locator('#todo-editor-dialog').waitFor({ state: 'hidden' });
+      };
+
+      await open(7);
+      await page.waitForFunction(() => document.querySelector('#todo-editor-source a'));
+      assert.equal(await page.locator('#todo-editor-source').textContent(), '收件匣建議 #56 Paul 要新版 mock（這張建議另有待辦 #12）');
+      assert.equal(await page.locator('#todo-editor-source a').getAttribute('href'), '/?view=inbox&section=advice-56');
+      assert.equal(await page.locator('#todo-editor-source a').textContent(), '收件匣建議 #56 Paul 要新版 mock');
+      await close();
+
+      await open(8);
+      await page.waitForFunction(() => document.querySelector('#todo-editor-source a'));
+      assert.equal(await page.locator('#todo-editor-source').textContent(), '收件匣建議 #57', 'no title and no other todo: just the id, still a link');
+      await close();
+
+      const unreadable = page.waitForResponse(response => response.url().endsWith('/api/inbox/advice/58'));
+      await open(9);
+      await unreadable;
+      await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 0)));
+      assert.equal(await page.locator('#todo-editor-source').textContent(), '收件匣建議 #58');
+      assert.equal(await page.locator('#todo-editor-source a').count(), 0, 'an advice that cannot be read leaves the plain text');
+      await context.close();
+    });
     await check('todo dialog chooses a connector parameter from cached options and keeps a stored value outside them', async () => {
       const patches = [];
       const types = [{ id: 1, name: '工作', connector_id: 3, ai_instruction: '' }];
