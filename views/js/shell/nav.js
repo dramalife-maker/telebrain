@@ -29,11 +29,7 @@ for (const btn of document.querySelectorAll('nav.tools [data-tool]')) {
 
 el('shell-settings').addEventListener('click', () => showTool('settings', settingsSection));
 el('brain-indicator').addEventListener('click', () => showTool('settings', 'brain'));
-el('update-pill').addEventListener('click', () => {
-  showTool('settings', 'updates');
-  // 窄畫面要進到詳情欄，不停在設定選單
-  drilldownOpen('settings', el('update-pill'));
-});
+el('update-pill').addEventListener('click', actOnUpdatePill);
 
 // 套用設定 inbox.show_tab：false 時藏頂端的收件匣頁籤（未處理數字在頁籤裡）；用網址仍可開收件匣。
 function applyInboxTabVisibility(show) {

@@ -86,16 +86,82 @@ function updatePillText(status) {
   return '';
 }
 
+// /settings/api/update 的請求；設定的「更新」區與頂端膠囊共用。
+async function updateRequest(path, method, payload) {
+  const options = method ? { method } : undefined;
+  if (payload) Object.assign(options, { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+  const response = await fetch('/settings/api/update' + path, options);
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(body.error || '更新動作失敗');
+  return body;
+}
+
+const UPDATE_PILL_DOWNLOADING_HINT = '下載中，完成後按一下重新啟動';
+const UPDATE_PILL_FAILURE_MS = 3000;
+// busy：請求進行中；restarting：重新啟動已送出，膠囊維持「重新啟動中…」直到狀態不再是 ready；
+// hold：「更新失敗」顯示期間，期間收到的狀態不覆蓋它。
+let updatePillBusy = false;
+let updatePillRestarting = false;
+let updatePillHold = null;
+
 // status 是 /settings/api/update 的回應，null 收起膠囊。
 function renderUpdatePill(status) {
+  if (updatePillHold) return;
+  const pill = el('update-pill');
+  if (updatePillRestarting && status && status.state === 'ready') return;
+  if (updatePillRestarting) {
+    updatePillRestarting = false;
+    pill.disabled = false;
+  }
   updatePillSeq++;
   updatePillState = status ? status.state : '';
   clearTimeout(updatePillTimer);
   const text = updatePillText(status);
-  el('update-pill').hidden = !text;
-  setButtonLabel(el('update-pill'), text);
+  pill.hidden = !text;
+  setButtonLabel(pill, text);
+  if (pill.title === '' || pill.title === UPDATE_PILL_DOWNLOADING_HINT) pill.title = updatePillState === 'downloading' ? UPDATE_PILL_DOWNLOADING_HINT : '';
   // 下載的進度與完成沒有即時事件
   if (updatePillState === 'downloading') updatePillTimer = setTimeout(refreshUpdatePill, 1000);
+}
+
+// 膠囊的動作：有新版→下載；下載中→不動作；ready→重新啟動。請求進行中再按忽略。
+async function actOnUpdatePill() {
+  const path = updatePillState === 'available' ? '/download' : updatePillState === 'ready' ? '/restart' : '';
+  if (!path || updatePillBusy || updatePillHold) return;
+  const pill = el('update-pill');
+  const restarting = path === '/restart';
+  updatePillBusy = true;
+  if (restarting) {
+    updatePillRestarting = true;
+    setButtonLabel(pill, '重新啟動中…');
+    pill.disabled = true;
+  }
+  try {
+    const status = await updateRequest(path, 'POST');
+    if (!restarting) renderUpdatePill(status);
+  } catch (error) {
+    failUpdatePill(error.message);
+  } finally {
+    updatePillBusy = false;
+  }
+  if (typeof refreshUpdate === 'function') refreshUpdate();
+  refreshStatus();
+}
+
+// 失敗：膠囊顯示「更新失敗」（tooltip 是原因），3 秒後回到目前的狀態。
+function failUpdatePill(message) {
+  const pill = el('update-pill');
+  updatePillRestarting = false;
+  pill.disabled = false;
+  pill.hidden = false;
+  setButtonLabel(pill, '更新失敗');
+  pill.title = message;
+  clearTimeout(updatePillTimer);
+  updatePillHold = setTimeout(() => {
+    updatePillHold = null;
+    pill.title = '';
+    refreshUpdatePill();
+  }, UPDATE_PILL_FAILURE_MS);
 }
 
 async function refreshUpdatePill() {

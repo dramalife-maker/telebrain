@@ -12,14 +12,6 @@ let updatePollTimer = null;
 let updateShown = null;
 let updateActionRunning = false;
 
-async function updateRequest(path, method, payload) {
-  const options = method ? { method } : undefined;
-  if (payload) Object.assign(options, { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-  const response = await fetch('/settings/api/update' + path, options);
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.error || '更新動作失敗');
-  return body;
-}
 
 function updateCheckedText(value) {
   if (!value) return '尚未檢查';

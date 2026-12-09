@@ -41,7 +41,7 @@ views/
     ├── shell/          # 控制台外層控制、導覽與狀態
     │   ├── url.js      # 視圖解析與 URL 狀態同步（resolveView, currentView, writeView）
     │   ├── page-state.js # 工具載入中（withToolLoading）、讀取失敗重試（showToolError, clearToolError）與狀態容器管理
-    │   ├── status.js   # 系統狀態／大腦／收件匣數字重抓、Uptime 格式化、日誌更新、頂端列新版膠囊（renderUpdatePill、refreshUpdatePill；下載中每秒重抓 /settings/api/update）
+    │   ├── status.js   # 系統狀態／大腦／收件匣數字重抓、Uptime 格式化、日誌更新、頂端列新版膠囊（renderUpdatePill、refreshUpdatePill；下載中每秒重抓 /settings/api/update；actOnUpdatePill 按下不跳頁，有新版→下載、ready→重新啟動、下載中不動作，失敗顯示「更新失敗」3 秒；updateRequest 與設定的「更新」區共用）
     │   ├── changelog.js # 版本標示開啟更新紀錄對話框、GET /api/changelog 渲染、localStorage 未讀紅點
     │   ├── nav.js      # 頂部五大工具切換導覽與快捷跳轉（showTool, data-tool, data-go）
     │   ├── checklist.js # 「下一步」清單：完成畫面與總覽共用（GET /api/onboarding、onboarding 事件；「不再顯示」以 POST /api/onboarding/dismiss 存在伺服器，只收起總覽的清單）

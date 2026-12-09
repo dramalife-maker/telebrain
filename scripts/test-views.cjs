@@ -14454,9 +14454,8 @@ async function check(name, body) {
       await context.close();
     });
 
-    // spectra-scenario: desktop-self-update / Top bar pill opens the update section
-    // spectra-scenario: desktop-self-update / Top bar pill opens the update section / pill text by state
-    await check('update pill follows the update state and only opens the update section', async () => {
+    // spectra-scenario: desktop-self-update / Skip hides the marker / pill text by state
+    await check('update pill follows the update state', async () => {
       const status = (state, extra = {}) => ({ current: '0.17.0', latest: '0.18.0', notes: '', state, progress: 0, checkedAt: null, error: null, skipped: '', autoCheck: true, ...extra });
       let current = status('available');
       let available = true;
@@ -14505,15 +14504,7 @@ async function check(name, body) {
       current = status('available');
       await emit();
       await page.waitForFunction(() => document.getElementById('update-pill').textContent === '有新版 v0.18.0');
-      await pill.click();
-      await page.locator('#update-section').waitFor({ state: 'visible' });
-      assert.equal(await page.locator('#view-settings [data-section="updates"]').getAttribute('aria-current'), 'page');
-      assert.deepEqual(asked.filter(line => !line.startsWith('GET ')), [], 'choosing the pill starts nothing');
-
       await page.setViewportSize({ width: 390, height: 844 });
-      await page.locator('nav.tools [data-tool="overview"]').click();
-      await pill.click();
-      assert.equal(await page.locator('#update-section').isVisible(), true, 'the section itself shows on a narrow window');
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll at 390');
       await page.screenshot({ path: path.join(output, 'update-pill-390.png') });
 
@@ -14523,6 +14514,101 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: desktop-self-update / Available version downloads in place
+    // spectra-scenario: desktop-self-update / Ready update restarts in place
+    // spectra-scenario: desktop-self-update / Failed download recovers
+    await check('update pill acts in place: downloads, ignores presses while downloading, restarts, recovers from a failure', async () => {
+      const status = (state, extra = {}) => ({ current: '0.17.0', latest: '0.18.0', notes: '', state, progress: 0, checkedAt: null, error: null, skipped: '', autoCheck: true, ...extra });
+      let current = status('available');
+      let downloadFails = false;
+      let restartResponse = { status: 200, json: { ok: true } };
+      let downloadGate = null;
+      const asked = [];
+      const { context, page } = await fixture(browser);
+      await context.route('**/api/status', route => route.fulfill({ json: { ok: true, mode: 'running', startup_complete: true, version: '0.17.0', uptime_seconds: 60, settings_pending_apply: false, updateAvailable: true } }));
+      await context.route('**/settings/api/update**', async route => {
+        const request = route.request();
+        const line = request.method() + ' ' + new URL(request.url()).pathname;
+        asked.push(line);
+        if (line === 'POST /settings/api/update/download') {
+          if (downloadGate) await downloadGate;
+          if (downloadFails) return route.fulfill({ status: 500, json: { ok: false, error: '磁碟已滿' } });
+          current = status('downloading', { progress: 0 });
+          return route.fulfill({ json: current });
+        }
+        if (line === 'POST /settings/api/update/restart') return route.fulfill(restartResponse);
+        return route.fulfill({ json: current });
+      });
+      await page.reload();
+      await page.locator('nav.tools [data-tool="inbox"]').click();
+      const pill = page.locator('#update-pill');
+      await pill.waitFor({ state: 'visible' });
+      const posts = () => asked.filter(line => line.startsWith('POST '));
+      const view = () => page.evaluate(() => new URL(location.href).searchParams.get('view') || location.hash);
+
+      // 失敗：顯示「更新失敗」與原因，3 秒後回到原狀態
+      const before = await view();
+      downloadFails = true;
+      await pill.click();
+      await page.waitForFunction(() => document.getElementById('update-pill').textContent === '更新失敗');
+      assert.equal(await pill.getAttribute('title'), '磁碟已滿');
+      await page.waitForFunction(() => document.getElementById('update-pill').textContent === '有新版 v0.18.0', null, { timeout: 6000 });
+      assert.equal(await pill.getAttribute('title') || '', '');
+      assert.deepEqual(posts(), ['POST /settings/api/update/download']);
+
+      // 有新版：只送一次下載，連點忽略，不離開收件匣，膠囊顯示下載中
+      downloadFails = false;
+      let release;
+      downloadGate = new Promise(resolve => { release = resolve; });
+      await pill.click();
+      await pill.click();
+      await pill.click();
+      release();
+      await page.waitForFunction(() => document.getElementById('update-pill').textContent === '下載中 0%');
+      assert.deepEqual(posts(), ['POST /settings/api/update/download', 'POST /settings/api/update/download']);
+      assert.equal(await view(), before, 'the page did not navigate');
+      assert.equal(await page.locator('#view-inbox').isVisible(), true);
+
+      // 下載中：按了不動作，tooltip 說明
+      assert.equal(await pill.getAttribute('title'), '下載中，完成後按一下重新啟動');
+      await pill.click();
+      assert.equal(posts().length, 2, 'a press while downloading sends nothing');
+      assert.equal(await view(), before);
+
+      // ready：先變成「重新啟動中…」並停用，再送出重新啟動；不換頁
+      current = status('ready', { progress: 100 });
+      await page.evaluate(() => window.__emitLiveEvent('status'));
+      await page.waitForFunction(() => document.getElementById('update-pill').textContent === '重新啟動並更新');
+      await pill.click();
+      await page.waitForFunction(() => document.getElementById('update-pill').textContent === '重新啟動中…' && document.getElementById('update-pill').disabled);
+      await pill.click({ force: true }).catch(() => {});
+      assert.deepEqual(posts().slice(2), ['POST /settings/api/update/restart']);
+      assert.equal(await view(), before);
+      assert.equal(await page.locator('#view-inbox').isVisible(), true);
+      await context.close();
+    });
+
+    // spectra-scenario: desktop-self-update / Failed download recovers
+    await check('update pill: a refused restart shows the reason and can be tried again', async () => {
+      const ready = { current: '0.17.0', latest: '0.18.0', notes: '', state: 'ready', progress: 100, checkedAt: null, error: null, skipped: '', autoCheck: true };
+      let refuse = true;
+      const { context, page } = await fixture(browser);
+      await context.route('**/api/status', route => route.fulfill({ json: { ok: true, mode: 'running', startup_complete: true, version: '0.17.0', uptime_seconds: 60, settings_pending_apply: false, updateAvailable: true } }));
+      await context.route('**/settings/api/update**', route => route.request().url().endsWith('/restart') && refuse
+        ? route.fulfill({ status: 409, json: { ok: false, code: 'update_busy', error: '有對話正在進行，完成後再重新啟動。' } })
+        : route.fulfill({ json: ready }));
+      await page.reload();
+      const pill = page.locator('#update-pill');
+      await pill.waitFor({ state: 'visible' });
+      await pill.click();
+      await page.waitForFunction(() => document.getElementById('update-pill').textContent === '更新失敗');
+      assert.equal(await pill.getAttribute('title'), '有對話正在進行，完成後再重新啟動。');
+      await page.waitForFunction(() => document.getElementById('update-pill').textContent === '重新啟動並更新' && !document.getElementById('update-pill').disabled, null, { timeout: 6000 });
+      refuse = false;
+      await pill.click();
+      await page.waitForFunction(() => document.getElementById('update-pill').textContent === '重新啟動中…');
+      await context.close();
+    });
     // spectra-scenario: desktop-self-update / Conversation turn running
     await check('a refused restart shows why and keeps the download', async () => {
       const ready = { current: '0.16.0', latest: '0.16.1', notes: '', state: 'ready', progress: 100, checkedAt: null, error: null, skipped: '', autoCheck: true };
