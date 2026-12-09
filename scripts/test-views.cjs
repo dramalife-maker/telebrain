@@ -10700,7 +10700,8 @@ async function check(name, body) {
       assert.equal(await page.locator('#automation-sync').isVisible(), false, 'no sync panel while off');
       await page.goto('http://telebrain.test/?view=overview');
       await openEditor();
-      assert.equal(await page.locator('#todo-editor-params').isVisible(), false, 'no connector parameters while off');
+      assert.equal(await page.locator('#todo-editor-params tr[data-fixed]').count(), 0, 'no connector parameters while off');
+      assert.equal(await page.locator('#todo-editor-params').isVisible(), true, 'the parameter table is still there');
       assert.equal(reads.some(path => path.startsWith('/api/todo-connectors') || path.startsWith('/api/todo-sync')), false, 'the sync API is not read while off');
       await page.locator('#todo-editor-cancel').click();
 
@@ -10736,7 +10737,7 @@ async function check(name, body) {
       await page.locator('#schedule-nav, nav.tools').first().waitFor();
       const order = await page.evaluate(() => [...document.scripts].map(script => new URL(script.src).pathname).filter(Boolean));
       const shared = order.filter(name => name.startsWith('/static/js/shared/'));
-      assert.deepEqual(shared, ['timezone', 'date', 'icons', 'todo-store', 'draft-diff', 'advice-memo', 'advice-send'].map(name => `/static/js/shared/${name}.js`));
+      assert.deepEqual(shared, ['timezone', 'date', 'icons', 'todo-store', 'draft-diff', 'advice-memo', 'advice-send', 'todo-params'].map(name => `/static/js/shared/${name}.js`));
       assert.deepEqual(order.slice(0, shared.length), shared, 'the shared files come first');
       const missing = await page.evaluate(() => ['scheduleTimeText', 'ymd', 'parseYmd', 'monthGridWeeks', 'monthRange', 'weekDays', 'memoryToday', 'memoryExtended', 'iconSvg', 'decorateButton', 'todoRecord', 'todoStoreSet', 'todoStoreReload', 'diffDraftProposal', 'memoDraftOf', 'adviceKindLabel', 'isInformationalAdvice', 'advicePlaceholderCount', 'adviceSendProblem', 'adviceThreadEntries']
         .filter(name => typeof window[name] !== 'function').concat(typeof TAIWAN_TIMEZONE === 'string' && TAIWAN_TIMEZONE === 'Asia/Taipei' ? [] : ['TAIWAN_TIMEZONE']));
@@ -13756,7 +13757,7 @@ async function check(name, body) {
 
     // spectra-scenario: todo-connector-params / Edit a todo's parameter in the console
     // spectra-scenario: todo-connector-params / No connector hides the section
-    await check('todo dialog shows connector parameter fields and hides them without a connector', async () => {
+    await check('todo dialog shows connector parameters as keys and keeps the table without a connector', async () => {
       const patches = [];
       const types = [{ id: 1, name: '工作', connector_id: 3, ai_instruction: '' }];
       const connectors = [{ id: 3, name: 'Notion', params: [{ name: 'assignee', label: '指派人', description: '負責的人', required: true, default: null }] }];
@@ -13772,12 +13773,18 @@ async function check(name, body) {
         return route.fulfill({ json: { ok: true } });
       });
       await context.route('**/api/todo-types**', route => route.fulfill({ json: { ok: true, types } }));
-      await context.route('**/api/todo-connectors**', route => route.fulfill({ json: { ok: true, connectors } }));
+      // 連接器定義晚到：表格要等它到齊才一次出現，不會先畫一個沒有連接器列的表格
+      await context.route('**/api/todo-connectors**', async route => {
+        await new Promise(resolve => setTimeout(resolve, 400));
+        await route.fulfill({ json: { ok: true, connectors } });
+      });
       await context.route('**/api/todo-sync/settings', route => route.fulfill({ json: { ok: true, interval_hours: 3, default_connector_id: null } }));
       await page.goto('http://telebrain.test/?view=overview');
       await page.locator('.todo-row[data-id="7"] .todo-content').click();
+      await page.locator('#todo-editor-dialog').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#todo-editor-params').isVisible(), false, 'the table waits for the connector definitions');
       await page.locator('#todo-editor-params').waitFor({ state: 'visible' });
-      assert.match(await page.locator('#todo-editor-params').innerText(), /指派人 \*/);
+      assert.match(await page.locator('#todo-editor-params').innerText(), /assignee \*/);
       await page.locator('#todo-editor-params input[data-param="assignee"]').fill('wynne');
       await page.locator('#todo-editor-save').click();
       await page.locator('#todo-editor-dialog').waitFor({ state: 'hidden' });
@@ -13785,8 +13792,8 @@ async function check(name, body) {
 
       await page.locator('.todo-row[data-id="8"] .todo-content').click();
       await page.locator('#todo-editor-dialog').waitFor({ state: 'visible' });
-      await page.waitForTimeout(50);
-      assert.equal(await page.locator('#todo-editor-params').isHidden(), true);
+      await page.locator('#todo-editor-params').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#todo-editor-params tr[data-fixed]').count(), 0);
       await context.close();
     });
 
@@ -14646,6 +14653,114 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: todo-connector-params / No connector still shows stored params
+    // spectra-scenario: todo-connector-params / Remove an extra key
+    // spectra-scenario: todo-connector-params / Duplicate key blocks saving
+    await check('todo dialog parameter table: keys, extra rows, JSON view, clearing, blocking errors, kept rows on type change, two columns', async () => {
+      const patches = [];
+      const types = [{ id: 1, name: '工作', connector_id: 3, ai_instruction: '' }, { id: 2, name: '生活', connector_id: null, ai_instruction: '' }];
+      const connectors = [{ id: 3, name: 'Notion', params: [
+        { name: 'assignee', label: '指派人', description: '負責的人', required: true, default: null },
+        { name: 'priority', label: '優先度', description: '', required: false, default: '中' },
+      ] }];
+      const todos = [
+        { id: 7, title: '報價單', content: '', status: 'open', type: { id: 1, name: '工作' }, params: { assignee: 'wynne', ticket_url: 'x' }, due_at: '2026-11-20', due_date: '2026-11-20' },
+        { id: 8, title: '買牛奶', content: '', status: 'open', type: { id: 2, name: '生活' }, params: { ticket_url: 'https://notion.so/abc' }, due_at: '2026-11-20', due_date: '2026-11-20' },
+      ];
+      const { context, page } = await fixture(browser, { planning: true });
+      await context.route('**/api/todos', route => route.fulfill({ json: { ok: true, today: '2026-11-20', timezone: 'Asia/Taipei', todos } }));
+      await context.route('**/api/todos/*', async route => {
+        if (route.request().method() === 'GET') return fulfillTodoDetail(route, todos);
+        if (route.request().method() === 'PATCH') patches.push(route.request().postDataJSON());
+        return route.fulfill({ json: { ok: true } });
+      });
+      await context.route('**/api/todo-types**', route => route.fulfill({ json: { ok: true, types } }));
+      await context.route('**/api/todo-connectors**', route => route.fulfill({ json: { ok: true, connectors } }));
+      await context.route('**/api/todo-sync/settings', route => route.fulfill({ json: { ok: true, interval_hours: 3, default_connector_id: null } }));
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      await page.goto('http://telebrain.test/?view=overview');
+      const open = async id => {
+        await page.locator(`.todo-row[data-id="${id}"] .todo-content`).click();
+        await page.locator('#todo-editor-dialog').waitFor({ state: 'visible' });
+        await page.waitForFunction(() => document.querySelector('#todo-editor-type').options.length > 1);
+        await page.locator('#todo-editor-params').waitFor({ state: 'visible' });
+      };
+      const rows = () => page.locator('#todo-editor-params tr[data-param-row]');
+      const save = async () => {
+        await page.locator('#todo-editor-save').click();
+        await page.locator('#todo-editor-dialog').waitFor({ state: 'hidden' });
+      };
+
+      await open(7);
+      // 雙欄：窄於 760px 變單欄
+      const columns = () => page.locator('.todo-editor-columns').evaluate(node => getComputedStyle(node).gridTemplateColumns.split(' ').length);
+      assert.equal(await columns(), 2);
+      assert.equal(await page.locator('#todo-editor-dialog').evaluate(node => node.getBoundingClientRect().width <= 920), true);
+      assert.equal(await page.locator('#todo-editor-title-input').evaluate(node => node.closest('.todo-editor-column') === document.querySelector('.todo-editor-column')), true);
+      assert.equal(await page.locator('#todo-editor-type').evaluate(node => node.closest('.todo-editor-column') === document.querySelectorAll('.todo-editor-column')[1]), true);
+      await page.setViewportSize({ width: 700, height: 900 });
+      assert.equal(await columns(), 1);
+      await page.setViewportSize({ width: 1440, height: 1000 });
+
+      // 連接器列：key 原樣、必填星號、提示、不能改名或刪除；其他 key 列可改名、可刪除
+      assert.deepEqual(await rows().evaluateAll(list => list.map(row => row.dataset.fixed === '1' ? row.querySelector('td.k').innerText.trim() : row.querySelector('td.k input').value)), ['assignee *', 'priority', 'ticket_url']);
+      assert.equal(await page.locator('#todo-editor-params tr[data-key="assignee"] code').getAttribute('title'), '指派人：負責的人');
+      assert.equal(await page.locator('#todo-editor-params tr[data-fixed] .todo-param-key, #todo-editor-params tr[data-fixed] .todo-param-remove').count(), 0);
+      assert.equal(await page.locator('#todo-editor-params input[data-param="priority"]').getAttribute('placeholder'), '中');
+      assert.equal(await page.locator('#todo-editor-params .todo-param-remove').getAttribute('aria-label'), '刪除參數 ticket_url');
+      assert.equal(await page.locator('#todo-editor-params .todo-param-add').innerText(), '新增參數');
+
+      // 看 JSON
+      assert.equal(await page.locator('#todo-editor-params .todo-params-json').isVisible(), false);
+      await page.getByRole('button', { name: '看 JSON' }).click();
+      assert.deepEqual(JSON.parse(await page.locator('#todo-editor-params .todo-params-json').innerText()), { assignee: 'wynne', ticket_url: 'x' });
+      await page.locator('#todo-editor-params input[data-param="priority"]').fill('高');
+      assert.deepEqual(JSON.parse(await page.locator('#todo-editor-params .todo-params-json').innerText()), { assignee: 'wynne', priority: '高', ticket_url: 'x' });
+      await page.locator('#todo-editor-params input[data-param="priority"]').fill('');
+
+      // 刪除其他 key
+      await page.locator('#todo-editor-params .todo-param-remove').click();
+      await save();
+      assert.deepEqual(patches.at(-1).params, { ticket_url: '' });
+
+      // 清空值＝刪除；改名＝舊 key 送空字串、新 key 送值；新增一列
+      await open(7);
+      await page.locator('#todo-editor-params input[data-param="assignee"]').fill('');
+      await page.locator('#todo-editor-params .todo-param-key').fill('link');
+      await page.locator('#todo-editor-params .todo-param-add').click();
+      await page.locator('#todo-editor-params tr[data-param-row]:last-child .todo-param-key').fill('note');
+      await page.locator('#todo-editor-params input[data-param="note"]').fill('急');
+      await save();
+      assert.deepEqual(patches.at(-1).params, { assignee: '', ticket_url: '', link: 'x', note: '急' });
+
+      // 重複與空白的 key 擋存檔，錯誤在表格下方，沒有送出請求
+      await open(7);
+      const sent = patches.length;
+      await page.locator('#todo-editor-params .todo-param-add').click();
+      await page.locator('#todo-editor-params tr[data-param-row]:last-child .todo-param-key').fill('assignee');
+      await page.locator('#todo-editor-save').click();
+      assert.equal(await page.locator('#todo-editor-params .todo-params-error').innerText(), '參數的 key 重複：assignee');
+      await page.locator('#todo-editor-params tr[data-param-row]:last-child .todo-param-key').fill('');
+      await page.locator('#todo-editor-save').click();
+      assert.equal(await page.locator('#todo-editor-params .todo-params-error').innerText(), '參數的 key 不能空白');
+      assert.equal(patches.length, sent);
+      assert.equal(await page.locator('#todo-editor-dialog').isVisible(), true);
+      // 沒有連接器的類型仍列出存下來的參數，且可以新增；換類型時連接器的 key 變成一般列並保留值
+      await page.reload();
+      await open(8);
+      assert.deepEqual(await rows().evaluateAll(list => list.map(row => row.querySelector('td.k input').value)), ['ticket_url']);
+      assert.equal(await page.locator('#todo-editor-params .todo-param-add').isVisible(), true);
+      await page.locator('#todo-editor-type').selectOption('1');
+      assert.deepEqual(await rows().evaluateAll(list => list.map(row => row.dataset.fixed === '1' ? row.dataset.key : 'extra:' + row.querySelector('td.k input').value)), ['assignee', 'priority', 'extra:ticket_url']);
+      await page.locator('#todo-editor-params input[data-param="assignee"]').fill('wynne');
+      await page.locator('#todo-editor-type').selectOption('2');
+      assert.deepEqual(await rows().evaluateAll(list => list.map(row => row.querySelector('td.k input').value)), ['assignee', 'ticket_url']);
+      assert.equal(await page.locator('#todo-editor-params input[data-param="assignee"]').inputValue(), 'wynne');
+      await page.locator('#todo-editor-save').click();
+      await page.locator('#todo-editor-dialog').waitFor({ state: 'hidden' });
+      assert.deepEqual(patches.at(-1).params, { assignee: 'wynne' });
+      await context.close();
+    });
     await check('todo dialog chooses a connector parameter from cached options and keeps a stored value outside them', async () => {
       const patches = [];
       const types = [{ id: 1, name: '工作', connector_id: 3, ai_instruction: '' }];

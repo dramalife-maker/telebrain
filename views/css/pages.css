@@ -2319,7 +2319,7 @@
   #home-topic-dialog .actions { justify-content: flex-end; }
   #todo-editor-overlay { position: fixed; inset: 0; z-index: 180; display: flex; align-items: center; justify-content: center; padding: 16px; background: var(--dialog-backdrop); }
   #todo-editor-overlay[hidden] { display: none; }
-  #todo-editor-dialog { box-sizing: border-box; width: 100%; max-width: 460px; max-height: calc(100vh - 32px); overflow: auto; border-radius: var(--radius-dialog); padding: 22px 24px; display: flex; flex-direction: column; gap: 14px; background: var(--surface); }
+  #todo-editor-dialog { box-sizing: border-box; width: 100%; max-width: 920px; max-height: calc(100vh - 32px); overflow: auto; border-radius: var(--radius-dialog); padding: 22px 24px; display: flex; flex-direction: column; gap: 14px; background: var(--surface); }
   #todo-editor-dialog h2 { font-size: 17px; margin: 0; overflow-wrap: anywhere; }
   #todo-editor-dialog label { font-size: var(--font-secondary); color: var(--muted); margin: 0; }
   #todo-editor-dialog input, #todo-editor-dialog textarea, #todo-editor-dialog select {
@@ -2365,7 +2365,30 @@
   @media (max-width: 480px) {
     #todo-editor-dialog .todo-editor-datetime-row { grid-template-columns: 1fr; }
   }
-  #todo-sync-overlay { position: fixed; inset: 0; z-index: 180; display: flex; align-items: center; justify-content: center; padding: 16px; }
+  #todo-editor-dialog .todo-editor-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+  #todo-editor-dialog .todo-editor-column { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  #todo-editor-dialog .todo-editor-column .todo-editor-section:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+  #todo-editor-source-section[hidden] { display: none; }
+  @media (max-width: 760px) {
+    #todo-editor-dialog .todo-editor-columns { grid-template-columns: 1fr; gap: 14px; }
+  }
+  #todo-editor-params[hidden] { display: none; }
+  #todo-editor-params { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  #todo-editor-params .todo-params-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  #todo-editor-params .todo-params-json-toggle { padding: 3px 10px; font-size: var(--font-small); }
+  .todo-params { width: 100%; border-collapse: collapse; font-size: var(--font-secondary); table-layout: fixed; }
+  .todo-params th { text-align: left; font-weight: 600; font-size: var(--font-small); color: var(--subtle); padding: 4px 6px; border-bottom: 1px solid var(--border); }
+  .todo-params td { padding: 4px 6px; border-bottom: 1px solid var(--divider); vertical-align: middle; }
+  .todo-params th:first-child, .todo-params td.k { width: 38%; }
+  .todo-params th:last-child, .todo-params td.a { width: 40px; text-align: right; }
+  .todo-params td.k code { font-family: Consolas, monospace; font-size: 12.5px; color: var(--text); overflow-wrap: anywhere; }
+  .todo-params .todo-param-required { color: var(--danger); }
+  #todo-editor-dialog .todo-params td input, #todo-editor-dialog .todo-params td select { padding: 5px 7px; font-size: 13px; min-width: 0; }
+  #todo-editor-dialog .todo-params td.k input { font-family: Consolas, monospace; font-size: 12.5px; }
+  #todo-editor-params .todo-param-add { align-self: flex-start; }
+  #todo-editor-params .todo-params-json { margin: 0; padding: 8px; font-family: Consolas, monospace; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); background: var(--surface-subtle, var(--bg)); border: 1px solid var(--border); border-radius: var(--radius-input); }
+  #todo-editor-params .todo-params-json[hidden] { display: none; }
+  #todo-editor-params .todo-params-error[hidden] { display: none; }  #todo-sync-overlay { position: fixed; inset: 0; z-index: 180; display: flex; align-items: center; justify-content: center; padding: 16px; }
   #todo-sync-overlay[hidden] { display: none; }
   .todo-sync-backdrop { position: absolute; inset: 0; background: var(--dialog-backdrop); }
   #todo-sync-editor {

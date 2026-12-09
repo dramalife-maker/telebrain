@@ -11,7 +11,7 @@ const AUTOMATION_SECTIONS = ['schedule', 'followups', 'sync', 'heartbeat'];
 const FOLLOWUP_FILTERS = [['active', '進行中'], ['done', '已完成'], ['abandoned', '已放棄']];
 const FOLLOWUP_STATUS_TEXT = { active: '進行中', done: '已完成', abandoned: '已放棄' };
 
-// 設定 features.todo_sync；null＝尚未讀到。外部同步的子選單項目與面板、待辦編輯器的連接器參數區只在 true 時顯示。
+// 設定 features.todo_sync；null＝尚未讀到。外部同步的子選單項目與面板、待辦編輯器的參數表格只在 true 時列出連接器定義的參數。
 let todoSyncFeature = null;
 
 // 套用開關的值；關閉時正停在外部同步面板就改到排程。
@@ -21,13 +21,6 @@ function applyTodoSyncFeature(enabled) {
   document.querySelector('#automation-side [data-automation="sync"]').hidden = !enabled;
   el('automation-hint-sync').hidden = !enabled;
   if (!changed) return;
-  if (!enabled) {
-    const params = el('todo-editor-params');
-    if (params) {
-      params.hidden = true;
-      params.replaceChildren();
-    }
-  }
   if (automationSection !== 'sync') return;
   showAutomationSection('sync');
   if (!enabled && activeTool === 'schedule') writeView();

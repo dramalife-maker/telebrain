@@ -582,28 +582,9 @@ function editorDirtyPatch(todo) {
   if (typeId !== origType) patch.type_id = typeId === '' ? null : Number(typeId);
   if (start !== todoEditorInitial.start) patch.start_at = start === '' ? null : start.replace('T', ' ');
   if (due !== todoEditorInitial.due) patch.due_at = due === '' ? null : due;
-  const params = readTodoEditorParams();
-  if (params && todoEditorParamsChanged(todo, params)) patch.params = params;
+  const params = todoParamPatch(todo && todo.params, el('todo-editor-params'));
+  if (params) patch.params = params;
   return { title, patch };
-}
-
-function readTodoEditorParams() {
-  const box = el('todo-editor-params');
-  if (!box || box.hidden) return null;
-  const params = {};
-  for (const input of box.querySelectorAll('input[data-param], select[data-param]')) {
-    params[input.dataset.param] = input.value;
-  }
-  return params;
-}
-
-function todoEditorParamsChanged(todo, params) {
-  const stored = todo && todo.params && typeof todo.params === 'object' ? todo.params : {};
-  const keys = new Set([...Object.keys(stored), ...Object.keys(params)]);
-  for (const key of keys) {
-    if (String(stored[key] == null ? '' : stored[key]) !== String(params[key] == null ? '' : params[key])) return true;
-  }
-  return false;
 }
 
 function hideTodoEditorErrors() {
@@ -694,13 +675,12 @@ async function fillTodoEditorTypes(seq, selected) {
     select.addEventListener('change', () => renderTodoEditorParams(select.value, currentTodoEditorParamValues()));
   }
   renderTodoEditorParams(select.value, currentTodoEditorParamValues());
+  el('todo-editor-params').hidden = false;
 }
 
+// 表格目前的值：換類型時帶到新的表格。
 function currentTodoEditorParamValues() {
-  const typed = readTodoEditorParams();
-  if (typed) return typed;
-  const stored = todoEditorTodo && todoEditorTodo.params;
-  return stored && typeof stored === 'object' ? stored : {};
+  return todoParamValues(el('todo-editor-params'));
 }
 
 async function loadTodoEditorCatalog() {
@@ -737,59 +717,8 @@ function renderTodoEditorParams(typeId, values) {
   if (!box) return;
   const connector = todoSyncFeature === false ? null : connectorForTodoType(typeId);
   const defs = connector && Array.isArray(connector.params) ? connector.params : [];
-  box.replaceChildren();
-  if (!defs.length) {
-    box.hidden = true;
-    return;
-  }
-  box.hidden = false;
-  const stored = values && typeof values === 'object' ? values : {};
-  for (const param of defs) {
-    const field = document.createElement('div');
-    field.className = 'todo-editor-field todo-editor-param';
-    const label = document.createElement('label');
-    label.textContent = String(param.label || param.name || '') + (param.required ? ' *' : '');
-    const current = stored[param.name] == null ? '' : String(stored[param.name]);
-    const choices = Array.isArray(param.options) ? param.options : [];
-    let input;
-    if (choices.length) {
-      input = document.createElement('select');
-      const blank = document.createElement('option');
-      blank.value = '';
-      blank.textContent = param.default == null ? '不指定' : '預設：' + String(param.default);
-      input.appendChild(blank);
-      for (const choice of choices) {
-        const option = document.createElement('option');
-        option.value = String(choice.value);
-        option.textContent = String(choice.label);
-        input.appendChild(option);
-      }
-      if (current !== '' && !choices.some(choice => String(choice.value) === current)) {
-        const option = document.createElement('option');
-        option.value = current;
-        option.textContent = current;
-        input.appendChild(option);
-      }
-      input.value = current;
-    } else {
-      input = document.createElement('input');
-      input.type = 'text';
-      input.value = current;
-      input.placeholder = param.default == null ? '' : String(param.default);
-      input.autocomplete = 'off';
-    }
-    input.dataset.param = param.name;
-    field.append(label, input);
-    if (param.description) {
-      const help = document.createElement('p');
-      help.className = 'hint';
-      help.textContent = String(param.description);
-      field.appendChild(help);
-    }
-    box.appendChild(field);
-  }
+  renderTodoParamTable(box, { defs, values });
 }
-
 // 讀到待辦才打開編輯器；讀取失敗時在目前頁面顯示原因。讀取期間換了頁面或改開別筆，這次作廢。
 async function openTodoEditor(id, titleButton) {
   if (!el('todo-editor-overlay') || id == null) return;
@@ -834,6 +763,7 @@ function showTodoEditor(todo, titleButton) {
   const source = todoSourceLabel(todo);
   const sourceEl = el('todo-editor-source');
   sourceEl.hidden = !source;
+  el('todo-editor-source-section').hidden = !source;
   sourceEl.textContent = source;
   const selected = todo.type && todo.type.id != null ? String(todo.type.id) : '';
   const select = el('todo-editor-type');
@@ -844,11 +774,9 @@ function showTodoEditor(todo, titleButton) {
   select.appendChild(none);
   if (el('todo-editor-type-link')) el('todo-editor-type-link').hidden = true;
   overlay.hidden = false;
-  const paramsBox = el('todo-editor-params');
-  if (paramsBox) {
-    paramsBox.hidden = true;
-    paramsBox.replaceChildren();
-  }
+  // 連接器定義到齊前表格先藏起來（存檔仍認得已存的參數），到齊才一次畫好
+  renderTodoEditorParams(selected, todo.params);
+  el('todo-editor-params').hidden = true;
   el('todo-editor-title-input').focus();
   loadTodoEditorCatalog().then(() => {
     if (seq !== todoEditorSeq) return;
@@ -860,6 +788,11 @@ async function saveTodoEditor() {
   const todo = todoEditorTodo;
   if (!todo) return;
   hideTodoEditorErrors();
+  const paramError = todoParamError(el('todo-editor-params'));
+  if (paramError) {
+    todoParamShowError(el('todo-editor-params'), paramError);
+    return;
+  }
   const draft = editorDirtyPatch(todo);
   if (Object.keys(draft.patch).length === 0) {
     closeTodoEditor();

@@ -17,6 +17,7 @@
   <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
   <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="i-code" viewBox="0 0 24 24"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></symbol>
   <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
@@ -1151,48 +1152,55 @@
   <div id="todo-editor-overlay" hidden>
     <div id="todo-editor-dialog" role="dialog" aria-modal="true" aria-labelledby="todo-editor-heading" tabindex="-1">
       <h2 id="todo-editor-heading">編輯待辦</h2>
-      <div class="todo-editor-field">
-        <label for="todo-editor-title-input">標題</label>
-        <input id="todo-editor-title-input" type="text" autocomplete="off">
-        <p id="todo-editor-title-error" class="field-error" role="alert" hidden></p>
-      </div>
-      <div class="todo-editor-field">
-        <span id="todo-editor-status-label" class="todo-editor-label">狀態</span>
-        <div id="todo-editor-status" class="todo-editor-seg" role="group" aria-labelledby="todo-editor-status-label">
-          <button type="button" data-status="open" aria-pressed="false">未開始</button>
-          <button type="button" data-status="doing" aria-pressed="false">進行中</button>
-          <button type="button" data-status="done" aria-pressed="false">完成</button>
-          <button type="button" data-status="cancelled" aria-pressed="false">取消</button>
+      <div class="todo-editor-columns">
+        <div class="todo-editor-column">
+          <div class="todo-editor-field">
+            <label for="todo-editor-title-input">標題</label>
+            <input id="todo-editor-title-input" type="text" autocomplete="off">
+            <p id="todo-editor-title-error" class="field-error" role="alert" hidden></p>
+          </div>
+          <div class="todo-editor-field">
+            <span id="todo-editor-status-label" class="todo-editor-label">狀態</span>
+            <div id="todo-editor-status" class="todo-editor-seg" role="group" aria-labelledby="todo-editor-status-label">
+              <button type="button" data-status="open" aria-pressed="false">未開始</button>
+              <button type="button" data-status="doing" aria-pressed="false">進行中</button>
+              <button type="button" data-status="done" aria-pressed="false">完成</button>
+              <button type="button" data-status="cancelled" aria-pressed="false">取消</button>
+            </div>
+            <p id="todo-editor-status-line" class="todo-editor-status-line" hidden></p>
+          </div>
+          <div class="todo-editor-section">時間</div>
+          <div class="todo-editor-datetime-row">
+            <div class="todo-editor-field">
+              <label for="todo-editor-start">開始</label>
+              <input id="todo-editor-start" type="datetime-local">
+            </div>
+            <div class="todo-editor-field">
+              <label for="todo-editor-due-date">期限</label>
+              <input id="todo-editor-due-date" type="date">
+            </div>
+          </div>
+          <p class="todo-editor-hint">改成「進行中」時，若沒填開始，會自動填入當下時間。</p>
+          <div class="todo-editor-section">內容</div>
+          <div class="todo-editor-field">
+            <label for="todo-editor-content">內文</label>
+            <textarea id="todo-editor-content" rows="9"></textarea>
+          </div>
         </div>
-        <p id="todo-editor-status-line" class="todo-editor-status-line" hidden></p>
-      </div>
-      <div class="todo-editor-section">時間</div>
-      <div class="todo-editor-datetime-row">
-        <div class="todo-editor-field">
-          <label for="todo-editor-start">開始</label>
-          <input id="todo-editor-start" type="datetime-local">
+        <div class="todo-editor-column">
+          <div class="todo-editor-section">類型與參數</div>
+          <div class="todo-editor-field">
+            <label for="todo-editor-type">類型</label>
+            <select id="todo-editor-type"></select>
+            <a id="todo-editor-type-link" href="/?view=settings&amp;section=todo-types" hidden>設定待辦類型</a>
+          </div>
+          <div id="todo-editor-params"></div>
+          <div id="todo-editor-source-section" class="todo-editor-section" hidden>來源</div>
+          <div class="todo-editor-meta">
+            <p id="todo-editor-source" hidden></p>
+          </div>
         </div>
-        <div class="todo-editor-field">
-          <label for="todo-editor-due-date">期限</label>
-          <input id="todo-editor-due-date" type="date">
-        </div>
-      </div>
-      <p class="todo-editor-hint">改成「進行中」時，若沒填開始，會自動填入當下時間。</p>
-      <div class="todo-editor-section">內容</div>
-      <div class="todo-editor-field">
-        <label for="todo-editor-content">內文</label>
-        <textarea id="todo-editor-content" rows="4"></textarea>
-      </div>
-      <div class="todo-editor-field">
-        <label for="todo-editor-type">類型</label>
-        <select id="todo-editor-type"></select>
-        <a id="todo-editor-type-link" href="/?view=settings&amp;section=todo-types" hidden>設定待辦類型</a>
-      </div>
-      <div id="todo-editor-params" hidden></div>
-      <div class="todo-editor-meta">
-        <p id="todo-editor-source" hidden></p>
-      </div>
-      <p id="todo-editor-error" class="planning-error" role="alert" hidden></p>
+      </div>      <p id="todo-editor-error" class="planning-error" role="alert" hidden></p>
       <div class="actions">
         <button type="button" id="todo-editor-cancel" class="secondary btn-icon-text tone-danger"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-x"/></svg><span class="btn-label">取消</span></button>
         <button type="button" id="todo-editor-save" class="btn-icon-text"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-save"/></svg><span class="btn-label">儲存</span></button>
@@ -1261,6 +1269,7 @@
 <script src="/static/js/shared/draft-diff.js"></script>
 <script src="/static/js/shared/advice-memo.js"></script>
 <script src="/static/js/shared/advice-send.js"></script>
+<script src="/static/js/shared/todo-params.js"></script>
 <script src="/static/js/core/dom.js"></script>
 <script src="/static/js/core/assistant-name.js"></script>
 <script src="/static/js/core/date-placeholder.js"></script>

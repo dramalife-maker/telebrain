@@ -30,7 +30,8 @@ views/
     │   ├── todo-store.js # 待辦資料層：記錄、清單與日曆項目（todoRecord、todoStoreSet、todoStoreFillCalendar…）；不含讀 API 的 todoStoreReload（控制台在 planning/todo-store.js）
     │   ├── draft-diff.js # diffDraftProposal：兩段草稿的差異
     │   ├── advice-memo.js # isInformationalAdvice、adviceKindLabel、memoDraftOf（建議的記憶草稿預填）、adviceTodoIds／adviceHasTodo／adviceTodoLabel（建議連著的全部待辦，	odo_ids 優先、退回 	odo_ref）
-    │   └── advice-send.js # 建議一鍵代發的共用邏輯：advicePlaceholderCount、adviceSendProblem（空白、超過 4096 字、還有 [請填入…]）、newAdviceSendKey、adviceThreadEntries（討論與代發紀錄依時間合併）、adviceOutboundLabel、adviceSendTargetParts、adviceSendFailureText
+    │   ├── advice-send.js # 建議一鍵代發的共用邏輯：advicePlaceholderCount、adviceSendProblem（空白、超過 4096 字、還有 [請填入…]）、newAdviceSendKey、adviceThreadEntries（討論與代發紀錄依時間合併）、adviceOutboundLabel、adviceSendTargetParts、adviceSendFailureText
+    │   └── todo-params.js # 待辦的參數表格（key／value）：控制台的待辦編輯與手機版共用。renderTodoParamTable 畫表格（連接器定義的 key 固定、其他 key 可改名／刪除／新增、看 JSON），todoParamRows／todoParamValues／todoParamError（空白與重複的 key）／todoParamPatch（只含變更的 key，刪除或清空送空字串）讀 DOM 狀態
     ├── core/           # 基礎 DOM 工具、跨檔全域狀態、全域 banner、即時事件
     │   ├── dom.js      # el, setText, val, setVal, num, optStr, optNum, parseIdList, parseThreadList, formatThreadList, escapeHtml
     │   ├── assistant-name.js # 助理顯示名稱：applyAssistantName（讀設定與儲存後呼叫，就地重填標記節點）、setNamedText、setNamedAttribute、assistantNameNode、withAssistantName。畫面上指稱助理的文字一律用它，不寫死
@@ -107,7 +108,7 @@ views/
 - **不使用模組語法**：所有腳本不得使用 `import`、`export` 陳述式。
 - **不使用非同步屬性**：所有 `<script>` 標籤一律置於 `</body>` 之前，不得加上 `async`、`defer` 或 `type="module"` 屬性。
 - **依賴順序載入**：瀏覽器依 HTML 標籤順序同步解析並執行。
-  1. `js/shared/` 最先載入：控制台與手機版共用的純邏輯，只依賴同在 `shared/` 的檔案（`timezone.js → date.js → icons.js → todo-store.js → draft-diff.js → advice-memo.js → advice-send.js`），不讀頁面狀態，也不呼叫 API；新增共用函式必須符合這一條。
+  1. `js/shared/` 最先載入：控制台與手機版共用的純邏輯，只依賴同在 `shared/` 的檔案（`timezone.js → date.js → icons.js → todo-store.js → draft-diff.js → advice-memo.js → advice-send.js → todo-params.js`），不讀頁面狀態，也不呼叫 API；新增共用函式必須符合這一條。
   2. `js/core/` 緊接在後：包含基礎工具（`el()`）、頂層狀態宣告與 `events.js`（`onLiveEvent`／`startLiveEvents`）。
   3. 各功能工具腳本：頂層程式碼僅能存取 `shared/`、`core/` 與所屬檔案內的識別字；跨工具呼叫必須延遲至函式或事件回呼中。其中自動化工具腳本依 `rule.js → list.js → automation.js → rule-editor.js → detail.js → create.js` 依序載入；收件匣工具依 `list.js → photos.js → detail.js → memo.js → thread.js → send.js` 依序載入。
   4. `js/app.js` 必須最後載入：註冊頁首／日誌等即時事件、呼叫 `startLiveEvents()`、初次 `refreshShell` 以及初始資料載入。
