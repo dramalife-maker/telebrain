@@ -9,7 +9,7 @@
 
 - [x] 1.5 [after: 1.4] 手機編輯待辦改兩段：類型下面先放備註（至少 6 行、隨內容長高），參數表格收進可展開的「參數（N）」區塊，預設收合，必填連接器參數空白時自動展開（擁有者 2026-12-09：備註太擠、使用者重點在備註）。驗證：`scripts/test-mini.cjs` 涵蓋「Note comes first and parameters are folded」與必填空白自動展開。
 
-- [x] 1.6 [after: 1.5] 手機編輯待辦在參數區塊下、儲存上方加來源行（照原型 dist/proto/mini-todo-sheet.html）：收件匣建議時顯示「來源：收件匣建議 #<id> <標題>」，另有待辦時附「（另有待辦 #12）」；Mini App 若無讀建議的唯讀路由則加入閘道允許清單（只回 id、標題、todo_ids）。驗證：test-mini 涵蓋兩種來源行；閘道測試確認回應欄位。
+- [x] 1.6 [after: 1.5] 手機編輯待辦在參數區塊下、儲存上方加來源行（照原型 dist/proto/mini-todo-sheet.html）：收件匣建議時顯示「來源：收件匣建議 #<id> <標題>」，另有待辦時附「（另有待辦 #12）」；資料沿用 Mini App 允許清單中既有的 `GET /inbox/advice/:id`（擁有者專用的 Mini App 本來就能讀完整建議，不另加縮減路由）。驗證：test-mini 涵蓋兩種來源行。
 
 ## 2. 整體驗證
 
