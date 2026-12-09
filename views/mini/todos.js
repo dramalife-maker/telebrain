@@ -258,6 +258,21 @@ function miniStatusControl(todo, fail, clearError) {
   return group;
 }
 
+async function miniFillAdviceSource(node, todo, adviceId) {
+  let data;
+  try {
+    data = await miniApi('GET', '/inbox/advice/' + encodeURIComponent(adviceId));
+  } catch (_) {
+    return;
+  }
+  if (!node.isConnected) return;
+  const link = miniEl('button', 'todo-source-link', ['收件匣建議 #' + adviceId, data.title].filter(Boolean).join(' '));
+  link.type = 'button';
+  link.addEventListener('click', () => miniShowTab('inbox', Number(adviceId)));
+  const others = (Array.isArray(data.todo_ids) ? data.todo_ids : []).filter(id => String(id) !== String(todo.id));
+  node.replaceChildren('來源：', link, ...(others.length ? ['（另有待辦 ' + others.map(id => '#' + id).join('、') + '）'] : []));
+}
+
 // miniTodoSheet 開待辦面板：todo 為 null 時是新增（沒有參數表格）；defs 是 miniLoadParamDefs 的結果。
 async function miniTodoSheet(todo, defs = { connectors: [], defaultId: null }) {
   if (!todo) {
@@ -300,29 +315,48 @@ async function miniTodoSheet(todo, defs = { connectors: [], defaultId: null }) {
   // 必填的連接器參數空白或存檔被參數錯誤擋下時展開；換類型時帶著目前的值重畫。
   const params = miniEl('div', 'todo-params-box');
   const fold = miniEl('div', 'todo-params-fold');
-  const foldToggle = iconButton({ icon: 'chevron-down', label: '參數（0）', withText: true });
+  const foldToggle = iconButton({ icon: 'chevron-right', label: '參數（0）', withText: true });
   foldToggle.classList.add('todo-params-fold-toggle', 'secondary');
+  const foldWarn = miniEl('span', 'todo-params-fold-warn', '有必填未填');
+  foldWarn.hidden = true;
+  foldToggle.appendChild(foldWarn);
   const setFold = open => {
     params.hidden = !open;
     foldToggle.setAttribute('aria-expanded', String(open));
-    setButtonIcon(foldToggle, open ? 'chevron-up' : 'chevron-down');
+    setButtonIcon(foldToggle, open ? 'chevron-down' : 'chevron-right');
   };
-  const refreshFold = () => setButtonLabel(foldToggle, '參數（' + todoParamRows(params).length + '）');
+  // 必填的連接器參數沒填：該列標紅、區塊標題顯示提示。
+  const refreshFold = () => {
+    setButtonLabel(foldToggle, '參數（' + todoParamRows(params).length + '）');
+    let missing = false;
+    for (const { row, fixed, value } of todoParamRows(params)) {
+      const empty = fixed && value === '' && row.querySelector('.todo-param-required') !== null;
+      row.classList.toggle('todo-param-empty', empty);
+      if (empty) missing = true;
+    }
+    foldWarn.hidden = !missing;
+    return missing;
+  };
   const drawParams = values => {
     renderTodoParamTable(params, { defs: miniParamDefsOf(types, defs, type.value), values });
-    refreshFold();
-    const missing = todoParamRows(params).some(({ row, fixed, value }) => fixed && value === '' && row.querySelector('.todo-param-required'));
-    if (missing) setFold(true);
+    for (const input of params.querySelectorAll('tr[data-fixed] input[data-param]')) {
+      if (input.closest('tr').querySelector('.todo-param-required') && !input.placeholder) input.placeholder = '必填';
+    }
+    if (refreshFold()) setFold(true);
   };
   fold.append(foldToggle, params);
   setFold(false);
+  // 來源是收件匣建議時：先是純文字，讀到那張建議後換成可點的「收件匣建議 #id 標題」，另有待辦時附「（另有待辦 #12）」；讀不到維持純文字。
+  const adviceId = todo && todo.source_type === 'inbox_advice' && todo.source ? todo.source.advice_id : null;
+  const source = adviceId == null ? null : miniEl('p', 'todo-source', '來源：收件匣建議 #' + adviceId);
+  if (source) miniFillAdviceSource(source, todo, adviceId);
   if (todo) {
     drawParams(todo.params);
     type.addEventListener('change', () => drawParams(todoParamValues(params)));
     foldToggle.addEventListener('click', () => setFold(params.hidden));
     for (const name of ['input', 'change', 'click']) params.addEventListener(name, refreshFold);
   }
-  body.append(miniField('標題', title), miniField('到期日', date), miniField('類型', type), miniField('備註', content), ...(todo ? [fold] : []), error, save);
+  body.append(miniField('標題', title), miniField('到期日', date), miniField('類型', type), miniField('備註', content), ...(todo ? [fold] : []), ...(source ? [source] : []), error, save);
   const close = miniOpenSheet(todo ? '編輯待辦' : '新增待辦', body);
   growContent();
 

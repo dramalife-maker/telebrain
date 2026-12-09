@@ -138,7 +138,7 @@ async function fakeApi(state, route) {
     const id = Number(advice);
     const item = state.advice.find(a => a.id === id);
     const action = apiPath.replace(/^\/inbox\/advice\/\d+/, '');
-    if (method === 'GET' && action === '') return json(route, { ok: true, images: (state.images[id] || []).map(message_id => ({ message_id })) });
+    if (method === 'GET' && action === '') return json(route, { ok: true, images: (state.images[id] || []).map(message_id => ({ message_id })), ...(state.adviceDetail && state.adviceDetail[id]) });
     if (method === 'GET' && action.startsWith('/images/')) return route.fulfill({ status: 200, contentType: 'image/png', body: PNG });
     if (method === 'GET' && action === '/thread') return json(route, { ok: true, ...state.thread });
     if (method === 'GET' && action === '/related') return json(route, { ok: true, ...state.related });
@@ -1006,22 +1006,22 @@ async function goto(page, hash) {
       await page.locator('#mini-sheet-body textarea').fill(longer);
       assert.equal(await page.locator('#mini-sheet-body textarea').evaluate(node => node.scrollHeight <= node.clientHeight + 1), true, 'typing grows the note');
       assert.equal(await page.locator('#mini-sheet-body .todo-params-fold').count(), 1);
-      assert.equal(await toggle.innerText(), '參數（3）');
+      assert.equal(await toggle.locator('.btn-label').innerText(), '參數（3）');
       assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
-      assert.equal(await toggle.locator('use').getAttribute('href'), '#i-chevron-down');
+      assert.equal(await toggle.locator('use').getAttribute('href'), '#i-chevron-right');
       assert.equal(await box.isVisible(), false);
       assert.equal(await page.locator('#mini-sheet-body .todo-params-fold').evaluate(node => node.previousElementSibling.textContent.startsWith('備註')), true);
       await toggle.click();
       assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
-      assert.equal(await toggle.locator('use').getAttribute('href'), '#i-chevron-up');
+      assert.equal(await toggle.locator('use').getAttribute('href'), '#i-chevron-down');
       assert.equal(await box.locator('tr[data-param-row]').count(), 3);
       await shot(page, 'todo-note-first-params-folded');
 
       // N 跟著新增與刪除的列走
       await box.locator('.todo-param-add').click();
-      assert.equal(await toggle.innerText(), '參數（4）');
+      assert.equal(await toggle.locator('.btn-label').innerText(), '參數（4）');
       await box.locator('tr[data-param-row]:last-child .todo-param-remove').click();
-      assert.equal(await toggle.innerText(), '參數（3）');
+      assert.equal(await toggle.locator('.btn-label').innerText(), '參數（3）');
 
       // 收合後 key 空白擋下存檔並展開區塊
       await box.locator('.todo-param-add').click();
@@ -1035,13 +1035,57 @@ async function goto(page, hash) {
 
       // 必填的連接器參數空白時自動展開；填了就收合
       await open('回覆 Ben 報價單');
-      assert.equal(await toggle.innerText(), '參數（1）');
+      assert.equal(await toggle.locator('.btn-label').innerText(), '參數（1）');
       assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
       assert.equal(await box.locator('input[data-param="assignee"]').isVisible(), true);
+      assert.equal(await toggle.locator('.todo-params-fold-warn').isVisible(), true);
+      assert.equal(await toggle.locator('.todo-params-fold-warn').innerText(), '有必填未填');
+      assert.equal(await box.locator('input[data-param="assignee"]').getAttribute('placeholder'), '必填');
+      const red = () => box.locator('tr[data-key="assignee"]').evaluate(row => row.classList.contains('todo-param-empty') && getComputedStyle(row.querySelector('input')).outlineStyle !== 'none');
+      assert.equal(await red(), true);
+      await box.locator('input[data-param="assignee"]').fill('wynne');
+      assert.equal(await red(), false);
+      assert.equal(await toggle.locator('.todo-params-fold-warn').isVisible(), false);
       await page.evaluate(() => miniCloseSheet());
       await open('整理檔案');
       assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+      assert.equal(await toggle.locator('.todo-params-fold-warn').isVisible(), false);
       assert.equal(await box.isVisible(), false);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('mini todo sheet shows the advice source under the parameters, with a link back to the advice', async () => {
+      const { context, page, errors } = await openMini(browser, { state: {
+        types: [{ id: 2, name: '生活', connector_id: null }],
+        adviceDetail: { 213: { title: 'Paul 要新版 mock', todo_ids: [1, 12] }, 214: { title: '回覆報價', todo_ids: [3] } },
+        todos: [
+          todoRow({ id: 1, title: '重編 mock', type: { id: 2, name: '生活' }, params: { a: '1' }, source_type: 'inbox_advice', source: { advice_id: 213 } }),
+          todoRow({ id: 2, title: '買咖啡', type: { id: 2, name: '生活' } }),
+          todoRow({ id: 3, title: '回報價單', type: { id: 2, name: '生活' }, source_type: 'inbox_advice', source: { advice_id: 214 } }),
+        ],
+      } });
+      await goto(page, 'todo');
+      await page.locator('#mini-body .row', { hasText: '重編 mock' }).locator('.t').click();
+      await page.locator('.todo-source-link').waitFor();
+      assert.equal(await page.locator('.todo-source').innerText(), '來源：收件匣建議 #213 Paul 要新版 mock（另有待辦 #12）');
+      const order = await page.evaluate(() => [...document.querySelectorAll('#mini-sheet-body > div > *')].map(node => node.classList.contains('todo-params-fold') ? 'fold' : node.classList.contains('todo-source') ? 'source' : node.classList.contains('full') && node.textContent === '儲存' ? 'save' : ''));
+      assert.deepEqual(order.filter(Boolean), ['fold', 'source', 'save']);
+      await page.locator('.todo-params-fold-toggle').click();
+      assert.equal(await page.locator('.todo-params-box .todo-param-add').evaluate(node => getComputedStyle(node).borderTopStyle), 'dashed');
+      await page.evaluate(() => miniCloseSheet());
+      await page.locator('#mini-body .row', { hasText: '買咖啡' }).locator('.t').click();
+      await page.locator('.todo-params-fold-toggle').waitFor();
+      assert.equal(await page.locator('.todo-source').count(), 0, 'a todo without an advice source has no source line');
+      await page.evaluate(() => miniCloseSheet());
+      await page.locator('#mini-body .row', { hasText: '回報價單' }).locator('.t').click();
+      await page.locator('.todo-source-link').waitFor();
+      assert.equal(await page.locator('.todo-source').innerText(), '來源：收件匣建議 #214 回覆報價', 'no other todos, no suffix');
+      await page.evaluate(() => miniCloseSheet());
+      await page.locator('#mini-body .row', { hasText: '重編 mock' }).locator('.t').click();
+      await page.locator('.todo-source-link').click();
+      await page.locator('#mini-sheet').waitFor({ state: 'hidden' });
+      await page.locator('#mini-detail').waitFor({ state: 'visible' });
       assert.deepEqual(errors, []);
       await context.close();
     });
