@@ -81,11 +81,13 @@ function todoParamExtraRow(key, value) {
   const control = todoParamControl({ name: key }, value);
   const remove = iconButton({ icon: 'trash', label: '刪除參數 ' + key, tone: 'danger' });
   remove.classList.add('todo-param-remove');
+  // 刪除鈕只有 aria-label，不帶 data-tip（彈窗右緣會切掉提示）。
+  delete remove.dataset.tip;
   keyInput.addEventListener('input', () => {
     const name = keyInput.value.trim();
     control.dataset.param = name;
     control.setAttribute('aria-label', name || '參數值');
-    setButtonLabel(remove, '刪除參數 ' + name);
+    remove.setAttribute('aria-label', '刪除參數 ' + name);
   });
   row.append(todoParamCell('k', keyInput), todoParamCell('v', control), todoParamCell('a', remove));
   return row;

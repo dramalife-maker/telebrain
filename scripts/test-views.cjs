@@ -14708,6 +14708,8 @@ async function check(name, body) {
       assert.equal(await page.locator('#todo-editor-params tr[data-fixed] .todo-param-key, #todo-editor-params tr[data-fixed] .todo-param-remove').count(), 0);
       assert.equal(await page.locator('#todo-editor-params input[data-param="priority"]').getAttribute('placeholder'), '中');
       assert.equal(await page.locator('#todo-editor-params .todo-param-remove').getAttribute('aria-label'), '刪除參數 ticket_url');
+      assert.equal(await page.locator('#todo-editor-params .todo-param-remove').getAttribute('data-tip'), null);
+      assert.equal(await page.locator('#todo-editor-params .todo-param-remove').getAttribute('title'), null);
       assert.equal(await page.locator('#todo-editor-params .todo-param-add').innerText(), '新增參數');
 
       // 看 JSON

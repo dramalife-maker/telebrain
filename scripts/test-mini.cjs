@@ -899,6 +899,8 @@ async function goto(page, hash) {
       assert.ok(Math.abs(geometry.addWidth - geometry.boxWidth) < 2, 'the add button fills the row');
       assert.equal(geometry.overflow, true);
       await shot(page, 'todo-params-sheet');
+      assert.equal(await page.locator('.todo-params-box .todo-param-remove').getAttribute('data-tip'), null);
+      assert.equal(await page.locator('.todo-params-box .todo-param-remove').getAttribute('title'), null);
       assert.equal(await page.locator('.todo-params-box tr[data-key="assignee"] code').getAttribute('title'), '指派人：負責的人');
       assert.deepEqual(await page.locator('.todo-params-box tr[data-key="project"] option').allTextContents(), ['不指定', '工作', '個人']);
 
