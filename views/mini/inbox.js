@@ -43,10 +43,10 @@ function miniAdviceList() {
 
 // miniInboxGroups 是清單的三組：待處理、已轉待辦、已過期。已轉待辦的建議不算待處理，也不會過期。
 function miniInboxGroups(advice) {
-  const own = advice.filter(entry => !entry.todo_ref);
+  const own = advice.filter(entry => !adviceHasTodo(entry));
   return [
     { name: '待處理', items: own.filter(entry => !entry.expired) },
-    { name: '已轉待辦', items: advice.filter(entry => entry.todo_ref) },
+    { name: '已轉待辦', items: advice.filter(entry => adviceHasTodo(entry)) },
     { name: '已過期', items: own.filter(entry => entry.expired) },
   ].filter(group => group.items.length > 0);
 }
@@ -123,7 +123,7 @@ function miniRenderInboxList() {
       row.dataset.id = String(advice.id);
       const text = miniEl('div', 't');
       text.append(miniEl('div', 'ttl', adviceHeading(advice) || '建議 #' + advice.id), miniEl('div', 'sub', miniAdviceSource(advice)));
-      row.append(text, advice.todo_ref ? miniEl('span', 'pill todo', advice.todo_ref) : miniKindPill(advice));
+      row.append(text, adviceHasTodo(advice) ? miniEl('span', 'pill todo', adviceTodoLabel(advice)) : miniKindPill(advice));
       const open = () => miniInboxOpen(advice.id);
       row.addEventListener('click', open);
       row.addEventListener('keydown', event => { if (event.key === 'Enter') open(); });
@@ -483,8 +483,8 @@ function miniActionBar(advice) {
   dismiss.setAttribute('aria-label', '略過');
   dismiss.appendChild(iconSvg('x'));
   // 記下過的建議沒有「記下來」（再記一筆在已記下卡上），主按鈕是「加入待辦」
-  if (advice.todo_ref) {
-    const done = miniEl('span', 'done-ref', '已加入待辦 ' + advice.todo_ref);
+  if (adviceHasTodo(advice)) {
+    const done = miniEl('span', 'done-ref', '已加入待辦 ' + adviceTodoLabel(advice));
     done.id = 'mini-todo-ref';
     memo.classList.add('g');
     bar.append(discuss, done, ...(hasSaved ? [] : [memo]), dismiss);
@@ -603,7 +603,7 @@ function miniLeaveAdvice(advice, message) {
   const data = miniInbox.data;
   if (data) {
     data.advice = data.advice.filter(entry => entry.id !== advice.id);
-    if (!advice.expired && !advice.todo_ref && data.pending_count > 0) data.pending_count--;
+    if (!advice.expired && !adviceHasTodo(advice) && data.pending_count > 0) data.pending_count--;
     miniInboxBadge(data.pending_count);
   }
   miniInboxClose();
@@ -629,6 +629,7 @@ async function miniAcceptAdvice(advice) {
   try {
     const data = await miniApi('POST', '/inbox/advice/' + advice.id + '/accept');
     advice.todo_ref = data.ref || '待辦';
+    advice.todo_ids = [];
     miniHaptic();
     miniToast('已加入待辦 ' + advice.todo_ref);
   } catch (error) {

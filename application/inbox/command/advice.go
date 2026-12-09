@@ -64,8 +64,8 @@ func (command *AcceptAdvice) Handle(ctx context.Context, id int64) (AdviceAccept
 		return AdviceAccepted{}, err
 	case !advice.Open():
 		return AdviceAccepted{Outcome: AdviceInvalidState}, nil
-	case advice.TodoRef != nil:
-		return AdviceAccepted{Outcome: AdviceAlreadyAdded, Ref: *advice.TodoRef}, nil
+	case advice.HasTodo():
+		return AdviceAccepted{Outcome: AdviceAlreadyAdded, Ref: inbox.TodoLabel(advice.TodoIDs)}, nil
 	}
 	source, owned, err := command.advice.LatestOwnedInbound(ctx, id)
 	if err != nil {

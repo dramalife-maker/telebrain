@@ -111,8 +111,8 @@ func adviceStatus(batch domain.AdviceBatch) adviceReply {
 	switch {
 	case !batch.Open():
 		return adviceAcceptReply(context.Background(), batch.ID, command.AdviceAccepted{Outcome: command.AdviceInvalidState})
-	case batch.TodoRef != nil:
-		return adviceAcceptReply(context.Background(), batch.ID, command.AdviceAccepted{Outcome: command.AdviceAlreadyAdded, Ref: *batch.TodoRef})
+	case batch.HasTodo():
+		return adviceAcceptReply(context.Background(), batch.ID, command.AdviceAccepted{Outcome: command.AdviceAlreadyAdded, Ref: domain.TodoLabel(batch.TodoIDs)})
 	default:
 		return adviceReply{text: answerNotAdded, keyboard: replaceKeyboard(adviceKeyboardOf(batch.ID, nil, false))}
 	}

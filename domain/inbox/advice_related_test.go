@@ -24,12 +24,12 @@ func relatedBatch(id, chat int64, thread, summary string) inbox.AdviceBatch {
 // spectra-scenario: inbox-http-api / Related lists the same-tag memory and the same-chat Advice
 // spectra-scenario: inbox-http-api / Unrelated items are not listed
 func Test_RelatedCards_ScoresReasonsAndStatus(t *testing.T) {
-	done, todo := time.Now(), "12"
+	done := time.Now()
 	target := relatedBatch(212, 1, "7", "部署時間")
 	sameTopic := relatedBatch(188, 1, "7", "週會紀錄")
 	sameTopic.ResolvedAt = &done
 	sameChatSimilar := relatedBatch(190, 1, "8", "改部署時間") // 1 + 3
-	sameChatSimilar.TodoRef = &todo
+	sameChatSimilar.TodoIDs = []int64{12}
 	otherChatSimilar := relatedBatch(195, 2, "", "部署時間改了") // 3
 	others := []inbox.AdviceBatch{
 		target, sameTopic, sameChatSimilar, otherChatSimilar,
@@ -55,5 +55,16 @@ func Test_RelatedCards_ScoresReasonsAndStatus(t *testing.T) {
 	}
 	if !slices.Equal(all, want) || !slices.Equal(top, want[:2]) {
 		t.Fatalf("all = %q, top = %q", all, top)
+	}
+}
+
+// Feature: 建議連著的待辦
+//
+//	Scenario: 一筆顯示「#12」，多筆顯示「#12 等 2 筆」，沒有則為空
+func Test_TodoLabel(t *testing.T) {
+	got := []string{inbox.TodoLabel(nil), inbox.TodoLabel([]int64{12}), inbox.TodoLabel([]int64{12, 15}), inbox.TodoLabel([]int64{3, 4, 9})}
+
+	if !slices.Equal(got, []string{"", "#12", "#12 等 2 筆", "#3 等 3 筆"}) {
+		t.Fatalf("labels %q", got)
 	}
 }

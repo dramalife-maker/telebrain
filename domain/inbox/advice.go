@@ -1,6 +1,10 @@
 package inbox
 
-import "time"
+import (
+	"fmt"
+	"strconv"
+	"time"
+)
 
 // AdviceStatus is the state of an advice batch.
 type AdviceStatus string
@@ -47,7 +51,10 @@ type AdviceBatch struct {
 	ReevalNextAttemptAt *time.Time
 	ProposalJSON        *string
 	AnswersJSON         *string
-	TodoRef             *string
+	// TodoRef is the latest linked todo, for display. TodoIDs are the todos the advice is linked to, ascending; whether
+	// the advice has a todo is decided by them, never by TodoRef.
+	TodoRef *string
+	TodoIDs []int64
 	// AutoAskFingerprint is the content fingerprint an automatic question was last attempted for; OwnerActedAt is when the
 	// owner last changed the kind of the advice or adopted or kept a proposal.
 	AutoAskFingerprint *string
@@ -60,6 +67,21 @@ type AdviceBatch struct {
 	// SentByOwner are the messages the owner most recently sent from their own account for the advice, oldest first. They
 	// are no column either: only the advice a discussion turn is given carries them.
 	SentByOwner []string
+}
+
+// HasTodo reports whether the advice is linked to a todo.
+func (batch AdviceBatch) HasTodo() bool { return len(batch.TodoIDs) > 0 }
+
+// TodoLabel is how the todos of an advice are named in a short line: "#12" for one, "#12 等 2 筆" for several.
+func TodoLabel(ids []int64) string {
+	switch len(ids) {
+	case 0:
+		return ""
+	case 1:
+		return "#" + strconv.FormatInt(ids[0], 10)
+	default:
+		return fmt.Sprintf("#%d 等 %d 筆", ids[0], len(ids))
+	}
 }
 
 // Open reports whether the advice was delivered and is neither dismissed nor resolved.

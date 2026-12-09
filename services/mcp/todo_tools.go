@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 
 	todocommand "telebrain/application/todo/command"
@@ -115,8 +116,19 @@ func (tools *TodoTools) Update(ctx context.Context, arguments UpdateArguments) s
 		}
 		input.TypeID = todo.OptionalInt64{Set: true, Value: typeID}
 	}
+	var adviceID *int64
+	if arguments.AdviceID != nil {
+		input.Advice.Set = true
+		if text := strings.TrimSpace(string(*arguments.AdviceID)); text != "" {
+			number, err := strconv.ParseInt(text, 10, 64)
+			if err != nil || number < 1 {
+				return "錯誤：advice_id 必須是建議編號（整數），或用空字串解除連結。"
+			}
+			adviceID, input.Advice.Value = &number, &number
+		}
+	}
 	if err := tools.updateTodo.Handle(ctx, input); err != nil {
-		return writeMessage(err, nil, arguments.TodoID)
+		return writeMessage(err, adviceID, arguments.TodoID)
 	}
 	return tools.card(ctx, actionUpdate, arguments.TodoID, fmt.Sprintf("待辦 #%d 已更新。", arguments.TodoID))
 }

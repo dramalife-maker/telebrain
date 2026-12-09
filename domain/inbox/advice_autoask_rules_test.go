@@ -31,7 +31,6 @@ func eligibleCase() AutoAskCase {
 // spectra-scenario: advice-auto-ask / Too early
 // spectra-scenario: advice-auto-ask / All questions answered, no automatic question
 func Test_AutoAskVerdict_EachConditionKeepsAnAdviceOut(t *testing.T) {
-	ref := "#58"
 	fingerprintOf := func(c AutoAskCase) *string { text := ContentFingerprint(c.Facts.Batch.ResultJSON); return &text }
 	at := func(c AutoAskCase, later time.Duration) *time.Time {
 		value := c.Facts.ContentAt.Add(later)
@@ -71,9 +70,9 @@ func Test_AutoAskVerdict_EachConditionKeepsAnAdviceOut(t *testing.T) {
 		{"a blank answer is not an answer", answered(`["數量多少？"]`, `{"0":"  "}`), ""},
 		{"the only unanswered question is blank", answered(`["數量多少？","  "]`, `{"0":"兩百"}`), AutoAskNoQuestions},
 		{"unreadable answers answer nothing", answered(`["數量多少？"]`, `not json`), ""},
-		{"added to todos", func(c *AutoAskCase) { c.Facts.Batch.TodoRef = &ref }, AutoAskHasTodo},
+		{"added to todos", func(c *AutoAskCase) { c.Facts.Batch.TodoIDs = []int64{12} }, AutoAskHasTodo},
 		{"added to todos and re-evaluated later", func(c *AutoAskCase) {
-			c.Facts.Batch.TodoRef = &ref
+			c.Facts.Batch.TodoIDs = []int64{12}
 			c.Facts.ContentAt = c.Now.Add(-15 * time.Minute)
 		}, AutoAskHasTodo},
 		{"memory saved", func(c *AutoAskCase) { c.Facts.HasMemory = true }, AutoAskHasMemory},

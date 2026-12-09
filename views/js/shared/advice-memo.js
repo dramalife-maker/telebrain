@@ -3,6 +3,21 @@ function isInformationalAdvice(advice) {
   return advice.kind === 'fyi';
 }
 
+// 建議連著的待辦編號（字串）：todo_ids 優先；沒有時退回 todo_ref（一筆，可能帶 #）。
+function adviceTodoIds(advice) {
+  if (Array.isArray(advice.todo_ids) && advice.todo_ids.length) return advice.todo_ids.map(String);
+  return advice.todo_ref ? [String(advice.todo_ref).replace(/^#/, '')] : [];
+}
+
+function adviceHasTodo(advice) {
+  return adviceTodoIds(advice).length > 0;
+}
+
+// 連著的全部待辦，例如「#12、#15」。
+function adviceTodoLabel(advice) {
+  return adviceTodoIds(advice).map(id => '#' + id).join('、');
+}
+
 function adviceKindLabel(kind) {
   return kind === 'fyi' ? '知會' : '待辦';
 }

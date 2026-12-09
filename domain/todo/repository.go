@@ -56,6 +56,8 @@ type Patch struct {
 	Completed CompletedMode
 	// Params replaces the stored parameters JSON when Set; a nil Value clears them.
 	Params OptionalString
+	// Advice links the todo to the inbox advice when Set with a value, and takes it from its advice when Set with nil.
+	Advice OptionalInt64
 	// At is the time of the write; it becomes updated_at, and completed_at for CompletedNow.
 	At time.Time
 }

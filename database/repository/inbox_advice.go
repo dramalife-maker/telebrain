@@ -84,6 +84,32 @@ func advicesOf(rows []models.InboxAdviceBatch) []inbox.AdviceBatch {
 	return batches
 }
 
+// withTodos fills the TodoIDs of the batches from the links, ascending.
+func (repository *InboxAdviceRepository) withTodos(ctx context.Context, batches []inbox.AdviceBatch) ([]inbox.AdviceBatch, error) {
+	if len(batches) == 0 {
+		return batches, nil
+	}
+	ids := make([]int64, 0, len(batches))
+	for _, batch := range batches {
+		ids = append(ids, batch.ID)
+	}
+	var links []struct {
+		AdviceID int64
+		TodoID   int64
+	}
+	if err := repository.db.WithContext(ctx).Raw(`SELECT advice_id, todo_id FROM inbox_advice_todos WHERE advice_id IN ? ORDER BY advice_id, todo_id`, ids).Scan(&links).Error; err != nil {
+		return nil, fmt.Errorf("read the todos of advice: %w", err)
+	}
+	todos := map[int64][]int64{}
+	for _, link := range links {
+		todos[link.AdviceID] = append(todos[link.AdviceID], link.TodoID)
+	}
+	for index := range batches {
+		batches[index].TodoIDs = todos[batches[index].ID]
+	}
+	return batches, nil
+}
+
 // changed runs a conditional write and reports whether it changed a row.
 func (repository *InboxAdviceRepository) changed(ctx context.Context, statement string, arguments ...any) (bool, error) {
 	result := repository.db.WithContext(ctx).Exec(statement, arguments...)
@@ -163,7 +189,11 @@ func (repository *InboxAdviceRepository) Get(ctx context.Context, id int64) (inb
 	if err != nil {
 		return inbox.AdviceBatch{}, fmt.Errorf("read advice: %w", err)
 	}
-	return adviceOf(row), nil
+	batches, err := repository.withTodos(ctx, []inbox.AdviceBatch{adviceOf(row)})
+	if err != nil {
+		return inbox.AdviceBatch{}, err
+	}
+	return batches[0], nil
 }
 
 // RecordSkip implements inbox.AdviceRepository.
@@ -297,7 +327,7 @@ func (repository *InboxAdviceRepository) list(ctx context.Context, query string,
 	if err := repository.db.WithContext(ctx).Raw(query, arguments...).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("list advice: %w", err)
 	}
-	return advicesOf(rows), nil
+	return repository.withTodos(ctx, advicesOf(rows))
 }
 
 // LoadDueAnalysis implements inbox.AdviceRepository.
@@ -651,9 +681,13 @@ func (repository *InboxAdviceRepository) SetSourceTitles(ctx context.Context, id
 
 // SetTodoRef implements inbox.AdviceRepository.
 func (repository *InboxAdviceRepository) SetTodoRef(ctx context.Context, id int64, todoRef string, now time.Time) (bool, error) {
+	todoID, err := todoIDOf(todoRef)
+	if err != nil {
+		return false, err
+	}
 	linked := false
-	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) (err error) {
-		linked, err = linkAdviceTodo(tx, id, todoRef, now)
+	err = repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) (err error) {
+		linked, err = linkAdviceTodo(tx, id, todoID, true, now)
 		if err != nil || !linked {
 			return err
 		}

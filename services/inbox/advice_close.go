@@ -65,7 +65,7 @@ func (runner *AdviceRunner) addTodo(ctx context.Context, adviceID int64, todo do
 		slog.ErrorContext(ctx, "inbox advice todo could not read the advice", "batch", adviceID, "error", err)
 		return
 	}
-	if !batch.Open() || batch.TodoRef != nil || runner.Todos == nil {
+	if !batch.Open() || batch.HasTodo() || runner.Todos == nil {
 		return
 	}
 	// the advice source links the todo to the advice in the transaction that stores it
@@ -80,7 +80,7 @@ func (runner *AdviceRunner) addTodo(ctx context.Context, adviceID int64, todo do
 	}
 	reference := strconv.FormatInt(todoID, 10)
 	linked, err := runner.Repo.Get(ctx, adviceID)
-	if err != nil || linked.TodoRef == nil || *linked.TodoRef != reference {
+	if err != nil || !slices.Contains(linked.TodoIDs, todoID) {
 		slog.ErrorContext(ctx, "inbox advice todo was created but not linked", "batch", adviceID, "todo", todoID, "error", err)
 		return
 	}

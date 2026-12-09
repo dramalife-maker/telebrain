@@ -130,7 +130,7 @@ func (query *ListInbox) Handle(ctx context.Context) (Listing, error) {
 		}
 		listing.Advice = append(listing.Advice, listed)
 		// an advice added to todos is followed by its todo
-		if !listed.Expired && batch.TodoRef == nil {
+		if !listed.Expired && !batch.HasTodo() {
 			listing.PendingCount++
 		}
 	}

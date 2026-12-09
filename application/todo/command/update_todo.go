@@ -114,6 +114,7 @@ func (command *UpdateTodo) buildPatch(current todo.Todo, input dto.UpdateTodoInp
 		patch.Status = &status
 	}
 	patch.Completed = completedChange(current, status)
+	patch.Advice = input.Advice
 	return &patch, nil
 }
 

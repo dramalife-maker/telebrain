@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -26,6 +27,7 @@ import (
 	"telebrain/domain/memory"
 	runtimedomain "telebrain/domain/runtime"
 	settingsdomain "telebrain/domain/settings"
+	"telebrain/domain/todo"
 	"telebrain/entity"
 	services "telebrain/services/inbox"
 
@@ -97,6 +99,12 @@ func newFixture(t *testing.T) *fixture {
 	t.Cleanup(func() { _ = rdbms.Close(db) })
 	if err := migrate.Run(ctx, db, io.Discard); err != nil {
 		t.Fatal(err)
+	}
+	// the todo sink answers todo 12, which has to exist to be linked
+	for range 12 {
+		if _, err := repository.NewTodoRepository(db).Create(ctx, todo.Draft{Title: "待辦", At: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	config := settingsdomain.NewFirstRunConfig()
 	config.Inbox.UserClientConfigured = true
@@ -357,7 +365,7 @@ func Test_List_IncludesAdviceAndHidesItsSources(t *testing.T) {
 	item, _ := advice[0].(map[string]any)
 	facts, _ := item["facts"].([]any)
 	if item["id"] != float64(id) || item["chat_title"] != "工作群" || item["thread_title"] != nil || item["title"] != "對方請確認範圍" || item["summary"] != "對方請確認範圍" || item["next_step"] != "回覆釐清" || len(facts) != 1 ||
-		item["reply_draft"] != "請問細部範圍？" || item["sent_at"] != "2026-11-22 06:20:00" || item["todo_ref"] != nil || item["expired"] != false {
+		item["reply_draft"] != "請問細部範圍？" || item["sent_at"] != "2026-11-22 06:20:00" || item["todo_ref"] != nil || !reflect.DeepEqual(item["todo_ids"], []any{}) || item["expired"] != false {
 		t.Fatalf("advice %v", item)
 	}
 }
@@ -395,7 +403,7 @@ func Test_AdviceActions_StatusCodes(t *testing.T) {
 	}
 	advice, _ := listing["advice"].([]any)
 	item, _ := advice[0].(map[string]any)
-	if len(advice) != 1 || item["todo_ref"] != "12" || f.sink.calls != 2 {
+	if len(advice) != 1 || item["todo_ref"] != "12" || !reflect.DeepEqual(item["todo_ids"], []any{float64(12)}) || f.sink.calls != 2 {
 		t.Fatalf("advice %v, sink calls %d", advice, f.sink.calls)
 	}
 }

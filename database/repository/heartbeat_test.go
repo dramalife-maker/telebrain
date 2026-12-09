@@ -161,13 +161,18 @@ func Test_HeartbeatSource_ReadsOpenSentAdvice(t *testing.T) {
 		query string
 		id    int64
 	}{
-		{`UPDATE inbox_advice_batches SET result_json = '{"kind":"action","summary":"s"}', source_chat_title = '業務群', todo_ref = '7' WHERE id = ?`, action},
+		{`UPDATE inbox_advice_batches SET result_json = '{"kind":"action","summary":"s"}', source_chat_title = '業務群' WHERE id = ?`, action},
 		{`UPDATE inbox_advice_batches SET result_json = '{"kind":"fyi","summary":"s"}' WHERE id = ?`, informational},
 		{`UPDATE inbox_advice_batches SET dismissed_at = sent_at WHERE id = ?`, dismissed},
 		{`UPDATE inbox_advice_batches SET result_json = '{"summary":"s"}' WHERE id = ?`, unkinded},
 	} {
 		if err := db.WithContext(ctx).Exec(statement.query, statement.id).Error; err != nil {
 			t.Fatal(err)
+		}
+	}
+	if _, reference := realTodo(ctx, t, db); true {
+		if linked, err := advice.SetTodoRef(ctx, action, reference, adviceNow); err != nil || !linked {
+			t.Fatalf("link: %v %v", linked, err)
 		}
 	}
 	source := NewHeartbeatSource(db, NewScheduleRepository(db))

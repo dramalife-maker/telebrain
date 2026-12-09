@@ -119,7 +119,7 @@
 4. **話題群組再判斷**：同話題 24 小時內最多 5 則未結案建議組成群組；新 inbound 與 operator 回覆一起交給模型，決定每則訊息歸屬與每則建議 unchanged／update／resolved；新事項立即另開批次。只有對方訊息時不得結案；對方訊息造成的更新會送「有新進展」短訊。
 5. **結束**：resolved（operator 處理完）、dismissed（略過，可還原，大腦也可依要求略過）、expired（未送出超過 24 小時）。終止狀態保留 30 天。
 
-狀態欄位：`inbox_advice_batches.status` 為 pending_analysis → ready → sent（或 ignored／failed／expired），另有 `dismissed_at`、`resolved_at`、`reeval_watermark`、`todo_ref`。
+狀態欄位：`inbox_advice_batches.status` 為 pending_analysis → ready → sent（或 ignored／failed／expired），另有 `dismissed_at`、`resolved_at`、`reeval_watermark`、`todo_ref`（最近連結的待辦，只供顯示）；建議與待辦的一對多連結在 `inbox_advice_todos`。
 
 ### 6.4 待辦與外部同步
 

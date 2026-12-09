@@ -65,7 +65,7 @@ func (source *HeartbeatSource) Snapshot(ctx context.Context, now time.Time) (hea
 	var advice []heartbeatAdviceRow
 	err = source.db.WithContext(ctx).Raw(`SELECT id, source_chat_title,
 		json_extract(result_json, '$.kind') AS kind,
-		todo_ref IS NOT NULL AS has_todo, sent_at
+		EXISTS (SELECT 1 FROM inbox_advice_todos WHERE advice_id = inbox_advice_batches.id) AS has_todo, sent_at
 		FROM inbox_advice_batches WHERE `+openPredicate+` AND sent_at IS NOT NULL ORDER BY sent_at, id LIMIT ?`, heartbeatReadLimit).Scan(&advice).Error
 	if err != nil {
 		return snapshot, fmt.Errorf("read Advice of the heartbeat: %w", err)

@@ -61,6 +61,8 @@ type UpdateTodoInput struct {
 	Status  *string
 	// Params is merged into the stored parameters when it is not nil.
 	Params map[string]string
+	// Advice links the todo to an inbox advice when Set with a value and unlinks it when Set with nil.
+	Advice todo.OptionalInt64
 }
 
 // SetStatusResult is the outcome of changing only the status.

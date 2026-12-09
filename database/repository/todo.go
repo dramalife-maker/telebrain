@@ -3,7 +3,6 @@ package repository
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -93,7 +92,7 @@ func (repository *TodoRepository) Create(ctx context.Context, draft todo.Draft) 
 		if draft.AdviceID == nil {
 			return nil
 		}
-		_, err := linkAdviceTodo(tx, *draft.AdviceID, strconv.FormatInt(row.ID, 10), draft.At)
+		_, err := linkAdviceTodo(tx, *draft.AdviceID, row.ID, false, draft.At)
 		return err
 	})
 	if err != nil {
@@ -143,6 +142,11 @@ func (repository *TodoRepository) Update(ctx context.Context, id int64, change f
 				return err
 			}
 		}
+		if patch.Advice.Set {
+			if err := relinkTodo(tx, id, patch.Advice.Value, patch.At); err != nil {
+				return err
+			}
+		}
 		wrote = true
 		return nil
 	})
@@ -150,6 +154,23 @@ func (repository *TodoRepository) Update(ctx context.Context, id int64, change f
 		return false, err
 	}
 	return wrote, nil
+}
+
+// relinkTodo links the todo to the advice, or takes it from its advice when advice is nil; todo.ErrUnknownAdvice when
+// there is no such advice.
+func relinkTodo(tx *gorm.DB, todoID int64, advice *int64, at time.Time) error {
+	if advice == nil {
+		return unlinkTodo(tx, todoID, at)
+	}
+	var found int64
+	if err := tx.Raw(`SELECT count(*) FROM inbox_advice_batches WHERE id = ?`, *advice).Scan(&found).Error; err != nil {
+		return fmt.Errorf("check advice %d: %w", *advice, err)
+	}
+	if found == 0 {
+		return todo.ErrUnknownAdvice
+	}
+	_, err := linkAdviceTodo(tx, *advice, todoID, false, at)
+	return err
 }
 
 // patchStatement is the UPDATE of a patch. Every fragment of the statement text is a constant of this function and the

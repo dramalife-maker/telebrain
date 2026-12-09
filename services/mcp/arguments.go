@@ -53,6 +53,8 @@ type UpdateArguments struct {
 	StartAt *string           `json:"start_at"`
 	DueAt   *string           `json:"due_at"`
 	Params  map[string]string `json:"params"`
+	// AdviceID is a number or a numeric string to link the todo to that advice, an empty string to unlink it; nil leaves it.
+	AdviceID *FlexibleID `json:"advice_id"`
 }
 
 // ListArguments are the arguments of mytodo_list.

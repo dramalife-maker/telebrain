@@ -277,6 +277,17 @@ func (f *followFixture) todoRef(advice int64) string {
 	return *batch.TodoRef
 }
 
+// todoIDs are the todos the advice is linked to, ascending.
+func (f *followFixture) todoIDs(advice int64) []int64 {
+	f.t.Helper()
+	return statusOf(f.ctx, f.t, f.advice, advice).TodoIDs
+}
+
+// moveTodo sets the advice of the todo the way mytodo_update does: a nil advice unlinks it.
+func (f *followFixture) moveTodo(todoID int64, advice *int64) error {
+	return f.update.Handle(f.ctx, dto.UpdateTodoInput{ID: todoID, Advice: todo.OptionalInt64{Set: true, Value: advice}})
+}
+
 // Feature: 建議跟著待辦
 //
 //	Scenario: 助理帶 advice_id 建的待辦連到開啟中、還沒有待辦的建議，之後照樣跟著走（inbox-http-api: Advice follows its todo）
@@ -300,11 +311,13 @@ func Test_Advice_LinkedByATodoCreatedForIt(t *testing.T) {
 
 // Feature: 建議跟著待辦
 //
-//	Scenario: 已有待辦、已解決、已略過的建議不改寫，待辦照樣建立（inbox-http-api: Advice follows its todo）
-//	  Given 已有 todo_ref、已被重新評估解決、已略過的建議
+//	Scenario: 助理帶 advice_id 建的待辦照樣連上已有待辦、已解決、已略過的建議，但不改它們的狀態（inbox-http-api: Advice follows its todo）
+//	  Given 已有待辦、已被重新評估解決、已略過的建議
 //	  When 各以 advice_id 建立待辦
-//	  Then todo_ref 維持原值或空白，三個待辦都建立
-func Test_Advice_ACreatedTodoLeavesOtherAdviceAlone(t *testing.T) {
+//	  Then 三張都連上新待辦；已有待辦的建議仍開啟，已解決與已略過的狀態不變
+//
+// spectra-scenario: inbox-http-api / Todo created by the assistant links the advice
+func Test_Advice_ACreatedTodoLinksWithoutChangingState(t *testing.T) {
 	f := newFollowFixture(t)
 	taken, first := f.linked(1)
 	resolved := sentBatch(f.ctx, t, f.advice, 2, 902)
@@ -316,16 +329,24 @@ func Test_Advice_ACreatedTodoLeavesOtherAdviceAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	var created []int64
 	for _, advice := range []int64{taken, resolved, dismissed} {
 		id, err := f.createFor(advice)
-		if exists, existsErr := f.todos.Exists(f.ctx, id); err != nil || existsErr != nil || !exists {
-			t.Fatalf("todo for advice %d: %v %v %v", advice, exists, err, existsErr)
+		if err != nil {
+			t.Fatalf("todo for advice %d: %v", advice, err)
 		}
+		created = append(created, id)
 	}
 
-	got := []string{f.todoRef(taken), f.todoRef(resolved), f.todoRef(dismissed)}
-	if !slices.Equal(got, []string{strconv.FormatInt(first, 10), "", ""}) {
-		t.Fatalf("todo_ref %q", got)
+	if got := f.todoIDs(taken); !slices.Equal(got, []int64{first, created[0]}) {
+		t.Fatalf("taken is linked to %v", got)
+	}
+	if !slices.Equal(f.todoIDs(resolved), created[1:2]) || !slices.Equal(f.todoIDs(dismissed), created[2:3]) {
+		t.Fatalf("resolved %v, dismissed %v", f.todoIDs(resolved), f.todoIDs(dismissed))
+	}
+	got := []string{f.resolution(taken), f.resolution(resolved), f.resolution(dismissed)}
+	if !slices.Equal(got, []string{"open", "reeval", "open"}) || statusOf(f.ctx, t, f.advice, dismissed).DismissedAt == nil || !slices.Equal(f.listed(), []int64{taken}) {
+		t.Fatalf("resolutions %v, listed %v", got, f.listed())
 	}
 }
 

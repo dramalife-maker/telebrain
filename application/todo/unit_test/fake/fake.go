@@ -92,6 +92,9 @@ func (repository *Todos) Update(_ context.Context, id int64, change func(current
 			return false, todo.ErrTypeNotFound
 		}
 	}
+	if patch.Advice.Set && patch.Advice.Value != nil && !repository.Advices[*patch.Advice.Value] {
+		return false, todo.ErrUnknownAdvice
+	}
 	if patch.Title != nil {
 		row.Title = *patch.Title
 	}

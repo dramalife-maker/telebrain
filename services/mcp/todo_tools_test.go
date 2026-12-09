@@ -442,3 +442,48 @@ func Test_TypeListToolDescription_TellsTheBrainToUseTheOptions(t *testing.T) {
 		}
 	}
 }
+
+// Feature: MCP 待辦工具
+//
+//	Scenario: mytodo_update 的 advice_id：數字改連、空字串解除、省略不改、不存在回「找不到建議」、不是整數被拒
+//	  Given 一筆待辦與存在的建議 3
+//	  When 以 JSON 的數字、數字字串、空字串、省略、null、不存在的編號與壞字串更新
+//	  Then 前兩者改連到 3；空字串解除；省略與 null 不帶連結；不存在回「錯誤：找不到建議 #9。」；壞字串被拒且沒有寫入
+//
+// spectra-scenario: inbox-proactive-advice / Moving a todo to another Advice
+// spectra-scenario: inbox-proactive-advice / Unlinking
+func Test_TodoTools_Update_AdviceID(t *testing.T) {
+	fixture := newToolsFixture(t, todo.ConnectorCatalog{})
+	fixture.todos.Advices[3] = true
+	fixture.tools.Add(context.Background(), AddArguments{Title: "待辦"})
+	call := func(arguments string) (answer string, patch *todo.Patch) {
+		var decoded UpdateArguments
+		if err := json.Unmarshal([]byte(arguments), &decoded); err != nil {
+			t.Fatal(err)
+		}
+		before := len(fixture.todos.Patches)
+		answer = fixture.tools.Update(context.Background(), decoded)
+		if len(fixture.todos.Patches) > before {
+			patch = &fixture.todos.Patches[len(fixture.todos.Patches)-1]
+		}
+		return answer, patch
+	}
+
+	_, number := call(`{"todo_id":1,"advice_id":3}`)
+	_, text := call(`{"todo_id":1,"advice_id":"3"}`)
+	_, empty := call(`{"todo_id":1,"advice_id":""}`)
+	_, omitted := call(`{"todo_id":1,"title":"新"}`)
+	_, null := call(`{"todo_id":1,"title":"新2","advice_id":null}`)
+	unknown, unknownPatch := call(`{"todo_id":1,"advice_id":9}`)
+	bad, badPatch := call(`{"todo_id":1,"advice_id":"abc"}`)
+
+	linked := func(patch *todo.Patch) bool {
+		return patch != nil && patch.Advice.Set && patch.Advice.Value != nil && *patch.Advice.Value == 3
+	}
+	if !linked(number) || !linked(text) || empty == nil || !empty.Advice.Set || empty.Advice.Value != nil || omitted == nil || omitted.Advice.Set || null == nil || null.Advice.Set {
+		t.Fatalf("number %+v, text %+v, empty %+v, omitted %+v, null %+v", number, text, empty, omitted, null)
+	}
+	if unknown != "錯誤：找不到建議 #9。" || unknownPatch != nil || !strings.HasPrefix(bad, "錯誤：advice_id 必須是建議編號") || badPatch != nil {
+		t.Fatalf("unknown %q (%+v), bad %q (%+v)", unknown, unknownPatch, bad, badPatch)
+	}
+}

@@ -29,7 +29,7 @@ views/
     │   ├── icons.js    # 按鈕圖示：iconSvg、decorateButton、iconButton、setButtonLabel、setButtonIcon、setButtonTone；圖示集是頁面自己的 <symbol id="i-…">
     │   ├── todo-store.js # 待辦資料層：記錄、清單與日曆項目（todoRecord、todoStoreSet、todoStoreFillCalendar…）；不含讀 API 的 todoStoreReload（控制台在 planning/todo-store.js）
     │   ├── draft-diff.js # diffDraftProposal：兩段草稿的差異
-    │   ├── advice-memo.js # isInformationalAdvice、adviceKindLabel、memoDraftOf（建議的記憶草稿預填）
+    │   ├── advice-memo.js # isInformationalAdvice、adviceKindLabel、memoDraftOf（建議的記憶草稿預填）、adviceTodoIds／adviceHasTodo／adviceTodoLabel（建議連著的全部待辦，	odo_ids 優先、退回 	odo_ref）
     │   └── advice-send.js # 建議一鍵代發的共用邏輯：advicePlaceholderCount、adviceSendProblem（空白、超過 4096 字、還有 [請填入…]）、newAdviceSendKey、adviceThreadEntries（討論與代發紀錄依時間合併）、adviceOutboundLabel、adviceSendTargetParts、adviceSendFailureText
     ├── core/           # 基礎 DOM 工具、跨檔全域狀態、全域 banner、即時事件
     │   ├── dom.js      # el, setText, val, setVal, num, optStr, optNum, parseIdList, parseThreadList, formatThreadList, escapeHtml

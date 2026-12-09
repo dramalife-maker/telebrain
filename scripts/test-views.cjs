@@ -10051,6 +10051,29 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: inbox-proactive-advice / Two todos for one Advice
+    await check('advice with several todos shows all of them in the card and the list and is not pending', async () => {
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: true,
+          pending_count: 0,
+          candidates: [],
+          advice: [{
+            id: 80, chat_title: '客戶群', summary: '拆成兩件', next_step: '', questions: [], reply_draft: '',
+            todo_ref: '15', todo_ids: [12, 15], expired: false
+          }]
+        }
+      });
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-80');
+      await page.locator('#inbox-advice-todo').waitFor();
+      assert.equal(await page.locator('#inbox-advice-todo').textContent(), '已加入待辦 #12、#15');
+      assert.equal(await page.locator('#inbox-advice-accept').count(), 0);
+      assert.equal(await page.locator('.inbox-item-todo').innerText(), '#12、#15');
+      assert.equal(await page.locator('.inbox-item-todo').evaluate(node => node.closest('.inbox-item') !== null), true);
+      await context.close();
+    });
+
     await check('advice detail adds the source to todos and keeps the advice listed', async () => {
       const { context, page } = await fixture(browser, {
         inbox: {

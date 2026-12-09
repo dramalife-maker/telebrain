@@ -57,7 +57,7 @@ func AutoAskVerdict(c AutoAskCase) string {
 		return AutoAskNotAction
 	case !hasUnansweredQuestion(result.Questions, batch.AnswersJSON):
 		return AutoAskNoQuestions
-	case batch.TodoRef != nil:
+	case batch.HasTodo():
 		return AutoAskHasTodo
 	case c.Facts.HasMemory:
 		return AutoAskHasMemory

@@ -6,6 +6,7 @@ import (
 	"io"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -344,25 +345,26 @@ func Test_InboxAdviceRepository_GroupCommitAssignsAndOpensBatch(t *testing.T) {
 
 // Feature: 主動建議狀態寫入
 //
-//	Scenario: 加入待辦只寫入一次 todo_ref，且只對開啟中的建議（go-inbox-advice: Advice state writes are conditional）
-//	  Given 一個 sent 建議與一個已結案的建議
-//	  When 對各自寫入 todo_ref，再對第一個寫第二次
-//	  Then 第一次成功、第二次與已結案者回報 false
-func Test_InboxAdviceRepository_TodoRefWrittenOnce(t *testing.T) {
-	ctx, _, repository := adviceDatabase(t)
+//	Scenario: 加入待辦只對開啟中且還沒有待辦的建議，且只連一次
+//	  Given 一個 sent 建議、一個已結案的建議與三個待辦
+//	  When 待辦一連到開啟的建議，再連待辦二；待辦三連到已結案的建議
+//	  Then 第一次成功、其餘回報 false；建議只連著待辦一，todo_ref 也是它；已結案的建議沒有連結
+func Test_InboxAdviceRepository_TodoLinkedOnce(t *testing.T) {
+	ctx, db, repository := adviceDatabase(t)
 	open := sentBatch(ctx, t, repository, 1, 900)
 	closed := sentBatch(ctx, t, repository, 2, 901)
 	_, _ = repository.CommitReevalResolved(ctx, closed, adviceNow, 9, nil)
+	_, one := realTodo(ctx, t, db)
+	_, two := realTodo(ctx, t, db)
+	_, three := realTodo(ctx, t, db)
 
-	first, _ := repository.SetTodoRef(ctx, open, "42", adviceNow)
-	second, _ := repository.SetTodoRef(ctx, open, "43", adviceNow)
-	onClosed, _ := repository.SetTodoRef(ctx, closed, "44", adviceNow)
+	first, _ := repository.SetTodoRef(ctx, open, one, adviceNow)
+	second, _ := repository.SetTodoRef(ctx, open, two, adviceNow)
+	onClosed, _ := repository.SetTodoRef(ctx, closed, three, adviceNow)
 
-	if !first || second || onClosed {
-		t.Fatalf("first %v, second %v, closed %v", first, second, onClosed)
-	}
-	if got := statusOf(ctx, t, repository, open); got.TodoRef == nil || *got.TodoRef != "42" {
-		t.Fatalf("todo ref = %v", got.TodoRef)
+	got := statusOf(ctx, t, repository, open)
+	if !first || second || onClosed || got.TodoRef == nil || *got.TodoRef != one || !slices.Equal(got.TodoIDs, []int64{1}) || statusOf(ctx, t, repository, closed).HasTodo() {
+		t.Fatalf("first %v, second %v, closed %v, advice %+v", first, second, onClosed, got)
 	}
 }
 

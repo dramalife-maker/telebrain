@@ -365,7 +365,7 @@ func registerTodoTools(server *toolServer, tools *TodoTools) {
 			property{"due_at", stringSchema("期限，" + whenFormat + "可省略。")},
 			property{"chat_id", stringSchema("訊息前綴裡的 chat_id。有帶時來源記為 chat。")},
 			property{"thread_id", stringSchema("訊息前綴裡的 thread。沒有 topic 就省略或傳 null。")},
-			property{"advice_id", integerSchema("收件匣建議編號。存在時來源記為 inbox_advice。")},
+			property{"advice_id", integerSchema("收件匣建議編號。存在時來源記為 inbox_advice，並連到那張建議；建議已有其他待辦也照樣連上（一張建議可以有多筆待辦）。")},
 			property{"params", paramsSchema("額外參數。鍵是連接器參數名稱，值是字串。省略表示不帶。")},
 		),
 		tools.Add)
@@ -373,7 +373,7 @@ func registerTodoTools(server *toolServer, tools *TodoTools) {
 		objectSchema(nil, property{"status", stringSchema("'active'（預設，含 open 與 doing）、'open'、'doing'、'done'、'cancelled'，或 'all' 列全部。")}),
 		tools.List)
 	register(server, "mytodo_update",
-		"修改待辦的標題、內文、類型、開始時間或期限。省略的欄位不改；空字串清除內文、類型、開始或期限。",
+		"修改待辦的標題、內文、類型、開始時間、期限，或它連到哪張收件匣建議。省略的欄位不改；空字串清除內文、類型、開始或期限。advice_id 帶建議編號是改連到那張建議（建議已有其他待辦也照樣連上，原本連的建議會重新判斷狀態），空字串是解除連結。",
 		objectSchema([]string{"todo_id"},
 			property{"todo_id", integerSchema("mytodo_list 裡看到的編號。")},
 			property{"title", stringSchema("新標題。空白會被拒絕。省略表示不改。")},
@@ -382,6 +382,7 @@ func registerTodoTools(server *toolServer, tools *TodoTools) {
 			property{"start_at", stringSchema("計畫開始。空字串清除。省略表示不改。")},
 			property{"due_at", stringSchema("期限。空字串清除。省略表示不改。")},
 			property{"params", paramsSchema("要合併的額外參數。空字串刪除該鍵。省略表示不改。")},
+			property{"advice_id", stringSchema("收件匣建議編號，把待辦改連到那張建議；空字串解除連結。省略表示不改。")},
 		),
 		tools.Update)
 	register(server, "mytodo_start", "把待辦標記成進行中。", idSchema, tools.Start)

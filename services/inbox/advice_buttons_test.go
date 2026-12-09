@@ -3,6 +3,7 @@ package inbox_test
 import (
 	"context"
 	"errors"
+	"strconv"
 	"testing"
 
 	"telebrain/application/inbox/command"
@@ -35,7 +36,12 @@ func i64(value int64) *int64 { return &value }
 
 // sentAdvice is an open advice whose notice is message 77 of the chat the presses come from.
 func sentAdvice(todo *string) domain.AdviceBatch {
-	return domain.AdviceBatch{ID: 5, Status: domain.AdviceSent, HomeChatID: -100777, SentMessageID: i64(77), TodoRef: todo}
+	batch := domain.AdviceBatch{ID: 5, Status: domain.AdviceSent, HomeChatID: -100777, SentMessageID: i64(77)}
+	if todo != nil {
+		id, _ := strconv.ParseInt(*todo, 10, 64)
+		batch.TodoRef, batch.TodoIDs = todo, []int64{id}
+	}
+	return batch
 }
 
 func adviceButtons(accept *adviceAcceptFake, batches ...domain.AdviceBatch) *inbox.Buttons {
@@ -170,5 +176,23 @@ func Test_Buttons_AdviceWithoutHandlers(t *testing.T) {
 
 	if len(bot.answers) != 2 || bot.answers[0] != "收件匣未在執行中" || bot.answers[1] != "" {
 		t.Fatalf("answers = %v", bot.answers)
+	}
+}
+
+// Feature: 建議通知按鈕
+//
+//	Scenario: 連著多筆待辦時，狀態鈕與鍵盤寫「已加入待辦 #12 等 2 筆」
+//	  Given 建議 5 連著待辦 12 與 15
+//	  When 按 advice:done:5
+//	  Then 回「已加入待辦 #12 等 2 筆」，鍵盤上的狀態鈕是同一句
+func Test_Buttons_AdviceStatusNamesSeveralTodos(t *testing.T) {
+	batch := sentAdvice(nil)
+	batch.TodoIDs = []int64{12, 15}
+	bot := &botFake{}
+
+	adviceButtons(&adviceAcceptFake{}, batch).Handle(t.Context(), bot, buttonAllowlist, pressQuery("advice:done:5", 42))
+
+	if len(bot.answers) != 1 || bot.answers[0] != "已加入待辦 #12 等 2 筆" || len(bot.keyboards) != 1 || bot.keyboards[0].InlineKeyboard[0][0].Text != "已加入待辦 #12 等 2 筆" {
+		t.Fatalf("answers %v, keyboards %+v", bot.answers, bot.keyboards)
 	}
 }

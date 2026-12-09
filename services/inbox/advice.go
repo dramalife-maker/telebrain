@@ -596,7 +596,12 @@ func joinLines(lines []string) string {
 
 // adviceKeyboard is the keyboard under the notice of a delivered advice; none once it is dismissed or resolved.
 func adviceKeyboard(batch domain.AdviceBatch) telegram.InlineKeyboardMarkup {
-	return adviceKeyboardOf(batch.ID, batch.TodoRef, batch.DismissedAt != nil || batch.ResolvedAt != nil)
+	var label *string
+	if batch.HasTodo() {
+		text := domain.TodoLabel(batch.TodoIDs)
+		label = &text
+	}
+	return adviceKeyboardOf(batch.ID, label, batch.DismissedAt != nil || batch.ResolvedAt != nil)
 }
 
 // InboxActive reports whether the inbox is active for config.

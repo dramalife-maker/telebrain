@@ -827,6 +827,23 @@ async function goto(page, hash) {
       await context.close();
     });
 
+    // spectra-scenario: inbox-proactive-advice / Two todos for one Advice
+    await check('mini lists every todo of an advice in the list and the detail', async () => {
+      const { context, page, state } = await openMini(browser);
+      state.advice.push({
+        id: 214, chat_title: '客戶群', thread_title: null, summary: '拆成兩件', facts: [], next_step: '', questions: [], reply_draft: null,
+        sent_at: '2026-12-05 02:00:00', todo_ref: '15', todo_ids: [12, 15], expired: false, kind: 'action', memo: null, memo_tag: '', memories: [],
+      });
+      await goto(page, 'inbox');
+      const row = page.locator('#mini-body .row[data-id="214"]');
+      await row.waitFor();
+      assert.equal(await row.locator('.pill.todo').innerText(), '#12、#15');
+      await row.click();
+      await page.locator('#mini-todo-ref').waitFor();
+      assert.equal(await page.locator('#mini-todo-ref').innerText(), '已加入待辦 #12、#15');
+      await context.close();
+    });
+
     // spectra-scenario: mini-app-ui / Back button closes the detail
     await check('mini back button closes the detail and then hides itself', async () => {
       const { context, page, errors } = await openMini(browser);

@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"telebrain/application/todo/dto"
 	domain "telebrain/domain/inbox"
+	"telebrain/domain/todo"
 )
 
 // closeFixture is a fixture with one delivered advice; the clock is an hour after the delivery.
@@ -114,7 +117,7 @@ func Test_Reeval_CounterpartCannotCloseOrCreateATodo(t *testing.T) {
 			fixture.tick(t)
 
 			after := statusOf(t, fixture, advice.ID)
-			if after.ResolvedAt != nil || after.TodoRef != nil || after.LastError == nil || fixture.todoCount(t) != 0 || fixture.script.levels[0][advice.ID] != domain.ReevalFollowUp {
+			if after.ResolvedAt != nil || after.HasTodo() || after.LastError == nil || fixture.todoCount(t) != 0 || fixture.script.levels[0][advice.ID] != domain.ReevalFollowUp {
 				t.Fatalf("resolved %v, todo %v, error %v, levels %v", after.ResolvedAt, after.TodoRef, after.LastError, fixture.script.levels)
 			}
 		})
@@ -145,7 +148,7 @@ func Test_Reeval_OwnerCommitmentBecomesATodo(t *testing.T) {
 	if created.Title != "重編 mock 給 Paul" || created.DueAt == nil || created.DueAt.String() != "2026-11-23" || created.Source == nil || *created.Source != fmt.Sprintf(`{"advice_id":%d}`, advice.ID) {
 		t.Fatalf("todo %+v", created)
 	}
-	if after.TodoRef == nil || *after.TodoRef != fmt.Sprint(created.ID) || !after.Open() || *after.ResultJSON == "" || !strings.Contains(*after.ResultJSON, "對方請確認範圍") {
+	if !slices.Equal(after.TodoIDs, []int64{created.ID}) || !after.Open() || *after.ResultJSON == "" || !strings.Contains(*after.ResultJSON, "對方請確認範圍") {
 		t.Fatalf("advice %+v", after)
 	}
 	want := fmt.Sprintf("建議 #%d 已轉待辦 #%d：重編 mock 給 Paul", advice.ID, created.ID)
@@ -164,7 +167,11 @@ func Test_Reeval_OwnerCommitmentBecomesATodo(t *testing.T) {
 // spectra-scenario: inbox-proactive-advice / Commitment on an Advice already in todos changes nothing
 func Test_Reeval_CommitmentOnAnAdviceInTodosChangesNothing(t *testing.T) {
 	fixture, advice := closeFixture(t)
-	if linked, err := fixture.repository.SetTodoRef(t.Context(), advice.ID, "99", fixture.now); err != nil || !linked {
+	existing, err := fixture.todos.Create(t.Context(), todo.Draft{Title: "原本的待辦", At: fixture.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if linked, err := fixture.repository.SetTodoRef(t.Context(), advice.ID, strconv.FormatInt(existing, 10), fixture.now); err != nil || !linked {
 		t.Fatalf("link %v %v", linked, err)
 	}
 	fixture.capture(t, domain.Out, 501, 1, "會處理")
@@ -173,7 +180,7 @@ func Test_Reeval_CommitmentOnAnAdviceInTodosChangesNothing(t *testing.T) {
 	fixture.tick(t)
 
 	after := statusOf(t, fixture, advice.ID)
-	if fixture.todoCount(t) != 0 || len(fixture.chat.replies) != 0 || after.TodoRef == nil || *after.TodoRef != "99" || after.LastError != nil {
+	if fixture.todoCount(t) != 1 || len(fixture.chat.replies) != 0 || !slices.Equal(after.TodoIDs, []int64{existing}) || after.LastError != nil {
 		t.Fatalf("todos %d, replies %+v, advice %+v", fixture.todoCount(t), fixture.chat.replies, after)
 	}
 }
@@ -206,7 +213,7 @@ func Test_Reeval_AFailedTodoIsNotRetried(t *testing.T) {
 
 	_, grouped, _ := fixture.script.counts()
 	after := statusOf(t, fixture, advice.ID)
-	if creator.calls != 1 || grouped != 1 || after.TodoRef != nil || !after.Open() || len(fixture.chat.replies) != 0 {
+	if creator.calls != 1 || grouped != 1 || after.HasTodo() || !after.Open() || len(fixture.chat.replies) != 0 {
 		t.Fatalf("calls %d, group turns %d, advice %+v", creator.calls, grouped, after)
 	}
 }

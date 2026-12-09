@@ -238,7 +238,8 @@ func Test_LinkingATodoMakesTheAdviceAnAction(t *testing.T) {
 	fixture := newMemoFixture(t)
 	added, created := fixture.sent(t, 1, fyiResultJSON), fixture.sent(t, 2, fyiResultJSON)
 
-	linked, linkErr := fixture.advice.SetTodoRef(fixture.ctx, added, "12", adviceNow)
+	_, reference := realTodo(fixture.ctx, t, fixture.db)
+	linked, linkErr := fixture.advice.SetTodoRef(fixture.ctx, added, reference, adviceNow)
 	_, createErr := NewTodoRepository(fixture.db).Create(fixture.ctx, todo.Draft{Title: "回覆", AdviceID: &created, At: adviceNow})
 	saved, saveErr := fixture.save.Handle(fixture.ctx, command.SaveMemoInput{AdviceID: added, Memo: deployMemo})
 
@@ -248,7 +249,7 @@ func Test_LinkingATodoMakesTheAdviceAnAction(t *testing.T) {
 	if fixture.kind(t, added) != inbox.KindAction || fixture.kind(t, created) != inbox.KindAction {
 		t.Fatalf("kinds %q %q", fixture.kind(t, added), fixture.kind(t, created))
 	}
-	if saved.Dismissed || !statusOf(fixture.ctx, t, fixture.advice, added).Open() || statusOf(fixture.ctx, t, fixture.advice, created).TodoRef == nil {
+	if saved.Dismissed || !statusOf(fixture.ctx, t, fixture.advice, added).Open() || !statusOf(fixture.ctx, t, fixture.advice, created).HasTodo() {
 		t.Fatalf("saved %+v", saved)
 	}
 }
@@ -273,7 +274,7 @@ func Test_AcceptAdvice_MakesAnInformationalAdviceAnAction(t *testing.T) {
 	accepted, err := fixture.accept.Handle(fixture.ctx, fixture.id)
 
 	batch, getErr := fixture.advice.Get(fixture.ctx, fixture.id)
-	if err != nil || getErr != nil || accepted.Outcome != command.AdviceAdded || batch.TodoRef == nil || !strings.Contains(*batch.ResultJSON, `"kind":"action"`) {
+	if err != nil || getErr != nil || accepted.Outcome != command.AdviceAdded || !batch.HasTodo() || !strings.Contains(*batch.ResultJSON, `"kind":"action"`) {
 		t.Fatalf("accepted %+v %v, batch %+v %v", accepted, err, batch, getErr)
 	}
 }

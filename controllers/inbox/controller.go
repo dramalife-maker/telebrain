@@ -95,8 +95,10 @@ type AdviceResponse struct {
 	Questions  []string `json:"questions"`
 	ReplyDraft *string  `json:"reply_draft"`
 	SentAt     *string  `json:"sent_at"`
-	TodoRef    *string  `json:"todo_ref"`
-	Expired    bool     `json:"expired"`
+	// TodoRef is the latest linked todo, null without one; TodoIDs are all of them, ascending.
+	TodoRef *string `json:"todo_ref"`
+	TodoIDs []int64 `json:"todo_ids"`
+	Expired bool    `json:"expired"`
 	// Kind is action or fyi; Memo is null when the advice proposes none; MemoTag is the tag a memo of the advice takes
 	// when it has none.
 	Kind    domain.AdviceKind  `json:"kind"`
@@ -126,9 +128,25 @@ func adviceResponse(listed query.ListedAdvice) AdviceResponse {
 	return AdviceResponse{
 		ID: listed.ID, ChatTitle: chatTitle, ThreadTitle: listed.SourceThreadTitle, Title: listed.Suggestion.Heading(), Summary: listed.Suggestion.Summary,
 		Facts: nonNil(listed.Suggestion.Facts), NextStep: listed.Suggestion.NextStep, Questions: nonNil(listed.Suggestion.Questions),
-		ReplyDraft: listed.Suggestion.ReplyDraft, SentAt: optionalUTC(listed.SentAt), TodoRef: listed.TodoRef, Expired: listed.Expired,
+		ReplyDraft: listed.Suggestion.ReplyDraft, SentAt: optionalUTC(listed.SentAt), TodoRef: latestTodoRef(listed.TodoIDs), TodoIDs: nonNilIDs(listed.TodoIDs), Expired: listed.Expired,
 		Kind: cmp.Or(listed.Suggestion.Kind, domain.KindAction), Memo: listed.Suggestion.Memo, MemoTag: listed.MemoTag(), Memories: memories, AutoAskCount: listed.AutoAsked,
 	}
+}
+
+// latestTodoRef is the newest linked todo as text, nil without one.
+func latestTodoRef(ids []int64) *string {
+	if len(ids) == 0 {
+		return nil
+	}
+	ref := strconv.FormatInt(ids[len(ids)-1], 10)
+	return &ref
+}
+
+func nonNilIDs(ids []int64) []int64 {
+	if ids == nil {
+		return []int64{}
+	}
+	return ids
 }
 
 func nonNil(items []string) []string {

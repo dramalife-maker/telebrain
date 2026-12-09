@@ -21,12 +21,12 @@ function renderAdviceTodoAction(advice, mainCol) {
   const dismissBtn = adviceDismissButton(advice);
   // 知會卡以「記下來」為主要按鈕，待辦卡以「加入待辦」為主；已經記下過的建議沒有「記下來」，主按鈕是「加入待辦」
   const informational = isInformationalAdvice(advice);
-  const memoBtn = adviceHasSavedMemory(advice) ? null : adviceMemoButton(advice, informational && !advice.todo_ref);
-  if (advice.todo_ref) {
+  const memoBtn = adviceHasSavedMemory(advice) ? null : adviceMemoButton(advice, informational && !adviceHasTodo(advice));
+  if (adviceHasTodo(advice)) {
     const done = document.createElement('span');
     done.id = 'inbox-advice-todo';
     done.className = 'inbox-advice-todo';
-    done.textContent = '已加入待辦 ' + advice.todo_ref;
+    done.textContent = '已加入待辦 ' + adviceTodoLabel(advice);
     wrap.append(done, ...(memoBtn ? [memoBtn] : []), dismissBtn);
     mainCol.appendChild(wrap);
     return;
@@ -92,6 +92,7 @@ async function handleAcceptAdvice(advice) {
           updateInboxBadge(currentInboxData.pending_count);
         }
         item.todo_ref = ref;
+        item.todo_ids = [];
         item.kind = 'action';
         rerenderInboxList();
       }
@@ -207,7 +208,7 @@ function finishDismiss(kind, id, stashedItem, message) {
 
 // isPendingInboxItem 是算進待處理數字的項目：沒過期，也沒加入待辦的建議。
 function isPendingInboxItem(item) {
-  return !item.expired && !item.todo_ref;
+  return !item.expired && !adviceHasTodo(item);
 }
 
 function inboxItemSection(entry) {

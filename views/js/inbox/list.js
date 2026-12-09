@@ -24,15 +24,15 @@ function formatInboxSource(chatTitle, topicTitle, dateUtc, tz) {
   return parts.join(' · ');
 }
 
-// partitionInbox 把清單分成四組。加入待辦的建議（todo_ref）自成一組，不算待處理，也不會過期。
+// partitionInbox 把清單分成四組。加入待辦的建議（連著待辦的）自成一組，不算待處理，也不會過期。
 function partitionInbox(data) {
   const candidates = (data && data.candidates) || [];
   const advice = (data && data.advice) || [];
-  const own = advice.filter(a => !a.todo_ref);
+  const own = advice.filter(a => !adviceHasTodo(a));
   return {
     activeCand: candidates.filter(c => !c.expired),
     activeAdv: own.filter(a => !a.expired),
-    followed: advice.filter(a => a.todo_ref),
+    followed: advice.filter(a => adviceHasTodo(a)),
     expItems: [
       ...candidates.filter(c => c.expired).map(c => ({ ...c, kind: 'candidate' })),
       ...own.filter(a => a.expired).map(a => ({ ...a, kind: 'advice' })),
@@ -292,7 +292,7 @@ function renderInboxList({ activeCand, activeAdv, followed, expItems }, selected
       const item = createInboxItemButton(sec, '#' + a.id + ' ' + adviceHeading(a), src, selected === sec, false);
       const todo = document.createElement('span');
       todo.className = 'inbox-item-todo';
-      todo.textContent = String(a.todo_ref).startsWith('#') ? a.todo_ref : '#' + a.todo_ref;
+      todo.textContent = adviceTodoLabel(a);
       item.querySelector('.inbox-item-title-row').appendChild(todo);
       container.appendChild(markInformationalItem(item, a));
     }

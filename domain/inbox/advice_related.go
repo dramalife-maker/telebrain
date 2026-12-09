@@ -85,7 +85,7 @@ func RelatedCards(target AdviceBatch, others []AdviceBatch, limit int) []Related
 		switch {
 		case other.DismissedAt != nil || other.ResolvedAt != nil:
 			status = cardHandled
-		case other.TodoRef != nil:
+		case other.HasTodo():
 			status = cardInTodos
 		}
 		found = append(found, scored{RelatedCard{ID: other.ID, Title: HeadingOf(other), Summary: otherSummary, Status: status, Reason: strings.Join(reasons, "、")}, score})

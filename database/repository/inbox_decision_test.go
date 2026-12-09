@@ -4,11 +4,11 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	todocommand "telebrain/application/todo/command"
 	"telebrain/domain/inbox"
 	"telebrain/domain/todo"
 
@@ -137,13 +137,15 @@ func Test_Decisions_AddToTodos(t *testing.T) {
 	fixture := newDecisionFixture(t)
 	owned, automatic := fixture.sent(t, 1, decisionResult), fixture.sent(t, 2, decisionResult)
 
-	linked, err := fixture.advice.SetTodoRef(fixture.ctx, owned, "12", adviceNow)
-	again, againErr := fixture.advice.SetTodoRef(fixture.ctx, owned, "13", adviceNow)
+	_, first := realTodo(fixture.ctx, t, fixture.db)
+	_, second := realTodo(fixture.ctx, t, fixture.db)
+	linked, err := fixture.advice.SetTodoRef(fixture.ctx, owned, first, adviceNow)
+	again, againErr := fixture.advice.SetTodoRef(fixture.ctx, owned, second, adviceNow)
 	todoID, createErr := NewTodoRepository(fixture.db).Create(fixture.ctx, todo.Draft{Title: "自動", AdviceID: &automatic, At: adviceNow})
 
 	if err != nil || againErr != nil || createErr != nil || !linked || again ||
-		*statusOf(fixture.ctx, t, fixture.advice, automatic).TodoRef != strconv.FormatInt(todoID, 10) ||
-		!slices.Equal(fixture.records(t), []string{line(owned, "todo", `{"ref":"12"}`)}) {
+		!slices.Equal(statusOf(fixture.ctx, t, fixture.advice, automatic).TodoIDs, []int64{todoID}) ||
+		!slices.Equal(fixture.records(t), []string{line(owned, "todo", `{"ref":"`+first+`"}`)}) {
 		t.Fatalf("errors %v %v %v, records %v", err, againErr, createErr, fixture.records(t))
 	}
 }
@@ -247,7 +249,7 @@ func Test_Decisions_ClosedByTodoIsNotRecorded(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err = fixture.db.Transaction(func(tx *gorm.DB) error { return resolveAdviceOfTodo(tx, strconv.FormatInt(todoID, 10), adviceNow) })
+	_, err = todocommand.NewSetTodoStatus(todos, silentPublisher{}, func() time.Time { return adviceNow }).Handle(fixture.ctx, todoID, todo.StatusDone)
 
 	if err != nil || statusOf(fixture.ctx, t, fixture.advice, id).ResolvedAt == nil || len(fixture.records(t)) != 0 {
 		t.Fatalf("err %v, records %v", err, fixture.records(t))
