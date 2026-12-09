@@ -36,7 +36,7 @@ func post(t *testing.T, handler http.Handler, body string) string {
 //	Scenario: 列出待辦工具與 send_message（go-todos-mcp-events: MCP todo tools parity）
 //	  Given 組好待辦工具的 MCP handler
 //	  When 送出 tools/list
-//	  Then 回傳 send_message 與 mytodo_add、list、update、start、complete、cancel、type_list
+//	  Then 回傳 send_message 與 mytodo_add、list、update、start、complete、completed、cancel、type_list
 func Test_Handler_ListsTodoTools(t *testing.T) {
 	handler := NewHandler(newToolsFixture(t, todo.ConnectorCatalog{}).tools, NewMessageTools(relay.New()), newMemoryToolsOnly(), newScheduleFixture(nil).tools, nil, nil, nil, nil)
 
@@ -57,7 +57,7 @@ func Test_Handler_ListsTodoTools(t *testing.T) {
 		names = append(names, tool.Name)
 	}
 	slices.Sort(names)
-	want := []string{"memory_add", "memory_get", "memory_list", "memory_remove", "memory_search", "memory_update", "mytodo_add", "mytodo_cancel", "mytodo_complete", "mytodo_list", "mytodo_start", "mytodo_type_list", "mytodo_update", "schedule_add", "schedule_edit", "schedule_execute", "schedule_get", "schedule_list", "schedule_pause", "schedule_remove", "schedule_resume", "send_message"}
+	want := []string{"memory_add", "memory_get", "memory_list", "memory_remove", "memory_search", "memory_update", "mytodo_add", "mytodo_cancel", "mytodo_complete", "mytodo_completed", "mytodo_list", "mytodo_start", "mytodo_type_list", "mytodo_update", "schedule_add", "schedule_edit", "schedule_execute", "schedule_get", "schedule_list", "schedule_pause", "schedule_remove", "schedule_resume", "send_message"}
 	if !slices.Equal(names, want) {
 		t.Fatalf("tools = %v, want %v", names, want)
 	}

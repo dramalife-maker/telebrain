@@ -151,9 +151,15 @@ func (repository *Todos) ListActive(_ context.Context, _ int) ([]todo.Todo, erro
 	return repository.sorted(func(row todo.Todo) bool { return row.Status == todo.StatusOpen || row.Status == todo.StatusDoing }), nil
 }
 
-// ListDoneWithCompletedAt lists done todos with a completion time.
+// ListDoneWithCompletedAt lists done todos with a completion time, newest first, then by id descending.
 func (repository *Todos) ListDoneWithCompletedAt(_ context.Context, limit int) ([]todo.Todo, error) {
 	rows := repository.sorted(func(row todo.Todo) bool { return row.Status == todo.StatusDone && row.CompletedAt != nil })
+	sort.SliceStable(rows, func(left, right int) bool {
+		if !rows[left].CompletedAt.Equal(*rows[right].CompletedAt) {
+			return rows[left].CompletedAt.After(*rows[right].CompletedAt)
+		}
+		return rows[left].ID > rows[right].ID
+	})
 	if len(rows) > limit {
 		rows = rows[:limit]
 	}

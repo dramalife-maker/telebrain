@@ -222,10 +222,17 @@ func (repository *TodoRepository) list(ctx context.Context, description, query s
 	return todos, nil
 }
 
-// ListByStatus lists todos with the status (any status when empty), ordered by due time then id.
+// doneOrder orders done todos by completion time, newest first, those without a completion time last.
+const doneOrder = ` ORDER BY t.completed_at IS NULL, t.completed_at DESC, t.id DESC LIMIT ?`
+
+// ListByStatus lists todos with the status (any status when empty), ordered by due time then id; the done todos are
+// ordered by completion time, newest first, those without one last.
 func (repository *TodoRepository) ListByStatus(ctx context.Context, status string, limit int) ([]todo.Todo, error) {
 	if status == "" {
 		return repository.list(ctx, "all", todoSelect+todoOrder, limit)
+	}
+	if status == todo.StatusDone {
+		return repository.list(ctx, status, todoSelect+"WHERE t.status = ?"+doneOrder, status, limit)
 	}
 	return repository.list(ctx, status, todoSelect+"WHERE t.status = ?"+todoOrder, status, limit)
 }

@@ -64,6 +64,66 @@ func Test_TodoRepository_ListDoneWithCompletedAt_OrdersLimitsAndUsesTheIndex(t *
 	}
 }
 
+// Feature: 已完成待辦清單
+//
+//	Scenario: done 狀態依完成時間新到舊、沒有完成時間的排最後、受上限限制；其他狀態仍依期限（go-todos-mcp-events: Todo tools expose completion time / Done list keeps the newest completions）
+//	  Given 六十筆有完成時間的 done 待辦（期限由早到晚與完成時間由早到晚同向）、一筆期限最早但沒有完成時間的 done、兩筆期限不同的 open
+//	  When 以 done 列出（上限 50）、上限 3，並以 open 列出
+//	  Then done 回最近完成的五十筆且新到舊；上限 3 回最新三筆；沒有完成時間的 done 在上限放寬時排最後；open 仍依期限
+func Test_TodoRepository_ListByStatus_DoneOrdersByCompletionTime(t *testing.T) {
+	// spectra-scenario: go-todos-mcp-events / Done list keeps the newest completions
+	ctx, _, todos, _ := newTodoFixture(t)
+	done := todo.StatusDone
+	var byCompletion []int64
+	for hour := 1; hour <= 60; hour++ {
+		due := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC).Add(time.Duration(hour) * 24 * time.Hour).Format("2006-01-02")
+		id, err := todos.Create(ctx, todo.Draft{Title: "done", DueAt: whenOf(due), At: testNow})
+		if err != nil {
+			t.Fatal(err)
+		}
+		patchTodo(ctx, t, todos, id, todo.Patch{Status: &done, Completed: todo.CompletedNow, At: testNow.Add(time.Duration(hour) * time.Hour)})
+		byCompletion = append([]int64{id}, byCompletion...)
+	}
+	withoutTime, err := todos.Create(ctx, todo.Draft{Title: "no completion time", DueAt: whenOf("2026-01-01"), At: testNow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	patchTodo(ctx, t, todos, withoutTime, todo.Patch{Status: &done, At: testNow})
+	later, err := todos.Create(ctx, todo.Draft{Title: "open later", DueAt: whenOf("2026-12-20"), At: testNow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sooner, err := todos.Create(ctx, todo.Draft{Title: "open sooner", DueAt: whenOf("2026-12-10"), At: testNow})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	listed, listedErr := todos.ListByStatus(ctx, todo.StatusDone, 50)
+	three, threeErr := todos.ListByStatus(ctx, todo.StatusDone, 3)
+	everything, everythingErr := todos.ListByStatus(ctx, todo.StatusDone, 100)
+	open, openErr := todos.ListByStatus(ctx, todo.StatusOpen, 50)
+
+	ids := func(list []todo.Todo) []int64 {
+		var out []int64
+		for _, item := range list {
+			out = append(out, item.ID)
+		}
+		return out
+	}
+	if listedErr != nil || threeErr != nil || everythingErr != nil || openErr != nil {
+		t.Fatalf("errors: %v %v %v %v", listedErr, threeErr, everythingErr, openErr)
+	}
+	if !equalIDs(ids(listed), byCompletion[:50]) || !equalIDs(ids(three), byCompletion[:3]) {
+		t.Fatalf("listed %v, three %v, want newest completions %v", ids(listed), ids(three), byCompletion[:50])
+	}
+	if len(everything) != 61 || everything[60].ID != withoutTime {
+		t.Fatalf("everything has %d rows, last %v; the todo without a completion time must come last", len(everything), ids(everything)[len(everything)-1])
+	}
+	if !equalIDs(ids(open), []int64{sooner, later}) {
+		t.Fatalf("open %v, want by due time %v", ids(open), []int64{sooner, later})
+	}
+}
+
 func equalIDs(left, right []int64) bool {
 	if len(left) != len(right) {
 		return false

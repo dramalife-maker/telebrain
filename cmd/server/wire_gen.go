@@ -282,7 +282,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	connectorRepository := repository.NewConnectorRepository(db)
 	getTypeCatalog := query9.NewGetTypeCatalog(todoTypeRepository, connectorRepository)
 	featureSwitch := query10.NewFeatureSwitch(settingsRepository)
-	todoTools := mcp.NewTodoTools(createTodo, updateTodo, setTodoStatus, getTodo, listTodosByStatus, getTypeCatalog, featureSwitch)
+	todoTools := mcp.NewTodoTools(createTodo, updateTodo, setTodoStatus, getTodo, listTodosByStatus, listCompletedTodos, getTypeCatalog, featureSwitch)
 	messageTools := provideMessageTools(relayRelay, settingsReader)
 	memoryTools := mcp.NewMemoryTools(addMemory, updateMemory, removeMemory, listVisibleMemories, listActiveMemories, memoryNotifier, v)
 	editSchedule := command6.NewEditSchedule(scheduleRepository, settingsReader, hub, v)

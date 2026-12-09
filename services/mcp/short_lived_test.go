@@ -86,7 +86,7 @@ func newShortLivedFixture(t *testing.T) *shortLivedFixture {
 //	Scenario: 排程 agent 的工具清單只有 send_message 與唯讀工具；寫入類、heartbeat、followup 管理與 followup_complete 不在清單，直接呼叫也被拒，沒有任何寫入；常駐大腦（沒有執行 token）的清單不變（go-short-lived-agent-hardening: Short-lived agents get a minimal tool set）
 //	  Given 帶執行 token 的排程執行、無 token 的常駐大腦，與一筆排程 agent 想新增的排程
 //	  When 各自 tools/list，再以排程 token 呼叫 schedule_add、followup_add、followup_cancel、followup_complete、mytodo_add
-//	  Then 排程 token 只看到 followup_list、memory_get、memory_list、memory_search、mytodo_list、mytodo_type_list、schedule_get、schedule_list、send_message；大腦清單含全部寫入類與 followup 工具；五個直接呼叫都回錯誤且排程沒有新增、followup 仍 active
+//	  Then 排程 token 只看到 followup_list、memory_get、memory_list、memory_search、mytodo_completed、mytodo_list、mytodo_type_list、schedule_get、schedule_list、send_message；大腦清單含全部寫入類與 followup 工具；五個直接呼叫都回錯誤且排程沒有新增、followup 仍 active
 func Test_ShortLived_ScheduledRunSeesOnlySendAndReadTools(t *testing.T) {
 	fixture := newShortLivedFixture(t)
 	token, end := fixture.runs.BeginScheduled()
@@ -95,7 +95,7 @@ func Test_ShortLived_ScheduledRunSeesOnlySendAndReadTools(t *testing.T) {
 	scheduled := toolNames(t, postAs(t, fixture.handler, token, listRequest))
 	brain := toolNames(t, postAs(t, fixture.handler, "main-token", listRequest))
 
-	want := []string{"followup_list", "memory_get", "memory_list", "memory_search", "mytodo_list", "mytodo_type_list", "schedule_get", "schedule_list", "send_message"}
+	want := []string{"followup_list", "memory_get", "memory_list", "memory_search", "mytodo_completed", "mytodo_list", "mytodo_type_list", "schedule_get", "schedule_list", "send_message"}
 	if !slices.Equal(scheduled, want) {
 		t.Fatalf("scheduled run tools = %v, want %v", scheduled, want)
 	}

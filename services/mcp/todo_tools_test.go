@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -60,6 +61,7 @@ func newToolsFixture(t *testing.T, connectors todo.ConnectorCatalog) toolsFixtur
 		todocommand.NewSetTodoStatus(todos, publisher, clock),
 		todoquery.NewGetTodo(todos),
 		todoquery.NewListTodosByStatus(todos),
+		todoquery.NewListCompletedTodos(todos),
 		typequery.NewGetTypeCatalog(types, fake.Connectors(connectors)),
 		feature,
 	)
@@ -236,6 +238,96 @@ func Test_TodoTools_List_FiltersAndFormats(t *testing.T) {
 	}
 	if invalid != `錯誤：status 只能是 'active'、'open'、'doing'、'done'、'cancelled' 或 'all'。` || cancelled != "沒有符合的待辦。" {
 		t.Fatalf("invalid = %q, cancelled = %q", invalid, cancelled)
+	}
+}
+
+// completedAt is a completion time given in Taiwan time (UTC+8).
+func completedAt(year int, month time.Month, day, hour, minute int) *time.Time {
+	moment := time.Date(year, month, day, hour, minute, 0, 0, time.FixedZone("UTC+8", 8*3600))
+	return &moment
+}
+
+// Feature: MCP 待辦完成時間
+//
+//	Scenario: 今天完成的待辦看得到完成時間，也查得到（go-todos-mcp-events: Todo tools expose completion time / Completed today is visible）
+//	  Given 待辦 1 開始於 2026-12-08 18:24、完成於台灣時間 2026-12-09 17:29，待辦 2 是 open
+//	  When 以 done 列出，並以 mytodo_completed 查 2026-12-09
+//	  Then 待辦 1 的那行含「（完成 2026-12-09 17:29）」且在期限之後、params 之前；open 的那行沒有完成時間；mytodo_completed 列出待辦 1
+func Test_TodoTools_List_ShowsTheCompletionTime(t *testing.T) {
+	fixture := newToolsFixture(t, todo.ConnectorCatalog{})
+	// spectra-scenario: go-todos-mcp-events / Completed today is visible
+	fixture.todos.Seed(todo.Todo{
+		Title: "報價", Status: todo.StatusDone, StartAt: whenOf("2026-12-08 18:24"), DueAt: whenOf("2026-12-10"),
+		Params: pointerTo(`{"a":"b"}`), CompletedAt: completedAt(2026, 12, 9, 17, 29),
+	})
+	fixture.todos.Seed(todo.Todo{Title: "開會", Status: todo.StatusOpen})
+
+	done := fixture.tools.List(context.Background(), ListArguments{Status: pointerTo("done")})
+	active := fixture.tools.List(context.Background(), ListArguments{})
+	completed := fixture.tools.Completed(context.Background(), CompletedArguments{From: "2026-12-09"})
+
+	wantDone := "#1 [done] 報價 (開始 2026-12-08 18:24) (期限 2026-12-10) （完成 2026-12-09 17:29） params={\"a\":\"b\"}"
+	if done != wantDone || completed != wantDone {
+		t.Fatalf("done:\n%s\ncompleted:\n%s\nwant:\n%s", done, completed, wantDone)
+	}
+	if active != "#2 [open] 開會" {
+		t.Fatalf("active:\n%s", active)
+	}
+}
+
+// Feature: MCP 待辦完成時間
+//
+//	Scenario: mytodo_completed 依台灣完成日篩選，to 省略等於 from，無結果與範圍錯誤有固定文字（go-todos-mcp-events: Todo tools expose completion time / Range too long）
+//	  Given 完成於 12/8 23:30、12/9 00:10（台灣時間）與 12/9 17:29 的三筆待辦
+//	  When 查 12/9、查 12/8 到 12/9、查沒有完成的日子、查超過 42 天、from 晚於 to、from 空白
+//	  Then 12/9 只含後兩筆且新的在前；12/8 到 12/9 含三筆；無結果回「這段期間沒有完成的待辦。」；錯誤回「錯誤：…」
+func Test_TodoTools_Completed_FiltersByTaiwanDate(t *testing.T) {
+	fixture := newToolsFixture(t, todo.ConnectorCatalog{})
+	fixture.todos.Seed(todo.Todo{Title: "甲", Status: todo.StatusDone, CompletedAt: completedAt(2026, 12, 8, 23, 30)})
+	fixture.todos.Seed(todo.Todo{Title: "乙", Status: todo.StatusDone, CompletedAt: completedAt(2026, 12, 9, 0, 10)})
+	fixture.todos.Seed(todo.Todo{Title: "丙", Status: todo.StatusDone, CompletedAt: completedAt(2026, 12, 9, 17, 29)})
+	ctx := context.Background()
+
+	day := fixture.tools.Completed(ctx, CompletedArguments{From: "2026-12-09"})
+	explicitDay := fixture.tools.Completed(ctx, CompletedArguments{From: "2026-12-09", To: "2026-12-09"})
+	span := fixture.tools.Completed(ctx, CompletedArguments{From: "2026-12-08", To: "2026-12-09"})
+	none := fixture.tools.Completed(ctx, CompletedArguments{From: "2026-12-01"})
+	// spectra-scenario: go-todos-mcp-events / Range too long
+	tooLong := fixture.tools.Completed(ctx, CompletedArguments{From: "2026-10-01", To: "2026-12-09"})
+	backwards := fixture.tools.Completed(ctx, CompletedArguments{From: "2026-12-09", To: "2026-12-08"})
+	blank := fixture.tools.Completed(ctx, CompletedArguments{})
+
+	if want := "#3 [done] 丙 （完成 2026-12-09 17:29）\n#2 [done] 乙 （完成 2026-12-09 00:10）"; day != want || explicitDay != want {
+		t.Fatalf("day:\n%s\nexplicit:\n%s", day, explicitDay)
+	}
+	if strings.Count(span, "\n") != 2 || !strings.Contains(span, "#1 [done] 甲 （完成 2026-12-08 23:30）") {
+		t.Fatalf("span:\n%s", span)
+	}
+	if none != "這段期間沒有完成的待辦。" {
+		t.Fatalf("none = %q", none)
+	}
+	if tooLong != "錯誤：日期範圍不可超過 42 天" || backwards != "錯誤：from 不可晚於 to" || blank != "錯誤：from 須為 YYYY-MM-DD" {
+		t.Fatalf("tooLong = %q, backwards = %q, blank = %q", tooLong, backwards, blank)
+	}
+}
+
+// Feature: MCP 待辦完成時間
+//
+//	Scenario: mytodo_completed 給常駐大腦與短命 session，不給同事群組（go-todos-mcp-events: Todo tools expose completion time）
+//	  Given 工具清單
+//	  When 查常駐工具、短命工具與同事群組工具
+//	  Then 前兩者含 mytodo_completed，後者不含
+func Test_TodoTools_Completed_OfferedToTheBrainButNotToCoworkers(t *testing.T) {
+	for _, followupRun := range []bool{false, true} {
+		if !slices.Contains(ShortLivedTools(followupRun), "mytodo_completed") {
+			t.Errorf("ShortLivedTools(%v) lacks mytodo_completed", followupRun)
+		}
+	}
+	if !slices.Contains(ToolNames(), "mytodo_completed") {
+		t.Error("ToolNames lacks mytodo_completed")
+	}
+	if slices.Contains(CoworkerTools(), "mytodo_completed") {
+		t.Error("coworker sessions are offered mytodo_completed")
 	}
 }
 

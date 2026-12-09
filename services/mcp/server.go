@@ -77,7 +77,7 @@ func allowOnly(names []string) func(string) bool {
 func ShortLivedTools(followupRun bool) []string {
 	tools := []string{
 		"send_message", "send_file",
-		"mytodo_list", "mytodo_type_list", "memory_list", "memory_get", "memory_search", "schedule_list", "schedule_get", "followup_list",
+		"mytodo_list", "mytodo_completed", "mytodo_type_list", "memory_list", "memory_get", "memory_search", "schedule_list", "schedule_get", "followup_list",
 		"inbox_schedule_get", "inbox_summary_get", "project_list", "datetime_now", "datetime_convert", "datetime_add",
 	}
 	if followupRun {
@@ -96,7 +96,7 @@ const ServerName = "telebrain"
 // ToolNames are the tools the server provides.
 func ToolNames() []string {
 	return []string{
-		"send_message", "mytodo_add", "mytodo_list", "mytodo_update", "mytodo_type_list",
+		"send_message", "mytodo_add", "mytodo_list", "mytodo_completed", "mytodo_update", "mytodo_type_list",
 		"mytodo_start", "mytodo_complete", "mytodo_cancel",
 		"memory_add", "memory_list", "memory_get", "memory_search", "memory_update", "memory_remove",
 		"schedule_add", "schedule_list", "schedule_get", "schedule_edit", "schedule_remove", "schedule_pause", "schedule_resume", "schedule_execute",
@@ -369,9 +369,15 @@ func registerTodoTools(server *toolServer, tools *TodoTools) {
 			property{"params", paramsSchema("額外參數。鍵是連接器參數名稱，值是字串。省略表示不帶。")},
 		),
 		tools.Add)
-	register(server, "mytodo_list", "列出待辦。",
-		objectSchema(nil, property{"status", stringSchema("'active'（預設，含 open 與 doing）、'open'、'doing'、'done'、'cancelled'，或 'all' 列全部。")}),
+	register(server, "mytodo_list", "列出待辦。完成的待辦會附完成時間；要找某天完成的待辦用 mytodo_completed。",
+		objectSchema(nil, property{"status", stringSchema("'active'（預設，含 open 與 doing）、'open'、'doing'、'done'（依完成時間由新到舊，最多 50 筆）、'cancelled'，或 'all' 列全部。")}),
 		tools.List)
+	register(server, "mytodo_completed", "依完成日（台灣時間）列出已完成的待辦，判斷「今天完成」請用這個。最長 42 天。",
+		objectSchema([]string{"from"},
+			property{"from", stringSchema("起日（含），格式 'YYYY-MM-DD'。")},
+			property{"to", stringSchema("迄日（含），格式 'YYYY-MM-DD'；省略表示只查 from 那一天。")},
+		),
+		tools.Completed)
 	register(server, "mytodo_update",
 		"修改待辦的標題、內文、類型、開始時間、期限，或它連到哪張收件匣建議。省略的欄位不改；空字串清除內文、類型、開始或期限。advice_id 帶建議編號是改連到那張建議（建議已有其他待辦也照樣連上，原本連的建議會重新判斷狀態），空字串是解除連結。",
 		objectSchema([]string{"todo_id"},

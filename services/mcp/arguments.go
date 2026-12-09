@@ -62,6 +62,12 @@ type ListArguments struct {
 	Status *string `json:"status"`
 }
 
+// CompletedArguments are the arguments of mytodo_completed; To is the same day as From when empty.
+type CompletedArguments struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
 // IDArguments are the arguments of mytodo_start, mytodo_complete and mytodo_cancel.
 type IDArguments struct {
 	TodoID int64 `json:"todo_id"`

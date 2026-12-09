@@ -15,6 +15,8 @@ import (
 	typequery "telebrain/application/todotype/query"
 	"telebrain/domain/todo"
 	"telebrain/domain/todosync"
+
+	"pkg/taipei"
 )
 
 const (
@@ -31,6 +33,7 @@ type TodoTools struct {
 	setStatus   *todocommand.SetTodoStatus
 	getTodo     *todoquery.GetTodo
 	listTodos   *todoquery.ListTodosByStatus
+	listDone    *todoquery.ListCompletedTodos
 	typeCatalog *typequery.GetTypeCatalog
 	// syncSwitch decides whether the answers carry connector information.
 	syncSwitch todosync.FeatureSwitch
@@ -43,12 +46,13 @@ func NewTodoTools(
 	setStatus *todocommand.SetTodoStatus,
 	getTodo *todoquery.GetTodo,
 	listTodos *todoquery.ListTodosByStatus,
+	listDone *todoquery.ListCompletedTodos,
 	typeCatalog *typequery.GetTypeCatalog,
 	syncSwitch todosync.FeatureSwitch,
 ) *TodoTools {
 	return &TodoTools{
 		createTodo: createTodo, updateTodo: updateTodo, setStatus: setStatus,
-		getTodo: getTodo, listTodos: listTodos, typeCatalog: typeCatalog,
+		getTodo: getTodo, listTodos: listTodos, listDone: listDone, typeCatalog: typeCatalog,
 		syncSwitch: syncSwitch,
 	}
 }
@@ -96,6 +100,29 @@ func (tools *TodoTools) List(ctx context.Context, arguments ListArguments) strin
 	lines := make([]string, 0, len(rows))
 	for _, row := range rows {
 		lines = append(lines, formatTodoLine(row))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// Completed answers with one line per todo completed within the Taiwan date range (To is From when empty), newest first.
+func (tools *TodoTools) Completed(ctx context.Context, arguments CompletedArguments) string {
+	to := arguments.To
+	if to == "" {
+		to = arguments.From
+	}
+	rows, err := tools.listDone.Handle(ctx, tododto.ListCompletedInput{From: arguments.From, To: to})
+	var invalidRange *tododto.InvalidRangeError
+	switch {
+	case errors.As(err, &invalidRange):
+		return "錯誤：" + invalidRange.Message
+	case err != nil:
+		return "錯誤：" + err.Error()
+	case len(rows) == 0:
+		return "這段期間沒有完成的待辦。"
+	}
+	lines := make([]string, 0, len(rows))
+	for _, row := range rows {
+		lines = append(lines, formatTodoLine(row.Todo))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -328,7 +355,10 @@ func validStatusList() string {
 	return "'open'、'doing'、'done'、'cancelled'"
 }
 
-// formatTodoLine is one line of mytodo_list.
+// completedLayout is the completion time of a todo line, in Taiwan time.
+const completedLayout = "2006-01-02 15:04"
+
+// formatTodoLine is one line of mytodo_list and mytodo_completed.
 func formatTodoLine(row todo.Todo) string {
 	line := fmt.Sprintf("#%d [%s] %s", row.ID, row.Status, row.DisplayTitle())
 	if row.TypeName != nil && *row.TypeName != "" {
@@ -339,6 +369,9 @@ func formatTodoLine(row todo.Todo) string {
 	}
 	if row.DueAt != nil {
 		line += fmt.Sprintf(" (期限 %s)", row.DueAt.String())
+	}
+	if row.CompletedAt != nil {
+		line += " （完成 " + taipei.In(*row.CompletedAt).Format(completedLayout) + "）"
 	}
 	if row.Params != nil && *row.Params != "" {
 		line += " params=" + *row.Params
