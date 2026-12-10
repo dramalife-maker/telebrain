@@ -268,6 +268,7 @@ function savedMemoryCard(advice, memory, isLast) {
 function renderAdviceMemo(advice) {
   const root = el('inbox-memo-root');
   if (!root || currentAdviceId !== advice.id) return;
+  const restoreFocus = holdMemoFocus();
   root.replaceChildren();
   const state = adviceMemoState(advice);
   const saved = adviceHasSavedMemory(advice);
@@ -314,6 +315,7 @@ function renderAdviceMemo(advice) {
     card.appendChild(error);
   }
   root.appendChild(card);
+  restoreFocus();
 }
 async function saveAdviceMemo(advice) {
   const state = adviceMemoState(advice);

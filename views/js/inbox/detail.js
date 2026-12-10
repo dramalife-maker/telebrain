@@ -708,27 +708,34 @@ function renderAdviceDetail(advice, container, tz) {
   const restoreMemoFocus = currentAdviceId === advice.id ? holdMemoFocus() : () => {};
   currentAdviceId = advice.id;
   currentAdviceItem = advice;
-  container.replaceChildren();
-
-  const backBtn = document.createElement('button');
-  backBtn.type = 'button';
-  backBtn.className = 'drill-back';
-  decorateButton(backBtn, { icon: 'chevron-left', label: '收件匣' });
-  backBtn.dataset.tipAlign = 'start';
-  container.appendChild(backBtn);
-
-  const layout = document.createElement('div');
-  layout.className = 'inbox-advice-layout';
 
   const mainCol = document.createElement('div');
   mainCol.className = 'inbox-detail-main';
 
-  const asideCol = document.createElement('div');
-  asideCol.id = 'inbox-thread-root';
-  asideCol.className = 'inbox-detail-aside';
+  // 同一張建議重畫時只換主欄；討論面板必須留在畫面上，輸入中的文字、焦點與組字才會保留
+  const keptAside = container.querySelector(`#inbox-thread-root[data-advice-id="${advice.id}"]`);
+  if (keptAside) {
+    keptAside.previousElementSibling.replaceWith(mainCol);
+  } else {
+    container.replaceChildren();
 
-  layout.append(mainCol, asideCol);
-  container.appendChild(layout);
+    const backBtn = document.createElement('button');
+    backBtn.type = 'button';
+    backBtn.className = 'drill-back';
+    decorateButton(backBtn, { icon: 'chevron-left', label: '收件匣' });
+    backBtn.dataset.tipAlign = 'start';
+    container.appendChild(backBtn);
+
+    const layout = document.createElement('div');
+    layout.className = 'inbox-advice-layout';
+
+    const asideCol = document.createElement('div');
+    asideCol.id = 'inbox-thread-root';
+    asideCol.className = 'inbox-detail-aside';
+
+    layout.append(mainCol, asideCol);
+    container.appendChild(layout);
+  }
 
   // 1. 標題與來源
   const head = document.createElement('div');

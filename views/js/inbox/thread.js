@@ -182,6 +182,9 @@ async function renderAdviceThread(adviceId) {
   activeThreadAdviceId = adviceId;
   const root = el('inbox-thread-root');
   if (!root) return;
+  // 面板已屬於這張建議時只重讀討論
+  if (root.dataset.adviceId === String(adviceId)) return refreshAdviceThread();
+  root.dataset.adviceId = String(adviceId);
 
   root.replaceChildren();
 

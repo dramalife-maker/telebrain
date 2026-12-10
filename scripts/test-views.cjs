@@ -10274,6 +10274,67 @@ async function check(name, body) {
       return { thread, sends, options };
     };
 
+    // 觸發一次收件匣即時事件，等詳情主欄換新、代問按鈕回來
+    const redrawAdviceDetail = async page => {
+      await page.evaluate(() => { document.querySelector('.inbox-detail-main').dataset.before = '1'; window.__emitLiveEvent('inbox'); });
+      await page.waitForFunction(() => { const main = document.querySelector('.inbox-detail-main'); return main && !main.dataset.before; });
+      await page.locator('#inbox-advice-ask-0').waitFor();
+    };
+    const focused = page => page.evaluate(() => { const node = document.activeElement; return [node.id, node.value, node.selectionStart, node.selectionEnd, node.dataset.before]; });
+
+    await check('typing in an advice survives a live redraw and stays with that advice', async () => {
+      const server = adviceSendServer();
+      server.options.inbox.advice.push({ id: 21, chat_title: '客戶群', summary: '另一張建議', next_step: '回覆', questions: [], reply_draft: '草稿二', expired: false });
+      server.options.inbox.pending_count = 2;
+      const { context, page, errors } = await fixture(browser, server.options);
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
+      await page.locator('#inbox-advice-ask-0').waitFor();
+
+      const input = page.locator('#inbox-thread-input');
+      await input.fill('打到一半的回覆');
+      await input.evaluate(node => { node.setSelectionRange(2, 4); node.dataset.before = '1'; });
+      await redrawAdviceDetail(page);
+      assert.deepEqual(await focused(page), ['inbox-thread-input', '打到一半的回覆', 2, 4, '1'], 'the discussion box keeps its text, focus and selection');
+      assert.equal(await page.locator('.inbox-detail-main').count(), 1);
+
+      await page.locator('#inbox-advice-ask-0').click();
+      const dialog = page.locator('#advice-send-text');
+      await dialog.fill('改到一半的問題');
+      await dialog.evaluate(node => { node.setSelectionRange(1, 3); node.dataset.before = '1'; });
+      await redrawAdviceDetail(page);
+      assert.deepEqual(await focused(page), ['advice-send-text', '改到一半的問題', 1, 3, '1'], 'the send dialog keeps its text, focus and selection');
+      await page.locator('#advice-send-cancel').click();
+
+      await page.locator('#inbox-list-items [data-section="advice-21"]').click();
+      await page.waitForFunction(() => document.querySelector('#inbox-thread-root')?.dataset.adviceId === '21');
+      assert.equal(await input.inputValue(), '', 'the text typed for one advice does not follow to another');
+      await page.locator('#inbox-list-items [data-section="advice-20"]').click();
+      await page.waitForFunction(() => document.querySelector('#inbox-thread-root')?.dataset.adviceId === '20');
+      assert.equal(await input.inputValue(), '');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('a live redraw keeps the cursor in the form of another memo', async () => {
+      const memories = [{ id: 232, content: 'x', title: null, display_title: 'x', tag: null, expired: false, chat_id: null, is_global: true, expires_at: null, source_advice_id: 212 }];
+      const { context, page, errors } = await openAdvice('advice-212', [memoAdvice(212, { memories: [{ id: 232, display_title: 'x' }] })], { memories });
+      await page.locator('#inbox-memo-more').click();
+      const title = page.locator('#inbox-memo-card .inbox-memo-input-title');
+      await title.fill('打到一半');
+      await title.evaluate(node => node.setSelectionRange(1, 1));
+      // 重畫畫一次表單，重讀記憶回來再畫一次
+      await page.evaluate(() => {
+        window.__memoCards = 0;
+        new MutationObserver(records => records.forEach(record => record.addedNodes.forEach(node => { if (node.id === 'inbox-memo-card') window.__memoCards++; })))
+          .observe(document.getElementById('inbox-detail'), { childList: true, subtree: true });
+        window.__emitLiveEvent('inbox');
+      });
+      await page.waitForFunction(() => window.__memoCards >= 2);
+      assert.deepEqual(await page.evaluate(() => [document.activeElement.value, document.activeElement.selectionStart]), ['打到一半', 1]);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
     // spectra-scenario: advice-send / Disabled by default
     await check('advice send buttons are not shown while the discussion has no send target', async () => {
       const server = adviceSendServer({ send: null });
