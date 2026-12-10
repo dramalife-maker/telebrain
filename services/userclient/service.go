@@ -121,7 +121,7 @@ func (consumer LogConsumer) Observe(ctx context.Context, message userclient.Obse
 		"chat_id", message.ChatID, "message_id", message.MessageID, "is_group", message.IsGroup, "outgoing", message.Outgoing,
 		"thread_id", optionalValue(message.ThreadID), "chat_title", optionalValue(message.ChatTitle), "mentions_operator", message.MentionsOperator,
 		"replies_to_operator", message.RepliesToOperator, "mentioned", message.Mentioned,
-		"has_at", message.HasAt, "entity_kinds", strings.Join(message.EntityKinds, ","),
+		"has_at", message.HasAt, "entity_kinds", strings.Join(message.EntityKinds, ","), "media_kind", optionalValue(message.MediaKind),
 		"captured", consumer.Captured != nil && consumer.Captured(ctx, message))
 }
 
