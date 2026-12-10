@@ -92,7 +92,7 @@ func (controller *Controller) Create(req *handler.BodyRequest[dto.CreateRequest]
 		title, content = content, ""
 	}
 	id, err := controller.createTodo.Handle(req.Ctx.Context(), applicationdto.CreateTodoInput{
-		Title: title, Content: content, TypeID: req.Body.TypeID, StartAt: req.Body.StartAt, DueAt: req.Body.DueAt,
+		Status: req.Body.Status, Title: title, Content: content, TypeID: req.Body.TypeID, StartAt: req.Body.StartAt, DueAt: req.Body.DueAt,
 		Params: req.Body.Params, Source: applicationdto.Source{Manual: true},
 	})
 	if err != nil {

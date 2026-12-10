@@ -483,8 +483,8 @@ async function loadPlanningData(monthDate, scope = 'calendar') {
 
 function selectOverviewDate(dateText) {
   planningSelectedDate = dateText;
-  qaChosenDate = undefined;
-  if (typeof updateQuickAddDates === 'function') updateQuickAddDates();
+  qaChosenDue = null;
+  if (typeof syncQuickAddDue === 'function') syncQuickAddDue();
   if (typeof renderOverviewWeekStrip === 'function') renderOverviewWeekStrip();
   renderOverviewTodos();
 }
@@ -533,8 +533,8 @@ async function refreshOverviewPlanning() {
 
 function selectCalendarDate(dateText) {
   planningSelectedDate = dateText;
-  qaChosenDate = undefined;
-  if (typeof updateQuickAddDates === 'function') updateQuickAddDates();
+  qaChosenDue = null;
+  if (typeof syncQuickAddDue === 'function') syncQuickAddDue();
   syncAddTodoDefaults();
   renderMonthCal(el('calendar-grid'), planningMonth, planningSelectedDate, selectCalendarDate);
   renderCalendarDetails();

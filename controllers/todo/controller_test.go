@@ -321,3 +321,26 @@ func Test_Controller_Patch_IgnoresUnknownFieldsAndKeepsSQLTextAsTitle(t *testing
 		t.Fatalf("status %d body %s todo %+v", status, body, got)
 	}
 }
+
+// Feature: 控制台待辦寫入
+//
+//	Scenario: 新增時可帶狀態 open 或 doing，其他回 400（daily-planning: Quick add todo）
+//	  Given 一個空的待辦清單
+//	  When POST 帶 status doing、done
+//	  Then doing 建立進行中的待辦；done 回 400「狀態不正確」那類訊息且沒有寫入
+//
+// spectra-scenario: daily-planning / Form submits all fields
+func Test_Controller_Create_Status(t *testing.T) {
+	app, todos := newApp(t)
+
+	doingStatus, _ := send(t, app, http.MethodPost, "/api/todos", `{"title":"報價單","status":"doing"}`)
+	doneStatus, doneBody := send(t, app, http.MethodPost, "/api/todos", `{"title":"報價單","status":"done"}`)
+
+	row, err := todos.Get(t.Context(), 1)
+	if doingStatus != http.StatusCreated || err != nil || row.Status != todo.StatusDoing {
+		t.Fatalf("doing: %d, row %+v (%v)", doingStatus, row, err)
+	}
+	if _, missing := todos.Get(t.Context(), 2); doneStatus != http.StatusBadRequest || !strings.Contains(doneBody, `"ok":false`) || missing == nil {
+		t.Fatalf("done: %d %s", doneStatus, doneBody)
+	}
+}

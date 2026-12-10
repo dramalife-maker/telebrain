@@ -23,6 +23,8 @@ const (
 
 // Draft is a validated new todo.
 type Draft struct {
+	// Status is the status the todo starts with; "" is open.
+	Status     string
 	Title      string
 	Content    string
 	TypeID     *int64

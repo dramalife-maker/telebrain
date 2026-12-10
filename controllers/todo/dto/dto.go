@@ -160,6 +160,8 @@ func NewCompletedResponse(rows []applicationdto.CompletedTodo) CompletedResponse
 
 // CreateRequest is the body of POST /api/todos.
 type CreateRequest struct {
+	// Status is "open" or "doing"; omitted is open.
+	Status  *string           `json:"status"`
 	Title   string            `json:"title"`
 	Content string            `json:"content"`
 	TypeID  *int64            `json:"type_id"`

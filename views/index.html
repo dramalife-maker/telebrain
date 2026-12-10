@@ -1204,12 +1204,41 @@
   </div>
   <div id="quick-add-container" class="quick-add-container" hidden>
     <div role="dialog" aria-label="新增待辦" id="quick-add-card" class="quick-add-card" hidden>
-      <label for="qa-content" class="quick-add-title">新增待辦</label>
-      <textarea id="qa-content" placeholder="例如：週六前還投影機" rows="2"></textarea>
-      <p id="qa-error" class="planning-error" hidden></p>
-      <div role="radiogroup" aria-label="日期" id="qa-dates" class="quick-add-dates"></div>
+      <h2 class="quick-add-title">新增待辦</h2>
+      <div class="qa-field">
+        <label for="qa-title">標題</label>
+        <input id="qa-title" type="text" autocomplete="off" placeholder="例如：週六前還投影機">
+      </div>
+      <div class="qa-row">
+        <div class="qa-field">
+          <span id="qa-status-label">狀態</span>
+          <div id="qa-status" class="qa-seg" role="group" aria-labelledby="qa-status-label">
+            <button type="button" data-status="open" aria-pressed="true">未開始</button>
+            <button type="button" data-status="doing" aria-pressed="false">進行中</button>
+          </div>
+        </div>
+        <div class="qa-field">
+          <label for="qa-type">類型</label>
+          <select id="qa-type"><option value="">一般</option></select>
+        </div>
+      </div>
+      <div class="qa-row">
+        <div class="qa-field">
+          <label for="qa-start">開始<span class="qa-optional">（選填）</span></label>
+          <input id="qa-start" type="datetime-local">
+        </div>
+        <div class="qa-field">
+          <label for="qa-due">期限</label>
+          <input id="qa-due" type="date">
+        </div>
+      </div>
+      <div class="qa-field">
+        <label for="qa-content">內文<span class="qa-optional">（選填）</span></label>
+        <textarea id="qa-content" rows="10" placeholder="細節、連結、備註"></textarea>
+      </div>
+      <p id="qa-error" class="planning-error" role="alert" hidden></p>
       <div class="quick-add-footer">
-        <span class="quick-add-hint">Enter 新增 · Esc 關閉</span>
+        <span class="quick-add-hint">Ctrl+Enter 新增 · Esc 關閉</span>
         <div class="quick-add-actions">
           <button type="button" id="qa-cancel" class="quick-add-cancel btn-icon-text tone-danger"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-x"/></svg><span class="btn-label">取消</span></button>
           <button type="button" id="qa-submit" class="quick-add-submit btn-icon-text" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg><span class="btn-label">新增</span></button>

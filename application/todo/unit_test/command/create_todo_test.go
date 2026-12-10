@@ -152,3 +152,66 @@ func Test_CreateTodo_Handle_StoresParams_AndSkipsPublishOnFailure(t *testing.T) 
 		t.Fatalf("err=%v published=%v", err, failingPublisher.Topics())
 	}
 }
+
+// Feature: 新增待辦
+//
+//	Scenario: 可直接建立進行中的待辦；沒給開始時間就用現在（daily-planning: Quick add todo）
+//	  Given 省略狀態、open、doing、doing 且帶開始時間的輸入
+//	  When 呼叫 CreateTodo
+//	  Then 前兩者是未開始且沒有開始時間；第三者進行中、開始時間是現在；第四者保留給的開始時間
+//
+// spectra-scenario: daily-planning / Form submits all fields
+func Test_CreateTodo_Handle_Status_Table(t *testing.T) {
+	tests := []struct {
+		name       string
+		status     *string
+		startAt    *string
+		wantStatus string
+		wantStart  string
+	}{
+		{name: "omitted", wantStatus: todo.StatusOpen},
+		{name: "open", status: pointerTo("open"), wantStatus: todo.StatusOpen},
+		{name: "doing", status: pointerTo("doing"), wantStatus: todo.StatusDoing, wantStart: todo.StartWhenBecomingDoing(todo.StatusOpen, todo.StatusDoing, nil, fixedNow).String()},
+		{name: "doing with a start", status: pointerTo("doing"), startAt: pointerTo("2026-11-01"), wantStatus: todo.StatusDoing, wantStart: "2026-11-01"},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			handler, repository, _ := newCreate()
+
+			id, err := handler.Handle(context.Background(), dto.CreateTodoInput{Title: "報價單", Status: testCase.status, StartAt: testCase.startAt})
+
+			if err != nil {
+				t.Fatalf("Handle: %v", err)
+			}
+			stored, _ := repository.Get(context.Background(), id)
+			start := ""
+			if stored.StartAt != nil {
+				start = stored.StartAt.String()
+			}
+			if stored.Status != testCase.wantStatus || start != testCase.wantStart {
+				t.Fatalf("status %q start %q, want %q %q", stored.Status, start, testCase.wantStatus, testCase.wantStart)
+			}
+		})
+	}
+}
+
+// Feature: 新增待辦
+//
+//	Scenario: 只能建立未開始或進行中（daily-planning: Quick add todo）
+//	  Given 狀態是 done、cancelled、空字串或其他字
+//	  When 呼叫 CreateTodo
+//	  Then 回 ErrInvalidStatus，沒有寫入
+func Test_CreateTodo_Handle_RefusesOtherStatuses(t *testing.T) {
+	for _, status := range []string{"done", "cancelled", "", "later"} {
+		handler, repository, publisher := newCreate()
+
+		_, err := handler.Handle(context.Background(), dto.CreateTodoInput{Title: "a", Status: &status})
+
+		if !errors.Is(err, todo.ErrInvalidStatus) {
+			t.Errorf("status %q: error = %v", status, err)
+		}
+		if stored, _ := repository.ListByStatus(context.Background(), "", 10); len(stored) != 0 || len(publisher.Topics()) != 0 {
+			t.Errorf("status %q: stored %d, published %v", status, len(stored), publisher.Topics())
+		}
+	}
+}

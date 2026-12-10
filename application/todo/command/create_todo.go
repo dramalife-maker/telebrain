@@ -42,6 +42,14 @@ func (command *CreateTodo) Handle(ctx context.Context, input dto.CreateTodoInput
 		return 0, err
 	}
 
+	status := todo.StatusOpen
+	if input.Status != nil {
+		status = *input.Status
+	}
+	if status != todo.StatusOpen && status != todo.StatusDoing {
+		return 0, todo.ErrInvalidStatus
+	}
+
 	// 2. 驗證時間與類型
 	startAt, err := todo.NormalizeWhen(input.StartAt)
 	if err != nil {
@@ -67,9 +75,11 @@ func (command *CreateTodo) Handle(ctx context.Context, input dto.CreateTodoInput
 	}
 
 	// 4. 寫入並發布
+	now := command.now()
 	draft := todo.Draft{
-		Title: title, Content: strings.TrimSpace(input.Content), TypeID: input.TypeID,
-		StartAt: startAt, DueAt: dueAt, SourceType: sourceType, Source: source, Params: encodedParams, At: command.now(),
+		Status: status,
+		Title:  title, Content: strings.TrimSpace(input.Content), TypeID: input.TypeID,
+		StartAt: todo.StartWhenBecomingDoing(todo.StatusOpen, status, startAt, now), DueAt: dueAt, SourceType: sourceType, Source: source, Params: encodedParams, At: now,
 	}
 	if sourceType != nil && *sourceType == dto.SourceInboxAdvice {
 		draft.AdviceID = input.Source.AdviceID

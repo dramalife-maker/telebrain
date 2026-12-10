@@ -230,3 +230,22 @@ func Test_TodoRepository_StoresTimesWithOffset(t *testing.T) {
 		t.Fatalf("row with a clock = %+v", row)
 	}
 }
+
+// Feature: 待辦儲存
+//
+//	Scenario: 草稿指定的狀態照存，沒指定是未開始（daily-planning: Quick add todo）
+//	  Given 一筆指定 doing 的草稿與一筆沒指定的
+//	  When 寫入後讀回
+//	  Then 分別是 doing 與 open
+func Test_TodoRepository_Create_StoresTheStatus(t *testing.T) {
+	ctx, _, todos, _ := newTodoFixture(t)
+
+	doing, doingErr := todos.Create(ctx, todo.Draft{Title: "a", Status: todo.StatusDoing, At: testNow})
+	plain, plainErr := todos.Create(ctx, todo.Draft{Title: "b", At: testNow})
+
+	first, _ := todos.Get(ctx, doing)
+	second, _ := todos.Get(ctx, plain)
+	if doingErr != nil || plainErr != nil || first.Status != todo.StatusDoing || second.Status != todo.StatusOpen {
+		t.Fatalf("statuses %q %q (%v %v)", first.Status, second.Status, doingErr, plainErr)
+	}
+}

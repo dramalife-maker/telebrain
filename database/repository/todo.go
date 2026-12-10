@@ -79,8 +79,12 @@ func NewTodoRepository(db *gorm.DB) *TodoRepository {
 
 // Create implements todo.Repository: the todo and the link of its advice are one transaction.
 func (repository *TodoRepository) Create(ctx context.Context, draft todo.Draft) (int64, error) {
+	status := draft.Status
+	if status == "" {
+		status = todo.StatusOpen
+	}
 	row := models.Todo{
-		Title: draft.Title, Content: draft.Content, Status: todo.StatusOpen,
+		Title: draft.Title, Content: draft.Content, Status: status,
 		DueAt: whenToModel(draft.DueAt), StartAt: whenToModel(draft.StartAt), TypeID: draft.TypeID,
 		SourceType: draft.SourceType, Source: draft.Source, Params: draft.Params,
 		CreatedAt: models.Time{Time: draft.At}, UpdatedAt: models.Time{Time: draft.At},

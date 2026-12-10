@@ -27,21 +27,6 @@ function todoStartLabel(todo) {
   return month + '/' + day + time + ' 開始';
 }
 
-// 第一個非空白行是 title，其後各行 trim 後是 content。
-function splitTodoDraft(text) {
-  const lines = String(text || '').replace(/\r\n/g, '\n').split('\n');
-  let title = '';
-  let index = 0;
-  for (; index < lines.length; index++) {
-    if (lines[index].trim()) {
-      title = lines[index].trim();
-      index += 1;
-      break;
-    }
-  }
-  return { title, content: lines.slice(index).join('\n').trim() };
-}
-
 function appendTodoRowDetails(main, todo) {
   const title = document.createElement('button');
   title.type = 'button';
@@ -172,78 +157,47 @@ el('calendar-today').addEventListener('click', async () => {
 });
 
 // ---- 快速新增 (Quick Add) ----
-let qaChosenDate = undefined;
+// 使用者改過的期限；null 表示跟著目前選取的日子。
+let qaChosenDue = null;
 let qaSubmitting = false;
 
-function getTomorrowDateString() {
-  const base = parseYmd(planningToday) || new Date();
-  const d = new Date(base.getFullYear(), base.getMonth(), base.getDate() + 1);
-  return ymd(d);
+function syncQuickAddDue() {
+  const input = el('qa-due');
+  if (input && qaChosenDue === null) input.value = planningSelectedDate || planningToday || ymd(new Date());
 }
 
-function updateQuickAddDates() {
-  const container = el('qa-dates');
-  if (!container) return;
-  container.innerHTML = '';
-
-  const todayStr = planningToday || ymd(new Date());
-  const tomorrowStr = getTomorrowDateString();
-  const selectedStr = planningSelectedDate;
-
-  const opts = [
-    [todayStr, '今天'],
-    [tomorrowStr, '明天'],
-  ];
-
-  if (selectedStr && selectedStr !== todayStr && selectedStr !== tomorrowStr) {
-    const parts = selectedStr.split('-');
-    const label = (parts.length === 3 ? parseInt(parts[1], 10) + '/' + parseInt(parts[2], 10) : selectedStr);
-    opts.push([selectedStr, label]);
+function selectQuickAddStatus(status) {
+  for (const button of el('qa-status').querySelectorAll('button')) {
+    button.setAttribute('aria-pressed', button.dataset.status === status ? 'true' : 'false');
   }
-  opts.push(['', '沒有日期']);
+}
 
-  if (qaChosenDate === undefined) {
-    if (selectedStr) {
-      qaChosenDate = selectedStr;
-    } else {
-      qaChosenDate = todayStr;
-    }
-  }
+// 類型選項同編輯視窗；「一般」是沒有類型。
+async function fillQuickAddTypes() {
+  await loadTodoEditorCatalog();
+  const select = el('qa-type');
+  const chosen = select.value;
+  select.replaceChildren(new Option('一般', ''), ...todoEditorTypes.filter(type => type && type.id != null).map(type => new Option(String(type.name || ''), String(type.id))));
+  select.value = [...select.options].some(option => option.value === chosen) ? chosen : '';
+}
 
-  const hasChoice = opts.some(([val]) => val === qaChosenDate);
-  if (!hasChoice) {
-    qaChosenDate = selectedStr || todayStr;
-  }
-
-  for (const [val, label] of opts) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    const checked = qaChosenDate === val;
-    btn.className = 'qa-date-btn' + (checked ? ' selected' : '');
-    btn.dataset.date = val;
-    btn.setAttribute('role', 'radio');
-    btn.setAttribute('aria-checked', checked ? 'true' : 'false');
-    btn.textContent = label;
-    btn.addEventListener('click', () => {
-      qaChosenDate = val;
-      updateQuickAddDates();
-    });
-    container.appendChild(btn);
-  }
+// 選到的類型是否有要填的參數；一般不算。
+function quickAddTypeHasParams(typeId) {
+  if (!typeId || todoSyncFeature === false) return false;
+  const connector = connectorForTodoType(typeId);
+  return !!(connector && Array.isArray(connector.params) && connector.params.length);
 }
 
 function openQuickAdd() {
   const card = el('quick-add-card');
   const btn = el('quick-add-btn');
-  const textarea = el('qa-content');
   if (!card || !btn) return;
   card.hidden = false;
   btn.setAttribute('aria-expanded', 'true');
-  updateQuickAddDates();
-  if (textarea) {
-    textarea.focus();
-    updateQaSubmitState();
-  }
+  syncQuickAddDue();
+  fillQuickAddTypes();
+  el('qa-title').focus();
+  updateQaSubmitState();
   const smooth = window.matchMedia('(prefers-reduced-motion: no-preference)').matches;
   card.scrollIntoView({ block: 'nearest', behavior: smooth ? 'smooth' : 'auto' });
 }
@@ -265,23 +219,36 @@ function toggleQuickAdd() {
 }
 
 function updateQaSubmitState() {
-  const textarea = el('qa-content');
+  const title = el('qa-title');
   const submit = el('qa-submit');
-  if (textarea && submit) {
-    submit.disabled = qaSubmitting || !textarea.value.trim();
+  if (title && submit) {
+    submit.disabled = qaSubmitting || !title.value.trim();
   }
 }
 
-async function submitQuickAdd() {
-  const textarea = el('qa-content');
-  const errEl = el('qa-error');
-  if (!textarea || qaSubmitting) return;
-  const draft = splitTodoDraft(textarea.value);
-  if (!draft.title) return;
+function quickAddPayload() {
+  const status = el('qa-status').querySelector('[aria-pressed="true"]').dataset.status;
+  const payload = { title: el('qa-title').value.trim(), content: el('qa-content').value.trim(), status };
+  const typeId = el('qa-type').value;
+  const start = el('qa-start').value;
+  const due = el('qa-due').value;
+  if (typeId) payload.type_id = Number(typeId);
+  if (start) payload.start_at = start.replace('T', ' ');
+  if (due) payload.due_at = due;
+  return payload;
+}
 
-  const due_at = qaChosenDate || undefined;
-  const payload = { title: draft.title, content: draft.content };
-  if (due_at) payload.due_at = due_at;
+function clearQuickAdd() {
+  for (const id of ['qa-title', 'qa-content', 'qa-start', 'qa-type']) el(id).value = '';
+  selectQuickAddStatus('open');
+  qaChosenDue = null;
+}
+async function submitQuickAdd() {
+  const errEl = el('qa-error');
+  if (!el('qa-title') || qaSubmitting) return;
+  const payload = quickAddPayload();
+  if (!payload.title) return;
+  const needsParams = quickAddTypeHasParams(el('qa-type').value);
 
   qaSubmitting = true;
   updateQaSubmitState();
@@ -300,8 +267,7 @@ async function submitQuickAdd() {
       return;
     }
 
-    textarea.value = '';
-    qaChosenDate = undefined;
+    clearQuickAdd();
     if (errEl) errEl.hidden = true;
     closeQuickAdd();
 
@@ -313,13 +279,15 @@ async function submitQuickAdd() {
       await refreshCalendarTool();
     }
 
-    showTodoToast(`已新增「${draft.title}」`, async () => {
+    showTodoToast(`已新增「${payload.title}」`, async () => {
       if (newId) {
         await changeTodoStatus(newId, 'cancelled');
         if (activeTool === 'overview') await refreshOverviewPlanning();
         else if (activeTool === 'calendar') await refreshCalendarTool();
       }
     });
+    // 有參數的類型接著開編輯視窗填寫
+    if (needsParams && newId) await openTodoEditor(newId);
   } catch (err) {
     if (errEl) {
       errEl.textContent = err.message || '新增待辦失敗';
@@ -436,20 +404,24 @@ if (el('qa-cancel')) {
 if (el('qa-submit')) {
   el('qa-submit').addEventListener('click', submitQuickAdd);
 }
-if (el('qa-content')) {
-  el('qa-content').addEventListener('input', updateQaSubmitState);
-  el('qa-content').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      if (!el('qa-submit').disabled) {
-        submitQuickAdd();
-      }
-    } else if (e.key === 'Escape') {
+if (el('quick-add-card')) {
+  el('qa-title').addEventListener('input', updateQaSubmitState);
+  el('qa-due').addEventListener('input', () => { qaChosenDue = el('qa-due').value; });
+  el('qa-status').addEventListener('click', event => {
+    const button = event.target.closest('button[data-status]');
+    if (button) selectQuickAddStatus(button.dataset.status);
+  });
+  // Ctrl／Cmd+Enter 在任一欄位送出；單按 Enter 不送出
+  el('quick-add-card').addEventListener('keydown', event => {
+    if (event.isComposing) return;
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      submitQuickAdd();
+    } else if (event.key === 'Escape') {
       closeQuickAdd();
     }
   });
 }
-
 // 編輯對話框。欄位只填 GET /api/todos/{id} 取回的資料；PATCH 只帶和它不同的欄位，清空的文字、類型或日期送 null。
 let todoEditorTodo = null;
 // 正在讀取、還沒打開的那一次開啟 { id, tool }；null 為沒有。較新的開啟會取代它。

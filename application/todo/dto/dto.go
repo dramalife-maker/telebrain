@@ -40,6 +40,8 @@ type Source struct {
 
 // CreateTodoInput is a new todo. Title is required; Params is merged into empty parameters.
 type CreateTodoInput struct {
+	// Status is "open" or "doing"; nil is open.
+	Status  *string
 	Title   string
 	Content string
 	TypeID  *int64

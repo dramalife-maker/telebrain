@@ -46,8 +46,12 @@ func (repository *Todos) Create(_ context.Context, draft todo.Draft) (int64, err
 	if repository.FailWith != nil {
 		return 0, repository.FailWith
 	}
+	status := draft.Status
+	if status == "" {
+		status = todo.StatusOpen
+	}
 	return repository.Seed(todo.Todo{
-		Title: draft.Title, Content: draft.Content, Status: todo.StatusOpen, DueAt: draft.DueAt, StartAt: draft.StartAt,
+		Title: draft.Title, Content: draft.Content, Status: status, DueAt: draft.DueAt, StartAt: draft.StartAt,
 		TypeID: draft.TypeID, SourceType: draft.SourceType, Source: draft.Source, Params: draft.Params,
 	}), nil
 }

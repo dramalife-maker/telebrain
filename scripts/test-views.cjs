@@ -4001,12 +4001,12 @@ async function check(name, body) {
           return route.fulfill({ json: { ok: true, id: 999 } });
         });
         if (entry === 'quick') await page.locator('#quick-add-btn').click();
-        const selector = entry === 'quick' ? '#qa-content' : `#${entry}-inline-add`;
+        const selector = entry === 'quick' ? '#qa-title' : `#${entry}-inline-add`;
         await page.locator(selector).fill('只新增一次');
-        await page.locator(selector).evaluate(input => {
-          input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-          input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-        });
+        await page.locator(selector).evaluate((input, ctrlKey) => {
+          input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey, bubbles: true }));
+          input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey, bubbles: true }));
+        }, entry === 'quick');
         await page.waitForTimeout(100);
         assert.equal(posts, 1, 'two Enter presses must produce only one POST');
         release();
@@ -5271,14 +5271,9 @@ async function check(name, body) {
       assert.equal(await preview.textContent(), '報價單');
 
       await page.locator('#quick-add-btn').click();
-      const textarea = page.locator('#qa-content');
-      await textarea.click();
-      await page.keyboard.type('報價單');
-      await page.keyboard.down('Shift');
-      await page.keyboard.press('Enter');
-      await page.keyboard.up('Shift');
-      await page.keyboard.type('記得附上運費');
-      await page.keyboard.press('Enter');
+      await page.locator('#qa-title').fill('報價單');
+      await page.locator('#qa-content').fill('記得附上運費');
+      await page.keyboard.press('Control+Enter');
       await page.waitForFunction(() => document.getElementById('todo-toast-text')?.textContent.includes('報價單'));
       assert.equal(posts.at(-1).title, '報價單');
       assert.equal(posts.at(-1).content, '記得附上運費');
@@ -6185,8 +6180,7 @@ async function check(name, body) {
         await page.locator(`${dateRoot} [aria-label="${testDate}"]`).click();
         await page.locator('#quick-add-btn').click();
         assert(await page.locator('#quick-add-card').isVisible());
-        const selectedDateOption = page.locator('#qa-dates button.selected');
-        assert.equal(await selectedDateOption.getAttribute('data-date'), testDate);
+        assert.equal(await page.locator('#qa-due').inputValue(), testDate);
         await page.locator('#qa-cancel').click();
       }
       assert.equal(await page.locator('#calendar-undated-group').evaluate(e => e.open), false);
@@ -6203,10 +6197,10 @@ async function check(name, body) {
         const gridSel = tool === 'overview' ? '#overview-week-days' : '#calendar-grid';
         await page.locator(`${gridSel} [aria-label="${testDate}"]`).click();
         await page.locator('#quick-add-btn').click();
-        await page.locator('#qa-content').fill('新增日期測試');
+        await page.locator('#qa-title').fill('新增日期測試');
         await page.locator('#qa-submit').click();
         await page.waitForFunction(() => !document.getElementById('quick-add-card') || document.getElementById('quick-add-card').hidden);
-        assert.deepEqual(calls.at(-1).body, { title: '新增日期測試', content: '', due_at: testDate });
+        assert.deepEqual(calls.at(-1).body, { title: '新增日期測試', content: '', status: 'open', due_at: testDate });
       }
       const undated = page.locator('#calendar-undated-group summary');
       await undated.focus();
@@ -6219,57 +6213,103 @@ async function check(name, body) {
       await context.close();
     });
 
-    await check('quick add todo supports keyboard navigation, four date options, and preserves input on failure', async () => {
-      const { context, page, calls, errors } = await fixture(browser, { planning: true });
-      for (const tool of ['overview', 'calendar']) {
-        await page.goto(`http://telebrain.test/?view=${tool}`);
-        const btn = page.locator('#quick-add-btn');
-        const card = page.locator('#quick-add-card');
-        const textarea = page.locator('#qa-content');
-        const submitBtn = page.locator('#qa-submit');
+    // 快速新增表單：開在 overview，記下 POST /api/todos 的內容
+    const openQuickForm = async (answer = { status: 201, json: { ok: true, id: 301 } }) => {
+      const opened = await fixture(browser, { planning: true });
+      const posts = [];
+      await opened.context.route('**/api/todos', route => {
+        if (route.request().method() !== 'POST') return route.fallback();
+        posts.push(route.request().postDataJSON());
+        return route.fulfill(answer);
+      });
+      await opened.context.route('**/api/todo-types', route => route.fulfill({ json: { ok: true, types: [{ id: 1, name: '工作', connector_id: 5 }, { id: 2, name: '雜事', connector_id: null }] } }));
+      await opened.context.route('**/api/todo-connectors', route => route.fulfill({ json: { ok: true, connectors: [{ id: 5, name: 'Notion', enabled: true, params: [{ key: 'project', label: '專案', required: false }] }] } }));
+      await opened.page.goto('http://telebrain.test/?view=overview');
+      await opened.page.locator('#overview-inline-add').waitFor();
+      await opened.page.locator('#quick-add-btn').click();
+      await opened.page.locator('#qa-type option[value="1"]').waitFor({ state: 'attached' });
+      return { ...opened, posts };
+    };
 
-        assert(await btn.isVisible(), `quick add button is visible in ${tool}`);
-        assert(!await card.isVisible(), `quick add card initially hidden in ${tool}`);
+    // spectra-scenario: daily-planning / Form submits all fields
+    await check('quick add form: layout, defaults and every field is posted', async () => {
+      const { context, page, posts, errors } = await openQuickForm();
+      assert.deepEqual(await page.locator('#quick-add-card input, #quick-add-card select, #quick-add-card textarea, #qa-status button').evaluateAll(nodes => nodes.map(node => node.id || node.textContent)),
+        ['qa-title', '未開始', '進行中', 'qa-type', 'qa-start', 'qa-due', 'qa-content']);
+      assert.equal(await page.locator('#qa-title').evaluate(node => node === document.activeElement), true);
+      assert.deepEqual(await page.locator('#qa-type option').allTextContents(), ['一般', '工作', '雜事']);
+      assert.deepEqual([await page.locator('#qa-status [aria-pressed="true"]').textContent(), await page.locator('#qa-type').inputValue(), await page.locator('#qa-start').inputValue(), await page.locator('#qa-due').inputValue(), await page.locator('#qa-content').getAttribute('rows')],
+        ['未開始', '', '', '2026-11-06', '10']);
+      assert.equal(await page.locator('#qa-submit').isDisabled(), true, 'no title, no submit');
 
-        await btn.click();
-        assert(await card.isVisible(), `card opens on click in ${tool}`);
-        assert(await textarea.evaluate(e => e === document.activeElement), 'content textarea focused');
+      await page.locator('#qa-title').fill('報價單');
+      await page.locator('#qa-status [data-status="doing"]').click();
+      await page.locator('#qa-type').selectOption('2');
+      await page.locator('#qa-start').fill('2026-11-05T09:30');
+      await page.locator('#qa-content').fill('記得附上運費');
+      await page.locator('#qa-content').press('Control+Enter');
+      await page.waitForFunction(() => document.getElementById('quick-add-card').hidden);
+      assert.deepEqual(posts, [{ title: '報價單', content: '記得附上運費', status: 'doing', type_id: 2, start_at: '2026-11-05 09:30', due_at: '2026-11-06' }]);
+      assert.equal(await page.locator('#todo-toast-text').textContent(), '已新增「報價單」');
+      assert.equal(await page.locator('#todo-editor-overlay').isVisible(), false, 'a type without params opens no editor');
 
-        await textarea.fill('買貓砂');
-        await page.keyboard.down('Shift');
-        await page.keyboard.press('Enter');
-        await page.keyboard.up('Shift');
-        assert.equal(await textarea.inputValue(), '買貓砂\n');
-        assert(!calls.some(c => c.url === '/api/todos' && c.method === 'POST'), 'shift+enter does not submit');
-
-        await page.keyboard.press('Escape');
-        assert(!await card.isVisible(), 'escape closes card');
-        await btn.click();
-        assert.equal(await textarea.inputValue(), '買貓砂\n', 'draft is preserved across close');
-
-        const dateRadios = page.locator('#qa-dates button');
-        const radioTexts = await dateRadios.allTextContents();
-        assert(radioTexts.includes('今天'), 'has today option');
-        assert(radioTexts.includes('明天'), 'has tomorrow option');
-        const selectedRadio = page.locator('#qa-dates button[aria-checked="true"]');
-        assert((await selectedRadio.textContent()).includes('11/06') || (await selectedRadio.textContent()).includes('2026-11-06') || (await selectedRadio.textContent()).includes('今天'), 'today or selected day is chosen');
-
-        await context.route('**/api/todos', route => {
-          if (route.request().method() === 'POST') {
-            return route.fulfill({ status: 400, contentType: 'application/json', body: '{"ok":false,"error":"新增待辦失敗測試"}' });
-          }
-          return route.continue();
-        });
-        await textarea.fill('這筆會失敗');
-        await submitBtn.click();
-        await page.locator('#qa-error').waitFor({ state: 'visible' });
-        assert.equal(await page.locator('#qa-error').textContent(), '新增待辦失敗測試');
-        assert(await card.isVisible(), 'card stays open on failure');
-        assert.equal(await textarea.inputValue(), '這筆會失敗', 'typed text remains after failure');
-
-        await context.unroute('**/api/todos');
-      }
+      await page.locator('#quick-add-btn').click();
+      assert.deepEqual([await page.locator('#qa-title').inputValue(), await page.locator('#qa-content').inputValue(), await page.locator('#qa-start').inputValue(), await page.locator('#qa-status [aria-pressed="true"]').textContent(), await page.locator('#qa-type').inputValue()],
+        ['', '', '', '未開始', ''], 'a posted draft is cleared');
+      await page.locator('#qa-title').fill('沒有期限');
+      await page.locator('#qa-due').fill('');
+      await page.locator('#qa-title').press('Meta+Enter');
+      await page.waitForFunction(() => document.getElementById('quick-add-card').hidden);
+      assert.deepEqual(posts.at(-1), { title: '沒有期限', content: '', status: 'open' });
       assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: daily-planning / Enter does not submit
+    await check('quick add form: Enter does not submit and Escape keeps the draft', async () => {
+      const { context, page, posts } = await openQuickForm();
+      await page.locator('#qa-title').fill('買貓砂');
+      await page.locator('#qa-title').press('Enter');
+      await page.locator('#qa-content').click();
+      await page.keyboard.type('第一行');
+      await page.keyboard.press('Enter');
+      await page.keyboard.type('第二行');
+      await page.locator('#qa-due').fill('2026-11-09');
+      await page.locator('#qa-status [data-status="doing"]').click();
+      await page.waitForTimeout(100);
+      assert.equal(posts.length, 0);
+      assert.equal(await page.locator('#qa-content').inputValue(), '第一行\n第二行');
+
+      await page.locator('#qa-title').press('Escape');
+      assert.equal(await page.locator('#quick-add-card').isVisible(), false);
+      await page.locator('#quick-add-btn').click();
+      assert.deepEqual([await page.locator('#qa-title').inputValue(), await page.locator('#qa-content').inputValue(), await page.locator('#qa-due').inputValue(), await page.locator('#qa-status [aria-pressed="true"]').textContent()],
+        ['買貓砂', '第一行\n第二行', '2026-11-09', '進行中']);
+      await context.close();
+    });
+
+    // spectra-scenario: daily-planning / Failure keeps the draft
+    await check('quick add form: a refused todo keeps the card and shows the error', async () => {
+      const { context, page } = await openQuickForm({ status: 400, json: { ok: false, error: '新增待辦失敗測試' } });
+      await page.locator('#qa-title').fill('這筆會失敗');
+      await page.locator('#qa-content').fill('內文');
+      await page.locator('#qa-submit').click();
+      await page.locator('#qa-error').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#qa-error').textContent(), '新增待辦失敗測試');
+      assert.equal(await page.locator('#quick-add-card').isVisible(), true);
+      assert.deepEqual([await page.locator('#qa-title').inputValue(), await page.locator('#qa-content').inputValue()], ['這筆會失敗', '內文']);
+      await context.close();
+    });
+
+    // spectra-scenario: daily-planning / Type with params opens the editor
+    await check('quick add form: a type with params opens the editor of the new todo', async () => {
+      const { context, page } = await openQuickForm();
+      await context.route('**/api/todos/301', route => route.fulfill({ json: { ok: true, todo: { id: 301, title: '要填參數', content: '', status: 'open', type: { id: 1, name: '工作' } } } }));
+      await page.locator('#qa-title').fill('要填參數');
+      await page.locator('#qa-type').selectOption('1');
+      await page.locator('#qa-submit').click();
+      await page.locator('#todo-editor-overlay').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#todo-editor-title-input').inputValue(), '要填參數');
       await context.close();
     });
 
