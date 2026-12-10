@@ -347,7 +347,7 @@ func Test_Followup_BriefingAsksForRichMessages(t *testing.T) {
 
 	f.scheduler().Tick(t.Context())
 
-	if !strings.Contains(prompted, "send_message 一律 format=richMessage") || !strings.Contains(prompted, "result_summary 也用分段與條列") {
+	if !strings.Contains(prompted, "send_message 一律 format=richMessage") || !strings.Contains(prompted, "result_summary 回話簡短直接、用分段與條列") {
 		t.Fatalf("prompt = %q", prompted)
 	}
 }

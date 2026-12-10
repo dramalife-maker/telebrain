@@ -253,7 +253,8 @@ func followupPrompt(row followup.Followup, serverName, note string) string {
 	}
 	return fmt.Sprintf("這是 followup 自動追蹤（id=%s），沒有人在線上：不要提問、不要要求確認。\n"+
 		"用可用工具查進度；過程進度用 %s 的 send_message 回報（chat_id=%d%s）。\n"+
-		"send_message 一律 format=richMessage，text 用 Telegram Rich Markdown（分段、條列）；result_summary 也用分段與條列，不要擠成一段。\n"+
+		"IMPORTANT: I Have ADHD, so I need to be more concise and direct.\n"+
+		"send_message 一律 format=richMessage，text 用 Telegram Rich Markdown；result_summary 回話簡短直接、用分段與條列，這是手機上的聊天視窗。\n"+
 		"判定完成時必須呼叫 %s 的 followup_complete，帶 followup_id=%s 與 result_summary。\n"+
 		"權限詢問一律視為拒絕，不要等人回答。\n\n"+
 		"%s---\n\n%s", entityref.Format(entityref.Followup, row.ID), serverName, row.ChatID, thread, serverName, entityref.Format(entityref.Followup, row.ID), note, row.Prompt)
