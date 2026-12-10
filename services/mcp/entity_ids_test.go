@@ -154,9 +154,9 @@ func Test_Handler_EveryIDArgumentRefusesAnotherKind(t *testing.T) {
 	}
 	slices.Sort(covered)
 	want := []string{
-		"followup_cancel.followup_id", "followup_complete.followup_id", "inbox_advice_adopt_draft.advice_id", "inbox_advice_dismiss.advice_id",
+		"followup_cancel.followup_id", "followup_complete.followup_id", "inbox_advice_adopt_draft.advice_id", "inbox_advice_dismiss.advice_id", "inbox_advice_get.advice_id",
 		"inbox_advice_propose.advice_id", "memory_get.ids", "memory_remove.memory_id", "memory_update.memory_id", "mytodo_add.advice_id",
-		"mytodo_cancel.todo_id", "mytodo_complete.todo_id", "mytodo_start.todo_id", "mytodo_update.advice_id", "mytodo_update.todo_id",
+		"mytodo_cancel.todo_id", "mytodo_complete.todo_id", "mytodo_get.todo_id", "mytodo_start.todo_id", "mytodo_update.advice_id", "mytodo_update.todo_id",
 		"schedule_edit.schedule_id", "schedule_execute.schedule_id", "schedule_get.schedule_id", "schedule_pause.schedule_id",
 		"schedule_remove.schedule_id", "schedule_resume.schedule_id",
 	}

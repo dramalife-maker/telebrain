@@ -78,8 +78,8 @@ func allowOnly(names []string) func(string) bool {
 func ShortLivedTools(followupRun bool) []string {
 	tools := []string{
 		"send_message", "send_file",
-		"mytodo_list", "mytodo_completed", "mytodo_type_list", "memory_list", "memory_get", "memory_search", "schedule_list", "schedule_get", "followup_list",
-		"inbox_schedule_get", "inbox_summary_get", "project_list", "datetime_now", "datetime_convert", "datetime_add",
+		"mytodo_list", "mytodo_completed", "mytodo_get", "mytodo_type_list", "memory_list", "memory_get", "memory_search", "schedule_list", "schedule_get", "followup_list",
+		"inbox_schedule_get", "inbox_summary_get", "inbox_advice_get", "project_list", "datetime_now", "datetime_convert", "datetime_add",
 	}
 	if followupRun {
 		tools = append(tools, "followup_complete")
@@ -97,12 +97,12 @@ const ServerName = "telebrain"
 // ToolNames are the tools the server provides.
 func ToolNames() []string {
 	return []string{
-		"send_message", "mytodo_add", "mytodo_list", "mytodo_completed", "mytodo_update", "mytodo_type_list",
+		"send_message", "mytodo_add", "mytodo_list", "mytodo_completed", "mytodo_get", "mytodo_update", "mytodo_type_list",
 		"mytodo_start", "mytodo_complete", "mytodo_cancel",
 		"memory_add", "memory_list", "memory_get", "memory_search", "memory_update", "memory_remove",
 		"schedule_add", "schedule_list", "schedule_get", "schedule_edit", "schedule_remove", "schedule_pause", "schedule_resume", "schedule_execute",
 		"inbox_schedule_get", "inbox_schedule_set", "inbox_summary_get", "inbox_digest_run",
-		"inbox_advice_propose", "inbox_advice_adopt_draft", "inbox_advice_dismiss",
+		"inbox_advice_get", "inbox_advice_propose", "inbox_advice_adopt_draft", "inbox_advice_dismiss",
 		"project_list", "project_propose", "send_file", "datetime_now", "datetime_convert", "datetime_add",
 		"heartbeat_list", "heartbeat_add", "heartbeat_remove",
 		"followup_add", "followup_list", "followup_cancel", "followup_complete",
@@ -250,6 +250,8 @@ func registerInboxTools(server *toolServer, tools *InboxTools) {
 				Properties: map[string]*jsonschema.Schema{"index": integerSchema("從 0 起算的問題序號。"), "answer": stringSchema("回答。")},
 			}}}),
 		tools.advice.AdvicePropose)
+	register(server, "inbox_advice_get", "讀單一收件匣建議的 AI 整理內容（摘要、事實、下一步、待釐清、草稿、連到的待辦）；不含原始訊息。",
+		objectSchema([]string{"advice_id"}, adviceID), tools.advice.AdviceGet)
 	register(server, "inbox_advice_adopt_draft", "採用 Inbox 主動建議的大腦草稿提議，將提議中的回覆草稿寫入建議並清除待處理提議。",
 		objectSchema([]string{"advice_id"}, adviceID), tools.advice.AdviceAdoptDraft)
 	register(server, "inbox_advice_dismiss", "略過收件匣中的主動建議。僅在使用者明確要求略過、不處理或不用記待辦時呼叫。",
@@ -369,9 +371,10 @@ func registerTodoTools(server *toolServer, tools *TodoTools) {
 			property{"params", paramsSchema("額外參數。鍵是連接器參數名稱，值是字串。省略表示不帶。")},
 		),
 		tools.Add)
-	register(server, "mytodo_list", "列出待辦。完成的待辦會附完成時間；要找某天完成的待辦用 mytodo_completed。",
+	register(server, "mytodo_list", "列出待辦。完成的待辦會附完成時間；要找某天完成的待辦用 mytodo_completed。要看單一待辦內文用 mytodo_get。",
 		objectSchema(nil, property{"status", stringSchema("'active'（預設，含 open 與 doing）、'open'、'doing'、'done'（依完成時間由新到舊，最多 50 筆）、'cancelled'，或 'all' 列全部。")}),
 		tools.List)
+	register(server, "mytodo_get", "讀單一待辦的完整內容（含內文、參數、連到的建議）。列清單用 mytodo_list。", idSchema, tools.Get)
 	register(server, "mytodo_completed", "依完成日（台灣時間）列出已完成的待辦，判斷「今天完成」請用這個。最長 42 天。",
 		objectSchema([]string{"from"},
 			property{"from", stringSchema("起日（含），格式 'YYYY-MM-DD'。")},

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -27,6 +29,11 @@ const (
 	blankTitleMessage = "錯誤：標題不能空白。"
 )
 
+// LinkedAdvice finds the advice a todo is linked to, ids ascending.
+type LinkedAdvice interface {
+	OfTodo(ctx context.Context, todoID int64) ([]int64, error)
+}
+
 // TodoTools are the mytodo_* tools. Every method answers with the text the brain reads, errors included.
 type TodoTools struct {
 	createTodo  *todocommand.CreateTodo
@@ -38,6 +45,7 @@ type TodoTools struct {
 	typeCatalog *typequery.GetTypeCatalog
 	// syncSwitch decides whether the answers carry connector information.
 	syncSwitch todosync.FeatureSwitch
+	advice     LinkedAdvice
 }
 
 // NewTodoTools creates the tools.
@@ -50,11 +58,13 @@ func NewTodoTools(
 	listDone *todoquery.ListCompletedTodos,
 	typeCatalog *typequery.GetTypeCatalog,
 	syncSwitch todosync.FeatureSwitch,
+	advice LinkedAdvice,
 ) *TodoTools {
 	return &TodoTools{
 		createTodo: createTodo, updateTodo: updateTodo, setStatus: setStatus,
 		getTodo: getTodo, listTodos: listTodos, listDone: listDone, typeCatalog: typeCatalog,
 		syncSwitch: syncSwitch,
+		advice:     advice,
 	}
 }
 
@@ -103,6 +113,49 @@ func (tools *TodoTools) List(ctx context.Context, arguments ListArguments) strin
 		lines = append(lines, formatTodoLine(row))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// Get answers with the line of a todo followed by its content, params and linked advice; empty fields are left out.
+// Params that are not a JSON object of strings stay as they are on the line.
+func (tools *TodoTools) Get(ctx context.Context, arguments IDArguments) string {
+	row, err := tools.getTodo.Handle(ctx, arguments.TodoID)
+	if errors.Is(err, todo.ErrNotFound) {
+		return notFoundMessage(arguments.TodoID)
+	}
+	if err != nil {
+		return "錯誤：" + err.Error()
+	}
+	advice, err := tools.advice.OfTodo(ctx, row.ID)
+	if err != nil {
+		return "錯誤：" + err.Error()
+	}
+	var params map[string]string
+	if row.Params != nil && json.Unmarshal([]byte(*row.Params), &params) == nil {
+		row.Params = nil
+	}
+	lines := []string{formatTodoLine(row)}
+	if strings.TrimSpace(row.Content) != "" {
+		lines = append(lines, "內容：", row.Content)
+	}
+	if len(params) > 0 {
+		lines = append(lines, "參數：")
+		for _, key := range slices.Sorted(maps.Keys(params)) {
+			lines = append(lines, key+"="+params[key])
+		}
+	}
+	if len(advice) > 0 {
+		lines = append(lines, "連到的建議："+entityList(entityref.Advice, advice))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// entityList names the entities of one kind, joined with 、.
+func entityList(kind entityref.Kind, ids []int64) string {
+	names := make([]string, len(ids))
+	for index, id := range ids {
+		names[index] = entityref.Format(kind, id)
+	}
+	return strings.Join(names, "、")
 }
 
 // Completed answers with one line per todo completed within the Taiwan date range (To is From when empty), newest first.

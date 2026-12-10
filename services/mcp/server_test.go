@@ -57,7 +57,7 @@ func Test_Handler_ListsTodoTools(t *testing.T) {
 		names = append(names, tool.Name)
 	}
 	slices.Sort(names)
-	want := []string{"memory_add", "memory_get", "memory_list", "memory_remove", "memory_search", "memory_update", "mytodo_add", "mytodo_cancel", "mytodo_complete", "mytodo_completed", "mytodo_list", "mytodo_start", "mytodo_type_list", "mytodo_update", "schedule_add", "schedule_edit", "schedule_execute", "schedule_get", "schedule_list", "schedule_pause", "schedule_remove", "schedule_resume", "send_message"}
+	want := []string{"memory_add", "memory_get", "memory_list", "memory_remove", "memory_search", "memory_update", "mytodo_add", "mytodo_cancel", "mytodo_complete", "mytodo_completed", "mytodo_get", "mytodo_list", "mytodo_start", "mytodo_type_list", "mytodo_update", "schedule_add", "schedule_edit", "schedule_execute", "schedule_get", "schedule_list", "schedule_pause", "schedule_remove", "schedule_resume", "send_message"}
 	if !slices.Equal(names, want) {
 		t.Fatalf("tools = %v, want %v", names, want)
 	}

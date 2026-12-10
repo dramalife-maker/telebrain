@@ -85,6 +85,12 @@ type AdviceDiscussionEntry struct {
 	CreatedAt         time.Time
 }
 
+// TodoAdvice finds the advice a todo is linked to.
+type TodoAdvice interface {
+	// AdviceIDsOfTodo lists the ids ascending; none for a todo without advice.
+	AdviceIDsOfTodo(ctx context.Context, todoID int64) ([]int64, error)
+}
+
 // AdviceRepository stores the advice batches. Every state change is one conditional statement: a write whose
 // precondition no longer holds changes nothing and reports false.
 type AdviceRepository interface {

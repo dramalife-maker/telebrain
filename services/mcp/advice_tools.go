@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"telebrain/application/inbox/command"
+	inboxquery "telebrain/application/inbox/query"
 	"telebrain/domain/entityref"
 	"telebrain/domain/inbox"
 	"telebrain/domain/memory"
@@ -26,12 +28,18 @@ type AdviceDismisser interface {
 	Handle(ctx context.Context, id int64) error
 }
 
-// AdviceTools are the inbox_advice_* tools the brain uses in a discussion. Every method answers with the text the brain
+// AdviceReader reads one advice.
+type AdviceReader interface {
+	Get(ctx context.Context, id int64) (inboxquery.AdviceReading, error)
+}
+
+// AdviceTools are the inbox_advice_* tools. Every method answers with the text the brain
 // reads, errors included.
 type AdviceTools struct {
 	Propose AdviceProposer
 	Adopt   AdviceDraftAdopter
 	Dismiss AdviceDismisser
+	Read    AdviceReader
 }
 
 // WithAdvice offers the inbox_advice_* tools next to the inbox tools and returns the tools.
@@ -69,9 +77,73 @@ type AdviceMemoArguments struct {
 	ExpiresAt string `json:"expires_at"`
 }
 
-// AdviceArguments are the arguments of inbox_advice_adopt_draft and inbox_advice_dismiss.
+// AdviceArguments are the arguments of inbox_advice_get, inbox_advice_adopt_draft and inbox_advice_dismiss.
 type AdviceArguments struct {
 	AdviceID int64 `json:"advice_id"`
+}
+
+// AdviceGet is inbox_advice_get.
+func (tools *AdviceTools) AdviceGet(ctx context.Context, arguments AdviceArguments) string {
+	advice, err := tools.Read.Get(ctx, arguments.AdviceID)
+	if err != nil {
+		return adviceFailure(arguments.AdviceID, err)
+	}
+	return formatAdvice(advice)
+}
+
+// adviceStateWords are the states of an advice that is neither dismissed nor resolved.
+var adviceStateWords = map[inbox.AdviceStatus]string{
+	inbox.AdvicePendingAnalysis: "分析中", inbox.AdviceIgnored: "不需處理", inbox.AdviceReady: "待送達",
+	inbox.AdviceSent: "待處理", inbox.AdviceFailed: "分析失敗", inbox.AdviceExpired: "已過期",
+}
+
+// adviceExcerptNotice ends every inbox_advice_get answer.
+const adviceExcerptNotice = "（以上為 AI 整理內容，不含原始訊息；原文請到控制台查看。）"
+
+// formatAdvice is the text of inbox_advice_get; empty fields are left out.
+func formatAdvice(advice inboxquery.AdviceReading) string {
+	state := adviceStateWords[advice.Status]
+	switch {
+	case advice.Dismissed:
+		state = "已略過"
+	case advice.Resolved:
+		state = "已結案"
+	}
+	suggestion := advice.Suggestion
+	head := fmt.Sprintf("%s [%s]", entityref.Format(entityref.Advice, advice.ID), state)
+	if title := strings.Join(strings.Fields(suggestion.Heading()), " "); title != "" {
+		head += " " + title
+	}
+	lines := []string{head}
+	add := func(label, text string) {
+		if strings.TrimSpace(text) != "" {
+			lines = append(lines, label+text)
+		}
+	}
+	addList := func(label string, items []string) {
+		if len(items) > 0 {
+			lines = append(lines, label)
+			for _, item := range items {
+				lines = append(lines, "- "+item)
+			}
+		}
+	}
+	var names []string
+	for _, name := range []*string{advice.ChatTitle, advice.ThreadTitle} {
+		if name != nil && *name != "" {
+			names = append(names, *name)
+		}
+	}
+	add("來源：", strings.Join(names, " / "))
+	add("摘要：", suggestion.Summary)
+	addList("已知事實：", suggestion.Facts)
+	add("下一步：", suggestion.NextStep)
+	addList("待釐清：", suggestion.Questions)
+	if draft := suggestion.ReplyDraft; draft != nil {
+		add("回覆草稿：\n", *draft)
+	}
+	add("連到的待辦：", entityList(entityref.Todo, advice.TodoIDs))
+	return strings.Join(append(lines, adviceExcerptNotice), "\n")
 }
 
 // AdvicePropose is inbox_advice_propose.

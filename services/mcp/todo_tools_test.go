@@ -26,6 +26,17 @@ type toolsFixture struct {
 	types     *fake.TypeStore
 	publisher *fake.Publisher
 	feature   *syncFeature
+	advice    *linkedAdvice
+}
+
+// linkedAdvice is the advice each todo is linked to.
+type linkedAdvice struct {
+	of  map[int64][]int64
+	err error
+}
+
+func (links *linkedAdvice) OfTodo(_ context.Context, todoID int64) ([]int64, error) {
+	return links.of[todoID], links.err
 }
 
 // syncFeature is the todo sync switch of the tools under test.
@@ -55,6 +66,7 @@ func newToolsFixture(t *testing.T, connectors todo.ConnectorCatalog) toolsFixtur
 	todos.Types[typeID] = "工作"
 	clock := func() time.Time { return fixedNow }
 	feature := &syncFeature{on: true}
+	advice := &linkedAdvice{of: map[int64][]int64{}}
 	tools := NewTodoTools(
 		todocommand.NewCreateTodo(todos, publisher, clock),
 		todocommand.NewUpdateTodo(todos, publisher, clock),
@@ -64,8 +76,9 @@ func newToolsFixture(t *testing.T, connectors todo.ConnectorCatalog) toolsFixtur
 		todoquery.NewListCompletedTodos(todos),
 		typequery.NewGetTypeCatalog(types, fake.Connectors(connectors)),
 		feature,
+		advice,
 	)
-	return toolsFixture{tools: tools, todos: todos, types: types, publisher: publisher, feature: feature}
+	return toolsFixture{tools: tools, todos: todos, types: types, publisher: publisher, feature: feature, advice: advice}
 }
 
 // Feature: MCP 待辦工具

@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
@@ -110,6 +111,15 @@ func unlinkTodo(tx *gorm.DB, todoID int64, now time.Time) error {
 		return fmt.Errorf("unlink todo %d: %w", todoID, err)
 	}
 	return recomputeAdvice(tx, previous, now)
+}
+
+// AdviceIDsOfTodo implements inbox.TodoAdvice.
+func (repository *InboxAdviceRepository) AdviceIDsOfTodo(ctx context.Context, todoID int64) ([]int64, error) {
+	var ids []int64
+	if err := repository.db.WithContext(ctx).Raw(`SELECT advice_id FROM inbox_advice_todos WHERE todo_id = ? ORDER BY advice_id`, todoID).Scan(&ids).Error; err != nil {
+		return nil, fmt.Errorf("read the advice of todo %d: %w", todoID, err)
+	}
+	return ids, nil
 }
 
 // adviceOfTodo is the advice the todo is linked to; 0 when it has none.

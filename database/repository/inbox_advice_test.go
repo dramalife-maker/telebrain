@@ -370,6 +370,32 @@ func Test_InboxAdviceRepository_TodoLinkedOnce(t *testing.T) {
 
 // Feature: 主動建議狀態寫入
 //
+//	Scenario: 由待辦找回連到它的建議（coordinator-read-tools: Coordinator can read one todo in full）
+//	  Given 一張建議連著待辦一，待辦二沒有建議
+//	  When 分別以兩個待辦查建議
+//	  Then 待辦一得到那張建議的編號，待辦二是空的
+//
+// spectra-scenario: coordinator-read-tools / Todo with content, params and linked advice
+func Test_InboxAdviceRepository_AdviceIDsOfTodo(t *testing.T) {
+	ctx, db, repository := adviceDatabase(t)
+	sentBatch(ctx, t, repository, 1, 900)
+	linked := sentBatch(ctx, t, repository, 2, 901)
+	_, one := realTodo(ctx, t, db)
+	realTodo(ctx, t, db)
+	if ok, err := repository.SetTodoRef(ctx, linked, one, adviceNow); err != nil || !ok {
+		t.Fatalf("link: %v %v", ok, err)
+	}
+
+	of, err := repository.AdviceIDsOfTodo(ctx, 1)
+	none, noneErr := repository.AdviceIDsOfTodo(ctx, 2)
+
+	if err != nil || noneErr != nil || !slices.Equal(of, []int64{linked}) || len(none) != 0 {
+		t.Fatalf("of todo 1 = %v (%v), of todo 2 = %v (%v)", of, err, none, noneErr)
+	}
+}
+
+// Feature: 主動建議狀態寫入
+//
 //	Scenario: 啟動時釋放前一個行程留下的預約：分析與送達的預約立即到期，嘗試次數保留；有退避的失敗與其他批次不動（go-inbox-advice: Advice state writes are conditional）
 //	  Given 一個分析已預約、一個送達已預約、一個分析失敗後退避中的批次，一個剛建立的批次
 //	  When 釋放預約

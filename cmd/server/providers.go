@@ -313,8 +313,9 @@ func provideMessageTools(queue mcp.ReplyQueue, settings *scheduling.SettingsRead
 func provideInboxTools(
 	settings settingsdomain.Repository, digest mcp.DigestRunner, summaries mcp.SummaryReader,
 	propose *inboxcommand.ProposeAdvice, adopt *inboxcommand.AdoptAdviceDraft, dismiss *inboxcommand.DismissAdvice,
+	read *inboxquery.ReadAdvice,
 ) *mcp.InboxTools {
-	return mcp.NewInboxTools(settings, digest, summaries).WithAdvice(mcp.AdviceTools{Propose: propose, Adopt: adopt, Dismiss: dismiss})
+	return mcp.NewInboxTools(settings, digest, summaries).WithAdvice(mcp.AdviceTools{Propose: propose, Adopt: adopt, Dismiss: dismiss, Read: read})
 }
 
 // provideDiscussion is the running brain as the advice discussion sees it; the brain finds the advice a reply belongs
