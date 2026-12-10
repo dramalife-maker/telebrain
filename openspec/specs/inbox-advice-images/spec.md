@@ -8,7 +8,7 @@ Let inbox proactive advice see the photos of the messages it analyses, within bo
 
 ### Requirement: Photos of an advice batch are downloaded within bounds
 
-After an advice batch is created and before it is analysed, the system SHALL download through the connected user account the photos of the photo records of the batch, newest first, until the advice holds 5 photos, and SHALL store each as `inbox-media/<advice id>/<message id>.jpg` beside the database. A photo larger than 10 MB SHALL NOT be downloaded. Photos of records that a re-evaluation adds to an advice SHALL be downloaded the same way, counting toward the same 5. When the user account is not connected or a download fails, the analysis SHALL still run and the failed photos SHALL be listed as not loaded. Stickers, videos and document attachments SHALL NOT be downloaded.
+After an advice batch is created and before it is analysed, the system SHALL download through the connected user account the photos of the photo records of the batch, newest first, until the advice holds 5 photos, and SHALL store each as `inbox-media/<advice id>/<message id>.jpg` beside the database. A photo larger than 10 MB SHALL NOT be downloaded. Photos of records that a re-evaluation adds to an advice SHALL be downloaded the same way, counting toward the same 5. After telebrain starts, the first advice step SHALL wait up to 2 minutes for the user account to connect and then run regardless. When a photo download fails for a transient reason, such as the user account not being connected, the batch SHALL be postponed to the next round; only when its third attempt still fails SHALL the analysis run with the failed photos listed as not loaded. When a download fails for a permanent reason, the analysis SHALL still run and the failed photos SHALL be listed as not loaded. Stickers, videos and document attachments SHALL NOT be downloaded.
 
 #### Scenario: Newest five are kept
 
@@ -19,55 +19,23 @@ After an advice batch is created and before it is analysed, the system SHALL dow
 #### Scenario: Account offline
 
 - **GIVEN** the user account is not connected
-- **WHEN** a batch with a photo record is analysed
+- **WHEN** a batch with a photo record is due for analysis
+- **THEN** the batch is not analysed in that round and is tried again later
+
+#### Scenario: Offline on the last attempt
+
+- **GIVEN** a batch whose photo download failed for a transient reason on its first two attempts
+- **WHEN** the third attempt also fails
 - **THEN** the analysis runs and the prompt states that the photo could not be downloaded
 
 
 <!-- @trace
-source: inbox-advice-images
-updated: 2026-12-03
+source: advice-image-retry
+updated: 2026-12-10
 code:
-  - AGENTS.md
-  - CHANGELOG.md
-  - application/inbox/query/photos.go
-  - cmd/server/providers.go
-  - cmd/server/wire.go
-  - cmd/server/wire_gen.go
-  - controllers/inbox/controller.go
-  - docs/design/frontend.md
-  - domain/inbox/advice.go
-  - domain/inbox/advice_discussion.go
-  - domain/inbox/advice_group.go
-  - domain/inbox/advice_photos.go
-  - domain/inbox/advice_snapshot.go
-  - domain/userclient/userclient.go
-  - routers/console.go
-  - scripts/test-views.cjs
-  - services/agent/codex/backend.go
-  - services/agent/isolated.go
-  - services/agent/isolated_images.go
-  - services/inbox/advice.go
-  - services/inbox/advice_agent.go
-  - services/inbox/advice_media.go
-  - services/inbox/advice_reeval.go
-  - services/inbox/discussion.go
-  - services/inbox/photo_store.go
-  - services/userclient/live.go
-  - services/userclient/live_photo.go
-  - views/css/pages.css
-  - views/index.html
-  - views/js/inbox/detail.js
-  - views/js/inbox/photos.js
-tests:
-  - controllers/inbox/controller_test.go
-  - controllers/inbox/photos_test.go
-  - domain/inbox/advice_discussion_test.go
-  - domain/inbox/advice_photo_test.go
-  - services/agent/codex/image_test.go
-  - services/agent/isolated_images_test.go
-  - services/inbox/advice_photo_test.go
-  - services/inbox/advice_test.go
-  - services/userclient/live_photo_test.go
+  - views/mini/sheet.js
+  - wails-update-1373256744/telebrain-desktop-v0.31.0-windows-amd64.exe
+  - views/mini/app.js
 -->
 
 ---
