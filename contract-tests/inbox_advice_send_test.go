@@ -19,19 +19,11 @@ func sendAdviceHeaders(inst *harness.Instance, token string) harness.RequestOpts
 	return opts
 }
 
-func enableAdviceSend(config map[string]any) {
-	config["features"] = map[string]any{"todo_sync": false, "advice_send": true}
-}
-
 // startAdviceWithSend delivers one advice of the group chat and returns its id; the user client is the fake feed, so
 // nothing reaches Telegram.
-func startAdviceWithSend(t *testing.T, enabled bool) (context.Context, *harness.Instance, *harness.FakeInboxFeed, int64) {
+func startAdviceWithSend(t *testing.T) (context.Context, *harness.Instance, *harness.FakeInboxFeed, int64) {
 	t.Helper()
-	var extra []func(map[string]any)
-	if enabled {
-		extra = append(extra, enableAdviceSend)
-	}
-	ctx, inst, feed := startInboxAdvice(t, nil, []int64{inboxGroupID}, extra...)
+	ctx, inst, feed := startInboxAdvice(t, nil, []int64{inboxGroupID})
 	captureThenAdviceTick(ctx, t, inst, feed, inboxGroupID, harness.ObservedText(900, inboxGroupID, true, "@alice 請確認交期", true))
 	waitAdviceNotice(t, inst)
 	advice := listAdvice(ctx, t, inst)
@@ -45,7 +37,7 @@ func startAdviceWithSend(t *testing.T, enabled bool) (context.Context, *harness.
 // spectra-scenario: advice-send / Repeated request is not sent twice
 // spectra-scenario: advice-send / Discussion lists a manual send
 func Test_Inbox_Advice_SendFromTheOwnersAccount(t *testing.T) {
-	ctx, inst, feed, id := startAdviceWithSend(t, true)
+	ctx, inst, feed, id := startAdviceWithSend(t)
 	path := fmt.Sprintf("/api/inbox/advice/%d/send", id)
 	body := map[string]any{"text": "請問細部範圍？", "origin_kind": "draft", "idempotency_key": "k1"}
 	token := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet, "/api/inbox/send-token", nil).DecodeObject(t)["token"].(string)
@@ -84,20 +76,20 @@ func Test_Inbox_Advice_SendFromTheOwnersAccount(t *testing.T) {
 	}
 }
 
-// Feature: advice-send — off by default
-// spectra-scenario: advice-send / Disabled by default
-func Test_Inbox_Advice_SendIsOffByDefault(t *testing.T) {
-	ctx, inst, feed, id := startAdviceWithSend(t, false)
-	path := fmt.Sprintf("/api/inbox/advice/%d/send", id)
+// Feature: advice-send — built in
+// spectra-scenario: advice-send / Buttons shown without any switch
+// spectra-scenario: advice-send / No switch in settings
+func Test_Inbox_Advice_SendNeedsNoSetting(t *testing.T) {
+	ctx, inst, feed, id := startAdviceWithSend(t)
 
-	tokenResponse := inst.Console.Call(ctx, t, http.MethodGet, "/api/inbox/send-token", nil)
-	sendResponse := inst.Console.Call(ctx, t, http.MethodPost, path, map[string]any{"text": "好的", "origin_kind": "draft"}, sendAdviceHeaders(inst, "anything"))
-
+	token := inst.Console.Call(ctx, t, http.MethodGet, "/api/inbox/send-token", nil)
 	thread := getAdviceThread(ctx, t, inst, id, http.StatusOK)
-	if tokenResponse.Status != http.StatusForbidden || len(feed.Sent()) != 0 || thread["send"] != nil {
-		t.Fatalf("token %d, sent %d, send target %v", tokenResponse.Status, len(feed.Sent()), thread["send"])
+	config := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet, "/settings/api/config", nil)
+
+	if token.Status != http.StatusOK || thread["send"] == nil || len(feed.Sent()) != 0 {
+		t.Fatalf("token %d, send target %v, sent %d", token.Status, thread["send"], len(feed.Sent()))
 	}
-	if sendResponse.Status != http.StatusForbidden {
-		t.Fatalf("send %d %s", sendResponse.Status, sendResponse.Body)
+	if strings.Contains(string(config.Body), "advice_send") {
+		t.Fatalf("config = %s", config.Body)
 	}
 }

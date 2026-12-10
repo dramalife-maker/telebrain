@@ -63,8 +63,6 @@ func sendRefusal(err error) (int, string) {
 	var wait *userclient.FloodWaitError
 	var flood *userclient.PeerFloodError
 	switch {
-	case errors.Is(err, domain.ErrAdviceSendDisabled):
-		return fiber.StatusForbidden, domain.ErrAdviceSendDisabled.Error()
 	case errors.Is(err, domain.ErrAdviceNotFound):
 		return fiber.StatusNotFound, textAdviceNotFound
 	case errors.Is(err, domain.ErrAdviceInvalidState):

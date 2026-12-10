@@ -24,8 +24,6 @@ const (
 
 // Errors of sending an advice message from the owner's account.
 var (
-	// ErrAdviceSendDisabled is a send while features.advice_send is off.
-	ErrAdviceSendDisabled = errors.New("建議一鍵代發未開啟")
 	// ErrSendText is a text that is blank, longer than MaxOutboundChars, or has no valid kind.
 	ErrSendText = errors.New("內容不可為空，且不得超過 4096 字")
 	// ErrSendPlaceholder is a text that still holds an unfilled [請填入…].
@@ -55,11 +53,6 @@ const MaxOutboundChars = 4096
 
 // MaxIdempotencyKeyChars is the longest idempotency key a request may carry.
 const MaxIdempotencyKeyChars = 64
-
-// AdviceSendSwitch reads features.advice_send on every call, so a saved change takes effect at once.
-type AdviceSendSwitch interface {
-	Enabled(ctx context.Context) (bool, error)
-}
 
 // OutboundStaleAfter is how long a send may stay pending before a restart marks it failed.
 const OutboundStaleAfter = 5 * time.Minute

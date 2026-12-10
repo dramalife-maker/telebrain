@@ -30,7 +30,6 @@ type SendAdviceInput struct {
 // SendAdviceOutbound sends the text the owner confirmed from the owner's Telegram account to the source of an advice, as a
 // reply to the counterpart's latest message, and records every attempt.
 type SendAdviceOutbound struct {
-	feature  inbox.AdviceSendSwitch
 	advice   inbox.AdviceRepository
 	outbound inbox.OutboundRepository
 	sender   userclient.Sender
@@ -38,22 +37,15 @@ type SendAdviceOutbound struct {
 }
 
 // NewSendAdviceOutbound creates the command.
-func NewSendAdviceOutbound(feature inbox.AdviceSendSwitch, advice inbox.AdviceRepository, outbound inbox.OutboundRepository, sender userclient.Sender, now func() time.Time) *SendAdviceOutbound {
-	return &SendAdviceOutbound{feature: feature, advice: advice, outbound: outbound, sender: sender, now: now}
+func NewSendAdviceOutbound(advice inbox.AdviceRepository, outbound inbox.OutboundRepository, sender userclient.Sender, now func() time.Time) *SendAdviceOutbound {
+	return &SendAdviceOutbound{advice: advice, outbound: outbound, sender: sender, now: now}
 }
 
-// Handle sends once and returns the Telegram message id. The errors are inbox.ErrAdviceSendDisabled, inbox.ErrSendKey,
+// Handle sends once and returns the Telegram message id. The errors are inbox.ErrSendKey,
 // inbox.ErrSendKind, inbox.ErrSendText, inbox.ErrSendPlaceholder, inbox.ErrAdviceNotFound, inbox.ErrAdviceInvalidState,
 // inbox.ErrSendInProgress, *userclient.FloodWaitError, *userclient.PeerFloodError, userclient.ErrNotConnected,
 // inbox.ErrSendFailed and database errors. A repeated idempotency key answers what its first request answered.
 func (command *SendAdviceOutbound) Handle(ctx context.Context, input SendAdviceInput) (int64, error) {
-	enabled, err := command.feature.Enabled(ctx)
-	if err != nil {
-		return 0, err
-	}
-	if !enabled {
-		return 0, inbox.ErrAdviceSendDisabled
-	}
 	if utf8.RuneCountInString(input.IdempotencyKey) > inbox.MaxIdempotencyKeyChars {
 		return 0, inbox.ErrSendKey
 	}

@@ -1,7 +1,7 @@
 // 建議一鍵代發（手機版）：回覆草稿旁的「送出」、每題旁的「代問」，與從下方滑出的確認面板。
 // 路由與控制台是同一個處理函式，通行證就是授權；送出的文字就是確認面板裡最後看到的那一份。
 
-// miniSendTarget 是討論串讀回的送出目的地；功能關閉時沒有。
+// miniSendTarget 是討論串讀回的送出目的地；還沒讀到討論串時沒有。
 function miniSendTarget() {
   return (miniInbox.threadData && miniInbox.threadData.send) || null;
 }

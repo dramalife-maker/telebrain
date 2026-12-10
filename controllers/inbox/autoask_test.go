@@ -19,7 +19,7 @@ import (
 func Test_AutoAskCount_AndTheAutomaticEntriesOfTheThread(t *testing.T) {
 	f := newFixture(t)
 	outbound := repository.NewInboxAdviceOutboundRepository(f.db)
-	f.thread.WithSend(onSwitch(false), outbound, recordsFake{})
+	f.thread.WithSend(outbound, recordsFake{})
 	id := f.sentAdvice(t)
 	ask := func(text string) domain.NewOutbound {
 		return domain.NewOutbound{AdviceID: id, Origin: domain.OutboundAuto, Kind: domain.OutboundQuestion, Text: text, ChatID: -100777}

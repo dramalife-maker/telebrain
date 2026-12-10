@@ -34,10 +34,6 @@ func (sender *senderFake) SendText(_ context.Context, chatID int64, topicID *int
 	return 7000 + sender.nextID, nil
 }
 
-type switchFake struct{ on bool }
-
-func (flag switchFake) Enabled(context.Context) (bool, error) { return flag.on, nil }
-
 type sendFixture struct {
 	ctx      context.Context
 	advice   *InboxAdviceRepository
@@ -46,11 +42,11 @@ type sendFixture struct {
 	send     *command.SendAdviceOutbound
 }
 
-func newSendFixture(t *testing.T, enabled bool) sendFixture {
+func newSendFixture(t *testing.T) sendFixture {
 	t.Helper()
 	ctx, db, advice := adviceDatabase(t)
 	outbound, sender := NewInboxAdviceOutboundRepository(db), &senderFake{}
-	return sendFixture{ctx: ctx, advice: advice, outbound: outbound, sender: sender, send: command.NewSendAdviceOutbound(switchFake{enabled}, advice, outbound, sender, adviceClock)}
+	return sendFixture{ctx: ctx, advice: advice, outbound: outbound, sender: sender, send: command.NewSendAdviceOutbound(advice, outbound, sender, adviceClock)}
 }
 
 func (fixture sendFixture) records(t *testing.T, adviceID int64) []inbox.OutboundRecord {
@@ -69,13 +65,13 @@ func draftInput(adviceID int64, text, key string) command.SendAdviceInput {
 // Feature: 建議一鍵代發
 //
 //	Scenario: 回覆草稿以回覆方式送出並留下紀錄
-//	  Given 開啟代發、一則來源在話題 42、對方最新訊息為 9001 的已送出建議
+//	  Given 一則來源在話題 42、對方最新訊息為 9001 的已送出建議
 //	  When 送出草稿文字
 //	  Then user client 收到該聊天、話題 42、回覆 9001 與原文各一次；回傳新訊息 id；紀錄為 manual、draft、sent 並帶訊息 id
 //
 // spectra-scenario: advice-send / Reply draft is sent as a reply
 func Test_SendAdviceOutbound_SendsTheDraftAsAReply(t *testing.T) {
-	fixture := newSendFixture(t, true)
+	fixture := newSendFixture(t)
 	id := sentBatch(fixture.ctx, t, fixture.advice, 9001, 900)
 
 	messageID, err := fixture.send.Handle(fixture.ctx, draftInput(id, "  好的，週五前給你  ", "k1"))
@@ -102,7 +98,7 @@ func Test_SendAdviceOutbound_SendsTheDraftAsAReply(t *testing.T) {
 //	  When 送出一個問題
 //	  Then user client 的話題為空，紀錄的 origin_kind 為 question
 func Test_SendAdviceOutbound_SendsToAChatWithoutATopic(t *testing.T) {
-	fixture := newSendFixture(t, true)
+	fixture := newSendFixture(t)
 	batch := newBatch(5)
 	batch.SourceThreadKey, batch.Sources[0].ThreadKey = "", ""
 	created, _, err := fixture.advice.CreateBatch(fixture.ctx, batch, adviceNow)
@@ -129,25 +125,6 @@ func Test_SendAdviceOutbound_SendsToAChatWithoutATopic(t *testing.T) {
 
 // Feature: 建議一鍵代發
 //
-//	Scenario: 功能關閉時什麼都不送也不記
-//	  Given 預設關閉的 features.advice_send
-//	  When 送出
-//	  Then 回 ErrAdviceSendDisabled，user client 沒被呼叫，沒有紀錄
-//
-// spectra-scenario: advice-send / Disabled by default
-func Test_SendAdviceOutbound_RefusesWhileTheFeatureIsOff(t *testing.T) {
-	fixture := newSendFixture(t, false)
-	id := sentBatch(fixture.ctx, t, fixture.advice, 1, 900)
-
-	_, err := fixture.send.Handle(fixture.ctx, draftInput(id, "好的", "k1"))
-
-	if !errors.Is(err, inbox.ErrAdviceSendDisabled) || len(fixture.sender.calls) != 0 || len(fixture.records(t, id)) != 0 {
-		t.Fatalf("err %v, calls %d", err, len(fixture.sender.calls))
-	}
-}
-
-// Feature: 建議一鍵代發
-//
 //	Scenario: 內容、類型、識別與建議狀態不合格時都不送
 //	  Given 開啟代發的一則已送出建議與一則已略過的建議
 //	  When 送出含 [請填入、空白、超過 4096 字、錯誤類型、過長識別、不存在的題號的內容，與對已略過、不存在的建議送出
@@ -156,7 +133,7 @@ func Test_SendAdviceOutbound_RefusesWhileTheFeatureIsOff(t *testing.T) {
 // spectra-scenario: advice-send / Unfilled placeholder is refused
 // spectra-scenario: advice-send / Dismissed Advice cannot be sent
 func Test_SendAdviceOutbound_RefusesWhatIsNotSendable(t *testing.T) {
-	fixture := newSendFixture(t, true)
+	fixture := newSendFixture(t)
 	id := sentWithQuestions(fixture.ctx, t, fixture.advice)
 	dismissed := sentBatch(fixture.ctx, t, fixture.advice, 2, 901)
 	if err := fixture.advice.Dismiss(fixture.ctx, dismissed, adviceNow); err != nil {
@@ -219,7 +196,7 @@ func Test_SendAdviceOutbound_RecordsEachFailureByCode(t *testing.T) {
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
-			fixture := newSendFixture(t, true)
+			fixture := newSendFixture(t)
 			fixture.sender.failure = testCase.failure
 			id := sentBatch(fixture.ctx, t, fixture.advice, 1, 900)
 
@@ -245,7 +222,7 @@ func Test_SendAdviceOutbound_RecordsEachFailureByCode(t *testing.T) {
 //
 // spectra-scenario: advice-send / Repeated request is not sent twice
 func Test_SendAdviceOutbound_RepeatedKeyAnswersEvenAfterTheAdviceIsHandled(t *testing.T) {
-	fixture := newSendFixture(t, true)
+	fixture := newSendFixture(t)
 	id := sentBatch(fixture.ctx, t, fixture.advice, 1, 900)
 	first, firstErr := fixture.send.Handle(fixture.ctx, draftInput(id, "好的", "k1"))
 	if err := fixture.advice.Dismiss(fixture.ctx, id, adviceNow); err != nil {
@@ -268,10 +245,10 @@ func (finder recordFinderFake) Find(chatID int64, _ *string, messageID int64) (i
 
 // Feature: 建議一鍵代發
 //
-//	Scenario: 討論串列出代發紀錄，並在開啟時說明會送到哪裡
+//	Scenario: 討論串列出代發紀錄，並說明會送到哪裡
 //	  Given 一則來源在「-100」話題 42、最新對方訊息 9001（內文超過 60 字）的建議，一筆成功與一筆失敗的代發
-//	  When 開啟與關閉代發時讀討論串
-//	  Then 兩次都列出兩筆紀錄；開啟時 Send 有聊天 id、標題與被回覆訊息的前 60 字；關閉時 Send 為空
+//	  When 讀討論串
+//	  Then 列出兩筆紀錄；Send 有聊天 id、標題與被回覆訊息的前 60 字
 //
 // spectra-scenario: advice-send / Discussion lists a manual send
 func Test_GetAdviceThread_ListsTheOwnerSends(t *testing.T) {
@@ -283,16 +260,14 @@ func Test_GetAdviceThread_ListsTheOwnerSends(t *testing.T) {
 	second, _, _ := outbound.Begin(ctx, manualDraft(id, "再問", "k2"), adviceNow)
 	_ = outbound.MarkFailed(ctx, second, "peer_flood")
 	finder := recordFinderFake{text: strings.Repeat("字", 80)}
-	on := command.NewGetAdviceThread(advice, &portFake{}).WithSend(switchFake{true}, outbound, finder)
-	off := command.NewGetAdviceThread(advice, &portFake{}).WithSend(switchFake{false}, outbound, finder)
+	query := command.NewGetAdviceThread(advice, &portFake{}).WithSend(outbound, finder)
 
-	enabled, enabledErr := on.Handle(ctx, id)
-	disabled, disabledErr := off.Handle(ctx, id)
+	thread, threadErr := query.Handle(ctx, id)
 
-	if enabledErr != nil || disabledErr != nil || len(enabled.Outbound) != 2 || len(disabled.Outbound) != 2 || disabled.Send != nil {
-		t.Fatalf("errors %v %v, outbound %d %d, disabled send %+v", enabledErr, disabledErr, len(enabled.Outbound), len(disabled.Outbound), disabled.Send)
+	if threadErr != nil || len(thread.Outbound) != 2 {
+		t.Fatalf("error %v, outbound %d", threadErr, len(thread.Outbound))
 	}
-	send := enabled.Send
+	send := thread.Send
 	if send == nil || send.ChatID != -100 || send.ChatTitle != "Chat -100" || send.ReplyToText == nil || *send.ReplyToText != strings.Repeat("字", 60) {
 		t.Fatalf("send %+v", send)
 	}
@@ -307,7 +282,7 @@ func Test_GetAdviceThread_ListsTheOwnerSends(t *testing.T) {
 //
 // spectra-scenario: advice-send / Repeated request is not sent twice
 func Test_SendAdviceOutbound_RepeatedKeyReturnsTheEarlierResult(t *testing.T) {
-	fixture := newSendFixture(t, true)
+	fixture := newSendFixture(t)
 	id := sentBatch(fixture.ctx, t, fixture.advice, 1, 900)
 	first, firstErr := fixture.send.Handle(fixture.ctx, draftInput(id, "好的", "k1"))
 	fixture.sender.failure = &userclient.FloodWaitError{Seconds: 120}

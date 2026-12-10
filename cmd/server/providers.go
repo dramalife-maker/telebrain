@@ -214,8 +214,8 @@ func provideChangelogController() *changelogctrl.Controller {
 }
 
 // provideConsoleExtras gathers the controllers of the console routes that stand alone.
-func provideConsoleExtras(followups *followupctrl.Controller, calendar *calendarctrl.Controller, heartbeat *heartbeatctrl.Controller, changelog *changelogctrl.Controller, models *modelsctrl.Controller, brain *brainctrl.Controller, ports *portcheckctrl.Controller, draft *scheduledraftctrl.Controller, setup *setupctrl.Controller, onboarding *onboardingctrl.Controller, feature todosyncdomain.FeatureSwitch, topics *hometopicsctrl.Controller, agents *agenthomectrl.Controller, updates *selfupdatectrl.Controller, sendSwitch inboxdomain.AdviceSendSwitch, sendToken SendToken) routers.Extras {
-	return routers.Extras{SendSwitch: sendSwitch, SendToken: string(sendToken), Followups: followups, Calendar: calendar, Heartbeat: heartbeat, Changelog: changelog, Models: models, Brain: brain, PortCheck: ports, ScheduleDraft: draft, Setup: setup, Onboarding: onboarding, SyncSwitch: feature, HomeTopics: topics, Agents: agents, Updates: updates}
+func provideConsoleExtras(followups *followupctrl.Controller, calendar *calendarctrl.Controller, heartbeat *heartbeatctrl.Controller, changelog *changelogctrl.Controller, models *modelsctrl.Controller, brain *brainctrl.Controller, ports *portcheckctrl.Controller, draft *scheduledraftctrl.Controller, setup *setupctrl.Controller, onboarding *onboardingctrl.Controller, feature todosyncdomain.FeatureSwitch, topics *hometopicsctrl.Controller, agents *agenthomectrl.Controller, updates *selfupdatectrl.Controller, sendToken SendToken) routers.Extras {
+	return routers.Extras{SendToken: string(sendToken), Followups: followups, Calendar: calendar, Heartbeat: heartbeat, Changelog: changelog, Models: models, Brain: brain, PortCheck: ports, ScheduleDraft: draft, Setup: setup, Onboarding: onboarding, SyncSwitch: feature, HomeTopics: topics, Agents: agents, Updates: updates}
 }
 
 // provideUpdates is the update of this build, disabled until the tray enables it; running work holds a restart back.
@@ -325,8 +325,8 @@ func provideDiscussion(advice inboxdomain.AdviceRepository, sessions *repository
 }
 
 // provideAdviceThread reads the discussion of an advice with the sends from the owner's account.
-func provideAdviceThread(advice inboxdomain.AdviceRepository, port inboxdomain.DiscussionPort, feature inboxdomain.AdviceSendSwitch, outbound inboxdomain.OutboundRepository, records inboxdomain.RecordFinder) *inboxcommand.GetAdviceThread {
-	return inboxcommand.NewGetAdviceThread(advice, port).WithSend(feature, outbound, records)
+func provideAdviceThread(advice inboxdomain.AdviceRepository, port inboxdomain.DiscussionPort, outbound inboxdomain.OutboundRepository, records inboxdomain.RecordFinder) *inboxcommand.GetAdviceThread {
+	return inboxcommand.NewGetAdviceThread(advice, port).WithSend(outbound, records)
 }
 
 // provideInboxTitles resolves chat titles from the dialogs of the user client.

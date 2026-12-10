@@ -407,8 +407,6 @@ var (
 		repository.NewInboxAdviceRepository,
 		repository.NewInboxAdviceOutboundRepository,
 		wire.Bind(new(inboxdomain.OutboundRepository), new(*repository.InboxAdviceOutboundRepository)),
-		inboxquery.NewAdviceSendFeature,
-		wire.Bind(new(inboxdomain.AdviceSendSwitch), new(*inboxquery.AdviceSendFeature)),
 		provideOwnerSender,
 		provideSendToken,
 		inboxcommand.NewSendAdviceOutbound,

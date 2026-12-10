@@ -24,7 +24,6 @@ func Test_SaveConfigRequest_UnmarshalJSON_RecordsPresence_Table(t *testing.T) {
 		wantDisplayName      bool
 		wantShowTab          bool
 		wantMiniApp          bool
-		wantAdviceSend       bool
 		wantAdviceAutoAsk    bool
 		wantHabitLearning    bool
 		wantCoworkerBot      bool
@@ -35,7 +34,7 @@ func Test_SaveConfigRequest_UnmarshalJSON_RecordsPresence_Table(t *testing.T) {
 		{name: "inbox without advice", body: `{` + baseConfigJSON + `,"inbox":{"raw_retention_days":3}}`, wantHeartbeatMinutes: 30},
 		{name: "show tab only", body: `{` + baseConfigJSON + `,"inbox":{"show_tab":false}}`, wantShowTab: true, wantHeartbeatMinutes: 30},
 		{name: "todo sync only", body: `{` + baseConfigJSON + `,"features":{"todo_sync":false}}`, wantTodoSync: true, wantHeartbeatMinutes: 30},
-		{name: "advice send only", body: `{` + baseConfigJSON + `,"features":{"advice_send":true}}`, wantAdviceSend: true, wantHeartbeatMinutes: 30},
+		{name: "retired advice send field", body: `{` + baseConfigJSON + `,"features":{"advice_send":true}}`, wantHeartbeatMinutes: 30},
 		{name: "advice auto ask only", body: `{` + baseConfigJSON + `,"features":{"advice_auto_ask":true}}`, wantAdviceAutoAsk: true, wantHeartbeatMinutes: 30},
 		{name: "habit learning only", body: `{` + baseConfigJSON + `,"features":{"habit_learning":true}}`, wantHabitLearning: true, wantHeartbeatMinutes: 30},
 		{name: "coworker bot only", body: `{` + baseConfigJSON + `,"features":{"coworker_bot":true}}`, wantCoworkerBot: true, wantHeartbeatMinutes: 30},
@@ -52,7 +51,7 @@ func Test_SaveConfigRequest_UnmarshalJSON_RecordsPresence_Table(t *testing.T) {
 				t.Fatalf("Unmarshal: %v", err)
 			}
 
-			if request.HasHeartbeat != testCase.wantHeartbeat || request.HasAdviceEnabled != testCase.wantAdviceEnabled || request.HasTodoSync != testCase.wantTodoSync || request.HasDisplayName != testCase.wantDisplayName || request.HasShowTab != testCase.wantShowTab || request.HasMiniApp != testCase.wantMiniApp || request.HasAdviceSend != testCase.wantAdviceSend || request.HasAdviceAutoAsk != testCase.wantAdviceAutoAsk || request.HasHabitLearning != testCase.wantHabitLearning || request.HasCoworkerBot != testCase.wantCoworkerBot || request.Config.Heartbeat.IntervalMinutes != testCase.wantHeartbeatMinutes {
+			if request.HasHeartbeat != testCase.wantHeartbeat || request.HasAdviceEnabled != testCase.wantAdviceEnabled || request.HasTodoSync != testCase.wantTodoSync || request.HasDisplayName != testCase.wantDisplayName || request.HasShowTab != testCase.wantShowTab || request.HasMiniApp != testCase.wantMiniApp || request.HasAdviceAutoAsk != testCase.wantAdviceAutoAsk || request.HasHabitLearning != testCase.wantHabitLearning || request.HasCoworkerBot != testCase.wantCoworkerBot || request.Config.Heartbeat.IntervalMinutes != testCase.wantHeartbeatMinutes {
 				t.Fatalf("request = %+v", request)
 			}
 		})

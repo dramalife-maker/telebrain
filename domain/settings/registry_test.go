@@ -16,7 +16,7 @@ var settingKeys = []string{
 	"scheduler.max_lateness_minutes", "inbox.digest_times", "inbox.raw_retention_days", "inbox.summary_retention_days",
 	"inbox.processed_retention_days", "heartbeat.enabled", "heartbeat.interval_minutes", "heartbeat.active_hours",
 	"heartbeat.check_due", "heartbeat.check_inbox", "heartbeat.check_stuck", "heartbeat.check_preview",
-	"inbox.user_client_api_id", "inbox.user_client_api_hash", "inbox.advice_enabled", "inbox.show_tab", "inbox.owner_aliases", "features.todo_sync", "features.advice_send", "features.advice_auto_ask", "features.habit_learning", "features.coworker_bot", "miniapp.enabled", "miniapp.port", "miniapp.public_url",
+	"inbox.user_client_api_id", "inbox.user_client_api_hash", "inbox.advice_enabled", "inbox.show_tab", "inbox.owner_aliases", "features.todo_sync", "features.advice_auto_ask", "features.habit_learning", "features.coworker_bot", "miniapp.enabled", "miniapp.port", "miniapp.public_url",
 	"state.inbox_user_client_configured", "state.onboarding_checklist_dismissed", "state.schedule_interest_feed_seeded", "state.update_auto_check", "state.update_skipped_version", "state.habit_last_run_date",
 }
 
@@ -107,7 +107,7 @@ func Test_Registry_RowsRoundTripAConfig(t *testing.T) {
 	original.Inbox.DigestTimes, original.Inbox.RawRetentionDays, original.Inbox.SummaryRetentionDays, original.Inbox.ProcessedRetentionDays = []string{"09:00"}, 0, 90, 1
 	original.Inbox.UserClientAPIID, original.Inbox.UserClientAPIHash, original.Inbox.AdviceEnabled = &apiID, "hash", true
 	original.Inbox.UserClientConfigured = true
-	original.Features.TodoSync, original.Features.AdviceSend, original.Features.AdviceAutoAsk = true, true, true
+	original.Features.TodoSync, original.Features.AdviceAutoAsk = true, true
 	original.Features.HabitLearning = true
 	original.Features.CoworkerBot = true
 	original.MiniApp = MiniAppConfig{Enabled: true, Port: 9200, PublicURL: "https://tb.example.com/app"}
@@ -167,7 +167,7 @@ func Test_Registry_EmptyValuesHaveNoRow(t *testing.T) {
 			t.Errorf("%s = %q, want %q", key, keys[key], want)
 		}
 	}
-	if err != nil || len(rows) != 28 || keys["features.advice_send"] != "false" || keys["features.advice_auto_ask"] != "false" || keys["features.habit_learning"] != "false" || keys["features.coworker_bot"] != "false" {
+	if err != nil || len(rows) != 27 || keys["features.advice_auto_ask"] != "false" || keys["features.habit_learning"] != "false" || keys["features.coworker_bot"] != "false" {
 		t.Fatalf("err %v, %d rows: %v", err, len(rows), keys)
 	}
 }

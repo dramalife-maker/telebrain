@@ -228,8 +228,6 @@ const DefaultHeartbeatActiveHours = "08:00-21:00"
 type FeaturesConfig struct {
 	// TodoSync makes the external todo sync available.
 	TodoSync bool `json:"todo_sync"`
-	// AdviceSend lets the owner send an Advice reply draft or question from their own Telegram account.
-	AdviceSend bool `json:"advice_send"`
 	// AdviceAutoAsk lets the assistant ask one short question from the owner's account in the chats that allow it.
 	AdviceAutoAsk bool `json:"advice_auto_ask"`
 	// HabitLearning proposes habits from the owner's daily decisions and applies the confirmed ones to the advice.

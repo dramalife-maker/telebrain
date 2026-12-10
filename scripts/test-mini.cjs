@@ -1211,6 +1211,7 @@ async function goto(page, hash) {
 
     // spectra-scenario: advice-send / Owner edits and sends a question
     // spectra-scenario: advice-send / Discussion lists a manual send
+    // spectra-scenario: advice-send / Buttons shown without any switch
     await check('mini advice send: the owner edits a question in the bottom sheet, sends it once and the discussion lists it as sent by the owner', async () => {
       const { context, page, state, errors } = await openMini(browser, { state: { thread: { ...initialState().thread, send: sendTarget } } });
       await goto(page, 'inbox/213');

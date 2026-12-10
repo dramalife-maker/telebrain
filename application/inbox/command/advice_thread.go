@@ -333,7 +333,6 @@ const replyQuoteChars = 60
 type GetAdviceThread struct {
 	advice   inbox.AdviceRepository
 	port     inbox.DiscussionPort
-	feature  inbox.AdviceSendSwitch
 	outbound inbox.OutboundRepository
 	records  inbox.RecordFinder
 }
@@ -343,9 +342,9 @@ func NewGetAdviceThread(advice inbox.AdviceRepository, port inbox.DiscussionPort
 	return &GetAdviceThread{advice: advice, port: port}
 }
 
-// WithSend makes the thread carry the sends from the owner's account and, while feature is on, where a send would go.
-func (query *GetAdviceThread) WithSend(feature inbox.AdviceSendSwitch, outbound inbox.OutboundRepository, records inbox.RecordFinder) *GetAdviceThread {
-	query.feature, query.outbound, query.records = feature, outbound, records
+// WithSend makes the thread carry the sends from the owner's account and where a send would go.
+func (query *GetAdviceThread) WithSend(outbound inbox.OutboundRepository, records inbox.RecordFinder) *GetAdviceThread {
+	query.outbound, query.records = outbound, records
 	return query
 }
 
@@ -398,10 +397,6 @@ func (query *GetAdviceThread) addSends(ctx context.Context, batch inbox.AdviceBa
 	thread.Destination = chatTitle
 	if batch.SourceThreadTitle != nil && *batch.SourceThreadTitle != "" {
 		thread.Destination += " / " + *batch.SourceThreadTitle
-	}
-	enabled, err := query.feature.Enabled(ctx)
-	if err != nil || !enabled {
-		return err
 	}
 	thread.Send = &AdviceSendTarget{ChatID: batch.SourceChatID, ChatTitle: chatTitle, ThreadTitle: batch.SourceThreadTitle}
 	source, owned, err := query.advice.LatestOwnedInbound(ctx, batch.ID)

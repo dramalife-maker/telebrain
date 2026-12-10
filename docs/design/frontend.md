@@ -66,7 +66,7 @@ views/
     │   ├── detail.js   # 候選詳情與加入待辦（處理中狀態）、建議詳情各段、草稿占位標示與複製、略過與復原
     │   ├── memo.js     # 建議的知會／待辦標籤切換、記憶草稿卡（就地編輯、取代舊記憶、記下來）與詳情底部的相關區
     │   ├── thread.js   # 建議討論面板（和大腦討論）、輸入與送出、思考中狀態、草稿提議差異與採用/保留、已回答標示連動；討論裡併入代發紀錄（你代發、未送出：原因）
-    │   └── send.js     # 建議一鍵代發（實驗功能，`features.advice_send`）：討論串帶 `send` 才在回覆草稿旁畫「送出」、每題旁畫「代問」；確認框（#advice-send-overlay，在 .shell 外）寫明聊天名稱與 chat id、話題與被回覆那句，可改字；送出前讀 `GET /api/inbox/send-token`，帶 `X-Telebrain-Send-Token` 與每次打開確認框換新的 idempotency_key
+    │   └── send.js     # 建議一鍵代發：討論串帶 `send` 才在回覆草稿旁畫「送出」、每題旁畫「代問」；確認框（#advice-send-overlay，在 .shell 外）寫明聊天名稱與 chat id、話題與被回覆那句，可改字；送出前讀 `GET /api/inbox/send-token`，帶 `X-Telebrain-Send-Token` 與每次打開確認框換新的 idempotency_key
     ├── data/           # 情境工具（URL `view=data`）
     │   ├── nav.js      # 情境狀態與載入、左欄（總覽、全域、專案、聊天）與搜尋、標題區、情境選取（showDataSection, selectContext）、共用 DOM 與請求工具（ctxEl, ctxSend）
     │   ├── memory.js   # 全域／聊天／總覽的記憶清單、新增（範圍即目前情境）、先讀後改編輯與刪除確認

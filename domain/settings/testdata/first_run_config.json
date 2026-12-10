@@ -54,7 +54,6 @@
   },
   "features": {
     "todo_sync": false,
-    "advice_send": false,
     "advice_auto_ask": false,
     "habit_learning": false,
     "coworker_bot": false

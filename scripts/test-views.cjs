@@ -10335,7 +10335,6 @@ async function check(name, body) {
       await context.close();
     });
 
-    // spectra-scenario: advice-send / Disabled by default
     await check('advice send buttons are not shown while the discussion has no send target', async () => {
       const server = adviceSendServer({ send: null });
       const { context, page } = await fixture(browser, server.options);
@@ -10347,6 +10346,7 @@ async function check(name, body) {
     });
 
     // spectra-scenario: advice-send / Owner edits and sends a question
+    // spectra-scenario: advice-send / Buttons shown without any switch
     // spectra-scenario: advice-send / Discussion lists a manual send
     await check('advice send: the owner edits a question in the confirmation, sends it once, and the discussion lists it as sent by the owner', async () => {
       const server = adviceSendServer();
@@ -10485,19 +10485,19 @@ async function check(name, body) {
       await context.close();
     });
 
-    // spectra-scenario: advice-send / Advice sending is an opt-in experiment
-    await check('settings: the advice send switch is off by default, saved with the experimental features and shown in their summary', async () => {
+    // spectra-scenario: advice-send / No switch in settings
+    await check('settings: the experimental features have no advice send switch and are saved without it', async () => {
       const { context, page, calls } = await fixture(browser);
       await page.goto('http://telebrain.test/?view=settings&section=features');
       await page.waitForFunction(() => savedBaseline !== null);
-      assert.equal(await page.locator('#f-features\\.advice_send').isChecked(), false);
-      assert.match(await page.locator('[data-section-panel="features"]').innerText(), /建議一鍵代發（實驗）/);
-      await page.locator('#f-features\\.advice_send').click();
+      assert.equal(await page.locator('#f-features\\.advice_send').count(), 0);
+      assert.doesNotMatch(await page.locator('[data-section-panel="features"]').innerText(), /一鍵代發/);
+      await page.locator('#f-features\\.habit_learning').click();
       await page.locator('#save-only').click();
       await page.waitForFunction(() => document.getElementById('settings-change-count').textContent.startsWith('已儲存的變更尚未套用'));
       const saved = calls.filter(call => call.path === '/settings/api/config').at(-1).body;
-      assert.equal(saved.features.advice_send, true);
-      assert.equal(await page.locator('#settings-summary-features').innerText(), '已開啟 2 項');
+      assert.equal('advice_send' in saved.features, false);
+      assert.equal(saved.features.habit_learning, true);
       await context.close();
     });
 

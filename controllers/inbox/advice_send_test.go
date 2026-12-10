@@ -30,48 +30,39 @@ func (sender *ownerSender) SendText(_ context.Context, _ int64, _ *int, replyTo 
 	return 7001, nil
 }
 
-type onSwitch bool
-
-func (flag onSwitch) Enabled(context.Context) (bool, error) { return bool(flag), nil }
-
 // withSend serves the send route over the real repositories and a fake user client.
-func (f *fixture) withSend(enabled bool) *ownerSender {
+func (f *fixture) withSend() *ownerSender {
 	sender := &ownerSender{}
-	f.controller.WithAdviceSend(command.NewSendAdviceOutbound(onSwitch(enabled), f.advice, repository.NewInboxAdviceOutboundRepository(f.db), sender, func() time.Time { return f.now }))
+	f.controller.WithAdviceSend(command.NewSendAdviceOutbound(f.advice, repository.NewInboxAdviceOutboundRepository(f.db), sender, func() time.Time { return f.now }))
 	f.app.Post("/api/inbox/advice/:id/send", handler.EmptyHandler(f.controller.SendAsOwner))
 	return sender
 }
 
 // Feature: 建議一鍵代發
 //
-//	Scenario: API 在開啟時送出並回訊息 id，關閉時 403
+//	Scenario: API 不需任何設定就送出並回訊息 id
 //	  Given 一則已送出的建議，來源訊息 7
-//	  When 關閉時送出，再開啟後送出
-//	  Then 關閉時 403「建議一鍵代發未開啟」且沒送；開啟後 {ok:true, message_id:7001}，user client 收到原文並回覆 7
+//	  When 送出
+//	  Then {ok:true, message_id:7001}，user client 收到原文並回覆 7
 //
-// spectra-scenario: advice-send / Disabled by default
 // spectra-scenario: advice-send / Reply draft is sent as a reply
+// spectra-scenario: advice-send / Buttons shown without any switch
 func Test_SendAsOwner_ServesTheSendRoute(t *testing.T) {
-	off, on := newFixture(t), newFixture(t)
-	offSender, onSender := off.withSend(false), on.withSend(true)
-	offID, onID := off.sentAdvice(t), on.sentAdvice(t)
-	body := `{"text":"請問細部範圍？","origin_kind":"draft","idempotency_key":"k1"}`
+	f := newFixture(t)
+	sender := f.withSend()
+	id := f.sentAdvice(t)
 
-	offStatus, offBody := off.callWith(t, http.MethodPost, "/api/inbox/advice/"+itoa(offID)+"/send", body)
-	onStatus, onBody := on.callWith(t, http.MethodPost, "/api/inbox/advice/"+itoa(onID)+"/send", body)
+	status, body := f.callWith(t, http.MethodPost, "/api/inbox/advice/"+itoa(id)+"/send", `{"text":"請問細部範圍？","origin_kind":"draft","idempotency_key":"k1"}`)
 
-	if offStatus != 403 || offBody["error"] != "建議一鍵代發未開啟" || len(offSender.calls) != 0 {
-		t.Fatalf("off: %d %v, calls %v", offStatus, offBody, offSender.calls)
-	}
-	if onStatus != 200 || onBody["ok"] != true || onBody["message_id"] != float64(7001) || len(onSender.calls) != 1 || onSender.calls[0] != "請問細部範圍？" || onSender.replyTo[0] != 7 {
-		t.Fatalf("on: %d %v, calls %v %v", onStatus, onBody, onSender.calls, onSender.replyTo)
+	if status != 200 || body["ok"] != true || body["message_id"] != float64(7001) || len(sender.calls) != 1 || sender.calls[0] != "請問細部範圍？" || sender.replyTo[0] != 7 {
+		t.Fatalf("%d %v, calls %v %v", status, body, sender.calls, sender.replyTo)
 	}
 }
 
 // Feature: 建議一鍵代發
 //
 //	Scenario: 拒絕與失敗各有狀態碼與文字，且不回傳訊息內容
-//	  Given 開啟代發與一則已送出的建議
+//	  Given 一則已送出的建議
 //	  When 送出含 [請填入、壞掉的本文、不存在的建議，與限流、PEER_FLOOD、未連線、一般錯誤
 //	  Then 依序 400、400、404、429「Telegram 要求暫緩 120 秒再送」、429「Telegram 暫時限制這個帳號發訊，請稍後再試」、503「個人帳號未連線」、502「送出失敗」；錯誤文字不含訊息內容
 //
@@ -97,7 +88,7 @@ func Test_SendAsOwner_AnswersEachRefusalAndFailure(t *testing.T) {
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			f := newFixture(t)
-			sender := f.withSend(true)
+			sender := f.withSend()
 			sender.failure = testCase.failure
 			id := itoa(f.sentAdvice(t))
 			if testCase.target != "" {
@@ -117,16 +108,16 @@ func Test_SendAsOwner_AnswersEachRefusalAndFailure(t *testing.T) {
 // Feature: 建議一鍵代發
 //
 //	Scenario: 討論串 API 帶代發紀錄（失敗的附原因文字、不含代碼）與送出目的地
-//	  Given 開啟代發、一則一筆成功與一筆限流失敗代發的建議，來源訊息 7（內文「請安排簡報」）
+//	  Given 一則一筆成功與一筆限流失敗代發的建議，來源訊息 7（內文「請安排簡報」）
 //	  When GET 討論串
 //	  Then outbound 兩筆：第一筆 sent、error 為空、目的地「工作群」；第二筆 failed、error「Telegram 要求暫緩 120 秒再送」；send 有 chat_id、chat_title「工作群」與 reply_to_text「請安排簡報」
 //
 // spectra-scenario: advice-send / Discussion lists a manual send
 func Test_Thread_ListsTheOwnerSends(t *testing.T) {
 	f := newFixture(t)
-	f.withSend(true)
+	f.withSend()
 	outbound := repository.NewInboxAdviceOutboundRepository(f.db)
-	f.thread.WithSend(onSwitch(true), outbound, recordsFake{})
+	f.thread.WithSend(outbound, recordsFake{})
 	id := f.sentAdvice(t)
 	sent, _, _ := outbound.Begin(t.Context(), domain.NewOutbound{AdviceID: id, Origin: domain.OutboundManual, Kind: domain.OutboundDraft, Text: "好的", ChatID: -100777}, f.now)
 	_ = outbound.MarkSent(t.Context(), sent, 7001)
@@ -150,27 +141,6 @@ func Test_Thread_ListsTheOwnerSends(t *testing.T) {
 
 // Feature: 建議一鍵代發
 //
-//	Scenario: 沒有開啟代發時討論串的 send 是空的
-//	  Given 預設關閉的代發
-//	  When GET 討論串
-//	  Then send 為 null，outbound 為空陣列
-//
-// spectra-scenario: advice-send / Disabled by default
-func Test_Thread_HidesTheSendTargetWhileTheFeatureIsOff(t *testing.T) {
-	f := newFixture(t)
-	f.thread.WithSend(onSwitch(false), repository.NewInboxAdviceOutboundRepository(f.db), recordsFake{})
-	id := f.sentAdvice(t)
-
-	status, body := f.call(t, http.MethodGet, "/api/inbox/advice/"+itoa(id)+"/thread")
-
-	list, isList := body["outbound"].([]any)
-	if status != 200 || body["send"] != nil || !isList || len(list) != 0 {
-		t.Fatalf("status %d, body %v", status, body)
-	}
-}
-
-// Feature: 建議一鍵代發
-//
 //	Scenario: 同一個 idempotency key 的第二次請求回第一次的結果、不再送
 //	  Given 已用 key k1 送出的一則
 //	  When 以同一個 key 再送一次
@@ -179,7 +149,7 @@ func Test_Thread_HidesTheSendTargetWhileTheFeatureIsOff(t *testing.T) {
 // spectra-scenario: advice-send / Repeated request is not sent twice
 func Test_SendAsOwner_RepeatedKeyIsNotSentTwice(t *testing.T) {
 	f := newFixture(t)
-	sender := f.withSend(true)
+	sender := f.withSend()
 	path := "/api/inbox/advice/" + itoa(f.sentAdvice(t)) + "/send"
 	body := `{"text":"好的","origin_kind":"draft","idempotency_key":"k1"}`
 

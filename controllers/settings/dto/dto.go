@@ -43,7 +43,7 @@ type StartResponse struct {
 }
 
 // SaveConfigRequest is the body of PUT /settings/api/config. HasHeartbeat, HasAdviceEnabled, HasShowTab, HasTodoSync,
-// HasAdviceSend, HasMiniApp and HasDisplayName tell whether the body carried those fields; the read-only "defaults" key
+// HasMiniApp and HasDisplayName tell whether the body carried those fields; the read-only "defaults" key
 // is ignored.
 type SaveConfigRequest struct {
 	Config           settingsdomain.Config
@@ -51,7 +51,6 @@ type SaveConfigRequest struct {
 	HasAdviceEnabled bool
 	HasShowTab       bool
 	HasTodoSync      bool
-	HasAdviceSend    bool
 	HasAdviceAutoAsk bool
 	HasHabitLearning bool
 	HasCoworkerBot   bool
@@ -91,10 +90,19 @@ func (request *SaveConfigRequest) UnmarshalJSON(data []byte) error {
 		var featureFields map[string]json.RawMessage
 		if err := json.Unmarshal(rawFeatures, &featureFields); err == nil {
 			_, decoded.HasTodoSync = featureFields["todo_sync"]
-			_, decoded.HasAdviceSend = featureFields["advice_send"]
 			_, decoded.HasAdviceAutoAsk = featureFields["advice_auto_ask"]
 			_, decoded.HasHabitLearning = featureFields["habit_learning"]
 			_, decoded.HasCoworkerBot = featureFields["coworker_bot"]
+			// a console page loaded while advice sending still had a switch sends this field, which the strict decoding of
+			// the settings would refuse
+			if _, sent := featureFields["advice_send"]; sent {
+				delete(featureFields, "advice_send")
+				remaining, err := json.Marshal(featureFields)
+				if err != nil {
+					return err
+				}
+				sections["features"] = remaining
+			}
 		}
 	}
 

@@ -88,7 +88,6 @@ function collectFields() {
     },
     features: {
       todo_sync: el('f-features.todo_sync').checked,
-      advice_send: el('f-features.advice_send').checked,
       advice_auto_ask: el('f-features.advice_auto_ask').checked,
       habit_learning: el('f-features.habit_learning').checked,
       coworker_bot: el('f-features.coworker_bot').checked,
@@ -147,7 +146,6 @@ function fillForm(config) {
   for (const name of ['due', 'inbox', 'stuck', 'preview']) el('f-heartbeat.check_' + name).checked = !!heartbeat['check_' + name];
   if (typeof renderHeartbeatSummary === 'function') renderHeartbeatSummary();
   el('f-features.todo_sync').checked = !!config.features?.todo_sync;
-  el('f-features.advice_send').checked = !!config.features?.advice_send;
   el('f-features.advice_auto_ask').checked = !!config.features?.advice_auto_ask;
   el('f-features.habit_learning').checked = !!config.features?.habit_learning;
   el('f-features.coworker_bot').checked = !!config.features?.coworker_bot;
