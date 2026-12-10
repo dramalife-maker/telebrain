@@ -247,3 +247,30 @@ func Test_FollowupRepository_DeletesOnlyWhatTheConditionNames(t *testing.T) {
 		t.Fatalf("cancel done %v, deliver active %v, deliver legacy %v, %d rows left", cancelDone, deliverActive, deliverLegacy, remaining)
 	}
 }
+
+// Feature: 交辦追蹤儲存
+//
+//	Scenario: 來源建議隨追蹤寫入與讀回（async-mcp-followup: Followups created in an advice discussion report back to that discussion）
+//	  Given 一張建議、一筆帶它的追蹤與一筆沒有來源的追蹤
+//	  When 讀回
+//	  Then 前者的 AdviceID 是那張建議，後者是 nil
+//
+// spectra-scenario: async-mcp-followup / Result returns to the advice discussion
+func Test_FollowupRepository_KeepsTheAdvice(t *testing.T) {
+	ctx, repository := newFollowupFixture(t)
+	if err := repository.db.Exec(`INSERT INTO inbox_advice_batches (id, source_chat_id, input_snapshot, home_chat_id) VALUES (17, -100, 's', 1)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	advice := int64(17)
+	linked := followupDraft("建議", "2026-08-03 01:00")
+	linked.AdviceID = &advice
+
+	linkedID, err := repository.Add(ctx, linked, at("2026-08-01 00:00"))
+	plainID, plainErr := repository.Add(ctx, followupDraft("一般", "2026-08-03 01:00"), at("2026-08-01 00:00"))
+	got, _ := repository.Get(ctx, linkedID)
+	plain, _ := repository.Get(ctx, plainID)
+
+	if err != nil || plainErr != nil || got == nil || got.AdviceID == nil || *got.AdviceID != 17 || plain == nil || plain.AdviceID != nil {
+		t.Fatalf("linked %+v (%v), plain %+v (%v)", got, err, plain, plainErr)
+	}
+}

@@ -112,6 +112,27 @@ func (discussion *Discussion) RecordReply(ctx context.Context, adviceID int64, t
 	logFailure(ctx, "could not record the discussion reply of the brain", err)
 }
 
+// Find implements brain.AdviceDiscussion.
+func (discussion *Discussion) Find(ctx context.Context, adviceID int64) (domain.AdviceBatch, bool, error) {
+	batch, err := discussion.Repo.Get(ctx, adviceID)
+	if errors.Is(err, domain.ErrAdviceNotFound) {
+		return domain.AdviceBatch{}, false, nil
+	}
+	if err != nil {
+		return domain.AdviceBatch{}, false, err
+	}
+	return batch, true, nil
+}
+
+// RecordFollowup implements brain.AdviceDiscussion. The result is listed as a message of the brain written on the
+// console, which is what the discussion table accepts.
+func (discussion *Discussion) RecordFollowup(ctx context.Context, advice domain.AdviceBatch, text string) {
+	_, err := discussion.Repo.RecordDiscussionMessage(ctx, domain.AdviceDiscussionMessage{
+		AdviceID: advice.ID, Role: "brain", Text: text, Via: "console", ChatID: advice.HomeChatID, ThreadID: advice.HomeThreadID,
+	}, discussion.Now())
+	logFailure(ctx, "could not record a followup result in the discussion", err)
+}
+
 // LoadSession implements brain.AdviceDiscussion.
 func (discussion *Discussion) LoadSession(ctx context.Context, adviceID int64) (domain.AdviceSession, bool, error) {
 	if discussion.Sessions == nil {

@@ -43,6 +43,7 @@ func (fixture *fixture) noticePrompts() []string {
 //	  Then agent 收到「[系統通知｜交辦完成結果] 勿向使用者重複播報過程。」加結果；只有主對話那筆被刪除、別的聊天那筆仍待通知；通知回合沒有送出任何訊息；再通知一次不重複送
 //
 // spectra-scenario: async-mcp-followup / Complete while brain is idle injects immediately
+// spectra-scenario: async-mcp-followup / Main conversation followup unchanged
 func Test_Deliver_IdleSessionGetsTheResultSilently(t *testing.T) {
 	fixture, repository := followupFixture(t)
 	if err := fixture.brain.Handle(t.Context(), message("hi")); err != nil {

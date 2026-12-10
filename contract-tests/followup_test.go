@@ -1,6 +1,8 @@
 package contracttests
 
 import (
+	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -137,8 +139,12 @@ func Test_Followup_Due_Complete_NotifiesBrainOnly(t *testing.T) {
 	if !strings.Contains(notify, followupSummary) {
 		t.Fatalf("brain notify = %q", notify)
 	}
-	// Final user-visible result is delivered (relay put_if_absent of summary).
-	inst.Bot.WaitDelivered(t, inst.ChatID, followupSummary, followupTimeout)
+	// Final user-visible result is delivered (relay put_if_absent of summary) as a rich message.
+	harness.Eventually(t, followupTimeout, "result summary sent as a rich message", func() bool {
+		return slices.ContainsFunc(inst.Bot.ListRequestsTo(inst.ChatID), func(request harness.BotRequest) bool {
+			return request.Method == "sendRichMessage" && strings.Contains(fmt.Sprint(request.Params["rich_message"]), followupSummary)
+		})
+	})
 	// The result was given to the brain, so the followup is gone from the list.
 	harness.Eventually(t, followupTimeout, "completed followup deleted after delivery", func() bool {
 		return !strings.Contains(inst.CallTool(ctx, t, client, "followup_list", nil), "done-soon")

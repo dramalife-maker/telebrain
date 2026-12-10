@@ -269,7 +269,7 @@ func Test_Discussion_SessionCannotWriteMemories(t *testing.T) {
 	memories, repository, publisher := newMemoryTools()
 	inbox := NewInboxTools(loadedSettings(), nil, nil).WithAdvice(AdviceTools{})
 	handler := NewHandler(newToolsFixture(t, todo.ConnectorCatalog{}).tools, NewMessageTools(relay.New()), memories, newScheduleFixture(nil).tools, inbox, nil, nil, runs)
-	token, end := runs.BeginDiscussion()
+	token, end := runs.BeginDiscussion(7)
 
 	discussion := toolNames(t, postAs(t, handler, token, listRequest))
 	brain := toolNames(t, postAs(t, handler, "main-token", listRequest))

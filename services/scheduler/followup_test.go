@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"telebrain/domain/agent"
+	"telebrain/domain/chat"
 	"telebrain/domain/followup"
 	"telebrain/services/scheduler"
 )
@@ -61,7 +62,7 @@ func (f *fixture) complete(t *testing.T, id int64, summary string) {
 	if err != nil || row == nil {
 		t.Fatalf("complete %d: %v", id, err)
 	}
-	f.replies.PutIfAbsent("1001", nil, summary, "plain")
+	f.replies.PutIfAbsent("1001", nil, summary, "richMessage")
 	f.runs.recordResult(id, summary)
 }
 
@@ -235,8 +236,8 @@ func Test_Followup_AbandonedAfterTheLastAttempt(t *testing.T) {
 
 	f.scheduler().Tick(t.Context())
 
-	if texts := f.messenger.texts(); len(texts) != 1 || texts[0] != "followup F-1（查 CI）已放棄：連續 24 次未完成。" {
-		t.Fatalf("sent %q", texts)
+	if texts := f.messenger.texts(); len(texts) != 1 || texts[0] != "followup F-1（查 CI）已放棄：連續 24 次未完成。" || f.messenger.sent[0].format != chat.FormatPlain {
+		t.Fatalf("sent %+v", f.messenger.sent)
 	}
 	if !f.followupGone(t, last) || f.followup(t, earlier).Status != followup.StatusActive || f.followup(t, earlier).AttemptCount != followup.MaxAttempts-1 {
 		t.Fatalf("last gone %v, earlier %+v", f.followupGone(t, last), f.followup(t, earlier))
@@ -277,5 +278,76 @@ func Test_Followup_TwoConcurrentTicksRunItOnce(t *testing.T) {
 	f.backend.mutex.Unlock()
 	if prompts != 1 || sessions != 1 || f.followup(t, id).AttemptCount != 1 {
 		t.Fatalf("prompts %d, sessions %d, row %+v", prompts, sessions, f.followup(t, id))
+	}
+}
+
+// resultOnly is a followup run whose result nothing queued for the chat any more: the brain took it first.
+func (f *fixture) resultOnly(t *testing.T, summary string) {
+	t.Helper()
+	id := f.putFollowup(followup.Followup{})
+	f.backend.script = func(*fakeSession, string) (agent.Finished, error) {
+		f.complete(t, id, summary)
+		f.replies.Pop("1001", nil)
+		return agent.Finished{StopReason: "end_turn"}, nil
+	}
+	f.scheduler().Tick(t.Context())
+}
+
+// Feature: 交辦追蹤執行
+//
+//	Scenario: 系統直接送結果摘要時用 rich message（async-mcp-followup: Followup output is formatted as rich messages）
+//	  Given 結果沒有排隊回覆的追蹤
+//	  When tick
+//	  Then 結果以 richMessage 送出一次
+//
+// spectra-scenario: async-mcp-followup / Result summary sent as rich message
+func Test_Followup_ResultSummaryIsSentAsRichMessage(t *testing.T) {
+	f := newFixture(t)
+
+	f.resultOnly(t, "- 部署完成")
+
+	if sent := f.messenger.sent; len(sent) != 1 || sent[0].text != "- 部署完成" || sent[0].format != chat.FormatRichMessage {
+		t.Fatalf("sent %+v", sent)
+	}
+}
+
+// Feature: 交辦追蹤執行
+//
+//	Scenario: 平台拒絕 rich message 時以純文字重送（async-mcp-followup: Followup output is formatted as rich messages）
+//	  Given 平台拒絕 rich message
+//	  When 送結果摘要
+//	  Then 只送出一則純文字，內含摘要
+//
+// spectra-scenario: async-mcp-followup / Refused rich message falls back
+func Test_Followup_RefusedResultSummaryIsResentAsPlainText(t *testing.T) {
+	f := newFixture(t)
+	f.messenger.failFor = chat.FormatRichMessage
+
+	f.resultOnly(t, "- 部署完成")
+
+	if sent := f.messenger.sent; len(sent) != 1 || sent[0].format != chat.FormatPlain || sent[0].text != "格式被拒絕，以純文字重送\n\n- 部署完成" {
+		t.Fatalf("sent %+v", sent)
+	}
+}
+
+// Feature: 交辦追蹤執行
+//
+//	Scenario: 短命 agent 的指引要求 rich message 與分段的結果（async-mcp-followup: Followup output is formatted as rich messages）
+//	  Given 一筆到期的追蹤
+//	  When tick
+//	  Then prompt 要求 send_message 用 format=richMessage、result_summary 分段與條列
+func Test_Followup_BriefingAsksForRichMessages(t *testing.T) {
+	f := newFixture(t)
+	f.putFollowup(followup.Followup{})
+	var prompted string
+	f.backend.script = func(_ *fakeSession, prompt string) (agent.Finished, error) {
+		prompted = prompt
+		return agent.Finished{StopReason: "end_turn"}, nil
+	}
+
+	f.scheduler().Tick(t.Context())
+
+	if !strings.Contains(prompted, "send_message 一律 format=richMessage") || !strings.Contains(prompted, "result_summary 也用分段與條列") {
+		t.Fatalf("prompt = %q", prompted)
 	}
 }

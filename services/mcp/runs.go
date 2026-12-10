@@ -18,8 +18,9 @@ const runTokenBytes = 32
 type Run struct {
 	// FollowupID is the followup the run works on; 0 for a scheduled run and for a discussion.
 	FollowupID int64
-	// Discussion marks a turn that discusses an inbox advice.
+	// Discussion marks a turn that discusses an inbox advice, and AdviceID is that advice.
 	Discussion bool
+	AdviceID   int64
 	// Coworker, when set, marks a session of a coworker group.
 	Coworker *CoworkerRun
 }
@@ -70,8 +71,8 @@ func (registry *RunRegistry) TakeFollowupResult(id int64) (string, bool) {
 }
 
 // BeginDiscussion issues the token of a turn that discusses an advice; end revokes it and may be called more than once.
-func (registry *RunRegistry) BeginDiscussion() (token string, end func()) {
-	return registry.begin(Run{Discussion: true})
+func (registry *RunRegistry) BeginDiscussion(adviceID int64) (token string, end func()) {
+	return registry.begin(Run{Discussion: true, AdviceID: adviceID})
 }
 
 func (registry *RunRegistry) begin(run Run) (string, func()) {

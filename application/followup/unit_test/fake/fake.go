@@ -53,7 +53,7 @@ func (repository *Followups) Add(_ context.Context, draft followup.Draft, _ time
 	}
 	return repository.Put(followup.Followup{
 		Title: draft.Title, Prompt: draft.Prompt, ChatID: draft.ChatID, ThreadID: draft.ThreadID, AgentType: draft.AgentType,
-		AgentModel: draft.AgentModel, NextRun: draft.NextRun, IntervalSeconds: draft.IntervalSeconds,
+		AgentModel: draft.AgentModel, NextRun: draft.NextRun, IntervalSeconds: draft.IntervalSeconds, AdviceID: draft.AdviceID,
 	}), nil
 }
 

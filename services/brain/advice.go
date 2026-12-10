@@ -20,6 +20,10 @@ type AdviceDiscussion interface {
 	// RecordReply keeps a reply of the brain in the discussion; messageID is nil when the brain knows no Telegram message
 	// of the reply.
 	RecordReply(ctx context.Context, adviceID int64, text, chatID string, threadID *string, messageID *int64)
+	// Find reads the advice with the id; found is false when there is none.
+	Find(ctx context.Context, adviceID int64) (advice inbox.AdviceBatch, found bool, err error)
+	// RecordFollowup keeps the result of a followup in the discussion of the advice.
+	RecordFollowup(ctx context.Context, advice inbox.AdviceBatch, text string)
 	// AdviceSessionStore keeps the agent session each advice resumes.
 	inbox.AdviceSessionStore
 }
@@ -91,6 +95,8 @@ func (brain *Brain) adviceOf(ctx context.Context, message chat.IncomingMessage) 
 func (brain *Brain) discuss(ctx context.Context, message chat.IncomingMessage, advice inbox.AdviceBatch) error {
 	run, leave := brain.joinAdvice(advice.ID)
 	defer leave()
+	// runs after the turn is released: it gives the results of the followups that finished during the turn
+	defer brain.deliverToDiscussion(ctx, advice.ID)
 	run.turn.Lock()
 	defer run.turn.Unlock()
 
@@ -104,20 +110,13 @@ func (brain *Brain) discuss(ctx context.Context, message chat.IncomingMessage, a
 // runAdviceTurn opens the session of the advice, runs one turn in it and closes it; the agent session id is stored for
 // the next turn. The agent it ran on is returned.
 func (brain *Brain) runAdviceTurn(ctx context.Context, message chat.IncomingMessage, advice inbox.AdviceBatch) (string, error) {
-	active := &slot{openedAt: brain.options.Now()}
-	servers := brain.options.MCPServers
-	if brain.options.AdviceMCPServers != nil {
-		var end func()
-		servers, end = brain.options.AdviceMCPServers()
-		// deferred before the close of the session, so it runs after it
-		defer end()
-	}
-	agentName, err := brain.openAdviceSession(ctx, advice.ID, active, servers)
+	active, agentName, done, err := brain.openAdviceTurn(ctx, advice.ID)
 	if err != nil {
 		brain.options.Advice.RecordReply(ctx, advice.ID, brain.errorText(err), message.ConversationID, message.ThreadID, nil)
 		return agentName, err
 	}
-	defer func() { _ = active.session.Close(context.WithoutCancel(ctx)) }()
+	defer done()
+	brain.giveAdviceResults(ctx, active, advice)
 
 	notice, images := brain.receiveAttachments(ctx, active.cwd, message)
 	replyThread := relay.AdviceThread(advice.ID)
@@ -129,6 +128,25 @@ func (brain *Brain) runAdviceTurn(ctx context.Context, message chat.IncomingMess
 	brain.runHeldTurn(ctx, active, message.ConversationID, message.ThreadID, text, images, turn)
 	brain.storeAdviceSession(ctx, advice.ID, agentName, active.session.ID())
 	return agentName, nil
+}
+
+// openAdviceTurn opens the session of the advice for one turn, with MCP servers of its own; done closes the session and
+// then revokes them. The agent it opened is returned.
+func (brain *Brain) openAdviceTurn(ctx context.Context, adviceID int64) (active *slot, agentName string, done func(), err error) {
+	active = &slot{openedAt: brain.options.Now()}
+	servers, end := brain.options.MCPServers, func() {}
+	if brain.options.AdviceMCPServers != nil {
+		servers, end = brain.options.AdviceMCPServers(adviceID)
+	}
+	agentName, err = brain.openAdviceSession(ctx, adviceID, active, servers)
+	if err != nil {
+		end()
+		return nil, agentName, nil, err
+	}
+	return active, agentName, func() {
+		_ = active.session.Close(context.WithoutCancel(ctx))
+		end()
+	}, nil
 }
 
 // openAdviceSession opens the session of the advice into active: the recorded agent session when the recorded agent is

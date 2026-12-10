@@ -22,7 +22,7 @@ var _ followup.Repository = (*FollowupRepository)(nil)
 func NewFollowupRepository(db *gorm.DB) *FollowupRepository { return &FollowupRepository{db: db} }
 
 const followupColumns = "id, title, prompt, chat_id, message_thread_id, agent_type, agent_model, next_run, interval_seconds, " +
-	"attempt_count, status, result_summary, brain_notified"
+	"attempt_count, status, result_summary, brain_notified, advice_id"
 
 // followupRow is a followups row as it is read.
 type followupRow struct {
@@ -39,6 +39,7 @@ type followupRow struct {
 	Status          string
 	ResultSummary   *string
 	BrainNotified   bool
+	AdviceID        *int64
 }
 
 func (row followupRow) toFollowup() followup.Followup {
@@ -46,6 +47,7 @@ func (row followupRow) toFollowup() followup.Followup {
 		ID: row.ID, Title: row.Title, Prompt: row.Prompt, ChatID: row.ChatID, ThreadID: row.MessageThreadID, AgentType: row.AgentType,
 		AgentModel: row.AgentModel, NextRun: row.NextRun.Time, IntervalSeconds: row.IntervalSeconds,
 		AttemptCount: row.AttemptCount, Status: row.Status, ResultSummary: row.ResultSummary, BrainNotified: row.BrainNotified,
+		AdviceID: row.AdviceID,
 	}
 }
 
@@ -66,7 +68,7 @@ func (repository *FollowupRepository) Add(ctx context.Context, draft followup.Dr
 	row := models.Followup{
 		Title: draft.Title, Prompt: draft.Prompt, ChatID: draft.ChatID, MessageThreadID: draft.ThreadID, AgentType: draft.AgentType,
 		AgentModel: draft.AgentModel, NextRun: stampOf(draft.NextRun), IntervalSeconds: draft.IntervalSeconds,
-		Status: followup.StatusActive, CreatedAt: stampOf(at),
+		Status: followup.StatusActive, CreatedAt: stampOf(at), AdviceID: draft.AdviceID,
 	}
 	if err := repository.db.WithContext(ctx).Create(&row).Error; err != nil {
 		return 0, fmt.Errorf("add followup: %w", err)

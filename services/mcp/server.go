@@ -36,7 +36,7 @@ func NewHandler(todos *TodoTools, messages *MessageTools, memories *MemoryTools,
 	resident := build(func(string) bool { return true }, followups)
 	scheduled := build(allowOnly(ShortLivedTools(false)), followups)
 	none := build(func(string) bool { return false }, followups)
-	discussion := build(func(name string) bool { return !slices.Contains(withheldFromDiscussion, name) }, followups)
+	discussionAllows := func(name string) bool { return !slices.Contains(withheldFromDiscussion, name) }
 	serverOf := func(request *http.Request) *sdkmcp.Server {
 		token := bearerOf(request.Header.Get("Authorization"))
 		if !strings.HasPrefix(token, RunTokenPrefix) {
@@ -52,7 +52,7 @@ func NewHandler(todos *TodoTools, messages *MessageTools, memories *MemoryTools,
 		case run.Coworker != nil:
 			return coworkerServer(environment.Version(), memories, general, *run.Coworker)
 		case run.Discussion:
-			return discussion
+			return build(discussionAllows, followups.forAdvice(run.AdviceID))
 		case run.FollowupID == 0:
 			return scheduled
 		default:

@@ -28,16 +28,16 @@ var _ inbox.DiscussionPort = (*Discussion)(nil)
 
 // DiscussionTokens issues the MCP credential of one discussion turn; *mcp.RunRegistry implements it.
 type DiscussionTokens interface {
-	BeginDiscussion() (token string, end func())
+	BeginDiscussion(adviceID int64) (token string, end func())
 }
 
 // mcpServers are the servers of a discussion turn: server with a token of its own.
-func (discussion *Discussion) mcpServers(server domain.MCPServer) func() ([]domain.MCPServer, func()) {
+func (discussion *Discussion) mcpServers(server domain.MCPServer) func(adviceID int64) ([]domain.MCPServer, func()) {
 	if discussion == nil || discussion.Tokens == nil {
 		return nil
 	}
-	return func() ([]domain.MCPServer, func()) {
-		token, end := discussion.Tokens.BeginDiscussion()
+	return func(adviceID int64) ([]domain.MCPServer, func()) {
+		token, end := discussion.Tokens.BeginDiscussion(adviceID)
 		turn := server
 		turn.Token = token
 		return []domain.MCPServer{turn}, end

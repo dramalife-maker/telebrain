@@ -10,6 +10,7 @@ import (
 	followupquery "telebrain/application/followup/query"
 	"telebrain/domain/entityref"
 	"telebrain/domain/followup"
+	"telebrain/domain/relay"
 )
 
 // FollowupTools are the followup_* tools. Every method answers with the text the brain reads, errors included.
@@ -23,6 +24,8 @@ type FollowupTools struct {
 	runID int64
 	// onResult, when set, is told the result a followup_complete of the run accepted.
 	onResult func(id int64, summary string)
+	// adviceID is the advice a discussion turn discusses; 0 for any other session.
+	adviceID int64
 }
 
 // NewFollowupTools creates the tools; threads may be nil.
@@ -74,6 +77,14 @@ func (tools *FollowupTools) Add(ctx context.Context, arguments FollowupAddArgume
 		Title: arguments.Title, Prompt: arguments.Prompt, ChatID: string(arguments.ChatID), ThreadID: identifierText(arguments.ThreadID),
 		AgentType: arguments.AgentType, AgentModel: arguments.AgentModel, IntervalSeconds: arguments.IntervalSeconds,
 	}
+	if tools.adviceID != 0 {
+		advice := tools.adviceID
+		input.AdviceID = &advice
+		// the message tag of a discussion turn names the thread its replies are queued under, which is no topic
+		if input.ThreadID != nil && strings.TrimSpace(*input.ThreadID) == relay.AdviceThread(advice) {
+			input.ThreadID = nil
+		}
+	}
 	if input.ThreadID == nil && tools.threads != nil {
 		if thread, found := tools.threads.SoleThread(ctx, strings.TrimSpace(input.ChatID)); found {
 			input.ThreadID = &thread
@@ -121,6 +132,16 @@ func (tools *FollowupTools) forRun(id int64, onResult func(id int64, summary str
 	}
 	bound := *tools
 	bound.runID, bound.onResult = id, onResult
+	return &bound
+}
+
+// forAdvice is the tools as a turn discussing advice id sees them: a followup it creates reports back to that discussion.
+func (tools *FollowupTools) forAdvice(id int64) *FollowupTools {
+	if tools == nil {
+		return nil
+	}
+	bound := *tools
+	bound.adviceID = id
 	return &bound
 }
 

@@ -25,6 +25,8 @@ type NewInput struct {
 	AgentType       string
 	AgentModel      *string
 	IntervalSeconds *int64
+	// AdviceID is the advice whose discussion asks for the followup; nil for any other caller.
+	AdviceID *int64
 }
 
 // CreateFollowup stores a new followup, first due one interval from now.
@@ -83,7 +85,7 @@ func (command *CreateFollowup) Handle(ctx context.Context, input NewInput) (foll
 	now := command.now()
 	id, err := command.repository.Add(ctx, followup.Draft{
 		Title: title, Prompt: prompt, ChatID: chatID, ThreadID: threadID, AgentType: agent, AgentModel: input.AgentModel,
-		NextRun: now.Add(time.Duration(interval) * time.Second), IntervalSeconds: interval,
+		NextRun: now.Add(time.Duration(interval) * time.Second), IntervalSeconds: interval, AdviceID: input.AdviceID,
 	}, now)
 	if err != nil {
 		return followup.Followup{}, fmt.Errorf("create followup: %w", err)
@@ -169,7 +171,7 @@ func (command *CompleteFollowup) Handle(ctx context.Context, id int64, summary s
 		thread := strconv.FormatInt(*resolved, 10)
 		threadID = &thread
 	}
-	command.replies.PutIfAbsent(chatID, threadID, summary, "plain")
+	command.replies.PutIfAbsent(chatID, threadID, summary, "richMessage")
 	if command.notifier != nil {
 		command.notifier.Deliver(ctx, chatID, threadID)
 	}

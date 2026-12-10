@@ -130,3 +130,30 @@ func Test_Discussion_ReplyWaitsForTheDeliveryInFlight(t *testing.T) {
 		t.Fatalf("found %v, advice %+v", got.found, got.advice)
 	}
 }
+
+// Feature: 建議討論
+//
+//	Scenario: followup 結果記在建議的討論串；找不到的建議回報沒有（async-mcp-followup: Followups created in an advice discussion report back to that discussion）
+//	  Given 一張已送出的建議
+//	  When 以編號找它與不存在的 999，並記下一則 followup 結果
+//	  Then 只找得到前者；討論串多一則 brain／console 訊息，掛在主場聊天、沒有 Telegram 訊息編號
+//
+// spectra-scenario: async-mcp-followup / Result returns to the advice discussion
+func Test_Discussion_KeepsAFollowupResult(t *testing.T) {
+	fixture := newAdviceFixture(t)
+	advice := fixture.delivered(t)
+	discussion := &inbox.Discussion{Repo: fixture.repository, Now: func() time.Time { return fixture.now }}
+
+	found, isFound, err := discussion.Find(t.Context(), advice.ID)
+	_, isMissing, missingErr := discussion.Find(t.Context(), 999)
+	discussion.RecordFollowup(t.Context(), found, "followup F-4 完成：好了")
+
+	messages, listErr := fixture.repository.ListDiscussion(t.Context(), advice.ID)
+	if err != nil || missingErr != nil || listErr != nil || !isFound || isMissing || found.ID != advice.ID || len(messages) != 1 {
+		t.Fatalf("found %v %v (%v), missing %v (%v), messages %+v", isFound, found.ID, err, isMissing, missingErr, messages)
+	}
+	got := messages[0]
+	if got.Role != "brain" || got.Via != "console" || got.Text != "followup F-4 完成：好了" || got.ChatID != found.HomeChatID || got.TelegramMessageID != nil {
+		t.Fatalf("message = %+v", got)
+	}
+}

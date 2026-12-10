@@ -88,7 +88,9 @@ func (notifier *deliveries) Deliver(_ context.Context, chatID string, threadID *
 //	Scenario: 完成追蹤存下最終結果，排進該話題的回覆（不蓋掉已排隊的）並請 brain 取走結果；不是 active 的追蹤不能完成，空結果被拒（go-heartbeat-followups: Followup parity）
 //	  Given 話題 5 的 active 追蹤，其中一筆的話題已有排隊的回覆
 //	  When 完成兩筆、再完成第一筆一次、以空白結果完成
-//	  Then 第一筆的結果被排進 relay、第二筆保留原回覆；通知了各自的聊天與話題；再完成回 nil；空白結果是 RuleError
+//	  Then 第一筆的結果以 rich message 排進 relay、第二筆保留原回覆；通知了各自的聊天與話題；再完成回 nil；空白結果是 RuleError
+//
+// spectra-scenario: async-mcp-followup / Result summary sent as rich message
 func Test_CompleteFollowup(t *testing.T) {
 	repository := fake.NewFollowups()
 	thread, other := int64(5), int64(6)
@@ -111,8 +113,8 @@ func Test_CompleteFollowup(t *testing.T) {
 	if err != nil || secondErr != nil || againErr != nil || done == nil || *done.ResultSummary != "好了" || again != nil || !errors.As(blankErr, &rule) {
 		t.Fatalf("done %+v %v, second %v, again %v %v, blank %v", done, err, secondErr, again, againErr, blankErr)
 	}
-	if fiveReply.Text != "好了" || sixReply.Text != "進度" {
-		t.Fatalf("replies %q %q", fiveReply.Text, sixReply.Text)
+	if fiveReply.Text != "好了" || fiveReply.Format != "richMessage" || sixReply.Text != "進度" {
+		t.Fatalf("replies %+v %+v", fiveReply, sixReply)
 	}
 	if len(notices.calls) != 2 || notices.calls[0] != "-100/5" || notices.calls[1] != "-100/6" {
 		t.Fatalf("notified %v", notices.calls)

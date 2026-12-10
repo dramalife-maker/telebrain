@@ -32,6 +32,39 @@ type discussionFake struct {
 	sessions map[int64]inbox.AdviceSession
 	saved    []inbox.AdviceSession
 	saveErr  error
+	// findErr makes every Find fail with it.
+	findErr error
+	// results are the followup results recorded per advice.
+	results map[int64][]string
+}
+
+func (fake *discussionFake) Find(_ context.Context, adviceID int64) (inbox.AdviceBatch, bool, error) {
+	fake.mutex.Lock()
+	defer fake.mutex.Unlock()
+	if fake.findErr != nil {
+		return inbox.AdviceBatch{}, false, fake.findErr
+	}
+	for _, advice := range fake.advice {
+		if advice.ID == adviceID {
+			return advice, true, nil
+		}
+	}
+	return inbox.AdviceBatch{}, false, nil
+}
+
+func (fake *discussionFake) RecordFollowup(_ context.Context, advice inbox.AdviceBatch, text string) {
+	fake.mutex.Lock()
+	defer fake.mutex.Unlock()
+	if fake.results == nil {
+		fake.results = map[int64][]string{}
+	}
+	fake.results[advice.ID] = append(fake.results[advice.ID], text)
+}
+
+func (fake *discussionFake) resultsOf(adviceID int64) []string {
+	fake.mutex.Lock()
+	defer fake.mutex.Unlock()
+	return append([]string(nil), fake.results[adviceID]...)
 }
 
 func (fake *discussionFake) Resolve(_ context.Context, message chat.IncomingMessage) (inbox.AdviceBatch, bool) {
@@ -561,7 +594,7 @@ func Test_Brain_Discussion_UsesItsOwnMCPServers(t *testing.T) {
 	closedAtEnd := false
 	fixture = newFixture(t, func(options *brain.Options) {
 		options.Advice = discussion
-		options.AdviceMCPServers = func() ([]agent.MCPServer, func()) {
+		options.AdviceMCPServers = func(int64) ([]agent.MCPServer, func()) {
 			begun++
 			return []agent.MCPServer{{Name: "telebrain", URL: "http://127.0.0.1:1/mcp", Token: "discussion"}}, func() {
 				ended++

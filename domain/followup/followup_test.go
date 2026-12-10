@@ -65,3 +65,20 @@ func Test_DebugList(t *testing.T) {
 		t.Fatalf("list = %s", got)
 	}
 }
+
+// Feature: 交辦追蹤
+//
+//	Scenario: 建議討論建立的追蹤在那一行附來源（async-mcp-followup: Followups created in an advice discussion report back to that discussion）
+//	  Given 一筆來自建議 17 的追蹤
+//	  When 組出列表行
+//	  Then 標題後面附「（來自 A-17）」
+//
+// spectra-scenario: async-mcp-followup / Result returns to the advice discussion
+func Test_Line_NamesTheAdvice(t *testing.T) {
+	advice := int64(17)
+	row := followup.Followup{ID: 3, Title: "查 CI", Prompt: "p", ChatID: -100, NextRun: time.Date(2026, 8, 1, 1, 10, 0, 0, time.UTC), IntervalSeconds: 300, AgentType: "fake", Status: followup.StatusActive, AdviceID: &advice}
+
+	if got, want := followup.Line(row, true), "F-3 查 CI（來自 A-17） → 下次 2026-08-01 01:10:00 UTC · every 300s · attempt 0 · chat=-100 · agent=fake · prompt=p"; got != want {
+		t.Fatalf("line = %q, want %q", got, want)
+	}
+}

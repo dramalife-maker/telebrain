@@ -15,6 +15,7 @@ type Followup struct {
 	Status          string  // active／done／abandoned
 	ResultSummary   *string // 最終結果
 	BrainNotified   bool    // 結果已交給 brain
+	AdviceID        *int64  // 來源建議
 	CreatedAt       Time    // 建立時間
 }
 

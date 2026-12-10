@@ -55,6 +55,8 @@ type Followup struct {
 	ResultSummary   *string
 	// BrainNotified is true once the final result was given to the brain session.
 	BrainNotified bool
+	// AdviceID is the advice whose discussion created the followup; nil for any other and once that advice is deleted.
+	AdviceID *int64
 }
 
 // Draft is a followup to store, active with no attempt made.
@@ -67,6 +69,7 @@ type Draft struct {
 	AgentModel      *string
 	NextRun         time.Time
 	IntervalSeconds int64
+	AdviceID        *int64
 }
 
 // Repository stores the followups.
@@ -145,8 +148,12 @@ func Line(row Followup, truncate bool) string {
 	if row.ResultSummary != nil {
 		result = " · result=" + *row.ResultSummary
 	}
-	return fmt.Sprintf("%s%s %s → 下次 %s UTC · every %ds · attempt %d · %s · agent=%s%s · prompt=%s%s",
-		entityref.Format(entityref.Followup, row.ID), state, row.Title, UTCText(row.NextRun), row.IntervalSeconds, row.AttemptCount, destination, row.AgentType, model, prompt, result)
+	source := ""
+	if row.AdviceID != nil {
+		source = "（來自 " + entityref.Format(entityref.Advice, *row.AdviceID) + "）"
+	}
+	return fmt.Sprintf("%s%s %s%s → 下次 %s UTC · every %ds · attempt %d · %s · agent=%s%s · prompt=%s%s",
+		entityref.Format(entityref.Followup, row.ID), state, row.Title, source, UTCText(row.NextRun), row.IntervalSeconds, row.AttemptCount, destination, row.AgentType, model, prompt, result)
 }
 
 // DebugList writes names as a bracketed list of quoted names, as the error texts of the brain's tools show them.
