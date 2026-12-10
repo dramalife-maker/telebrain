@@ -95,18 +95,20 @@ type ForumTopicCreated struct {
 
 // Message is a chat message; only the fields the runtime reads are decoded.
 type Message struct {
-	MessageID       int64        `json:"message_id"`
-	Date            int64        `json:"date"`
-	MessageThreadID *int64       `json:"message_thread_id"`
-	Chat            Chat         `json:"chat"`
-	From            *User        `json:"from"`
-	Text            string       `json:"text"`
-	Entities        []Entity     `json:"entities"`
-	Caption         string       `json:"caption"`
-	CaptionEntities []Entity     `json:"caption_entities"`
-	Document        *Document    `json:"document"`
-	Photo           []PhotoSize  `json:"photo"`
-	ReplyToMessage  *ReplyTarget `json:"reply_to_message"`
+	MessageID       int64    `json:"message_id"`
+	Date            int64    `json:"date"`
+	MessageThreadID *int64   `json:"message_thread_id"`
+	Chat            Chat     `json:"chat"`
+	From            *User    `json:"from"`
+	Text            string   `json:"text"`
+	Entities        []Entity `json:"entities"`
+	Caption         string   `json:"caption"`
+	CaptionEntities []Entity `json:"caption_entities"`
+	// RichMessage is the content of a rich message, which has no Text; richtext.FromBotAPI reads it.
+	RichMessage    json.RawMessage `json:"rich_message"`
+	Document       *Document       `json:"document"`
+	Photo          []PhotoSize     `json:"photo"`
+	ReplyToMessage *ReplyTarget    `json:"reply_to_message"`
 	// MediaGroupID is shared by the messages of one album.
 	MediaGroupID string `json:"media_group_id"`
 	// ForumTopicCreated is set on the service message that creates a topic.

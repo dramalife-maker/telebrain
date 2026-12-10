@@ -11,6 +11,7 @@ import (
 	"unicode/utf16"
 
 	"telebrain/domain/chat"
+	"telebrain/services/richtext"
 )
 
 const (
@@ -60,8 +61,8 @@ func (dispatcher *Dispatcher) RecordTopics(homeChatID int64, record func(chatID 
 	dispatcher.homeChatID, dispatcher.recordTopic = homeChatID, record
 }
 
-// Handle delivers the text, document or photo message of update when its chat, sender and topic are allowed; the
-// caption of an attachment is its text. The messages of an album are delivered as one, after the last has arrived. A
+// Handle delivers the text, rich, document or photo message of update when its chat, sender and topic are allowed; the
+// caption of an attachment is its text, and the words of its blocks are the text of a rich message. The messages of an album are delivered as one, after the last has arrived. A
 // button press goes to the callback handler, which checks who pressed it.
 func (dispatcher *Dispatcher) Handle(update Update) {
 	if update.CallbackQuery != nil {
@@ -75,7 +76,8 @@ func (dispatcher *Dispatcher) Handle(update Update) {
 		return
 	}
 	dispatcher.noteTopic(message)
-	if message.Text == "" && message.Document == nil && len(message.Photo) == 0 {
+	rich := richtext.FromBotAPI(message.RichMessage)
+	if message.Text == "" && rich.Text == "" && message.Document == nil && len(message.Photo) == 0 {
 		return
 	}
 	threadID := IncomingThreadID(message.MessageThreadID)
@@ -93,13 +95,19 @@ func (dispatcher *Dispatcher) Handle(update Update) {
 	if text == "" {
 		text, entities = message.Caption, message.CaptionEntities
 	}
+	if text == "" {
+		text, entities = rich.Text, nil
+	}
+	mentioned := dispatcher.isMentioned(text, entities) || slices.ContainsFunc(rich.Usernames, func(username string) bool {
+		return strings.EqualFold(username, dispatcher.botUsername)
+	})
 	incoming := chat.IncomingMessage{
 		ConversationID: strconv.FormatInt(message.Chat.ID, 10),
 		MessageID:      strconv.FormatInt(message.MessageID, 10),
 		SenderID:       strconv.FormatInt(message.From.ID, 10),
 		Text:           stripLeadingMention(text, dispatcher.botUsername),
 		ThreadID:       threadID,
-		Mentioned:      dispatcher.isMentioned(text, entities),
+		Mentioned:      mentioned,
 		Attachment:     attachmentOf(message),
 		IsGroup:        message.Chat.Type != privateChat,
 	}

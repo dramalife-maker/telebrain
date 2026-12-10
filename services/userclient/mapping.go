@@ -7,6 +7,7 @@ import (
 	"unicode"
 
 	"telebrain/domain/userclient"
+	"telebrain/services/richtext"
 
 	"github.com/gotd/td/tg"
 )
@@ -105,10 +106,12 @@ func observe(message *tg.Message, entities tg.Entities, operator userclient.Oper
 	} else {
 		observed.From = optional(senderName)
 	}
-	if text := strings.TrimSpace(message.Message); text != "" {
+	said, rich, isRich := textOf(message)
+	if text := strings.TrimSpace(said); text != "" {
 		observed.Text = &text
 	}
-	observed.HasAt, observed.EntityKinds = strings.Contains(message.Message, "@"), entityKindsOf(message)
+	observed.Rich = isRich
+	observed.HasAt, observed.EntityKinds = strings.Contains(said, "@") || strings.Contains(rich.Text, "@"), entityKindsOf(message)
 	observed.MediaKind, observed.MediaFileName = mediaOf(message.Media)
 	if header, hasHeader := message.GetReplyTo(); hasHeader {
 		observed.ReplyTo, observed.ThreadID = repliesOf(header)
@@ -121,6 +124,19 @@ func observe(message *tg.Message, entities tg.Entities, operator userclient.Oper
 		observed.MentionsOperator = named || (message.Mentioned && !observed.RepliesToOperator)
 	}
 	return observed, true
+}
+
+// textOf is what a message says: its text, or the text of its blocks when it is a rich message without one. isRich
+// reports a rich message, whose content is rich.
+func textOf(message *tg.Message) (said string, rich richtext.Content, isRich bool) {
+	blocks, isRich := message.GetRichMessage()
+	if isRich {
+		rich = richtext.FromMTProto(blocks)
+	}
+	if strings.TrimSpace(message.Message) != "" {
+		return message.Message, rich, isRich
+	}
+	return rich.Text, rich, isRich
 }
 
 // entityKindsOf names the kinds of the entities of a message ("mention", "mention_name", "url"), each once, in order of
@@ -151,11 +167,18 @@ func entityKind(entity tg.MessageEntityClass) string {
 	return snake.String()
 }
 
-// namesOperator reports whether the message holds the @username of the operator or a mention entity of their account.
+// namesOperator reports whether the message, in its text or its rich blocks, holds the @username of the operator or a
+// mention of their account.
 func namesOperator(message *tg.Message, operator userclient.Operator) bool {
-	if operator.Username != nil && *operator.Username != "" &&
-		strings.Contains(strings.ToLower(message.Message), strings.ToLower("@"+*operator.Username)) {
+	_, rich, _ := textOf(message)
+	if rich.MentionsID(operator.UserID) {
 		return true
+	}
+	if operator.Username != nil && *operator.Username != "" {
+		name := strings.ToLower("@" + *operator.Username)
+		if strings.Contains(strings.ToLower(message.Message), name) || strings.Contains(strings.ToLower(rich.Text), name) {
+			return true
+		}
 	}
 	return slices.ContainsFunc(message.Entities, func(entity tg.MessageEntityClass) bool {
 		named, isName := entity.(*tg.MessageEntityMentionName)

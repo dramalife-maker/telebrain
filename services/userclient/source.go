@@ -112,14 +112,15 @@ func (opened *source) logEdit(ctx context.Context, class tg.MessageClass) {
 	if !isMessage || operator == nil || message.Out {
 		return
 	}
-	named, hasAt := namesOperator(message, *operator), strings.Contains(message.Message, "@")
+	said, rich, isRich := textOf(message)
+	named, hasAt := namesOperator(message, *operator), strings.Contains(said, "@") || strings.Contains(rich.Text, "@")
 	if !named && !hasAt && !message.Mentioned {
 		return
 	}
 	chat, _ := entityNames{}.peerOf(message.PeerID)
 	slog.InfoContext(ctx, "user client observed an edit",
 		"chat_id", chat.id, "message_id", message.ID, "mentioned", message.Mentioned, "names_operator", named,
-		"has_at", hasAt, "entity_kinds", strings.Join(entityKindsOf(message), ","))
+		"rich", isRich, "has_at", hasAt, "entity_kinds", strings.Join(entityKindsOf(message), ","))
 }
 
 // deliver hands a message update to the receive loop, waiting for room in the buffer.
