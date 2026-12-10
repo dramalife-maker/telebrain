@@ -27,6 +27,9 @@ type Service struct {
 	State  domain.DigestStateRepository
 	// Advice is the proactive advice; nil runs none.
 	Advice *AdviceRunner
+	// UserConnected reports whether the user account, which downloads the photos of the advice, is connected; nil is
+	// always connected.
+	UserConnected func() bool
 	// Habits is the daily habit run; nil runs none.
 	Habits *HabitRunner
 	// Poll, RetentionEvery and AdviceEvery are DefaultPoll, DefaultRetentionEvery and DefaultAdviceTick when zero.
@@ -37,7 +40,16 @@ type Service struct {
 	// lastRetention and lastAdvice are when the retention and the advice last ran in the current run; Start clears them.
 	lastRetention time.Time
 	lastAdvice    time.Time
+	// waitingSince is when the first advice run of the current run started to wait for the user account.
+	waitingSince time.Time
 }
+
+// connectWait is how long the first advice run waits for the user account to connect, and connectRecheck how often it
+// looks meanwhile.
+const (
+	connectWait    = 2 * time.Minute
+	connectRecheck = 200 * time.Millisecond
+)
 
 // Start imports the watermark of the Rust implementation once, sends the confirmation lists and the failure notices of
 // the digest to the home of config through client, and runs the background task until stop is called.
@@ -58,7 +70,7 @@ func (service *Service) Start(ctx context.Context, config settingsdomain.Config,
 		detachHabits = service.Habits.Attach(client)
 	}
 
-	service.lastRetention, service.lastAdvice = time.Time{}, time.Time{}
+	service.lastRetention, service.lastAdvice, service.waitingSince = time.Time{}, time.Time{}, time.Time{}
 	runCtx, cancel := context.WithCancel(ctx)
 	var running sync.WaitGroup
 	running.Add(1)
@@ -70,12 +82,20 @@ func (service *Service) Start(ctx context.Context, config settingsdomain.Config,
 		}
 		ticker := time.NewTicker(poll)
 		defer ticker.Stop()
+		service.Step(runCtx)
 		for {
-			service.Step(runCtx)
+			// the advice that waits for the user account looks again without waiting for the next poll
+			var recheck <-chan time.Time
+			if service.lastAdvice.IsZero() && !service.waitingSince.IsZero() {
+				recheck = time.After(connectRecheck)
+			}
 			select {
 			case <-runCtx.Done():
 				return
 			case <-ticker.C:
+				service.Step(runCtx)
+			case <-recheck:
+				service.adviceStep(runCtx, service.Digest.Now())
 			}
 		}
 	}()
@@ -132,6 +152,15 @@ func (service *Service) adviceStep(ctx context.Context, now time.Time) {
 	}
 	if !service.lastAdvice.IsZero() && now.Sub(service.lastAdvice) < every {
 		return
+	}
+	// the first run downloads photos, so it waits for the user account
+	if service.lastAdvice.IsZero() && service.UserConnected != nil && !service.UserConnected() {
+		if service.waitingSince.IsZero() {
+			service.waitingSince = now
+		}
+		if now.Sub(service.waitingSince) < connectWait {
+			return
+		}
 	}
 	service.lastAdvice = now
 	slog.InfoContext(ctx, "inbox advice step")

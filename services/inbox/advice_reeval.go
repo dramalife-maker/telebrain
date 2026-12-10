@@ -235,8 +235,17 @@ func (runner *AdviceRunner) runGroup(ctx context.Context, members []domain.Advic
 		}
 	}
 	inboundIDs := inboundIDsOf(triggers)
-	photos, keepPhotos, dropStaged := runner.groupPhotos(ctx, members, triggers, now)
+	photos, keepPhotos, dropStaged, unavailable := runner.groupPhotos(ctx, members, triggers, now)
 	defer dropStaged()
+	// as in the analysis: only the last attempt goes on without the photos
+	attempts := 0
+	for _, member := range members {
+		attempts = max(attempts, member.ReevalAttempts+1)
+	}
+	if unavailable != nil && attempts < domain.MaxAttempts {
+		slog.InfoContext(ctx, "inbox advice group re-evaluation waits for the photos", "members", ids, "error", unavailable)
+		return nil
+	}
 	raw, err := runner.Analyzer.ReevaluateGroup(ctx, input, levels, taiwanDay(now), photos, runner.OwnerHabits.For(ctx, members[0].SourceChatID)...)
 	var parsed domain.GroupReevalOutcome
 	if err == nil {

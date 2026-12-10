@@ -16,6 +16,7 @@ const DefaultTopicLookupTimeout = 5 * time.Second
 var (
 	errNoLive      = userclient.ErrNotConnected
 	errNoBotUserID = errors.New("the bot account is not known yet")
+	errNoPhotos    = errors.New("the connected user client downloads no photos")
 )
 
 // DocumentFallback fetches the documents the bot API refused through the live connection of the user account.
@@ -59,11 +60,15 @@ type PhotoDownloads struct {
 
 // DownloadPhoto writes the photo of a message of a chat to path; it fails while the user account is not connected.
 func (downloads PhotoDownloads) DownloadPhoto(ctx context.Context, chatID, messageID, limit int64, path string) error {
-	live, ok := downloads.Hub.Live().(userclient.PhotoLive)
-	if !ok {
+	live := downloads.Hub.Live()
+	if live == nil {
 		return errNoLive
 	}
-	return live.FetchPhoto(ctx, chatID, messageID, limit, path)
+	photos, ok := live.(userclient.PhotoLive)
+	if !ok {
+		return errNoPhotos
+	}
+	return photos.FetchPhoto(ctx, chatID, messageID, limit, path)
 }
 
 // TopicTitles looks up forum topic titles through the live connection of the user account and remembers the ones it

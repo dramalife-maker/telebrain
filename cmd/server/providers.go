@@ -355,8 +355,9 @@ func provideDigest(
 }
 
 // provideInboxService runs the digest in the background of a running configuration.
-func provideInboxService(digest *inboxservice.Digest, root inboxservice.Root, state inboxdomain.DigestStateRepository, advice *inboxservice.AdviceRunner, habits *inboxservice.HabitRunner) *inboxservice.Service {
-	return &inboxservice.Service{Digest: digest, Root: root, State: state, Advice: advice, Habits: habits}
+func provideInboxService(digest *inboxservice.Digest, root inboxservice.Root, state inboxdomain.DigestStateRepository, advice *inboxservice.AdviceRunner, habits *inboxservice.HabitRunner, hub *userclientdomain.Hub) *inboxservice.Service {
+	return &inboxservice.Service{Digest: digest, Root: root, State: state, Advice: advice, Habits: habits,
+		UserConnected: func() bool { return hub.Live() != nil }}
 }
 
 // provideHabitRunner assembles the daily habit run; the bot it sends through is attached when the bot is connected.

@@ -398,7 +398,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	disableUserClient := command13.NewDisableUserClient(settingsRepository, settingsRepository)
 	capture := provideInboxCapture(options, settingsRepository, store, inboxAdviceOutboundRepository, inboxFeed)
 	userclientService := provideUserClientService(options, settingsRepository, userclientHub, disableUserClient, capture, inboxFeed)
-	inboxService := provideInboxService(digest, root, inboxCandidateRepository, adviceRunner, habitRunner)
+	inboxService := provideInboxService(digest, root, inboxCandidateRepository, adviceRunner, habitRunner, userclientHub)
 	interestFeedFlagRepository := repository.NewInterestFeedFlagRepository(db)
 	seedInterestFeed := command6.NewSeedInterestFeed(interestFeedFlagRepository, createSchedule)
 	writer := provideOutput()

@@ -13,6 +13,7 @@ import (
 
 	"telebrain/domain/agent"
 	domain "telebrain/domain/inbox"
+	"telebrain/domain/userclient"
 	"telebrain/services/inbox"
 )
 
@@ -75,14 +76,19 @@ func Test_AdviceRunner_OtherMediaWithoutTextIsNotEligible(t *testing.T) {
 type photoAccount struct {
 	asked []int64
 	size  int
-	// offline makes every download fail.
+	// offline makes every download fail the way an account without a connection does.
 	offline bool
+	// broken makes every download fail for good.
+	broken bool
 }
 
 func (account *photoAccount) DownloadPhoto(_ context.Context, chatID, messageID, limit int64, path string) error {
 	account.asked = append(account.asked, messageID)
-	if account.offline || chatID != adviceChatID || limit != 10<<20 {
-		return errors.New("the user client is not connected")
+	if account.offline {
+		return userclient.ErrNotConnected
+	}
+	if account.broken || chatID != adviceChatID || limit != 10<<20 {
+		return errors.New("the message has no photo")
 	}
 	return os.WriteFile(path, make([]byte, max(account.size, 4)), 0o600)
 }
@@ -160,14 +166,12 @@ func Test_AdviceRunner_Photos_KeepsTheNewestFive(t *testing.T) {
 
 // Feature: 建議批次的照片
 //
-//	Scenario: 帳號沒有連線時照常分析，照片列為未載入（inbox-advice-images: Photos of an advice batch are downloaded within bounds）
-//	  Given 帳號下載一律失敗；另一個情形是下載回來超過 10 MB
+//	Scenario: 照片永久下載不到時照常分析，照片列為未載入（inbox-advice-images: Photos of an advice batch are downloaded within bounds）
+//	  Given 帳號回報該訊息沒有照片；另一個情形是下載回來超過 10 MB
 //	  When tick
 //	  Then 分析照跑並送出建議；照片沒有路徑；資料夾沒有檔案
-//
-// spectra-scenario: inbox-advice-images / Account offline
 func Test_AdviceRunner_Photos_FailedDownloadStillAnalyses_Table(t *testing.T) {
-	for name, account := range map[string]photoAccount{"offline": {offline: true}, "over 10 MB": {size: 10<<20 + 1}} {
+	for name, account := range map[string]photoAccount{"no photo": {broken: true}, "over 10 MB": {size: 10<<20 + 1}} {
 		t.Run(name, func(t *testing.T) {
 			fixture := newAdviceFixture(t)
 			given, root := fixture.withPhotos(t)

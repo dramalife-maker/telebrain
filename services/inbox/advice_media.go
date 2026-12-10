@@ -8,6 +8,7 @@ import (
 	"time"
 
 	domain "telebrain/domain/inbox"
+	"telebrain/domain/userclient"
 )
 
 // photoRecords are the photo records among the captured messages of a topic with one of the ids, oldest first.
@@ -51,22 +52,29 @@ func (runner *AdviceRunner) storedPhotos(ctx context.Context, batch domain.Advic
 	return photos
 }
 
+// transientDownload reports a download failure that a later attempt may not meet: the account has no connection, or the
+// download was cut off.
+func transientDownload(err error) bool {
+	return errors.Is(err, userclient.ErrNotConnected) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
+}
+
 // batchPhotos downloads the photos of the messages of a batch into its folder, newest first, until it holds
-// MaxAdvicePhotos, and returns every one of them, oldest first, with the file of the ones it holds.
-func (runner *AdviceRunner) batchPhotos(ctx context.Context, batch domain.AdviceBatch, now time.Time) []domain.PromptPhoto {
+// MaxAdvicePhotos, and returns every one of them, oldest first, with the file of the ones it holds. unavailable is a
+// transient failure of one of the downloads.
+func (runner *AdviceRunner) batchPhotos(ctx context.Context, batch domain.AdviceBatch, now time.Time) (photos []domain.PromptPhoto, unavailable error) {
 	if runner.Photos == nil {
-		return nil
+		return nil, nil
 	}
 	window, err := runner.Store.Window(batch.CreatedAt.Add(-adviceWindow), now)
 	if err != nil {
 		slog.WarnContext(ctx, "could not read the messages of the photos of an advice", "advice", batch.ID, "error", err)
-		return nil
+		return nil, nil
 	}
 	records := photoRecords(window, batch.SourceChatID, batch.SourceThreadKey, domain.SnapshotMessageIDs(batch.InputSnapshot))
 	stored, err := runner.Photos.List(batch.ID)
 	if err != nil {
 		slog.WarnContext(ctx, "could not list the photos of an advice", "advice", batch.ID, "error", err)
-		return nil
+		return nil, nil
 	}
 	paths := map[int64]string{}
 	for _, photo := range stored {
@@ -82,29 +90,32 @@ func (runner *AdviceRunner) batchPhotos(ctx context.Context, batch domain.Advice
 		path, err := download(ctx, runner.Account, record.ChatID, record.MessageID, runner.Photos.folder(batch.ID))
 		if err != nil {
 			slog.WarnContext(ctx, "could not download a photo of an advice", "advice", batch.ID, "message", record.MessageID, "error", err)
+			if transientDownload(err) {
+				unavailable = err
+			}
 			continue
 		}
 		paths[record.MessageID] = path
 	}
-	photos := make([]domain.PromptPhoto, 0, len(records))
+	photos = make([]domain.PromptPhoto, 0, len(records))
 	for _, record := range records {
 		photos = append(photos, promptPhoto(record, paths[record.MessageID]))
 	}
-	return photos
+	return photos, unavailable
 }
 
 // groupPhotos is the photos of a group re-evaluation: the ones the members hold, then the newest MaxAdvicePhotos new
 // inbound photos, downloaded into a staging folder. keep moves each staged photo to the advice its message was assigned
-// to; done removes what was not kept.
-func (runner *AdviceRunner) groupPhotos(ctx context.Context, members []domain.AdviceBatch, triggers []domain.Record, now time.Time) (photos []domain.PromptPhoto, keep func([]domain.GroupAssignment), done func()) {
+// to; done removes what was not kept. unavailable is a transient failure of one of the downloads.
+func (runner *AdviceRunner) groupPhotos(ctx context.Context, members []domain.AdviceBatch, triggers []domain.Record, now time.Time) (photos []domain.PromptPhoto, keep func([]domain.GroupAssignment), done func(), unavailable error) {
 	keep, done = func([]domain.GroupAssignment) {}, func() {}
 	if runner.Photos == nil {
-		return nil, keep, done
+		return nil, keep, done, nil
 	}
 	records, err := runner.Store.Window(now.Add(-adviceWindow), now)
 	if err != nil {
 		slog.WarnContext(ctx, "could not read the messages of the photos of a group", "error", err)
-		return nil, keep, done
+		return nil, keep, done, nil
 	}
 	for _, member := range members {
 		for _, photo := range runner.storedPhotos(ctx, member, records) {
@@ -119,7 +130,7 @@ func (runner *AdviceRunner) groupPhotos(ctx context.Context, members []domain.Ad
 		}
 	}
 	if len(arrived) == 0 {
-		return photos, keep, done
+		return photos, keep, done, nil
 	}
 	slices.SortStableFunc(arrived, compareRecordOrder)
 	folder, remove, err := runner.Photos.staging()
@@ -134,6 +145,9 @@ func (runner *AdviceRunner) groupPhotos(ctx context.Context, members []domain.Ad
 		path, failure := download(ctx, runner.Account, record.ChatID, record.MessageID, folder)
 		if failure != nil {
 			slog.WarnContext(ctx, "could not download a photo of a group", "message", record.MessageID, "error", failure)
+			if transientDownload(failure) {
+				unavailable = failure
+			}
 			continue
 		}
 		staged[record.MessageID] = path
@@ -142,7 +156,7 @@ func (runner *AdviceRunner) groupPhotos(ctx context.Context, members []domain.Ad
 		photos = append(photos, promptPhoto(record, staged[record.MessageID]))
 	}
 	if err != nil {
-		return photos, keep, done
+		return photos, keep, done, nil
 	}
 	keep = func(assignments []domain.GroupAssignment) {
 		// Newest first: they take the places left in an advice.
@@ -158,7 +172,7 @@ func (runner *AdviceRunner) groupPhotos(ctx context.Context, members []domain.Ad
 			}
 		}
 	}
-	return photos, keep, remove
+	return photos, keep, remove, unavailable
 }
 
 // prunePhotos removes the photo folders of the advice that no longer exist.

@@ -245,3 +245,21 @@ func Test_DocumentFallback_PassesWhatIdentifiesTheMessage(t *testing.T) {
 		t.Fatalf("err %v, refs %+v, want %+v", err, live.refs, want)
 	}
 }
+
+// Feature: 建議批次的照片
+//
+//	Scenario: 沒有連線回報 ErrNotConnected；連著但來源不下載照片是另一種失敗（inbox-advice-images: Photos of an advice batch are downloaded within bounds）
+//	  Given 一個沒有活連線的 hub，與一個活連線不支援下載照片的 hub
+//	  When 下載照片
+//	  Then 前者是 ErrNotConnected；後者是別的錯誤
+func Test_PhotoDownloads_TellsNoConnectionFromNoPhotos(t *testing.T) {
+	offline, plain := userclient.NewHub(), userclient.NewHub()
+	plain.SetLive(&fakeLive{})
+
+	offlineErr := service.PhotoDownloads{Hub: offline}.DownloadPhoto(t.Context(), 1, 2, 3, "x")
+	plainErr := service.PhotoDownloads{Hub: plain}.DownloadPhoto(t.Context(), 1, 2, 3, "x")
+
+	if !errors.Is(offlineErr, userclient.ErrNotConnected) || plainErr == nil || errors.Is(plainErr, userclient.ErrNotConnected) {
+		t.Fatalf("offline %v, plain %v", offlineErr, plainErr)
+	}
+}

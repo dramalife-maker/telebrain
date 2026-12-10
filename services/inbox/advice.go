@@ -286,7 +286,14 @@ func (runner *AdviceRunner) analyzeBatch(ctx context.Context, batch domain.Advic
 	if err != nil {
 		return err
 	}
-	raw, err := runner.Analyzer.Analyze(ctx, batch.InputSnapshot, open, skipped, runner.batchPhotos(ctx, batch, now), runner.OwnerHabits.For(ctx, batch.SourceChatID)...)
+	photos, unavailable := runner.batchPhotos(ctx, batch, now)
+	// the reservation counted this attempt; before the last one the batch is left to its next attempt, and the last one
+	// goes on without the photos
+	if unavailable != nil && batch.AnalysisAttempts+1 < domain.MaxAttempts {
+		slog.InfoContext(ctx, "inbox advice analysis waits for the photos", "batch", batch.ID, "error", unavailable)
+		return nil
+	}
+	raw, err := runner.Analyzer.Analyze(ctx, batch.InputSnapshot, open, skipped, photos, runner.OwnerHabits.For(ctx, batch.SourceChatID)...)
 	var parsed domain.AdviceAnalysisResult
 	if err == nil {
 		parsed, err = domain.ParseAndValidateAdvice(raw, allowed)
