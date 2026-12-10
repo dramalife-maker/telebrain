@@ -240,11 +240,11 @@ code:
 ---
 ### Requirement: Advice follows its todo
 
-When a todo becomes `done` or `cancelled`, every open advice whose `todo_ref` is that todo id SHALL get `resolved_at` and `resolved_by` `todo` in the same transaction as the todo change. When that todo goes from `done` or `cancelled` back to `open` or `doing`, every advice with that `todo_ref` and `resolved_by` `todo` that is not dismissed SHALL have `resolved_at` and `resolved_by` cleared. An advice resolved by re-evaluation SHALL NOT be reopened by its todo. An advice SHALL be linked to a todo when the operator adds it to todos, and when MCP `mytodo_add` creates a todo with that `advice_id` while the advice is open and has no `todo_ref`; an existing `todo_ref` SHALL NOT be overwritten. Advice whose todo was already closed before this behavior existed SHALL NOT be resolved retroactively. When an advice is linked to a todo that is already `done` or `cancelled`, the advice SHALL be resolved by the todo at link time. A resolved advice SHALL NOT be re-evaluated; later related messages in its source chat SHALL be handled as new inbound and MAY become a new advice.
+An advice SHALL follow all of its linked todos, re-evaluated in the same transaction as any todo status change, link or unlink: an open advice with at least one link whose linked todos are all `done` or `cancelled` SHALL get `resolved_at` and `resolved_by` `todo`; an advice with `resolved_by` `todo` that is not dismissed SHALL have `resolved_at` and `resolved_by` cleared when it has no link or any linked todo is `open` or `doing`. An advice resolved by re-evaluation or dismissed SHALL NOT change state through its todos. An advice SHALL be linked to a todo when the operator adds it to todos, when MCP `mytodo_add` creates a todo with that `advice_id`, and when MCP `mytodo_update` sets that `advice_id`, even when the advice already has other todos; a todo SHALL be linked to at most one advice. Advice whose todo was already closed before this behavior existed SHALL NOT be resolved retroactively. A resolved advice SHALL NOT be re-evaluated; later related messages in its source chat SHALL be handled as new inbound and MAY become a new advice.
 
 #### Scenario: Todo done resolves the advice
 
-- **GIVEN** open advice 197 with `todo_ref` `58`
+- **GIVEN** open advice 197 linked only to todo 58
 - **WHEN** todo 58 is marked `done`
 - **THEN** advice 197 has `resolved_by` `todo` and is no longer listed by `GET /api/inbox`
 
@@ -256,13 +256,13 @@ When a todo becomes `done` or `cancelled`, every open advice whose `todo_ref` is
 
 #### Scenario: Todo created by the assistant links the advice
 
-- **GIVEN** open advice 201 without `todo_ref`
+- **GIVEN** open advice 201 already linked to todo 59
 - **WHEN** the assistant calls `mytodo_add` with `advice_id` 201 and the new todo is 60
-- **THEN** advice 201 has `todo_ref` `60` and is resolved when todo 60 is marked `done`
+- **THEN** advice 201 is linked to todos 59 and 60 and is resolved only when both are closed
 
 #### Scenario: Re-evaluation resolution stays
 
-- **GIVEN** advice 197 with `todo_ref` `58` was resolved by re-evaluation
+- **GIVEN** advice 197 linked to todo 58 was resolved by re-evaluation
 - **WHEN** todo 58 goes from `done` back to `open`
 - **THEN** advice 197 stays resolved
 
@@ -272,37 +272,63 @@ When a todo becomes `done` or `cancelled`, every open advice whose `todo_ref` is
 - **WHEN** a new related message arrives in its source chat
 - **THEN** advice 197 is not re-evaluated and the message is handled as new inbound
 
+
 <!-- @trace
-source: advice-follows-todo
-updated: 2026-12-05
+source: advice-multi-todo
+updated: 2026-12-10
 code:
   - AGENTS.md
   - CHANGELOG.md
+  - application/inbox/command/advice.go
   - application/inbox/query/list.go
-  - application/todo/command/create_todo.go
-  - cmd/rdbms/migrate/files/1796450000_update_advice_resolved_by.go
+  - application/todo/command/update_todo.go
+  - application/todo/dto/dto.go
+  - application/todo/unit_test/fake/fake.go
+  - cmd/rdbms/migrate/files/1796700000_create_inbox_advice_todos.go
   - cmd/rdbms/migrate/version.go
-  - database/models/inbox_advice.go
+  - controllers/inbox/controller.go
+  - database/repository/heartbeat_source.go
   - database/repository/inbox_advice.go
   - database/repository/inbox_advice_todo.go
   - database/repository/todo.go
+  - docs/design/architecture.md
   - docs/design/frontend.md
-  - docs/design/go-inbox-db.md
-  - domain/inbox/advice_discussion.go
-  - domain/inbox/advice_repository.go
+  - domain/inbox/advice.go
+  - domain/inbox/advice_autoask_rules.go
+  - domain/inbox/advice_related.go
   - domain/todo/repository.go
-  - domain/todo/todo.go
+  - scripts/test-mini.cjs
   - scripts/test-views.cjs
-  - views/css/pages.css
+  - services/events/tables.go
+  - services/inbox/advice.go
+  - services/inbox/advice_buttons.go
+  - services/inbox/advice_close.go
+  - services/mcp/arguments.go
+  - services/mcp/server.go
+  - services/mcp/todo_tools.go
   - views/js/inbox/detail.js
   - views/js/inbox/list.js
   - views/js/planning/overview.js
+  - views/js/shared/advice-memo.js
+  - views/mini/inbox.js
 tests:
-  - contract-tests/inbox_advice_thread_test.go
-  - contract-tests/inbox_advice_todo_test.go
+  - application/inbox/query/list_test.go
+  - cmd/rdbms/migrate/advice_todos_test.go
+  - controllers/inbox/controller_test.go
   - database/repository/advice_follows_todo_test.go
-  - domain/inbox/advice_discussion_test.go
-  - services/brain/advice_test.go
+  - database/repository/advice_multi_todo_test.go
+  - database/repository/advice_todo_helpers_test.go
+  - database/repository/heartbeat_test.go
+  - database/repository/inbox_advice_accept_test.go
+  - database/repository/inbox_advice_memo_test.go
+  - database/repository/inbox_advice_test.go
+  - database/repository/inbox_decision_test.go
+  - domain/inbox/advice_autoask_rules_test.go
+  - domain/inbox/advice_related_test.go
+  - services/events/tables_test.go
+  - services/inbox/advice_buttons_test.go
+  - services/inbox/advice_close_test.go
+  - services/mcp/todo_tools_test.go
 -->
 
 ---
