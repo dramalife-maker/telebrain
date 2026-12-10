@@ -329,7 +329,7 @@ func (active *session) PromptWithImages(ctx context.Context, text string, images
 
 	switch {
 	case current.completed:
-		return domain.Finished{StopReason: stopEndTurn}, nil
+		return domain.Finished{StopReason: stopEndTurn, Usage: current.usage}, nil
 	case wasCancelled:
 		return domain.Finished{StopReason: stopCancelled}, nil
 	case ctx.Err() != nil:

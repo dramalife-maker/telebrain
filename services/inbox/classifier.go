@@ -67,7 +67,7 @@ func (classifier *AgentClassifier) ask(ctx context.Context, resolved agent.Resol
 	if timeout <= 0 {
 		timeout = DefaultClassifierTimeout
 	}
-	answer, err := agentservice.IsolatedTurn{DirectoryPrefix: "telebrain-classifier-", Timeout: timeout, Analysis: true}.Run(ctx, resolved, classifyPrompt(record))
+	answer, err := agentservice.IsolatedTurn{DirectoryPrefix: "telebrain-classifier-", Timeout: timeout, Analysis: true, Kind: agent.RunDigestClassify}.Run(ctx, resolved, classifyPrompt(record))
 	if err != nil {
 		return false, err
 	}

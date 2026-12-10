@@ -38,6 +38,7 @@ func (fake *fakeSession) ID() string {
 func (fake *fakeSession) Prompt(ctx context.Context, text string) (agent.Finished, error) {
 	fake.backend.mutex.Lock()
 	fake.backend.prompts = append(fake.backend.prompts, text)
+	fake.backend.kinds = append(fake.backend.kinds, agent.RunKindOf(ctx))
 	if fake.backend.perSession == nil {
 		fake.backend.perSession = map[*fakeSession][]string{}
 	}
@@ -74,8 +75,10 @@ func (fake *fakeSession) Close(context.Context) error {
 
 // fakeBackend opens fakeSessions and records what the brain asks of it.
 type fakeBackend struct {
-	mutex    sync.Mutex
-	prompts  []string
+	mutex   sync.Mutex
+	prompts []string
+	// kinds are the run kinds of the contexts of prompts, in the same order.
+	kinds    []agent.RunKind
 	opened   int
 	resumed  []string
 	sessions []*fakeSession
@@ -118,6 +121,12 @@ func (backend *fakeBackend) Resume(_ context.Context, id string, options agent.O
 	resumed := &fakeSession{id: id, backend: backend, options: options}
 	backend.sessions = append(backend.sessions, resumed)
 	return resumed, nil
+}
+
+func (backend *fakeBackend) snapshotKinds() []agent.RunKind {
+	backend.mutex.Lock()
+	defer backend.mutex.Unlock()
+	return append([]agent.RunKind(nil), backend.kinds...)
 }
 
 func (backend *fakeBackend) snapshotPrompts() []string {

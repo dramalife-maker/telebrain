@@ -19,6 +19,12 @@ type jsonlEvent struct {
 	Error    *struct {
 		Message string `json:"message"`
 	} `json:"error"`
+	// Usage is the token counts of a turn.completed; InputTokens includes the cached ones.
+	Usage *struct {
+		InputTokens       *int64 `json:"input_tokens"`
+		CachedInputTokens *int64 `json:"cached_input_tokens"`
+		OutputTokens      *int64 `json:"output_tokens"`
+	} `json:"usage"`
 }
 
 type jsonlItem struct {
@@ -42,6 +48,7 @@ type turn struct {
 	seen          map[string]bool
 	messages      int
 	completed     bool
+	usage         *domain.Usage
 	failure       string
 	streamedError string
 }
@@ -64,6 +71,9 @@ func (current *turn) handle(line []byte) {
 		current.setThreadID(event.ThreadID)
 	case "turn.completed":
 		current.completed = true
+		if usage := event.Usage; usage != nil {
+			current.usage = &domain.Usage{InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, CacheReadTokens: usage.CachedInputTokens}
+		}
 	case "turn.failed":
 		if event.Error != nil {
 			current.failure = event.Error.Message

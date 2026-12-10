@@ -51,7 +51,7 @@ func (suggester AgentSuggester) Suggest(ctx context.Context, prompt string) (str
 		timeout = query.SuggestTimeout
 	}
 	return agentservice.IsolatedTurn{
-		DirectoryPrefix: "telebrain-suggest-", Timeout: timeout,
+		DirectoryPrefix: "telebrain-suggest-", Timeout: timeout, Kind: domain.RunTodosyncSuggest,
 		OpenFailed: "開啟 ACP 分析 session 失敗：", PromptFailed: "ACP 分析推論失敗：",
 	}.Run(ctx, resolved, prompt)
 }

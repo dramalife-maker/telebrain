@@ -30,6 +30,8 @@ type IsolatedTurn struct {
 	Analysis bool
 	// Images are the absolute paths of the image files the turn may read.
 	Images []string
+	// Kind names the job of the turn in the usage log; blank leaves the kind of ctx.
+	Kind domain.RunKind
 }
 
 // refuseAll is the permission gate of an isolated turn.
@@ -62,6 +64,9 @@ func (turn IsolatedTurn) Run(ctx context.Context, resolved domain.Resolved, prom
 	})
 	if err != nil {
 		return "", prefixed(turn.OpenFailed, err)
+	}
+	if turn.Kind != "" {
+		ctx = domain.WithRunKind(ctx, turn.Kind)
 	}
 	turnCtx, cancel := context.WithTimeout(ctx, turn.Timeout)
 	promptErr := turn.promptTurn(turnCtx, session, directory, prompt)

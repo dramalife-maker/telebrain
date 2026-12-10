@@ -161,7 +161,7 @@ func (scheduler *Scheduler) runFollowupAgent(ctx context.Context, row followup.F
 	if err != nil {
 		return err
 	}
-	finished, promptErr := session.Prompt(ctx, followupPrompt(row, scheduler.options.MCPServer.Name, place.note))
+	finished, promptErr := session.Prompt(domain.WithRunKind(ctx, domain.RunFollowupPoll), followupPrompt(row, scheduler.options.MCPServer.Name, place.note))
 	if closeErr := session.Close(ctx); closeErr != nil {
 		slog.WarnContext(ctx, "could not close the followup session", "id", row.ID, "error", closeErr)
 	}

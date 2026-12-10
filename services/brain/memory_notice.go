@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"sync"
 
+	domain "telebrain/domain/agent"
 	"telebrain/domain/memory"
 )
 
@@ -54,7 +55,7 @@ func (brain *Brain) notifySession(ctx context.Context, target liveSlot, text str
 	if brain.getSlot(target.chatID, target.threadID) != target.active {
 		return
 	}
-	if _, err := brain.silentTurn(ctx, target.active, target.chatID, target.threadID, text); err != nil {
+	if _, err := brain.silentTurn(domain.WithRunKind(ctx, domain.RunMemoryNotice), target.active, target.chatID, target.threadID, text); err != nil {
 		slog.WarnContext(ctx, "could not notify the session of a memory change", "chat_id", target.chatID, "error", err)
 	}
 }

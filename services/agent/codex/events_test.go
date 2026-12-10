@@ -38,6 +38,29 @@ func runTurn(t *testing.T, script string) ([]domain.Event, domain.Finished, erro
 	return log.list(), finished, promptErr
 }
 
+// Feature: AI 用量日誌
+//
+//	Scenario: turn.completed 帶用量時回合結果帶 token 數；沒帶時沒有用量（ai-run-log: Every AI turn writes one usage log line）
+//	  Given 一個回合回報 input 8、cached 3、output 2，另一個回合不回報
+//	  When 讀完回合
+//	  Then 前者的 Usage 是 input 8、output 2、cache read 3 而沒有 cache write；後者 Usage 是 nil
+func Test_Prompt_CarriesTheReportedUsage(t *testing.T) {
+	_, reported, reportedErr := runTurn(t, `{"type":"thread.started","thread_id":"T1"}
+{"type":"turn.completed","usage":{"input_tokens":8,"cached_input_tokens":3,"output_tokens":2}}
+`)
+	_, plain, plainErr := runTurn(t, `{"type":"thread.started","thread_id":"T1"}
+{"type":"turn.completed"}
+`)
+
+	usage := reported.Usage
+	if reportedErr != nil || plainErr != nil || usage == nil || plain.Usage != nil {
+		t.Fatalf("reported %+v (%v), plain %+v (%v)", usage, reportedErr, plain.Usage, plainErr)
+	}
+	if *usage.InputTokens != 8 || *usage.OutputTokens != 2 || *usage.CacheReadTokens != 3 || usage.CacheWriteTokens != nil {
+		t.Fatalf("usage = %+v", usage)
+	}
+}
+
 // Feature: codex 事件轉換
 //
 //	Scenario: 訊息與工具的序列（go-codex-headless: Codex events become agent events）

@@ -48,7 +48,7 @@ func (brain *Brain) heartbeatTurn(ctx context.Context, active *slot, chatID stri
 	active.mutex.Lock()
 	active.streamed, active.isStreaming = nil, true
 	active.mutex.Unlock()
-	_, promptErr := active.session.Prompt(ctx, text)
+	_, promptErr := active.session.Prompt(domain.WithRunKind(ctx, domain.RunHeartbeat), text)
 	brain.syncRecord(ctx, active)
 	if promptErr != nil {
 		active.mutex.Lock()

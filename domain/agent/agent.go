@@ -107,6 +107,8 @@ type OpenOptions struct {
 // Finished is how a prompt turn ended; StopReason is the ACP stop reason such as "end_turn".
 type Finished struct {
 	StopReason string
+	// Usage is the token counts of the turn, nil when the backend reports none.
+	Usage *Usage
 }
 
 // Session is one live agent conversation.

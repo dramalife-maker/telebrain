@@ -2,6 +2,7 @@ package scheduler_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -90,6 +91,9 @@ func Test_Followup_DueRunsAFreshAgentAndWaitsForTheNextRun(t *testing.T) {
 	options := f.backend.sessions[0].options
 	if options.Cwd != f.home || *options.Model != "opus" || len(options.MCPServers) != 1 || options.MCPServers[0].Name != "telebrain" || options.Gate == nil {
 		t.Fatalf("options = %+v", options)
+	}
+	if !slices.Equal(f.backend.kinds, []agent.RunKind{agent.RunFollowupPoll}) {
+		t.Fatalf("run kinds = %v, want [followup_poll]", f.backend.kinds)
 	}
 	prompt := f.backend.prompts[0]
 	for _, want := range []string{"這是 followup 自動追蹤（id=F-1）", "telebrain 的 followup_complete", "followup_id=F-1", "chat_id=1001，不要帶 thread", "---\n\n看 pipeline"} {

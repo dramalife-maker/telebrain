@@ -295,6 +295,25 @@ type promptParams struct {
 
 type promptResult struct {
 	StopReason string `json:"stopReason"`
+	// Usage is what an agent that counts the tokens of a turn reports with it, such as claude-agent-acp.
+	Usage *struct {
+		InputTokens       *int64 `json:"inputTokens"`
+		OutputTokens      *int64 `json:"outputTokens"`
+		CachedReadTokens  *int64 `json:"cachedReadTokens"`
+		CachedWriteTokens *int64 `json:"cachedWriteTokens"`
+	} `json:"usage"`
+}
+
+// finished is the end of the turn of the result.
+func (result promptResult) finished() domain.Finished {
+	finished := domain.Finished{StopReason: result.StopReason}
+	if usage := result.Usage; usage != nil {
+		finished.Usage = &domain.Usage{
+			InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens,
+			CacheReadTokens: usage.CachedReadTokens, CacheWriteTokens: usage.CachedWriteTokens,
+		}
+	}
+	return finished
 }
 
 type promptOutcome struct {
@@ -326,7 +345,7 @@ func (active *session) Prompt(ctx context.Context, text string) (domain.Finished
 			if result.err != nil {
 				return domain.Finished{}, result.err
 			}
-			return domain.Finished{StopReason: result.result.StopReason}, nil
+			return result.result.finished(), nil
 		case <-timer.C:
 		case <-ctx.Done():
 			timer.Stop()

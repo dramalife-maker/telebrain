@@ -64,30 +64,30 @@ var (
 
 // Analyze implements AdviceAnalyzer.
 func (analyzer *AgentAdviceAnalyzer) Analyze(ctx context.Context, snapshot string, open, skipped []domain.OpenSuggestion, photos []domain.PromptPhoto, habits ...string) (string, error) {
-	return analyzer.run(ctx, domain.WithOwnerHabits(analyzer.withOwner(ctx, domain.BuildAdvicePrompt(snapshot, open, skipped), analyzer.today(), true), habits), photos)
+	return analyzer.run(ctx, agent.RunAdviceAnalysis, domain.WithOwnerHabits(analyzer.withOwner(ctx, domain.BuildAdvicePrompt(snapshot, open, skipped), analyzer.today(), true), habits), photos)
 }
 
 // Reevaluate implements AdviceAnalyzer.
 func (analyzer *AgentAdviceAnalyzer) Reevaluate(ctx context.Context, input string, level domain.ReevalLevel, today string, photos []domain.PromptPhoto, habits ...string) (string, error) {
-	return analyzer.run(ctx, domain.WithOwnerHabits(analyzer.withOwner(ctx, domain.BuildReevalPrompt(input, level, today), "", false), habits), photos)
+	return analyzer.run(ctx, agent.RunAdviceReeval, domain.WithOwnerHabits(analyzer.withOwner(ctx, domain.BuildReevalPrompt(input, level, today), "", false), habits), photos)
 }
 
 // ReevaluateGroup implements AdviceAnalyzer.
 func (analyzer *AgentAdviceAnalyzer) ReevaluateGroup(ctx context.Context, input string, levels map[int64]domain.ReevalLevel, today string, photos []domain.PromptPhoto, habits ...string) (string, error) {
-	return analyzer.run(ctx, domain.WithOwnerHabits(analyzer.withOwner(ctx, domain.BuildGroupReevalPrompt(input, levels, today), "", false), habits), photos)
+	return analyzer.run(ctx, agent.RunAdviceReeval, domain.WithOwnerHabits(analyzer.withOwner(ctx, domain.BuildGroupReevalPrompt(input, levels, today), "", false), habits), photos)
 }
 
 // Write implements QuestionWriter: one isolated turn that holds the input snapshot of one advice and nothing else.
 func (analyzer *AgentAdviceAnalyzer) Write(ctx context.Context, snapshot string, habits ...string) (string, error) {
-	return analyzer.run(ctx, domain.WithOwnerHabits(analyzer.withOwner(ctx, domain.BuildAutoQuestionPrompt(snapshot), analyzer.today(), false), habits), nil)
+	return analyzer.run(ctx, agent.RunAdviceAutoask, domain.WithOwnerHabits(analyzer.withOwner(ctx, domain.BuildAutoQuestionPrompt(snapshot), analyzer.today(), false), habits), nil)
 }
 
 // ProposeHabits implements HabitAnalyzer.
 func (analyzer *AgentAdviceAnalyzer) ProposeHabits(ctx context.Context, input domain.HabitInput) (string, error) {
-	return analyzer.run(ctx, domain.BuildHabitPrompt(input), nil)
+	return analyzer.run(ctx, agent.RunHabitLearning, domain.BuildHabitPrompt(input), nil)
 }
 
-func (analyzer *AgentAdviceAnalyzer) run(ctx context.Context, prompt string, photos []domain.PromptPhoto) (string, error) {
+func (analyzer *AgentAdviceAnalyzer) run(ctx context.Context, kind agent.RunKind, prompt string, photos []domain.PromptPhoto) (string, error) {
 	name, err := analyzer.AgentName(ctx)
 	if err != nil {
 		return "", err
@@ -105,6 +105,7 @@ func (analyzer *AgentAdviceAnalyzer) run(ctx context.Context, prompt string, pho
 	}
 	return agentservice.IsolatedTurn{
 		Analysis:        true,
+		Kind:            kind,
 		Images:          domain.PhotoPaths(photos),
 		DirectoryPrefix: "telebrain-advice-", Timeout: timeout,
 		OpenFailed: "開啟 ACP 分析 session 失敗：", PromptFailed: "ACP 分析推論失敗：",

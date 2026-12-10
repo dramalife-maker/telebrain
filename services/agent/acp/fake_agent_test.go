@@ -127,7 +127,11 @@ func runFakeAgent(mode string) {
 					text = "permission:" + string(<-permissionReplies)
 				}
 				update(params.SessionID, map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "echo:" + text}})
-				send(map[string]any{"id": message.ID, "result": map[string]any{"stopReason": "end_turn"}})
+				result := map[string]any{"stopReason": "end_turn"}
+				if strings.Contains(text, "report-usage") {
+					result["usage"] = map[string]any{"inputTokens": 11, "outputTokens": 22, "cachedReadTokens": 33, "cachedWriteTokens": 44, "totalTokens": 110}
+				}
+				send(map[string]any{"id": message.ID, "result": result})
 			}(message)
 		}
 	}

@@ -90,9 +90,10 @@ type fakeSession struct {
 
 func (session *fakeSession) ID() string { return session.id }
 
-func (session *fakeSession) Prompt(_ context.Context, text string) (agent.Finished, error) {
+func (session *fakeSession) Prompt(ctx context.Context, text string) (agent.Finished, error) {
 	session.backend.mutex.Lock()
 	session.backend.prompts = append(session.backend.prompts, text)
+	session.backend.kinds = append(session.backend.kinds, agent.RunKindOf(ctx))
 	script := session.backend.script
 	session.backend.mutex.Unlock()
 	if script != nil {
@@ -114,8 +115,10 @@ type fakeBackend struct {
 	mutex    sync.Mutex
 	sessions []*fakeSession
 	prompts  []string
-	resumed  int
-	script   func(*fakeSession, string) (agent.Finished, error)
+	// kinds are the run kinds of the contexts of prompts, in the same order.
+	kinds   []agent.RunKind
+	resumed int
+	script  func(*fakeSession, string) (agent.Finished, error)
 }
 
 func (backend *fakeBackend) Open(_ context.Context, options agent.OpenOptions) (agent.Session, error) {
@@ -403,6 +406,9 @@ func Test_Tick_RunsAnAgentScheduleInAFreshSession(t *testing.T) {
 	options := f.backend.sessions[0].options
 	if options.Cwd != f.home || options.Model == nil || *options.Model != "opus" || len(options.MCPServers) != 1 || options.MCPServers[0].Name != "telebrain" || options.Gate == nil {
 		t.Fatalf("options = %+v", options)
+	}
+	if !slices.Equal(f.backend.kinds, []agent.RunKind{agent.RunSchedule, agent.RunSchedule}) {
+		t.Fatalf("run kinds = %v, want schedule for both runs", f.backend.kinds)
 	}
 	prompt := f.backend.prompts[0]
 	if !strings.HasPrefix(prompt, "這是排程自動觸發，沒有人在線上：不要提問、不要要求確認，問了不會有人回答。\n最終產出必須呼叫 telebrain 的 send_message 或 send_file，帶 chat_id=1001，不要帶 thread；") || !strings.HasSuffix(prompt, "---\n\n整理待辦") {

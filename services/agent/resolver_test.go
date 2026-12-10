@@ -13,6 +13,14 @@ import (
 	"telebrain/services/agent/codex"
 )
 
+// underlying is the backend a resolved one logs the turns of.
+func underlying(backend domain.Backend) domain.Backend {
+	if logged, ok := backend.(interface{ Unwrap() domain.Backend }); ok {
+		return logged.Unwrap()
+	}
+	return backend
+}
+
 type storedSettings struct {
 	result settingsdomain.LoadResult
 	err    error
@@ -139,7 +147,7 @@ func Test_Resolver_Resolve_UsesProfileDefaults_Table(t *testing.T) {
 
 			resolved, err := agent.NewResolver(settings).Resolve(t.Context(), "worker")
 
-			backend, isACP := resolved.Backend.(*acp.Backend)
+			backend, isACP := underlying(resolved.Backend).(*acp.Backend)
 			if err != nil || !isACP || strings.Join(backend.CommandLine(), " ") != testCase.want {
 				t.Fatalf("backend = %+v err = %v, want %q", resolved.Backend, err, testCase.want)
 			}
@@ -159,7 +167,10 @@ func Test_Resolver_Resolve_CodexProfile(t *testing.T) {
 
 	resolved, err := agent.NewResolver(settings).Resolve(t.Context(), "reviewer")
 
-	backend, isCodex := resolved.Backend.(*codex.Backend)
+	if _, isLogged := resolved.Backend.(interface{ Unwrap() domain.Backend }); !isLogged {
+		t.Fatalf("the resolved backend does not log its turns: %T", resolved.Backend)
+	}
+	backend, isCodex := underlying(resolved.Backend).(*codex.Backend)
 	if err != nil || !isCodex || strings.Join(backend.CommandLine(), " ") != "codex" || resolved.Model == nil || *resolved.Model != "gpt-5" || resolved.Provider != "Codex" {
 		t.Fatalf("resolved = %+v err = %v", resolved, err)
 	}

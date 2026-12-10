@@ -13,13 +13,16 @@ import (
 type session struct {
 	options domain.OpenOptions
 	prompts []string
+	// kinds are the run kinds of the contexts of prompts, in the same order.
+	kinds []domain.RunKind
 }
 
 func (active *session) ID() string                   { return "s1" }
 func (active *session) Cancel(context.Context) error { return nil }
 func (active *session) Close(context.Context) error  { return nil }
-func (active *session) Prompt(_ context.Context, text string) (domain.Finished, error) {
+func (active *session) Prompt(ctx context.Context, text string) (domain.Finished, error) {
 	active.prompts = append(active.prompts, text)
+	active.kinds = append(active.kinds, domain.RunKindOf(ctx))
 	active.options.OnEvent(domain.Event{Kind: domain.EventText, Text: `{"title":`})
 	active.options.OnEvent(domain.Event{Kind: domain.EventText, Text: `"x"}`})
 	return domain.Finished{StopReason: "end_turn"}, nil
@@ -67,7 +70,7 @@ func Test_AgentDrafter_RunsInAnIsolatedSession(t *testing.T) {
 	}
 	options := fake.opened[0].options
 	if _, statErr := os.Stat(options.Cwd); !os.IsNotExist(statErr) || len(options.MCPServers) != 0 || options.Gate.Allow(t.Context(), domain.PermissionAsk{Title: "mcp__telebrain__send_message", Kind: "other"}) ||
-		options.Model == nil || *options.Model != brain || options.Mode != domain.ModeAuto || fake.opened[0].prompts[0] != "整理這句" {
+		options.Model == nil || *options.Model != brain || options.Mode != domain.ModeAuto || fake.opened[0].prompts[0] != "整理這句" || fake.opened[0].kinds[0] != domain.RunScheduleDraft {
 		t.Fatalf("options = %+v, prompts %v", options, fake.opened[0].prompts)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"telebrain/database/repository"
+	domain "telebrain/domain/agent"
 	settingsdomain "telebrain/domain/settings"
 	agentservice "telebrain/services/agent"
 
@@ -273,7 +274,11 @@ func Test_Migrate_GroupsAgentsIntoProviders_KeepsEveryCommandLine(t *testing.T) 
 		if err != nil {
 			t.Fatalf("%s: %v", want.name, err)
 		}
-		backend, hasCommandLine := resolved.Backend.(interface{ CommandLine() []string })
+		run := resolved.Backend
+		if logged, ok := run.(interface{ Unwrap() domain.Backend }); ok {
+			run = logged.Unwrap()
+		}
+		backend, hasCommandLine := run.(interface{ CommandLine() []string })
 		if !hasCommandLine || !reflect.DeepEqual(backend.CommandLine(), want.wantArgv) {
 			t.Errorf("%s: command line = %v, want %v", want.name, backend.CommandLine(), want.wantArgv)
 		}

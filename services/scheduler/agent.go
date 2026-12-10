@@ -62,7 +62,7 @@ func (scheduler *Scheduler) runAgent(ctx context.Context, row schedule.Schedule)
 	if err != nil {
 		return outcome{}, err
 	}
-	finished, promptErr := session.Prompt(ctx, schedulePrompt(row, scheduler.options.MCPServer.Name, place.note))
+	finished, promptErr := session.Prompt(domain.WithRunKind(ctx, domain.RunSchedule), schedulePrompt(row, scheduler.options.MCPServer.Name, place.note))
 	if closeErr := session.Close(ctx); closeErr != nil {
 		slog.WarnContext(ctx, "could not close the schedule session", "id", row.ID, "error", closeErr)
 	}

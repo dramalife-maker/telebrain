@@ -33,5 +33,5 @@ func (drafter AgentDrafter) Draft(ctx context.Context, prompt, agent string, mod
 	if timeout <= 0 {
 		timeout = scheduledraft.DefaultTimeout
 	}
-	return agentservice.IsolatedTurn{DirectoryPrefix: "telebrain-draft-", Timeout: timeout, OwnPrompt: true}.Run(ctx, resolved, prompt)
+	return agentservice.IsolatedTurn{DirectoryPrefix: "telebrain-draft-", Timeout: timeout, OwnPrompt: true, Kind: domain.RunScheduleDraft}.Run(ctx, resolved, prompt)
 }

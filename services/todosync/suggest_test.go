@@ -12,12 +12,15 @@ import (
 
 type suggestSession struct {
 	options domain.OpenOptions
+	// kind is the run kind of the context of the prompt.
+	kind domain.RunKind
 }
 
 func (active *suggestSession) ID() string                   { return "s1" }
 func (active *suggestSession) Cancel(context.Context) error { return nil }
 func (active *suggestSession) Close(context.Context) error  { return nil }
-func (active *suggestSession) Prompt(context.Context, string) (domain.Finished, error) {
+func (active *suggestSession) Prompt(ctx context.Context, _ string) (domain.Finished, error) {
+	active.kind = domain.RunKindOf(ctx)
 	active.options.OnEvent(domain.Event{Kind: domain.EventText, Text: "答案"})
 	return domain.Finished{StopReason: "end_turn"}, nil
 }
@@ -78,6 +81,9 @@ func Test_AgentSuggester_RunsOnAGatedAgentWithoutTools(t *testing.T) {
 	options := gated.opened[0].options
 	if len(options.MCPServers) != 0 || options.Gate.Allow(t.Context(), domain.PermissionAsk{Title: "mcp__x__y", Kind: "other"}) || options.Model == nil || *options.Model != brain {
 		t.Fatalf("options = %+v", options)
+	}
+	if gated.opened[0].kind != domain.RunTodosyncSuggest {
+		t.Fatalf("run kind = %q, want todosync_suggest", gated.opened[0].kind)
 	}
 }
 

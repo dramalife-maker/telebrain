@@ -413,6 +413,7 @@ func (brain *Brain) syncRecord(ctx context.Context, active *slot) {
 // tellAccess sends a new session what its agent may use.
 func (brain *Brain) tellAccess(ctx context.Context, active *slot, agentName string) {
 	if brain.options.AccessNote != nil {
+		ctx = domain.WithRunKind(ctx, domain.RunSessionOpen)
 		_, _ = active.session.Prompt(ctx, brain.options.AccessNote(ctx, agentName, active.cwd))
 	}
 }
@@ -421,6 +422,7 @@ func (brain *Brain) tellAccess(ctx context.Context, active *slot, agentName stri
 // the briefing and the visible memories, then the stored summary in the main chat or, with summaryEverywhere, in any
 // conversation.
 func (brain *Brain) introduce(ctx context.Context, active *slot, chatID string, threadID *string, recorded *session.Record, summaryEverywhere bool) {
+	ctx = domain.WithRunKind(ctx, domain.RunSessionOpen)
 	if recorded != nil && recorded.SystemPrompt != nil && *recorded.SystemPrompt != "" {
 		_, _ = active.session.Prompt(ctx, *recorded.SystemPrompt)
 	}
@@ -449,7 +451,7 @@ func (brain *Brain) injectMemories(ctx context.Context, active *slot, chatID str
 	if len(memories) == 0 {
 		return
 	}
-	_, _ = active.session.Prompt(ctx, memoryInjectPrefix+memory.FormatIndex(memories))
+	_, _ = active.session.Prompt(domain.WithRunKind(ctx, domain.RunSessionOpen), memoryInjectPrefix+memory.FormatIndex(memories))
 }
 
 // Reload ends the session of a conversation and opens a new one with a fresh briefing, as /reset asks.
@@ -535,7 +537,7 @@ func (brain *Brain) SetSystemPrompt(ctx context.Context, chatID string, threadID
 	if prompt == "" {
 		return systemPromptClearedReply
 	}
-	if _, err := brain.silentTurn(ctx, active, chatID, threadID, prompt); err != nil {
+	if _, err := brain.silentTurn(domain.WithRunKind(ctx, domain.RunSessionOpen), active, chatID, threadID, prompt); err != nil {
 		slog.WarnContext(ctx, "the live session did not take the system prompt", "chat_id", chatID, "error", err)
 	}
 	brain.syncRecord(ctx, active)
@@ -563,7 +565,7 @@ func (brain *Brain) lockSlot(ctx context.Context, chatID string, threadID *strin
 // summarize asks the live session for a continuation summary and stores it. A failed, late or blank
 // summary leaves the stored one alone, and a reply the turn queued with send_message is discarded.
 func (brain *Brain) summarize(ctx context.Context, active *slot, chatID string, threadID *string) {
-	summary, err := brain.silentTurn(ctx, active, chatID, threadID, summaryPrompt)
+	summary, err := brain.silentTurn(domain.WithRunKind(ctx, domain.RunSessionSummary), active, chatID, threadID, summaryPrompt)
 	if err != nil {
 		slog.WarnContext(ctx, "summary turn failed, keeping the stored summary", "chat_id", chatID, "error", err)
 		return
@@ -647,7 +649,11 @@ func (brain *Brain) runHeldTurn(ctx context.Context, active *slot, chatID string
 	active.mutex.Unlock()
 
 	// 2. 跑一輪並決定回覆
-	promptErr := promptSession(ctx, active.session, text, images)
+	kind := domain.RunChat
+	if turn != nil {
+		kind = domain.RunAdviceDiscussion
+	}
+	promptErr := promptSession(domain.WithRunKind(ctx, kind), active.session, text, images)
 	if turn == nil {
 		brain.syncRecord(ctx, active)
 	}

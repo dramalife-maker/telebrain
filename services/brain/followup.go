@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"strconv"
 
+	domain "telebrain/domain/agent"
 	"telebrain/domain/followup"
 	"telebrain/domain/relay"
 )
@@ -57,7 +58,7 @@ func (brain *Brain) drainFollowups(ctx context.Context, active *slot, chatID str
 		if row.ResultSummary == nil || !sameConversation(row, chatID, threadID) {
 			continue
 		}
-		if _, err := brain.silentTurn(ctx, active, chatID, threadID, followup.ResultPrompt(*row.ResultSummary)); err != nil {
+		if _, err := brain.silentTurn(domain.WithRunKind(ctx, domain.RunFollowupResult), active, chatID, threadID, followup.ResultPrompt(*row.ResultSummary)); err != nil {
 			slog.WarnContext(ctx, "could not give a followup result to the session", "id", row.ID, "chat_id", chatID, "error", err)
 			continue
 		}

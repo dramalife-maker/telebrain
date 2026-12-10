@@ -237,7 +237,7 @@ func (service *Service) answer(ctx context.Context, message chat.IncomingMessage
 	active.running, active.streamed = turn, nil
 	active.mutex.Unlock()
 
-	_, promptErr := active.session.Prompt(ctx, promptOf(key, turn.asker, message.Text))
+	_, promptErr := active.session.Prompt(domain.WithRunKind(ctx, domain.RunCoworker), promptOf(key, turn.asker, message.Text))
 
 	active.mutex.Lock()
 	text, forwarded := strings.TrimSpace(strings.Join(active.streamed, "")), turn.forwarded

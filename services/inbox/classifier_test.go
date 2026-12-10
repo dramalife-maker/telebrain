@@ -21,7 +21,9 @@ type scriptedBackend struct {
 	promptEr error
 	opens    []agent.OpenOptions
 	prompts  []string
-	closed   int
+	// kinds are the run kinds of the contexts of prompts, in the same order.
+	kinds  []agent.RunKind
+	closed int
 }
 
 type scriptedSession struct{ backend *scriptedBackend }
@@ -48,10 +50,11 @@ func (backend *scriptedBackend) Resume(context.Context, string, agent.OpenOption
 
 func (session *scriptedSession) ID() string { return "scripted" }
 
-func (session *scriptedSession) Prompt(_ context.Context, text string) (agent.Finished, error) {
+func (session *scriptedSession) Prompt(ctx context.Context, text string) (agent.Finished, error) {
 	backend := session.backend
 	backend.mutex.Lock()
 	defer backend.mutex.Unlock()
+	backend.kinds = append(backend.kinds, agent.RunKindOf(ctx))
 	options := backend.opens[len(backend.opens)-1]
 	backend.prompts = append(backend.prompts, text)
 	if backend.promptEr != nil {
