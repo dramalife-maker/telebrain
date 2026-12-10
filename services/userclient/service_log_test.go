@@ -55,7 +55,7 @@ func Test_LogConsumer_RecordsHowTheMessageIsAddressed(t *testing.T) {
 	consumer := LogConsumer{Captured: func(_ context.Context, message userclient.Observed) bool { return message.MessageID == 1 }}
 	body := "私密內容 @alice"
 
-	consumer.Observe(context.Background(), userclient.Observed{MessageID: 1, ChatID: -100, IsGroup: true, RepliesToOperator: true, Mentioned: true, Text: &body})
+	consumer.Observe(context.Background(), userclient.Observed{MessageID: 1, ChatID: -100, IsGroup: true, RepliesToOperator: true, Mentioned: true, HasAt: true, EntityKinds: []string{"mention", "url"}, Text: &body})
 	consumer.Observe(context.Background(), userclient.Observed{MessageID: 2, ChatID: -100, IsGroup: true, MentionsOperator: true, Text: &body})
 
 	lines := strings.Split(strings.TrimSpace(buffer.String()), "\n")
@@ -63,7 +63,7 @@ func Test_LogConsumer_RecordsHowTheMessageIsAddressed(t *testing.T) {
 		t.Fatalf("log:\n%s", buffer.String())
 	}
 	for index, wanted := range [][]string{
-		{"mentions_operator=false", "replies_to_operator=true", "mentioned=true", "captured=true"},
+		{"mentions_operator=false", "replies_to_operator=true", "mentioned=true", "captured=true", "has_at=true", "entity_kinds=mention,url"},
 		{"mentions_operator=true", "replies_to_operator=false", "mentioned=false", "captured=false"},
 	} {
 		for _, want := range wanted {

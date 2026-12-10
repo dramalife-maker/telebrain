@@ -88,6 +88,9 @@ type Observed struct {
 	ReplyTo       *int64
 	// Mentioned is the flag Telegram puts on an incoming message that mentions the user or replies to them.
 	Mentioned bool
+	// HasAt says that the text holds an "@"; EntityKinds are the kinds of the entities of the text, such as "mention".
+	HasAt       bool
+	EntityKinds []string
 	// MentionsOperator is true for an incoming message that mentions the user; RepliesToOperator for one that replies to
 	// them without mentioning them.
 	MentionsOperator  bool

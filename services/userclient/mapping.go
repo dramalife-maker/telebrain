@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"telebrain/domain/userclient"
 
@@ -107,6 +108,7 @@ func observe(message *tg.Message, entities tg.Entities, operator userclient.Oper
 	if text := strings.TrimSpace(message.Message); text != "" {
 		observed.Text = &text
 	}
+	observed.HasAt, observed.EntityKinds = strings.Contains(message.Message, "@"), entityKindsOf(message)
 	observed.MediaKind, observed.MediaFileName = mediaOf(message.Media)
 	if header, hasHeader := message.GetReplyTo(); hasHeader {
 		observed.ReplyTo, observed.ThreadID = repliesOf(header)
@@ -119,6 +121,34 @@ func observe(message *tg.Message, entities tg.Entities, operator userclient.Oper
 		observed.MentionsOperator = named || (message.Mentioned && !observed.RepliesToOperator)
 	}
 	return observed, true
+}
+
+// entityKindsOf names the kinds of the entities of a message ("mention", "mention_name", "url"), each once, in order of
+// appearance.
+func entityKindsOf(message *tg.Message) []string {
+	var kinds []string
+	for _, entity := range message.Entities {
+		kind := entityKind(entity)
+		if !slices.Contains(kinds, kind) {
+			kinds = append(kinds, kind)
+		}
+	}
+	return kinds
+}
+
+// entityKind is the type name of an entity without its "messageEntity" prefix, in snake case.
+func entityKind(entity tg.MessageEntityClass) string {
+	var snake strings.Builder
+	for index, character := range strings.TrimPrefix(entity.TypeName(), "messageEntity") {
+		if unicode.IsUpper(character) {
+			if index > 0 {
+				snake.WriteByte('_')
+			}
+			character = unicode.ToLower(character)
+		}
+		snake.WriteRune(character)
+	}
+	return snake.String()
 }
 
 // namesOperator reports whether the message holds the @username of the operator or a mention entity of their account.

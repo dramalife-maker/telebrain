@@ -2,6 +2,7 @@ package userclient
 
 import (
 	"context"
+	"log/slog"
 	"math"
 	"strings"
 	"sync/atomic"
@@ -63,6 +64,14 @@ func open(ctx context.Context, sessionPath string, apiID int32, apiHash string) 
 		opened.deliver(ctx, entities, update.Message)
 		return nil
 	})
+	dispatcher.OnEditMessage(func(ctx context.Context, _ tg.Entities, update *tg.UpdateEditMessage) error {
+		opened.logEdit(ctx, update.Message)
+		return nil
+	})
+	dispatcher.OnEditChannelMessage(func(ctx context.Context, _ tg.Entities, update *tg.UpdateEditChannelMessage) error {
+		opened.logEdit(ctx, update.Message)
+		return nil
+	})
 	manager := updates.New(updates.Config{Handler: telegram.UpdateHandlerFunc(func(ctx context.Context, batch tg.UpdatesClass) error {
 		opened.users.rememberBatch(batch)
 		select {
@@ -79,6 +88,7 @@ func open(ctx context.Context, sessionPath string, apiID int32, apiHash string) 
 			close(opened.identified)
 			return err
 		}
+		slog.InfoContext(ctx, "operator username", "present", self.Username != "")
 		operator := userclient.Operator{UserID: self.ID, Name: strings.TrimSpace(self.FirstName + " " + self.LastName)}
 		if self.Username != "" {
 			operator.Username = &self.Username
@@ -92,6 +102,24 @@ func open(ctx context.Context, sessionPath string, apiID int32, apiHash string) 
 		return nil, err
 	}
 	return opened, nil
+}
+
+// logEdit records that an edited message of someone else mentions or may name the operator; the inbox does not take
+// edits. The line carries no text and no name.
+func (opened *source) logEdit(ctx context.Context, class tg.MessageClass) {
+	message, isMessage := class.(*tg.Message)
+	operator := opened.operator.Load()
+	if !isMessage || operator == nil || message.Out {
+		return
+	}
+	named, hasAt := namesOperator(message, *operator), strings.Contains(message.Message, "@")
+	if !named && !hasAt && !message.Mentioned {
+		return
+	}
+	chat, _ := entityNames{}.peerOf(message.PeerID)
+	slog.InfoContext(ctx, "user client observed an edit",
+		"chat_id", chat.id, "message_id", message.ID, "mentioned", message.Mentioned, "names_operator", named,
+		"has_at", hasAt, "entity_kinds", strings.Join(entityKindsOf(message), ","))
 }
 
 // deliver hands a message update to the receive loop, waiting for room in the buffer.
