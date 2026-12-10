@@ -73,6 +73,26 @@ func Test_Capture_Table(t *testing.T) {
 
 // Feature: 收件匣擷取
 //
+//	Scenario: Captures 回報收件匣會不會收這則訊息，和 Observe 的判斷相同（go-inbox-capture: Inbox capture parity）
+//	  Given 與 Test_Capture_Table 相同的設定
+//	  When 詢問白名單內的 mention、群組閒聊、名單外聊天與未啟用時的訊息
+//	  Then 只有 mention 回 true
+func Test_Capture_Captures(t *testing.T) {
+	capture, _ := newCaptureIn(t, inboxSettings(nil), false, true)
+	off, _ := newCaptureIn(t, inboxSettings(nil), false, false)
+
+	mention := capture.Captures(t.Context(), observed(-100777, 1, true, true))
+	chatter := capture.Captures(t.Context(), observed(-100777, 2, true, false))
+	unlisted := capture.Captures(t.Context(), observed(222, 3, false, false))
+	inactive := off.Captures(t.Context(), observed(-100777, 4, true, true))
+
+	if !mention || chatter || unlisted || inactive {
+		t.Fatalf("mention %v, chatter %v, unlisted %v, inactive %v", mention, chatter, unlisted, inactive)
+	}
+}
+
+// Feature: 收件匣擷取
+//
 //	Scenario: 設定每則訊息重新讀取：白名單改動立即生效；同一則訊息送兩次只寫一次（go-inbox-capture: Inbox capture parity）
 //	  Given 一開始白名單為空
 //	  When 送一則私訊，加入白名單後再送兩次

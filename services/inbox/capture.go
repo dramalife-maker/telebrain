@@ -27,21 +27,33 @@ type Capture struct {
 	Auto domain.OutboundRepository
 }
 
-// Observe implements userclient.Consumer. A message that is not captured, or that cannot be stored, is skipped.
-func (capture *Capture) Observe(ctx context.Context, message userclient.Observed) {
+// Captures is whether the inbox takes message under the saved settings: it is active and domain.ShouldCapture accepts
+// the message. A question automatic asking sent counts here although Observe does not store it.
+func (capture *Capture) Captures(ctx context.Context, message userclient.Observed) bool {
+	_, captured := capture.recordOf(ctx, message)
+	return captured
+}
+
+// recordOf is the record the saved settings make of message; ok is false when the inbox does not take it.
+func (capture *Capture) recordOf(ctx context.Context, message userclient.Observed) (record domain.Record, ok bool) {
 	result, err := capture.Settings.Load(ctx)
 	if err != nil {
 		slog.WarnContext(ctx, "inbox capture could not read the settings", "error", err)
-		return
+		return domain.Record{}, false
 	}
 	if result.State != settingsdomain.LoadStateLoaded {
-		return
+		return domain.Record{}, false
 	}
 	inbox := result.Config.Inbox
 	if !domain.Active(inbox.UserClientConfigured, !capture.FeedOverride && capture.Sessions.Valid(capture.SessionPath), capture.FeedOverride) {
-		return
+		return domain.Record{}, false
 	}
-	record, captured := domain.ShouldCapture(inbox, message)
+	return domain.ShouldCapture(inbox, message)
+}
+
+// Observe implements userclient.Consumer. A message that is not captured, or that cannot be stored, is skipped.
+func (capture *Capture) Observe(ctx context.Context, message userclient.Observed) {
+	record, captured := capture.recordOf(ctx, message)
 	if !captured {
 		return
 	}

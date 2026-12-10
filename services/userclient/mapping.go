@@ -113,6 +113,7 @@ func observe(message *tg.Message, entities tg.Entities, operator userclient.Oper
 	}
 	if !outgoing {
 		// Telegram flags a mention and a reply to the user alike
+		observed.Mentioned = message.Mentioned
 		named := namesOperator(message, operator)
 		observed.RepliesToOperator = !named && message.Mentioned && repliesToMessage(message)
 		observed.MentionsOperator = named || (message.Mentioned && !observed.RepliesToOperator)

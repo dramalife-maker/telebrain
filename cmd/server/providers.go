@@ -411,7 +411,7 @@ func provideUserClientService(
 	}
 	return &userclientservice.Service{
 		Connect:      connect,
-		Consumer:     userclientservice.Consumers{userclientservice.LogConsumer{}, capture},
+		Consumer:     userclientservice.Consumers{userclientservice.LogConsumer{Captured: capture.Captures}, capture},
 		Hub:          hub,
 		Settings:     settings,
 		Sessions:     userclientservice.SessionFiles{},

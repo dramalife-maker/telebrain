@@ -131,6 +131,12 @@ func Test_Observe_Table(t *testing.T) {
 				ThreadID: int32Pointer(6), Text: text("大家看"), ReplyTo: int64Pointer(6), MentionsOperator: true},
 		},
 		{
+			name:  "a reply to another message of a topic that names the operator is a mention",
+			input: message(&tg.PeerChannel{ChannelID: 777}, "@alice 幫看", from(777), replying(8, 6, true), mentioned),
+			want: userclient.Observed{MessageID: 10, ChatID: -1000000000777, IsGroup: true, From: text("Bob Chen"), Date: "2026-08-01T01:00:00+00:00", ChatTitle: text("工作群"),
+				ThreadID: int32Pointer(6), Text: text("@alice 幫看"), ReplyTo: int64Pointer(8), MentionsOperator: true},
+		},
+		{
 			name:  "document keeps its file name and no text",
 			input: message(&tg.PeerUser{UserID: 777}, "", withMedia(document(&tg.DocumentAttributeFilename{FileName: "報價.pdf"}))),
 			want: userclient.Observed{MessageID: 10, ChatID: 777, From: text("Bob Chen"), Date: "2026-08-01T01:00:00+00:00", ChatTitle: text("Bob Chen"),
@@ -155,6 +161,29 @@ func Test_Observe_Table(t *testing.T) {
 				t.Fatalf("observed = %+v (%v)\nwant       %+v", got, ok, testCase.want)
 			}
 		})
+	}
+}
+
+// Feature: 使用者帳號收訊
+//
+//	Scenario: Telegram 的 mentioned 旗標原樣記下，自己送出的訊息不記（go-user-client: Long-lived receive produces observed messages）
+//	  Given 一則帶旗標的別人訊息、一則不帶旗標的、一則自己送出的帶旗標訊息
+//	  When 映射
+//	  Then Mentioned 依序為 true、false、false
+func Test_Observe_KeepsTheMentionedFlag(t *testing.T) {
+	group := &tg.PeerChat{ChatID: 500}
+	for name, testCase := range map[string]struct {
+		input *tg.Message
+		want  bool
+	}{
+		"flagged":   {message(group, "好", from(888), mentioned), true},
+		"unflagged": {message(group, "好", from(888)), false},
+		"own":       {message(group, "好", from(42), mentioned), false},
+	} {
+		got, ok := observe(testCase.input, entities, operator)
+		if !ok || got.Mentioned != testCase.want {
+			t.Errorf("%s: mentioned = %v (%v), want %v", name, got.Mentioned, ok, testCase.want)
+		}
 	}
 }
 

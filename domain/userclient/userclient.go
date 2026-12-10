@@ -86,6 +86,8 @@ type Observed struct {
 	MediaKind     *string
 	MediaFileName *string
 	ReplyTo       *int64
+	// Mentioned is the flag Telegram puts on an incoming message that mentions the user or replies to them.
+	Mentioned bool
 	// MentionsOperator is true for an incoming message that mentions the user; RepliesToOperator for one that replies to
 	// them without mentioning them.
 	MentionsOperator  bool
