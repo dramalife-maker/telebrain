@@ -230,7 +230,7 @@ func (runner *AdviceRunner) runGroup(ctx context.Context, members []domain.Advic
 	input := domain.BuildGroupReevalInput(members, triggerRefs)
 	levels := make(map[int64]domain.ReevalLevel, len(members))
 	for _, member := range members {
-		if levels[member.ID], err = runner.reevalLevel(member, triggers); err != nil {
+		if levels[member.ID], err = runner.reevalLevel(ctx, member, triggers); err != nil {
 			return err
 		}
 	}
@@ -299,8 +299,7 @@ func (runner *AdviceRunner) runGroup(ctx context.Context, members []domain.Advic
 			}
 		}
 		if slices.Contains(commit.Resolutions, member.ID) {
-			member.ResolvedAt = &now
-			runner.editNotice(ctx, member, domain.FormatResolvedAdviceNotice(member, noticeLimit))
+			runner.noticeResolved(ctx, member, now)
 		}
 	}
 	for _, outcome := range todos {
@@ -360,7 +359,7 @@ func (runner *AdviceRunner) runSingle(ctx context.Context, batch domain.AdviceBa
 	for _, record := range batch.TriggeringRecords(records, false) {
 		triggers = append(triggers, *record)
 	}
-	level, err := runner.reevalLevel(batch, triggers)
+	level, err := runner.reevalLevel(ctx, batch, triggers)
 	if err != nil {
 		return err
 	}
@@ -383,8 +382,7 @@ func (runner *AdviceRunner) runSingle(ctx context.Context, batch domain.AdviceBa
 		if err != nil || !committed {
 			return err
 		}
-		batch.ResolvedAt = &now
-		runner.editNotice(ctx, batch, domain.FormatResolvedAdviceNotice(batch, noticeLimit))
+		runner.noticeResolved(ctx, batch, now)
 	case domain.ReevalUpdate:
 		warnTrimmed(ctx, batch.ID, *outcome.Update)
 		outcome.Update.KeepKindAndMemo(batch.ResultJSON)

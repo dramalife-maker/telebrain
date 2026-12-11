@@ -13,10 +13,13 @@ import (
 	"testing"
 	"time"
 
+	"gorm.io/gorm"
+
 	todocommand "telebrain/application/todo/command"
 	todofake "telebrain/application/todo/unit_test/fake"
 	"telebrain/application/userclient/unit_test/fake"
 	"telebrain/cmd/rdbms/migrate"
+	"telebrain/database/models"
 	"telebrain/database/repository"
 	"telebrain/domain/agent"
 	domain "telebrain/domain/inbox"
@@ -47,6 +50,8 @@ type adviceScript struct {
 	prompts   []string
 	// levels are the allowed decisions of every group turn and todays the date of every re-evaluation, in order.
 	levels []map[int64]domain.ReevalLevel
+	// level is the allowed decisions of the last single turn.
+	level  domain.ReevalLevel
 	todays []string
 	// habits are the owner habits of every turn, in order.
 	habits [][]string
@@ -70,6 +75,7 @@ func (script *adviceScript) Reevaluate(ctx context.Context, input string, level 
 	script.mutex.Lock()
 	script.habits = append(script.habits, habits)
 	script.singled++
+	script.level = level
 	script.todays = append(script.todays, today)
 	script.photos = append(script.photos, photos)
 	call := script.reevaluat
@@ -153,6 +159,7 @@ func (chat *adviceChat) notices() []sentNotice {
 }
 
 type adviceFixture struct {
+	db         *gorm.DB
 	repository *repository.InboxAdviceRepository
 	store      *inbox.Store
 	runner     *inbox.AdviceRunner
@@ -182,6 +189,7 @@ func newAdviceFixture(t *testing.T) *adviceFixture {
 	config.Inbox.AdviceEnabled = true
 	config.Inbox.GroupWhitelist = []settingsdomain.InboxWhitelistEntry{{ChatID: adviceChatID}}
 	fixture := &adviceFixture{
+		db:         db,
 		outbound:   repository.NewInboxAdviceOutboundRepository(db),
 		repository: repository.NewInboxAdviceRepository(db),
 		store:      inbox.NewStore(inbox.Root(t.TempDir())),
@@ -205,6 +213,15 @@ func newAdviceFixture(t *testing.T) *adviceFixture {
 	fixture.runner.Todos = todocommand.NewCreateTodo(fixture.todos, &todofake.Publisher{}, func() time.Time { return fixture.now })
 	fixture.runner.Attach(fixture.chat)
 	return fixture
+}
+
+// age moves the delivery of the advice a month back, past the topic group window, which sends it down the single path.
+func (fixture *adviceFixture) age(t *testing.T, id int64) {
+	t.Helper()
+	sentAt := models.Time{Time: fixture.now.AddDate(0, -1, 0)}
+	if err := fixture.db.WithContext(t.Context()).Exec(`UPDATE inbox_advice_batches SET sent_at = ? WHERE id = ?`, sentAt, id).Error; err != nil {
+		t.Fatal(err)
+	}
 }
 
 // capture stores a message of the whitelisted chat dated minutesAgo before the fixture clock.

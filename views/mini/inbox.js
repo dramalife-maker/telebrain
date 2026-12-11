@@ -123,6 +123,7 @@ function miniRenderInboxList() {
       row.dataset.id = String(advice.id);
       const text = miniEl('div', 't');
       text.append(miniEl('div', 'ttl', adviceHeading(advice) || '建議 ' + formatEntityRef('advice', advice.id)), miniEl('div', 'sub', miniAdviceSource(advice)));
+      if (advice.awaiting_owner) text.append(miniEl('div', 'waiting', ADVICE_WAITING_LABEL));
       row.append(text, adviceHasTodo(advice) ? miniEl('span', 'pill todo', adviceTodoLabel(advice)) : miniKindPill(advice));
       const open = () => miniInboxOpen(advice.id);
       row.addEventListener('click', open);
@@ -208,8 +209,9 @@ function miniDetailHead(advice) {
   const kind = miniButton(adviceKindLabel(advice.kind) + ' ⇄', 'pill ' + (isInformationalAdvice(advice) ? 'fyi' : 'todo'), () => miniToggleKind(advice));
   kind.id = 'mini-kind';
   kind.setAttribute('aria-label', '知會與待辦切換，目前是' + adviceKindLabel(advice.kind));
-  const asked = advice.auto_ask_count > 0 ? [miniEl('span', 'pill asked', '已代問 ' + advice.auto_ask_count + '/3')] : [];
-  meta.append(kind, ...asked, miniEl('span', null, miniAdviceSource(advice)));
+  const asked = advice.auto_ask_count > 0 ? [miniEl('span', 'pill asked', '已代回 ' + advice.auto_ask_count + '/3')] : [];
+  const waiting = advice.awaiting_owner ? [miniEl('span', 'pill waiting', ADVICE_WAITING_LABEL)] : [];
+  meta.append(kind, ...asked, ...waiting, miniEl('span', null, miniAdviceSource(advice)));
   card.append(meta, miniEl('h2', null, adviceHeading(advice) || '建議 ' + formatEntityRef('advice', advice.id)));
   // 有自己的標題時，摘要放在內文
   if (advice.summary && advice.summary !== adviceHeading(advice)) card.appendChild(miniEl('p', 'summary', advice.summary));

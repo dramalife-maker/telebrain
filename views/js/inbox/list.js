@@ -221,6 +221,16 @@ function createInboxItemButton(sec, title, source, isSelected, isBusy) {
   return btn;
 }
 
+// 等擁有者確認的建議在來源下面多一行。
+function markWaitingItem(button, advice) {
+  if (!advice.awaiting_owner) return button;
+  const label = document.createElement('span');
+  label.className = 'inbox-item-waiting';
+  label.textContent = ADVICE_WAITING_LABEL;
+  button.appendChild(label);
+  return button;
+}
+
 // 知會建議在標題旁標「知會」。
 function markInformationalItem(button, advice) {
   if (advice.kind !== 'fyi') return button;
@@ -275,7 +285,7 @@ function renderInboxList({ activeCand, activeAdv, followed, expItems }, selected
       const sec = 'advice-' + a.id;
       const src = formatInboxSource(a.chat_title, a.thread_title, a.sent_at, tz);
       const title = formatEntityRef('advice', a.id) + ' ' + adviceHeading(a);
-      container.appendChild(markInformationalItem(createInboxItemButton(sec, title, src, selected === sec, false), a));
+      container.appendChild(markWaitingItem(markInformationalItem(createInboxItemButton(sec, title, src, selected === sec, false), a), a));
     }
   }
 
@@ -332,7 +342,7 @@ function renderInboxList({ activeCand, activeAdv, followed, expItems }, selected
     const src = formatInboxSource(x.chat_title, x.thread_title, isCand ? x.message_date : x.sent_at, tz);
     const busy = isCand && inboxBusyItems.has(x.id);
     const item = createInboxItemButton(sec, title, src, selected === sec, busy);
-    expList.appendChild(isCand ? item : markInformationalItem(item, x));
+    expList.appendChild(isCand ? item : markWaitingItem(markInformationalItem(item, x), x));
   }
 
   details.appendChild(expList);

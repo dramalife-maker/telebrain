@@ -30,6 +30,11 @@ type adviceFake struct {
 	inbox.AdviceRepository
 	active   []inbox.AdviceBatch
 	surfaced map[inbox.SourceRef]struct{}
+	waiting  map[int64]bool
+}
+
+func (repository adviceFake) ListAwaitingOwner(context.Context, []int64) (map[int64]bool, error) {
+	return repository.waiting, nil
 }
 
 func (repository adviceFake) ListActive(context.Context) ([]inbox.AdviceBatch, error) {
@@ -152,6 +157,28 @@ func Test_ListInbox_AdviceAddedToTodosIsNotPending(t *testing.T) {
 	listing, err := query.NewListInbox(loaded(true), candidatesFake{}, stateFake{}, advice, memoriesFake{}, func() time.Time { return now }).Handle(t.Context())
 
 	if err != nil || len(listing.Advice) != 1 || !listing.Advice[0].HasTodo() || listing.PendingCount != 0 {
+		t.Fatalf("listing %+v, err %v", listing, err)
+	}
+}
+
+// Feature: 收件匣列表
+//
+//	Scenario: 標記等擁有者的建議為 Waiting；已加入待辦的不帶
+//	  Given 兩則帶標記的建議，其中一則連著待辦
+//	  When 列出
+//	  Then 只有沒連待辦的那則 Waiting
+func Test_ListInbox_AdviceAddedToTodosNoLongerWaits(t *testing.T) {
+	now := time.Date(2026, 11, 22, 14, 20, 0, 0, taipei)
+	sent := now.Add(-time.Hour)
+	result := `{"decision":"suggest","summary":"s","awaiting_owner_since":"2026-11-22 13:00:00+08:00"}`
+	advice := adviceFake{
+		active:  []inbox.AdviceBatch{{ID: 1, SentAt: &sent, ResultJSON: &result}, {ID: 2, SentAt: &sent, ResultJSON: &result, TodoIDs: []int64{58}}},
+		waiting: map[int64]bool{1: true, 2: true},
+	}
+
+	listing, err := query.NewListInbox(loaded(true), candidatesFake{}, stateFake{}, advice, memoriesFake{}, func() time.Time { return now }).Handle(t.Context())
+
+	if err != nil || len(listing.Advice) != 2 || !listing.Advice[0].Waiting || listing.Advice[1].Waiting {
 		t.Fatalf("listing %+v, err %v", listing, err)
 	}
 }

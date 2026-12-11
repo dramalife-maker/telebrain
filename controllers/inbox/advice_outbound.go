@@ -69,7 +69,9 @@ func failureText(record domain.OutboundRecord) *string {
 		case domain.OutboundCodeStale:
 			reason = "送出沒有完成"
 		default:
-			if words, found := autoQuestionReasons[code]; found {
+			if words, found := domain.AutoDraftReason(code); found {
+				reason = words
+			} else if words, found := formerAutoReasons[code]; found {
 				reason = words
 			}
 		}
@@ -77,14 +79,14 @@ func failureText(record domain.OutboundRecord) *string {
 	return &reason
 }
 
-// autoQuestionReasons say in words why an automatic question was not sent.
-var autoQuestionReasons = map[string]string{
-	domain.AutoQuestionDigits:   "問題含數字",
-	domain.AutoQuestionChars:    "問題含不允許的字元",
-	domain.AutoQuestionNumerals: "問題含連續的中文數字",
-	domain.AutoQuestionMarks:    "問題的問號數量或位置不對",
-	domain.AutoQuestionLength:   "問題長度不合",
-	domain.AutoQuestionNewline:  "問題含換行",
-	"rewrite_failed":            "助理沒能產生問題",
-	"paused":                    "自動詢問已暫停",
+// formerAutoReasons say in words why an automatic send was not made, for the codes that are not of the draft check:
+// the switch, and the codes of rows written while a question was rewritten for each send.
+var formerAutoReasons = map[string]string{
+	"digits":         "問題含數字",
+	"chars":          "問題含不允許的字元",
+	"numerals":       "問題含連續的中文數字",
+	"question_mark":  "問題的問號數量或位置不對",
+	"newline":        "問題含換行",
+	"rewrite_failed": "助理沒能產生問題",
+	"paused":         "自動詢問已暫停",
 }

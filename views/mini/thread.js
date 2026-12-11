@@ -14,12 +14,12 @@ function miniThreadTime(text) {
   return local ? local.slice(5) : '';
 }
 
-// miniOutboundBubble 是討論裡一則擁有者代發（或助理代問）的訊息，失敗的另寫原因。
+// miniOutboundBubble 是討論裡一則擁有者代發（或助理代回）的訊息，失敗的另寫原因。
 function miniOutboundBubble(record) {
   const bubble = miniEl('div', 'b me own' + (record.status === 'failed' || record.status === 'rejected' ? ' failed' : ''));
   bubble.dataset.status = record.status;
   bubble.append(miniEl('div', 'who', adviceOutboundLabel(record)), miniEl('div', null, record.text));
-  if (record.status === 'failed' || record.status === 'rejected') bubble.appendChild(miniEl('div', 'send-error', '未送出：' + (record.error || '送出失敗')));
+  if (record.status === 'failed' || record.status === 'rejected') bubble.appendChild(miniEl('div', 'send-error', adviceOutboundFailure(record)));
   const time = miniThreadTime(record.created_at);
   const where = record.status === 'sent' && record.destination ? ' · 已發到 ' + record.destination : record.status === 'pending' ? ' · 送出中' : '';
   if (time) bubble.appendChild(miniEl('small', null, time + where));

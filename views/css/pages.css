@@ -3677,8 +3677,10 @@ button[data-tip-align="start"]:hover::after, button[data-tip-align="start"]:focu
 .inbox-thread-msg[data-role="auto-ask"] .inbox-thread-who { background: #ECFEFF; color: #0E7490; }
 .inbox-thread-send-error { font-size: 12px; color: var(--danger-text); overflow-wrap: anywhere; }
 
-/* 自動詢問：卡片的已代問標示、監聽清單的允許勾選 */
+/* 自動詢問：卡片的已代回與等你確認標示、監聽清單的允許勾選 */
 .inbox-asked-pill { font-size: 11px; font-weight: 600; border-radius: 999px; padding: 1px 8px; background: #ECFEFF; color: #0E7490; border: 1px solid #A5F3FC; }
+.inbox-waiting-pill { font-size: 11px; font-weight: 600; border-radius: 999px; padding: 1px 8px; background: #FFFBEB; color: #B45309; border: 1px solid #FDE68A; }
+.inbox-item-waiting { display: block; font-size: 11px; font-weight: 600; color: #B45309; }
 .inbox-watch-auto { display: flex; align-items: center; gap: 8px; padding: 0 0 8px 12px; font-size: var(--font-secondary); color: var(--muted); cursor: pointer; border-bottom: 1px solid var(--divider); }
 .inbox-watch-auto input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
 .inbox-watch-auto.off { opacity: .45; }

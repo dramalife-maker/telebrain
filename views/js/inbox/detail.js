@@ -695,12 +695,20 @@ function updateAdviceDetailAnswers(answers) {
   });
 }
 
-// 自動詢問已經代問過的次數；沒有就不畫。
+// 自動詢問已經代回過的次數；沒有就不畫。
 function adviceAskedPill(advice) {
   const pill = document.createElement('span');
   pill.id = 'inbox-advice-asked';
   pill.className = 'inbox-asked-pill';
-  pill.textContent = '已代問 ' + advice.auto_ask_count + '/3';
+  pill.textContent = '已代回 ' + advice.auto_ask_count + '/3';
+  return pill;
+}
+
+function adviceWaitingPill() {
+  const pill = document.createElement('span');
+  pill.id = 'inbox-advice-waiting';
+  pill.className = 'inbox-waiting-pill';
+  pill.textContent = ADVICE_WAITING_LABEL;
   return pill;
 }
 
@@ -752,7 +760,7 @@ function renderAdviceDetail(advice, container, tz) {
   src.className = 'inbox-card-source';
   src.textContent = '來源：' + formatInboxSource(advice.chat_title, advice.thread_title, advice.sent_at, tz);
 
-  metaRow.append(tag, adviceKindButton(advice), ...(advice.auto_ask_count > 0 ? [adviceAskedPill(advice)] : []), src);
+  metaRow.append(tag, adviceKindButton(advice), ...(advice.auto_ask_count > 0 ? [adviceAskedPill(advice)] : []), ...(advice.awaiting_owner ? [adviceWaitingPill()] : []), src);
 
   const h2 = document.createElement('h2');
   h2.className = 'inbox-detail-title';

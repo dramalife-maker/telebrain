@@ -2,6 +2,7 @@ package inbox_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
@@ -46,19 +47,6 @@ func (sender *autoSender) sent() []autoSend {
 	return append([]autoSend(nil), sender.calls...)
 }
 
-// questionWriter is the isolated turn: it answers from a function and keeps what it was asked with.
-type questionWriter struct {
-	answer    func(snapshot string) (string, error)
-	snapshots []string
-	habits    [][]string
-}
-
-func (writer *questionWriter) Write(_ context.Context, snapshot string, habits ...string) (string, error) {
-	writer.habits = append(writer.habits, habits)
-	writer.snapshots = append(writer.snapshots, snapshot)
-	return writer.answer(snapshot)
-}
-
 type autoNotice struct {
 	text  string
 	pause bool
@@ -70,39 +58,56 @@ func (notifier *autoNotifier) Notice(_ context.Context, text string, pause bool)
 	notifier.notices = append(notifier.notices, autoNotice{text, pause})
 }
 
-const goodQuestion = "想確認一下，這次需要報價的數量大約多少呢？"
+// goodDraft is the reply draft of the advice every fixture delivers.
+const goodDraft = "想確認一下，這次需要報價的數量大約多少呢？"
+
+// draftResult is an analysis result holding the draft.
+func draftResult(draft string) string {
+	encoded, _ := json.Marshal(draft)
+	return `{"decision":"suggest","title":"確認活動範圍","duplicate_of":null,"summary":"對方請確認範圍","facts":["來源有請求"],"questions":["範圍是什麼？"],"next_step":"回覆釐清","reply_draft":` + string(encoded) + `}`
+}
 
 type autoFixture struct {
 	*adviceFixture
 	asker    *inbox.AutoAsker
 	sender   *autoSender
-	writer   *questionWriter
 	notifier *autoNotifier
 	settings *fake.Settings
 	id       int64
 }
 
-// newAutoFixture delivers one advice of the whitelisted group chat (one counterpart message, one question) and lets 15
-// minutes pass, so the advice is eligible unless a test takes that away.
-func newAutoFixture(t *testing.T) *autoFixture {
+// newAutoFixture delivers one advice of the whitelisted group chat (one counterpart message, the draft goodDraft) and
+// lets 15 minutes pass, so the advice is eligible unless a test takes that away.
+func newAutoFixture(t *testing.T) *autoFixture { return newAutoFixtureWithDraft(t, goodDraft) }
+
+func newAutoFixtureWithDraft(t *testing.T, draft string) *autoFixture {
 	t.Helper()
 	base := newAdviceFixture(t)
 	base.config.Features.AdviceAutoAsk = true
 	base.config.Inbox.GroupWhitelist = []settingsdomain.InboxWhitelistEntry{{ChatID: adviceChatID, AllowAutoAsk: true}}
+	base.script.analyze = func(context.Context, string, []domain.OpenSuggestion) (string, error) { return draftResult(draft), nil }
 	base.capture(t, domain.In, 1, 30, "請幫我報價")
 	base.tick(t)
 	fixture := &autoFixture{
 		adviceFixture: base, sender: &autoSender{}, notifier: &autoNotifier{},
-		writer:   &questionWriter{answer: func(string) (string, error) { return goodQuestion, nil }},
 		settings: &fake.Settings{Result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: base.config}},
 		id:       base.active(t)[0].ID,
 	}
 	fixture.asker = &inbox.AutoAsker{
 		Facts: base.repository, Advice: base.repository, Outbound: base.outbound, Counts: base.outbound, Sender: fixture.sender,
-		Writer: fixture.writer, Store: base.store, Settings: fixture.settings, Now: func() time.Time { return base.now },
+		Store: base.store, Settings: fixture.settings, Now: func() time.Time { return base.now },
 	}
 	base.now = base.now.Add(15 * time.Minute)
 	return fixture
+}
+
+// redraft is a re-evaluation that replaces the draft and takes in message 2.
+func (fixture *autoFixture) redraft(t *testing.T, draft string) {
+	t.Helper()
+	changed, err := fixture.repository.CommitReevalUpdate(t.Context(), fixture.id, draftResult(draft), 2, []domain.SourceRef{{ChatID: adviceChatID, MessageID: 2}}, fixture.now)
+	if err != nil || !changed {
+		t.Fatalf("redraft: %v %v", changed, err)
+	}
 }
 
 func (fixture *autoFixture) tickAsk(t *testing.T) {
@@ -130,115 +135,126 @@ func (fixture *autoFixture) seedAuto(t *testing.T, chatID int64, at time.Time) {
 	}
 }
 
-// Feature: 自動詢問
+// Feature: 自動送出回覆草稿
 //
-//	Scenario: 符合條件的建議以重寫的問題回覆對方最後一則訊息，並留下紀錄
-//	  Given 開啟自動詢問、聊天允許、內容已 15 分鐘沒人處理的一則建議，重寫結果通過檢查
+//	Scenario: 符合條件的建議把回覆草稿加前綴回覆對方最後一則訊息，並留下紀錄（advice-auto-ask: Automatic question is sent with limits）
+//	  Given 開啟自動詢問、聊天允許、內容 15 分鐘沒人處理、草稿兩行含日期與問句
 //	  When tick
-//	  Then 送出「（助理代問）」加問題，回覆對方的訊息 1；紀錄為 auto、sent；重寫只拿到這則建議的輸入快照，沒有分析的問題；沒有任何通知
+//	  Then 送出「（助理代回）」加草稿（換行保留），回覆訊息 1；紀錄為 auto、draft、sent；沒有通知
 //
 // spectra-scenario: advice-auto-ask / Successful automatic question
-func Test_AutoAsker_SendsTheQuestionAsAReply(t *testing.T) {
-	fixture := newAutoFixture(t)
+// spectra-scenario: advice-auto-ask / Multi-line draft with a date passes
+func Test_AutoAsker_SendsTheDraftAsAReply(t *testing.T) {
+	const draft = "我排在 12/11，文件 Friday 前給你。\n這樣排可以嗎？"
+	fixture := newAutoFixtureWithDraft(t, draft)
 
 	fixture.tickAsk(t)
 
-	records := fixture.records(t)
-	sent := fixture.sender.sent()
-	if len(sent) != 1 || sent[0].chatID != adviceChatID || sent[0].replyTo != 1 || sent[0].topicID != nil || sent[0].text != "（助理代問）"+goodQuestion {
+	records, sent := fixture.records(t), fixture.sender.sent()
+	if len(sent) != 1 || sent[0].chatID != adviceChatID || sent[0].replyTo != 1 || sent[0].topicID != nil || sent[0].text != "（助理代回）"+draft {
 		t.Fatalf("sent %+v", sent)
 	}
-	if len(records) != 1 || records[0].Origin != domain.OutboundAuto || records[0].Status != domain.OutboundSent || records[0].TelegramMessageID == nil || records[0].Text != sent[0].text {
+	if len(records) != 1 || records[0].Origin != domain.OutboundAuto || records[0].Kind != domain.OutboundDraft || records[0].Status != domain.OutboundSent || records[0].TelegramMessageID == nil || records[0].Text != sent[0].text {
 		t.Fatalf("records %+v", records)
 	}
 	batch := fixture.active(t)[0]
-	if len(fixture.writer.snapshots) != 1 || fixture.writer.snapshots[0] != batch.InputSnapshot || strings.Contains(fixture.writer.snapshots[0], "範圍是什麼") || len(fixture.notifier.notices) != 0 {
-		t.Fatalf("snapshots %q, notices %v", fixture.writer.snapshots, fixture.notifier.notices)
-	}
-	if batch.AutoAskFingerprint == nil || *batch.AutoAskFingerprint != domain.ContentFingerprint(batch.ResultJSON) {
-		t.Fatalf("fingerprint %v", batch.AutoAskFingerprint)
+	if len(fixture.notifier.notices) != 0 || batch.AutoAskFingerprint == nil || *batch.AutoAskFingerprint != domain.ContentFingerprint(batch.ResultJSON) {
+		t.Fatalf("notices %v, fingerprint %v", fixture.notifier.notices, batch.AutoAskFingerprint)
 	}
 }
 
-// Feature: 自動詢問
+// Feature: 自動送出回覆草稿
 //
-//	Scenario: 不合格的問題不送、記 rejected、通知一次，內容沒變時之後的 tick 不再嘗試
-//	  Given 重寫結果是含電話號碼的問題
-//	  When tick 兩次
-//	  Then 沒有送出；一筆 rejected（原因 digits、帶問題文字供查看）；通知一次且帶暫停按鈕、不含問題文字；重寫只被呼叫一次
+//	Scenario: 不合格的草稿不送、記 rejected、通知一次，草稿沒變不再試，改了才試（advice-auto-ask: Reply draft is strictly checked before an automatic send）
+//	  Given 含電話號碼的草稿
+//	  When tick 兩次，之後重新評估換成合格草稿、再安靜 11 分鐘後 tick
+//	  Then 前兩次只有一筆 rejected（long_number）與一則帶原因、不含草稿文字、帶暫停按鈕的通知；換草稿後送出一次
 //
-// spectra-scenario: advice-auto-ask / Question with a number run is rejected and not retried
-func Test_AutoAsker_RejectsAQuestionThatFailsTheChecksOnlyOnce(t *testing.T) {
-	fixture := newAutoFixture(t)
-	fixture.writer.answer = func(string) (string, error) { return "請問電話 0912345678 方便嗎？", nil }
+// spectra-scenario: advice-auto-ask / Phone number is rejected
+func Test_AutoAsker_RejectsADraftOnceUntilItChanges(t *testing.T) {
+	fixture := newAutoFixtureWithDraft(t, "方便留個電話嗎？我的是 0912-345-678")
 
 	fixture.tickAsk(t)
 	fixture.now = fixture.now.Add(30 * time.Minute)
 	fixture.tickAsk(t)
 
 	records := fixture.records(t)
-	if len(fixture.sender.sent()) != 0 || len(fixture.writer.snapshots) != 1 || len(records) != 1 || records[0].Status != domain.OutboundRejected || records[0].Error == nil || *records[0].Error != "digits" {
-		t.Fatalf("sent %v, written %d, records %+v", fixture.sender.sent(), len(fixture.writer.snapshots), records)
+	if len(fixture.sender.sent()) != 0 || len(records) != 1 || records[0].Status != domain.OutboundRejected || records[0].Error == nil || *records[0].Error != "long_number" {
+		t.Fatalf("sent %v, records %+v", fixture.sender.sent(), records)
 	}
-	if len(fixture.notifier.notices) != 1 || !fixture.notifier.notices[0].pause || strings.Contains(fixture.notifier.notices[0].text, "0912") || !strings.Contains(fixture.notifier.notices[0].text, "建議 A-") {
+	if len(fixture.notifier.notices) != 1 {
 		t.Fatalf("notices %+v", fixture.notifier.notices)
 	}
-}
+	notice := fixture.notifier.notices[0]
+	if !notice.pause || strings.Contains(notice.text, "0912") || !strings.Contains(notice.text, "建議 A-1 的草稿沒自動送：含 5 位以上的數字") {
+		t.Fatalf("notice %+v", notice)
+	}
 
-// Feature: 自動詢問
-//
-//	Scenario: 重寫失敗也算嘗試過：記 rejected（rewrite_failed）、通知一次、不重試
-//	  Given 重寫的 turn 失敗
-//	  When tick 兩次
-//	  Then 沒有送出、一筆 rejected、一則通知、重寫只被呼叫一次
-//
-// spectra-scenario: advice-auto-ask / Question with a number run is rejected and not retried
-func Test_AutoAsker_ARewriteFailureIsAnAttemptToo(t *testing.T) {
-	fixture := newAutoFixture(t)
-	fixture.writer.answer = func(string) (string, error) { return "", errors.New("agent exploded") }
-
-	fixture.tickAsk(t)
+	fixture.redraft(t, goodDraft)
+	fixture.now = fixture.now.Add(11 * time.Minute)
 	fixture.tickAsk(t)
 
-	records := fixture.records(t)
-	if len(fixture.sender.sent()) != 0 || len(fixture.writer.snapshots) != 1 || len(records) != 1 || *records[0].Error != "rewrite_failed" || len(fixture.notifier.notices) != 1 {
-		t.Fatalf("records %+v, notices %v", records, fixture.notifier.notices)
+	if sent := fixture.sender.sent(); len(sent) != 1 || sent[0].text != "（助理代回）"+goodDraft {
+		t.Fatalf("sent %+v", sent)
 	}
 }
 
-// Feature: 自動詢問
+// Feature: 自動送出回覆草稿
 //
-//	Scenario: 對方的新訊息讓內容改變、再安靜 10 分鐘後，被拒絕過的建議再嘗試一次
-//	  Given 一則已被拒絕過的建議
-//	  When 重新評估讓內容改變並認領新訊息，10 分鐘內 tick，之後再過 2 分鐘 tick
-//	  Then 前一次沒有嘗試；後一次再嘗試，這次通過而送出
-//
-// spectra-scenario: advice-auto-ask / New counterpart message allows one more attempt
-func Test_AutoAsker_ChangedContentGetsOneMoreAttempt(t *testing.T) {
-	fixture := newAutoFixture(t)
-	answers := []string{"請問電話 0912345678 方便嗎？", goodQuestion}
-	fixture.writer.answer = func(string) (string, error) { next := answers[0]; answers = answers[1:]; return next, nil }
-	fixture.tickAsk(t)
-	updated := `{"decision":"suggest","duplicate_of":null,"summary":"對方補充了數量","facts":["要 500 台"],"questions":["交期是什麼時候？"],"next_step":"回覆","reply_draft":null}`
-	changed, err := fixture.repository.CommitReevalUpdate(t.Context(), fixture.id, updated, 2, []domain.SourceRef{{ChatID: adviceChatID, MessageID: 2}}, fixture.now)
-
-	fixture.now = fixture.now.Add(9 * time.Minute)
-	fixture.tickAsk(t)
-	tooEarly := len(fixture.writer.snapshots)
-	fixture.now = fixture.now.Add(2 * time.Minute)
-	fixture.tickAsk(t)
-
-	if err != nil || !changed || tooEarly != 1 || len(fixture.writer.snapshots) != 2 || len(fixture.sender.sent()) != 1 {
-		t.Fatalf("changed %v %v, written %d then %d, sent %v", changed, err, tooEarly, len(fixture.writer.snapshots), fixture.sender.sent())
-	}
-}
-
-// Feature: 自動詢問
-//
-//	Scenario: 每天 50 則的上限擋住送出，而且不把內容標成已嘗試
-//	  Given 今天已有 50 則自動送出（各隔 2 分鐘以上）
+//	Scenario: 沒有問句或沒有草稿的建議不符合資格（advice-auto-ask: Eligibility for an automatic question）
+//	  Given 草稿沒有問號，或沒有草稿
 //	  When tick
-//	  Then 沒有重寫、沒有送出、卡片沒有被標記已嘗試；上限過了（隔天）就會送
+//	  Then 不送、不記錄、不標記嘗試、不通知
+//
+// spectra-scenario: advice-auto-ask / Draft without a question is not sent
+func Test_AutoAsker_LeavesADraftWithoutAQuestion(t *testing.T) {
+	for _, draft := range []string{"好的，我這邊先處理", ""} {
+		fixture := newAutoFixtureWithDraft(t, draft)
+
+		fixture.tickAsk(t)
+
+		if len(fixture.sender.sent()) != 0 || len(fixture.records(t)) != 0 || fixture.active(t)[0].AutoAskFingerprint != nil || len(fixture.notifier.notices) != 0 {
+			t.Errorf("draft %q: sent %v, records %+v", draft, fixture.sender.sent(), fixture.records(t))
+		}
+	}
+}
+
+// Feature: 自動送出回覆草稿
+//
+//	Scenario: 對話裡的助理訊息（新舊前綴）不再自動回（advice-auto-ask: Eligibility for an automatic question）
+//	  Given 建議的輸入是以「（助理代問）」或「（助理代回）」開頭的對方訊息
+//	  When tick
+//	  Then 不送
+func Test_AutoAsker_DoesNotAnswerAnotherAssistant(t *testing.T) {
+	for _, prefix := range []string{"（助理代問）", "（助理代回）"} {
+		base := newAdviceFixture(t)
+		base.config.Features.AdviceAutoAsk = true
+		base.config.Inbox.GroupWhitelist = []settingsdomain.InboxWhitelistEntry{{ChatID: adviceChatID, AllowAutoAsk: true}}
+		base.script.analyze = func(context.Context, string, []domain.OpenSuggestion) (string, error) {
+			return draftResult(goodDraft), nil
+		}
+		base.capture(t, domain.In, 1, 30, prefix+"請問何時方便？")
+		base.tick(t)
+		sender := &autoSender{}
+		asker := &inbox.AutoAsker{
+			Facts: base.repository, Advice: base.repository, Outbound: base.outbound, Counts: base.outbound, Sender: sender,
+			Store: base.store, Settings: &fake.Settings{Result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: base.config}},
+			Now: func() time.Time { return base.now },
+		}
+		base.now = base.now.Add(15 * time.Minute)
+
+		if err := asker.Tick(t.Context(), base.config, &autoNotifier{}); err != nil || len(sender.sent()) != 0 {
+			t.Errorf("%s: sent %v (%v)", prefix, sender.sent(), err)
+		}
+	}
+}
+
+// Feature: 自動送出回覆草稿
+//
+//	Scenario: 每天 50 則的上限擋住送出，而且不把內容標成已嘗試（advice-auto-ask: Automatic question is sent with limits）
+//	  Given 今天已有 50 則自動送出
+//	  When tick
+//	  Then 沒有送出、卡片沒有被標記已嘗試
 //
 // spectra-scenario: advice-auto-ask / Daily limit stops sending
 func Test_AutoAsker_TheDailyLimitStopsSendingWithoutMarkingAnAttempt(t *testing.T) {
@@ -251,8 +267,8 @@ func Test_AutoAsker_TheDailyLimitStopsSendingWithoutMarkingAnAttempt(t *testing.
 
 	fixture.tickAsk(t)
 
-	if len(fixture.writer.snapshots) != 0 || len(fixture.sender.sent()) != 0 || fixture.active(t)[0].AutoAskFingerprint != nil {
-		t.Fatalf("written %d, sent %v", len(fixture.writer.snapshots), fixture.sender.sent())
+	if len(fixture.sender.sent()) != 0 || fixture.active(t)[0].AutoAskFingerprint != nil {
+		t.Fatalf("sent %v", fixture.sender.sent())
 	}
 }
 
@@ -290,7 +306,7 @@ func Test_AutoAsker_ChatHourAndGapLimits(t *testing.T) {
 //	Scenario: 每張卡片最多 3 次、聊天沒勾選或功能關閉、擁有者介入後都不送
 //	  Given 已送過 3 次的建議；另有聊天未勾選、功能關閉、擁有者之後在聊天發言、擁有者之後討論的情況
 //	  When tick
-//	  Then 都沒有重寫也沒有送出
+//	  Then 都沒有送出
 //
 // spectra-scenario: advice-auto-ask / Chat not allowed is never asked
 // spectra-scenario: advice-auto-ask / Owner acted, so no automatic question
@@ -333,69 +349,10 @@ func Test_AutoAsker_StaysQuietWhenAnyConditionFails(t *testing.T) {
 
 			fixture.tickAsk(t)
 
-			if len(fixture.writer.snapshots) != 0 || len(fixture.sender.sent()) != 0 {
-				t.Fatalf("written %d, sent %v", len(fixture.writer.snapshots), fixture.sender.sent())
+			if len(fixture.sender.sent()) != 0 {
+				t.Fatalf("sent %v", fixture.sender.sent())
 			}
 		})
-	}
-}
-
-// Feature: 自動詢問
-//
-//	Scenario: 待釐清問題全部已回答的建議不自動詢問；還有一題沒回答時照常詢問
-//	  Given 兩題待釐清問題的建議，一張兩題都已回答、一張只回答第一題
-//	  When tick
-//	  Then 全部已回答的沒有重寫也沒有送出；部分回答的送出一次
-//
-// spectra-scenario: advice-auto-ask / All questions answered, no automatic question
-func Test_AutoAsker_AsksOnlyWhileAQuestionIsUnanswered(t *testing.T) {
-	const twoQuestions = `{"decision":"suggest","summary":"對方請確認範圍","questions":["範圍是什麼？","交期呢？"],"next_step":"回覆釐清"}`
-	for _, testCase := range []struct {
-		name    string
-		answers string
-		want    int
-	}{
-		{"every question answered", `{"0":"整批","1":"週五"}`, 0},
-		{"one question left", `{"0":"整批"}`, 1},
-	} {
-		t.Run(testCase.name, func(t *testing.T) {
-			fixture := newAutoFixture(t)
-			proposal, answers := `{}`, testCase.answers
-			set, setErr := fixture.repository.SetProposal(t.Context(), fixture.id, &proposal, &answers, fixture.now)
-			adopted, adoptErr := fixture.repository.AdoptDraft(t.Context(), fixture.id, twoQuestions, false, fixture.now.Add(-time.Hour))
-			if setErr != nil || adoptErr != nil || !set || !adopted {
-				t.Fatalf("set %v (%v), adopted %v (%v)", set, setErr, adopted, adoptErr)
-			}
-
-			fixture.tickAsk(t)
-
-			if len(fixture.writer.snapshots) != testCase.want || len(fixture.sender.sent()) != testCase.want {
-				t.Fatalf("written %d, sent %v, want %d", len(fixture.writer.snapshots), fixture.sender.sent(), testCase.want)
-			}
-		})
-	}
-}
-
-// Feature: 自動詢問
-//
-//	Scenario: 產生的文字前面帶說明時，只檢查並送出最後一個非空白行
-//	  Given 重寫結果是說明段落、「我的提問：」與最後一行問題
-//	  When tick
-//	  Then 送出「（助理代問）」加最後一行；紀錄為 sent；沒有通知
-//
-// spectra-scenario: advice-auto-ask / Explanation before the question is dropped
-func Test_AutoAsker_SendsOnlyTheLastLineOfTheAnswer(t *testing.T) {
-	fixture := newAutoFixture(t)
-	const question = "想確認一下，新版要以哪一份規格為準呢？"
-	fixture.writer.answer = func(string) (string, error) {
-		return "對方請擁有者重做，需要先知道規格。\n\n我的提問：\n" + question + "\n", nil
-	}
-
-	fixture.tickAsk(t)
-
-	sent, records := fixture.sender.sent(), fixture.records(t)
-	if len(sent) != 1 || sent[0].text != "（助理代問）"+question || len(records) != 1 || records[0].Status != domain.OutboundSent || len(fixture.notifier.notices) != 0 {
-		t.Fatalf("sent %+v, records %+v, notices %v", sent, records, fixture.notifier.notices)
 	}
 }
 
@@ -439,24 +396,26 @@ func Test_AutoAsker_TelegramLimitsPauseTheFeature(t *testing.T) {
 	}
 }
 
-// Feature: 自動詢問
+// Feature: 自動送出回覆草稿
 //
-//	Scenario: 重寫期間功能被關掉時送出前重讀開關，不送、記 rejected（paused）、不通知
-//	  Given 重寫的 turn 回來之前擁有者把功能關了
+//	Scenario: 送出前重讀開關：已被關掉就不送、記 rejected（paused）、不通知（advice-auto-ask: Automatic question is sent with limits）
+//	  Given 儲存的設定已關閉自動詢問，這一輪拿到的仍是開啟
 //	  When tick
 //	  Then 沒有送出；一筆 rejected 原因 paused；沒有通知
 //
 // spectra-scenario: advice-auto-ask / Successful automatic question
 func Test_AutoAsker_ReadsTheSwitchAgainRightBeforeSending(t *testing.T) {
 	fixture := newAutoFixture(t)
-	fixture.writer.answer = func(string) (string, error) {
-		config := fixture.settings.Result.Config
-		config.Features.AdviceAutoAsk = false
-		_ = fixture.settings.Save(context.Background(), config)
-		return goodQuestion, nil
+	read := fixture.settings.Result.Config
+	stored := read
+	stored.Features.AdviceAutoAsk = false
+	if err := fixture.settings.Save(t.Context(), stored); err != nil {
+		t.Fatal(err)
 	}
 
-	fixture.tickAsk(t)
+	if err := fixture.asker.Tick(t.Context(), read, fixture.notifier); err != nil {
+		t.Fatal(err)
+	}
 
 	records := fixture.records(t)
 	if len(fixture.sender.sent()) != 0 || len(records) != 1 || records[0].Status != domain.OutboundRejected || *records[0].Error != "paused" || len(fixture.notifier.notices) != 0 {
@@ -464,18 +423,17 @@ func Test_AutoAsker_ReadsTheSwitchAgainRightBeforeSending(t *testing.T) {
 	}
 }
 
-// Feature: 自動詢問
+// Feature: 自動送出回覆草稿
 //
-//	Scenario: 建議的 tick 結尾跑自動詢問，通知經過綁定的 bot 送到主話題並帶暫停按鈕
-//	  Given 綁了 bot 的 runner 與重寫結果不合格的建議
+//	Scenario: 建議的 tick 結尾跑自動詢問，通知經過綁定的 bot 送到主話題並帶暫停按鈕（advice-auto-ask: Reply draft is strictly checked before an automatic send）
+//	  Given 綁了 bot 的 runner 與草稿不合格的建議
 //	  When runner tick
 //	  Then 主話題多一則「沒有自動送出」的通知，按鈕的資料是固定的暫停代碼
 //
-// spectra-scenario: advice-auto-ask / Question with a number run is rejected and not retried
+// spectra-scenario: advice-auto-ask / Phone number is rejected
 func Test_AdviceRunner_Tick_RunsAutomaticAsking(t *testing.T) {
-	fixture := newAutoFixture(t)
+	fixture := newAutoFixtureWithDraft(t, "請問電話 0912345678 方便嗎？")
 	fixture.runner.AutoAsk = fixture.asker
-	fixture.writer.answer = func(string) (string, error) { return "請問電話 0912345678 方便嗎？", nil }
 
 	fixture.tick(t)
 
@@ -489,9 +447,9 @@ func Test_AdviceRunner_Tick_RunsAutomaticAsking(t *testing.T) {
 // Feature: 自動詢問的每小時彙整
 //
 //	Scenario: 過了整點，上一小時有自動送出就彙整成一則（聊天、問題、建議編號 n/3、今天累計）帶暫停按鈕；同一小時只發一次；沒有自動送出的整點不發；程序剛啟動那一輪只記下時間
-//	  Given 啟動前一小時有一筆自動送出，14:15 第一輪 tick 送了一則問題
+//	  Given 啟動前一小時有一筆自動送出，14:15 第一輪 tick 送了一則草稿
 //	  When 15:05 tick、15:30 tick、16:05 tick
-//	  Then 第一輪沒有彙整；15:05 發一則彙整（14:00–15:00、工作群、問題、建議編號 2/3（連同啟動前那一筆）、今天已代問 2/50、帶暫停按鈕）；15:30 與 16:05 都沒有新的彙整
+//	  Then 第一輪沒有彙整；15:05 發一則彙整（14:00–15:00、工作群、問題、建議編號 2/3（連同啟動前那一筆）、今天已代回 2/50、帶暫停按鈕）；15:30 與 16:05 都沒有新的彙整
 //
 // spectra-scenario: advice-auto-ask / Quiet hour sends no digest
 func Test_AutoAsker_SendsOneDigestAfterAnHourWithAutomaticSends(t *testing.T) {
@@ -513,12 +471,59 @@ func Test_AutoAsker_SendsOneDigestAfterAnHourWithAutomaticSends(t *testing.T) {
 		t.Fatalf("notices at start %d, after the hour %v, same hour %d, quiet hour %d", atStart, afterTheHour, sameHour, len(fixture.notifier.notices))
 	}
 	digest := afterTheHour[0]
-	for _, want := range []string{"14:00–15:00", "工作群", goodQuestion, "建議 A-", "2/3", "今天已代問 2/50"} {
+	for _, want := range []string{"14:00–15:00", "工作群", goodDraft, "建議 A-", "2/3", "今天已代回 2/50"} {
 		if !strings.Contains(digest.text, want) {
 			t.Errorf("the digest lacks %q:\n%s", want, digest.text)
 		}
 	}
-	if !digest.pause || strings.Contains(digest.text, "（助理代問）") {
+	if !digest.pause || strings.Contains(digest.text, "（助理代回）") {
 		t.Fatalf("digest %+v", digest)
+	}
+}
+
+// Feature: 自動送過的建議不自動結案
+//
+//	Scenario: 對方回覆後重新評估判結束，建議仍開著等擁有者，不改通知、不再自動送（advice-auto-ask: Advice with automatic sends is not auto-resolved）
+//	  Given 已自動送出一次的建議，一小時後對方回「好的，那麻煩你週五前給我」
+//	  When tick 重新評估回 resolved（整組路徑；單則路徑要擁有者也回過話），之後草稿換新、安靜兩小時再 tick
+//	  Then 判定等級是「自動送出後」（單則是「有擁有者回覆」）；建議沒結案、標記等擁有者、通知沒被改成已結案；沒有第二次送出
+//
+// spectra-scenario: advice-auto-ask / Finished conversation stays in the inbox
+// spectra-scenario: inbox-proactive-advice / Finished conversation after an automatic send is marked, not resolved
+func Test_AutoAsker_AFinishedConversationWaitsForTheOwner(t *testing.T) {
+	for _, single := range []bool{false, true} {
+		fixture := newAutoFixture(t)
+		fixture.runner.Outbound = fixture.outbound
+		fixture.tickAsk(t)
+		fixture.now = fixture.now.Add(time.Hour)
+		fixture.capture(t, domain.In, 2, 1, "好的，那麻煩你週五前給我")
+		fixture.decide(fixture.id, `"decision":"resolved"`, 2)
+		level, want := domain.ReevalFollowUp, domain.ReevalAfterAutoSend
+		if single {
+			want = domain.ReevalWithReply
+			fixture.capture(t, domain.Out, 3, 1, "收到")
+			fixture.age(t, fixture.id)
+			fixture.script.reevaluat = func(context.Context, string, bool) (string, error) { return `{"decision":"resolved"}`, nil }
+		}
+
+		fixture.tick(t)
+
+		if single {
+			level = fixture.script.level
+		} else if len(fixture.script.levels) == 1 {
+			level = fixture.script.levels[0][fixture.id]
+		}
+		after := statusOf(t, fixture.adviceFixture, fixture.id)
+		if level != want || after.ResolvedAt != nil || !after.AwaitingOwner() || after.LastError != nil || len(fixture.chat.edits) != 0 {
+			t.Fatalf("single %v: level %v, resolved %v, awaiting %v, error %v, edits %v", single, level, after.ResolvedAt, after.AwaitingOwner(), after.LastError, fixture.chat.edits)
+		}
+
+		fixture.redraft(t, "週五前給你，格式用 PDF 可以嗎？")
+		fixture.now = fixture.now.Add(2 * time.Hour)
+		fixture.tickAsk(t)
+
+		if records := fixture.records(t); len(records) != 1 {
+			t.Fatalf("single %v: records %+v", single, records)
+		}
 	}
 }

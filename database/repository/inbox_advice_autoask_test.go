@@ -158,3 +158,91 @@ func Test_MarkAutoAskAttempt_RecordsTheFingerprintWithoutTouchingTheAdvice(t *te
 		t.Fatalf("err %v, fingerprint %v", err, after.AutoAskFingerprint)
 	}
 }
+
+// Feature: 自動送過的建議不由重新評估結案
+//
+//	Scenario: 判定對話結束時，有自動送出的建議留在開啟狀態並標記等擁有者；沒有成功自動送出的照舊結案
+//	  Given 一則有成功自動送出的建議、一則沒有自動送出的、一則只有失敗自動送出的
+//	  When 單則與整組的重新評估都判 resolved，之後再更新內容
+//	  Then 第一則沒有 resolved_at、watermark 前進、帶標記且更新後仍在；另外兩則結案且沒有標記
+//
+// spectra-scenario: advice-auto-ask / Finished conversation stays in the inbox
+// spectra-scenario: inbox-proactive-advice / Finished conversation after an automatic send is marked, not resolved
+func Test_ReevalResolved_AnAutomaticallyAnsweredAdviceStaysOpenForTheOwner(t *testing.T) {
+	for _, grouped := range []bool{false, true} {
+		ctx, db, advice := adviceDatabase(t)
+		outbound := NewInboxAdviceOutboundRepository(db)
+		sent := sentBatch(ctx, t, advice, 1, 900)
+		quiet := sentBatch(ctx, t, advice, 2, 901)
+		failedOnly := sentBatch(ctx, t, advice, 3, 902)
+		sendAuto(t, outbound, sent, -100, adviceNow, 5)
+		failed, _, _ := outbound.Begin(ctx, autoDraft(failedOnly, -100, "失敗"), adviceNow)
+		if err := outbound.MarkFailed(ctx, failed, "send_failed"); err != nil {
+			t.Fatal(err)
+		}
+		at := adviceNow.Add(time.Hour)
+		ids := []int64{sent, quiet, failedOnly}
+
+		if grouped {
+			committed, err := advice.CommitGroupReeval(ctx, inbox.GroupCommit{MemberIDs: ids, Watermark: 50, Resolutions: ids, ResolvedAt: at}, at)
+			if err != nil || !committed {
+				t.Fatalf("group: %v %v", committed, err)
+			}
+		} else {
+			for _, id := range ids {
+				if committed, err := advice.CommitReevalResolved(ctx, id, at, 50, nil); err != nil || !committed {
+					t.Fatalf("single: %v %v", committed, err)
+				}
+			}
+		}
+
+		held := statusOf(ctx, t, advice, sent)
+		if held.ResolvedAt != nil || !held.AwaitingOwner() || held.ReevalWatermark == nil || *held.ReevalWatermark != 50 {
+			t.Fatalf("grouped %v: held resolved %v, awaiting %v, watermark %v", grouped, held.ResolvedAt, held.AwaitingOwner(), held.ReevalWatermark)
+		}
+		for _, id := range []int64{quiet, failedOnly} {
+			if other := statusOf(ctx, t, advice, id); other.ResolvedAt == nil || other.AwaitingOwner() {
+				t.Fatalf("grouped %v: advice %d resolved %v, awaiting %v", grouped, id, other.ResolvedAt, other.AwaitingOwner())
+			}
+		}
+		committed, err := advice.CommitReevalUpdate(ctx, sent, `{"decision":"suggest","summary":"s","reply_draft":"新的？"}`, 60, nil, at.Add(time.Minute))
+		listed, listErr := advice.ListAwaitingOwner(ctx, ids)
+		if err != nil || !committed || listErr != nil || !statusOf(ctx, t, advice, sent).AwaitingOwner() || len(listed) != 1 || !listed[sent] {
+			t.Fatalf("grouped %v: after update %v %v, listed %v (%v)", grouped, committed, err, listed, listErr)
+		}
+	}
+}
+
+// Feature: 「對方已回覆，等你確認」標記
+//
+//	Scenario: 擁有者在標記之後做任何事就不再顯示，之前做的不算
+//	  Given 數則在標記前已有擁有者討論訊息、等待擁有者的建議
+//	  When 擁有者分別留討論訊息、手動代發、改種類、存記憶，或什麼都不做
+//	  Then 只有什麼都沒做的那一則仍列為等待擁有者
+//
+// spectra-scenario: advice-auto-ask / Finished conversation stays in the inbox
+func Test_ListAwaitingOwner_EndsWithWhatTheOwnerDoesNext(t *testing.T) {
+	ctx, db, advice := adviceDatabase(t)
+	outbound := NewInboxAdviceOutboundRepository(db)
+	var ids []int64
+	for index := int64(1); index <= 5; index++ {
+		id := sentBatch(ctx, t, advice, index, 899+index)
+		_, _ = advice.RecordDiscussionMessage(ctx, discussion(id, "user", "之前", "console", 1000+index, nil, nil), adviceNow)
+		sendAuto(t, outbound, id, -100, adviceNow, index)
+		if committed, err := advice.CommitReevalResolved(ctx, id, adviceNow.Add(time.Hour), 50, nil); err != nil || !committed {
+			t.Fatalf("resolve: %v %v", committed, err)
+		}
+		ids = append(ids, id)
+	}
+	later := adviceNow.Add(2 * time.Hour)
+
+	_, discussErr := advice.RecordDiscussionMessage(ctx, discussion(ids[1], "user", "我看看", "console", 2000, nil, nil), later)
+	_, _, sendErr := outbound.Begin(ctx, manualDraft(ids[2], "好", "k9"), later)
+	kindErr := advice.SetKind(ctx, ids[3], inbox.KindAction, later)
+	memoryErr := db.WithContext(ctx).Exec(`INSERT INTO memories (content, source_advice_id, created_at) VALUES ('記憶', ?, ?)`, ids[4], stamp(later)).Error
+	waiting, err := advice.ListAwaitingOwner(ctx, ids)
+
+	if discussErr != nil || sendErr != nil || kindErr != nil || memoryErr != nil || err != nil || len(waiting) != 1 || !waiting[ids[0]] {
+		t.Fatalf("waiting %v (%v %v %v %v %v)", waiting, discussErr, sendErr, kindErr, memoryErr, err)
+	}
+}

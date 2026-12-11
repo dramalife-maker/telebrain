@@ -63,6 +63,8 @@ func groupDecisions(levels map[int64]ReevalLevel) (decisions string, highest Ree
 				decisions += fmt.Sprintf("- advice %d: \"unchanged\", \"update\", \"resolved\", \"todo\"\n", id)
 			case ReevalAfterReply:
 				decisions += fmt.Sprintf("- advice %d: \"unchanged\", \"update\", \"resolved\" (%s)\n", id, closingNote)
+			case ReevalAfterAutoSend:
+				decisions += fmt.Sprintf("- advice %d: \"unchanged\", \"update\", \"resolved\" (%s)\n", id, autoSendNote)
 			default:
 				decisions += fmt.Sprintf("- advice %d: \"unchanged\", \"update\"\n", id)
 			}
@@ -75,6 +77,10 @@ func groupDecisions(levels map[int64]ReevalLevel) (decisions string, highest Ree
 			decisions = "This re-evaluation was triggered only by follow-ups from the other party, after the operator had replied.\n" +
 				"Allowed member decisions: \"unchanged\", \"update\", or \"resolved\".\n" +
 				"Use \"resolved\" " + closingNote + ".\n"
+		case ReevalAfterAutoSend:
+			decisions = "This re-evaluation was triggered only by follow-ups from the other party, after replies were sent for the operator.\n" +
+				"Allowed member decisions: \"unchanged\", \"update\", or \"resolved\".\n" +
+				"Use \"resolved\" " + autoSendNote + ".\n"
 		default:
 			decisions = "This re-evaluation was triggered only by follow-ups from the other party, with no operator reply.\n" +
 				"Allowed member decisions: \"unchanged\" or \"update\".\n"

@@ -153,6 +153,8 @@ type AdviceRepository interface {
 	// RecordReevalFailure notes a failed re-evaluation; exhausted is true when the attempts were spent and the watermark moved.
 	RecordReevalFailure(ctx context.Context, id int64, message string, watermark int64, now time.Time) (exhausted bool, err error)
 	// CommitReevalResolved, CommitReevalUpdate and CommitReevalSeparate report false when the batch is no longer open.
+	// A resolved decision, here or in a group commit, leaves an automatically answered advice open and marks it
+	// AwaitingOwner.
 	CommitReevalResolved(ctx context.Context, id int64, resolvedAt time.Time, watermark int64, inbound []SourceRef) (bool, error)
 	CommitReevalUpdate(ctx context.Context, id int64, resultJSON string, watermark int64, inbound []SourceRef, now time.Time) (bool, error)
 	CommitReevalSeparate(ctx context.Context, id int64, watermark int64, now time.Time) (bool, error)
@@ -171,6 +173,9 @@ type AdviceRepository interface {
 	SetTodoRef(ctx context.Context, id int64, todoRef string, now time.Time) (bool, error)
 	// SurfacedSources returns the sources owned by a ready or sent batch, dismissed and resolved ones included.
 	SurfacedSources(ctx context.Context) (map[SourceRef]struct{}, error)
+	// ListAwaitingOwner returns which of the advice are AwaitingOwner with nothing done by the owner since: no discussion
+	// message, manual send, change of kind, adopted or kept proposal, or saved memory.
+	ListAwaitingOwner(ctx context.Context, ids []int64) (map[int64]bool, error)
 	// LatestOwnedInbound returns the owned inbound message with the largest id; false when the batch owns none.
 	LatestOwnedInbound(ctx context.Context, id int64) (SourceRef, bool, error)
 	// Dismiss and Restore return ErrAdviceNotFound or ErrAdviceInvalidState.

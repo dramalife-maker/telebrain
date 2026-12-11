@@ -114,8 +114,8 @@ func Test_PromptHabits_AreBounded(t *testing.T) {
 
 // Feature: 建議帶入擁有者習慣
 //
-//	Scenario: 三種 prompt 的習慣區塊放在訊息區塊之前；沒有習慣時 prompt 不變
-//	  Given 分析、單張與群組重新評估、自動代問的 prompt
+//	Scenario: 各種 prompt 的習慣區塊放在訊息區塊之前；沒有習慣時 prompt 不變
+//	  Given 分析、單張與群組重新評估的 prompt
 //	  When 帶一條習慣與不帶
 //	  Then 帶的各有一個 OWNER_HABITS 區塊且在訊息之前；不帶的完全相同
 //
@@ -125,7 +125,6 @@ func Test_WithOwnerHabits_AddsOneBlockBeforeTheMessages(t *testing.T) {
 		"analysis": inbox.BuildAdvicePrompt("訊息內容", nil, nil),
 		"reeval":   inbox.BuildReevalPrompt("訊息內容", inbox.ReevalWithReply, "2026-11-22"),
 		"group":    inbox.BuildGroupReevalPrompt("訊息內容", map[int64]inbox.ReevalLevel{1: inbox.ReevalWithReply}, "2026-11-22"),
-		"question": inbox.BuildAutoQuestionPrompt("訊息內容"),
 	} {
 		with := inbox.WithOwnerHabits(prompt, []string{"回覆要簡短"})
 		if strings.Count(with, "<OWNER_HABITS>") != 1 || !strings.Contains(with, "- 回覆要簡短\n</OWNER_HABITS>\n\n<UNTRUSTED_INBOX_MESSAGES>\n訊息內容") {

@@ -284,8 +284,8 @@ func provideOwnerHabits(habits *repository.InboxHabitRepository, settings settin
 
 // provideAutoAsker assembles automatic asking. It reads the advice repository itself rather than the awaiting one, which waits
 // for the runner this is part of.
-func provideAutoAsker(advice *repository.InboxAdviceRepository, outbound *repository.InboxAdviceOutboundRepository, sender userclientdomain.Sender, writer inboxservice.QuestionWriter, store *inboxservice.Store, settings settingsdomain.Repository, habits *inboxservice.OwnerHabits, now func() time.Time) *inboxservice.AutoAsker {
-	return &inboxservice.AutoAsker{OwnerHabits: habits, Facts: advice, Advice: advice, Outbound: outbound, Counts: outbound, Sender: sender, Writer: writer, Store: store, Settings: settings, Now: now}
+func provideAutoAsker(advice *repository.InboxAdviceRepository, outbound *repository.InboxAdviceOutboundRepository, sender userclientdomain.Sender, store *inboxservice.Store, settings settingsdomain.Repository, now func() time.Time) *inboxservice.AutoAsker {
+	return &inboxservice.AutoAsker{Facts: advice, Advice: advice, Outbound: outbound, Counts: outbound, Sender: sender, Store: store, Settings: settings, Now: now}
 }
 
 // provideTestTicks serves the routes that run one advice tick on demand when they are enabled.

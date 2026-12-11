@@ -2,6 +2,7 @@ package inbox
 
 import (
 	"context"
+	"strings"
 	"time"
 )
 
@@ -17,9 +18,16 @@ const (
 	AutoAskMinGap = 60 * time.Second
 	// AutoAskWait is how long the content of an advice must stand without the owner acting before it is asked about.
 	AutoAskWait = 10 * time.Minute
-	// AutoAskPrefix opens every automatic question, so the other side and the capture can tell it from the owner.
-	AutoAskPrefix = "（助理代問）"
+	// AutoAskPrefix opens every automatic send, so the other side and the capture can tell it from the owner.
+	AutoAskPrefix = "（助理代回）"
+	// autoAskFormerPrefix opened the automatic questions sent before drafts were sent.
+	autoAskFormerPrefix = "（助理代問）"
 )
+
+// FromAnAssistant reports whether a message opens with the prefix of an automatic send, this one or the former.
+func FromAnAssistant(text string) bool {
+	return strings.HasPrefix(text, AutoAskPrefix) || strings.HasPrefix(text, autoAskFormerPrefix)
+}
 
 // AutoAskFacts is what the repository knows about an advice that decides whether it may be asked about.
 type AutoAskFacts struct {

@@ -14,9 +14,6 @@ import (
 	"telebrain/domain/userclient"
 )
 
-// placeholderMark opens an unfilled blank of a reply draft.
-const placeholderMark = "[請填入"
-
 // SendAdviceInput is a message the owner confirmed to send for an advice. Kind is inbox.OutboundDraft or
 // inbox.OutboundQuestion; QuestionIndex counts from 0 and only a question carries it. IdempotencyKey may be empty.
 type SendAdviceInput struct {
@@ -61,7 +58,7 @@ func (command *SendAdviceOutbound) Handle(ctx context.Context, input SendAdviceI
 		return 0, inbox.ErrSendKind
 	case text == "" || utf8.RuneCountInString(text) > inbox.MaxOutboundChars:
 		return 0, inbox.ErrSendText
-	case strings.Contains(text, placeholderMark):
+	case strings.Contains(text, inbox.PlaceholderMark):
 		return 0, inbox.ErrSendPlaceholder
 	}
 	batch, err := command.advice.Get(ctx, input.AdviceID)

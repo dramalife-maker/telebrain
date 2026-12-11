@@ -1,0 +1,83 @@
+package inbox_test
+
+import (
+	"strings"
+	"testing"
+
+	"telebrain/domain/inbox"
+)
+
+// Feature: 自動送出回覆草稿的檢查
+//
+//	Scenario: 有問句且沒有敏感內容的草稿通過，否則給原因代碼（advice-auto-ask: Reply draft is strictly checked before an automatic send）
+//	  Given spec 的範例表、全形與零寬字元的偽裝、金額與長數字的各種寫法、長度邊界
+//	  When 檢查
+//	  Then 通過的回空字串，其餘回 length、no_question、link、handle、long_number、money 或 placeholder
+//
+// spectra-scenario: advice-auto-ask / Multi-line draft with a date passes / draft checks
+// spectra-scenario: advice-auto-ask / Phone number is rejected
+// spectra-scenario: advice-auto-ask / Multi-line draft with a date passes
+func Test_CheckAutoDraft_Table(t *testing.T) {
+	tests := []struct {
+		draft, want string
+	}{
+		// spec 範例表
+		{"收到，想確認新版要以哪份規格為準？", ""},
+		{"好的，我這邊先處理", "no_question"},
+		{"請看 example.com 可以嗎？", "link"},
+		{"＠Ben 數量多少？", "handle"},
+		{"預算是 NT 500 嗎？", "money"},
+		{"帳號 1234 5678 對嗎？", "long_number"},
+		{"v0.31 這版可以嗎？", ""},
+		{"2026-12-11 方便開會嗎？", ""},
+		// 年月日日期不算長數字
+		{"2026/12/11 方便嗎？", ""},
+		{"改到 2026-1-5 2026-1-6 14 點可以嗎？", ""},
+		{"２０２６－１２－１１ 可以嗎？", ""},
+		{"2026-12-11-12345 對嗎？", "long_number"},
+		{"單號 12026-12-11 對嗎？", "long_number"},
+		{"分機 2026-13-45 對嗎？", "long_number"},
+		{"2026-12-11 打 0912345678 可以嗎？", "long_number"},
+		// 情境
+		{"方便留個電話嗎？我的是 0912-345-678", "long_number"},
+		{"我排在 12/11，\n文件 Friday 前給你。\n這樣排可以嗎？", ""},
+		// 網址與帳號的其他寫法
+		{"看 https://x 好嗎?", "link"},
+		{"看 WWW.abc 好嗎？", "link"},
+		{"加 t.me/abc 好嗎？", "link"},
+		{"請看abc.com.tw可以嗎？", "link"},
+		{"請看 foo.bar/path 可以嗎？", "link"},
+		{"寄到 ben@example.com 可以嗎？", "handle"},
+		{"我是＠ben_1 可以嗎？", "handle"},
+		// 偽裝
+		{"電話 ０９１２３４５６７８ 嗎？", "long_number"},
+		{"電話 0912​345​678 嗎？", "long_number"},
+		{"電話 ①②③④⑤ 嗎？", "long_number"},
+		{"訂單 12345 對嗎？", "long_number"},
+		{"版本 1234 對嗎？", ""},
+		{"房號 12 34 5 對嗎？", "long_number"},
+		{"請看 example．com 可以嗎？", "link"},
+		// 金額
+		{"是 500元 嗎？", "money"},
+		{"是 500 塊嗎？", "money"},
+		{"是 ＄500 嗎？", "money"},
+		{"是 ￥500 嗎？", "money"},
+		{"是 US$ 500 嗎？", "money"},
+		{"是 500 USD 嗎？", "money"},
+		{"是 NT$500 嗎？", "money"},
+		{"agent 3 號方便嗎？", ""},
+		{"3 位元老方便嗎？", ""},
+		// 未填的欄位
+		{"單價 [請填入單價] 可以嗎？", "placeholder"},
+		// 長度
+		{"", "length"},
+		{"   ", "length"},
+		{strings.Repeat("字", 499) + "？", ""},
+		{strings.Repeat("字", 500) + "？", "length"},
+	}
+	for _, test := range tests {
+		if got := inbox.CheckAutoDraft(test.draft); got != test.want {
+			t.Errorf("CheckAutoDraft(%q) = %q, want %q", test.draft, got, test.want)
+		}
+	}
+}

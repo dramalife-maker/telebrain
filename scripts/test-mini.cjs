@@ -1307,25 +1307,31 @@ async function goto(page, hash) {
     });
 
     // spectra-scenario: advice-auto-ask / Card shows the automatic count
-    await check('mini auto ask: the heading shows the count and the discussion lists the assistant question and the one not sent', async () => {
+    // spectra-scenario: advice-auto-ask / Finished conversation stays in the inbox
+    await check('mini auto ask: the heading shows the count and the discussion lists the automatic reply and the one not sent', async () => {
       const thread = { ...initialState().thread, outbound: [
-        { id: 1, origin: 'auto', origin_kind: 'question', text: '（助理代問）要報哪個方案呢？', status: 'sent', error: null, destination: '業務群', created_at: '2026-12-07 02:10:00' },
-        { id: 2, origin: 'auto', origin_kind: 'question', text: '電話 0912', status: 'rejected', error: '問題含數字', destination: '業務群', created_at: '2026-12-07 02:20:00' },
+        { id: 1, origin: 'auto', origin_kind: 'draft', text: '（助理代回）要報哪個方案呢？', status: 'sent', error: null, destination: '業務群', created_at: '2026-12-07 02:10:00' },
+        { id: 2, origin: 'auto', origin_kind: 'draft', text: '電話 0912', status: 'rejected', error: '含 5 位以上的數字', destination: '業務群', created_at: '2026-12-07 02:20:00' },
       ] };
       const { context, page, state } = await openMini(browser, { state: { thread } });
-      state.advice.find(entry => entry.id === 213).auto_ask_count = 1;
+      Object.assign(state.advice.find(entry => entry.id === 213), { auto_ask_count: 1, awaiting_owner: true });
+      await goto(page, 'inbox');
+      await page.locator('#mini-body .row[data-id="213"] .waiting').waitFor();
+      assert.deepEqual(await page.locator('#mini-body .row .waiting').allInnerTexts(), ['對方已回覆，等你確認'], 'only the waiting advice is marked in the list');
       await goto(page, 'inbox/213');
       await page.locator('#mini-detail .pill.asked').waitFor();
-      assert.equal(await page.locator('#mini-detail .pill.asked').innerText(), '已代問 1/3');
+      assert.equal(await page.locator('#mini-detail .pill.asked').innerText(), '已代回 1/3');
+      assert.equal(await page.locator('#mini-detail .pill.waiting').innerText(), '對方已回覆，等你確認');
       await page.locator('#mini-actions [aria-label="討論"]').click();
       await page.locator('.chat .b.own').first().waitFor();
       const bubbles = await page.locator('.chat .b.own').evaluateAll(nodes => nodes.map(node => [node.querySelector('.who').textContent, node.dataset.status, node.querySelector('.send-error')?.textContent || '']));
-      assert.deepEqual(bubbles, [['助理代問', 'sent', ''], ['助理代問', 'rejected', '未送出：問題含數字']]);
+      assert.deepEqual(bubbles, [['助理代回', 'sent', ''], ['助理代回', 'rejected', '未自動送出：含 5 位以上的數字']]);
       await context.close();
       const other = await openMini(browser);
       await goto(other.page, 'inbox/212');
       await other.page.locator('#mini-detail h2').waitFor();
-      assert.equal(await other.page.locator('#mini-detail .pill.asked').count(), 0, 'no count without an automatic question');
+      assert.equal(await other.page.locator('#mini-detail .pill.asked').count(), 0, 'no count without an automatic send');
+      assert.equal(await other.page.locator('#mini-detail .pill.waiting').count(), 0, 'nothing waits on the other advice');
       await other.context.close();
     });
     await check('mini reloads the current tab when the page returns to the foreground', async () => {

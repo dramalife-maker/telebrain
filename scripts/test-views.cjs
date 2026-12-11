@@ -10627,27 +10627,31 @@ async function check(name, body) {
     });
 
     // spectra-scenario: advice-auto-ask / Card shows the automatic count
-    await check('auto ask: the advice heading shows the count and the discussion lists the assistant question and the one that was not sent', async () => {
+    // spectra-scenario: advice-auto-ask / Finished conversation stays in the inbox
+    await check('auto ask: the advice heading shows the count and the discussion lists the automatic reply and the one that was not sent', async () => {
       const thread = { messages: [], proposal: null, answers: {}, reply_draft: '', busy: false, send: null, outbound: [
-        { id: 1, origin: 'auto', origin_kind: 'question', text: '（助理代問）數量大約多少呢？', status: 'sent', error: null, destination: '業務群', created_at: '2026-11-06 04:10:00' },
-        { id: 2, origin: 'auto', origin_kind: 'question', text: '電話 0912', status: 'rejected', error: '問題含數字', destination: '業務群', created_at: '2026-11-06 04:20:00' },
+        { id: 1, origin: 'auto', origin_kind: 'draft', text: '（助理代回）數量大約多少呢？', status: 'sent', error: null, destination: '業務群', created_at: '2026-11-06 04:10:00' },
+        { id: 2, origin: 'auto', origin_kind: 'draft', text: '電話 0912', status: 'rejected', error: '含 5 位以上的數字', destination: '業務群', created_at: '2026-11-06 04:20:00' },
       ] };
       const { context, page } = await fixture(browser, {
         thread,
         inbox: { ok: true, enabled: true, pending_count: 1, candidates: [], advice: [
-          { id: 20, chat_title: '業務群', summary: '回覆 Ben', next_step: '先問', questions: ['數量？'], reply_draft: '', expired: false, auto_ask_count: 1 },
+          { id: 20, chat_title: '業務群', summary: '回覆 Ben', next_step: '先問', questions: ['數量？'], reply_draft: '', expired: false, auto_ask_count: 1, awaiting_owner: true },
           { id: 21, chat_title: '工作群', summary: '沒問過', next_step: '先問', questions: ['數量？'], reply_draft: '', expired: false, auto_ask_count: 0 },
         ] },
       });
       await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
       await page.locator('#inbox-advice-asked').waitFor();
-      assert.equal(await page.locator('#inbox-advice-asked').innerText(), '已代問 1/3');
+      assert.equal(await page.locator('#inbox-advice-asked').innerText(), '已代回 1/3');
+      assert.equal(await page.locator('#inbox-advice-waiting').innerText(), '對方已回覆，等你確認');
+      assert.deepEqual(await page.locator('#inbox-list-items .inbox-item-waiting').allInnerTexts(), ['對方已回覆，等你確認'], 'only the waiting advice is marked in the list');
       await page.locator('.inbox-thread-msg[data-role="auto-ask"]').first().waitFor();
       const entries = await page.locator('#inbox-thread-list .inbox-thread-msg').evaluateAll(nodes => nodes.map(node => [node.dataset.role, node.querySelector('.inbox-thread-who').textContent, node.dataset.status, node.querySelector('.inbox-thread-send-error')?.textContent || '']));
-      assert.deepEqual(entries, [['auto-ask', '助理代問', 'sent', ''], ['auto-ask', '助理代問', 'rejected', '未送出：問題含數字']]);
+      assert.deepEqual(entries, [['auto-ask', '助理代回', 'sent', ''], ['auto-ask', '助理代回', 'rejected', '未自動送出：含 5 位以上的數字']]);
       await page.goto('http://telebrain.test/?view=inbox&section=advice-21');
       await page.locator('#inbox-advice-draft, #inbox-advice-questions').first().waitFor();
-      assert.equal(await page.locator('#inbox-advice-asked').count(), 0, 'no count without an automatic question');
+      assert.equal(await page.locator('#inbox-advice-asked').count(), 0, 'no count without an automatic send');
+      assert.equal(await page.locator('#inbox-advice-waiting').count(), 0, 'nothing waits on the other advice');
       await context.close();
     });
     const mockTodoTypes = async (context, initial) => {

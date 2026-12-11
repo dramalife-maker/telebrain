@@ -108,6 +108,8 @@ type AdviceResponse struct {
 	Memories []SavedMemoryResponse `json:"memories"`
 	// AutoAskCount is how many automatic questions were sent for the advice.
 	AutoAskCount int `json:"auto_ask_count"`
+	// AwaitingOwner is true while the other party has replied to automatic sends and the owner has not acted since.
+	AwaitingOwner bool `json:"awaiting_owner"`
 }
 
 // SavedMemoryResponse names a memory saved from an advice.
@@ -129,7 +131,7 @@ func adviceResponse(listed query.ListedAdvice) AdviceResponse {
 		ID: listed.ID, ChatTitle: chatTitle, ThreadTitle: listed.SourceThreadTitle, Title: listed.Suggestion.Heading(), Summary: listed.Suggestion.Summary,
 		Facts: nonNil(listed.Suggestion.Facts), NextStep: listed.Suggestion.NextStep, Questions: nonNil(listed.Suggestion.Questions),
 		ReplyDraft: listed.Suggestion.ReplyDraft, SentAt: optionalUTC(listed.SentAt), TodoRef: latestTodoRef(listed.TodoIDs), TodoIDs: nonNilIDs(listed.TodoIDs), Expired: listed.Expired,
-		Kind: cmp.Or(listed.Suggestion.Kind, domain.KindAction), Memo: listed.Suggestion.Memo, MemoTag: listed.MemoTag(), Memories: memories, AutoAskCount: listed.AutoAsked,
+		Kind: cmp.Or(listed.Suggestion.Kind, domain.KindAction), Memo: listed.Suggestion.Memo, MemoTag: listed.MemoTag(), Memories: memories, AutoAskCount: listed.AutoAsked, AwaitingOwner: listed.Waiting,
 	}
 }
 

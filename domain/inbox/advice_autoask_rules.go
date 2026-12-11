@@ -2,9 +2,10 @@ package inbox
 
 import (
 	"encoding/json"
-	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // Reasons an advice is not asked about; they are for logs and tests, the owner never sees them.
@@ -13,7 +14,7 @@ const (
 	AutoAskChatNotListed = "chat_not_allowed"
 	AutoAskNotOpen       = "not_open"
 	AutoAskNotAction     = "not_action"
-	AutoAskNoQuestions   = "no_questions"
+	AutoAskNoQuestion    = "no_question"
 	AutoAskHasTodo       = "todo"
 	AutoAskHasMemory     = "memory"
 	AutoAskEnough        = "enough_asked"
@@ -22,6 +23,7 @@ const (
 	AutoAskTooEarly      = "too_early"
 	AutoAskOwnerActed    = "owner_acted"
 	AutoAskOwnerSpoke    = "owner_spoke"
+	AutoAskAwaitingOwner = "awaiting_owner"
 )
 
 // AutoAskCase is everything the decision to ask about an advice reads. Every field is data the caller has read; none of
@@ -53,10 +55,12 @@ func AutoAskVerdict(c AutoAskCase) string {
 		return AutoAskChatNotListed
 	case !batch.Open():
 		return AutoAskNotOpen
+	case batch.AwaitingOwner():
+		return AutoAskAwaitingOwner
 	case result.Kind != "" && result.Kind != KindAction:
 		return AutoAskNotAction
-	case !hasUnansweredQuestion(result.Questions, batch.AnswersJSON):
-		return AutoAskNoQuestions
+	case !asksSomething(result.ReplyDraft):
+		return AutoAskNoQuestion
 	case batch.HasTodo():
 		return AutoAskHasTodo
 	case c.Facts.HasMemory:
@@ -77,19 +81,10 @@ func AutoAskVerdict(c AutoAskCase) string {
 	return ""
 }
 
-// hasUnansweredQuestion reports whether a non-blank question has no non-blank answer; answersJSON maps the index of a
-// question, counted from 0, to its answer, and unreadable text answers nothing.
-func hasUnansweredQuestion(questions []string, answersJSON *string) bool {
-	var answers map[string]string
-	if answersJSON != nil {
-		_ = json.Unmarshal([]byte(*answersJSON), &answers)
-	}
-	for index, question := range questions {
-		if strings.TrimSpace(question) != "" && strings.TrimSpace(answers[strconv.Itoa(index)]) == "" {
-			return true
-		}
-	}
-	return false
+// asksSomething reports whether there is a reply draft that holds a question mark.
+// The draft is read normalized, so a full-width mark counts.
+func asksSomething(draft *string) bool {
+	return draft != nil && strings.Contains(norm.NFKC.String(*draft), "?")
 }
 
 // AutoAskLimitReached names the limit that stops a send now, or is empty while none does. today counts the automatic sends

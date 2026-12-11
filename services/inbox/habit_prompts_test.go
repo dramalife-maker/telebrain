@@ -77,21 +77,3 @@ func Test_OwnerHabits_NoneWhileTheFeatureIsOff(t *testing.T) {
 		t.Fatalf("habits %v", fixture.script.habits)
 	}
 }
-
-// Feature: 建議帶入擁有者習慣
-//
-//	Scenario: 自動代問的提問回合帶本聊天的習慣
-//	  Given 可以自動詢問的建議與習慣
-//	  When 跑一次自動詢問
-//	  Then 寫問題的回合帶 B、A
-func Test_OwnerHabits_GuideTheAutomaticQuestion(t *testing.T) {
-	fixture := newAutoFixture(t)
-	habits, _ := withHabits(t, true)
-	fixture.asker.OwnerHabits = habits
-
-	fixture.tickAsk(t)
-
-	if len(fixture.writer.habits) != 1 || !slices.Equal(fixture.writer.habits[0], []string{"習慣 B 忽略", "習慣 A"}) {
-		t.Fatalf("habits %v", fixture.writer.habits)
-	}
-}

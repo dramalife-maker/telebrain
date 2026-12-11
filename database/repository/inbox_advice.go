@@ -530,15 +530,27 @@ func (repository *InboxAdviceRepository) commitOpen(ctx context.Context, id int6
 func (repository *InboxAdviceRepository) CommitReevalResolved(ctx context.Context, id int64, resolvedAt time.Time, watermark int64, inbound []inbox.SourceRef) (bool, error) {
 	at := stamp(resolvedAt)
 	return repository.commitOpen(ctx, id, inbound, resolvedAt, `UPDATE inbox_advice_batches
-		SET resolved_at = ?, resolved_by = 'reeval', reeval_watermark = ?, reeval_attempts = 0, reeval_next_attempt_at = NULL, last_error = NULL, updated_at = ?
-		WHERE id = ? AND `+openPredicate, at, watermark, at, id)
+		SET `+resolveByReeval+`, reeval_watermark = ?, reeval_attempts = 0, reeval_next_attempt_at = NULL, last_error = NULL, updated_at = ?
+		WHERE id = ? AND `+openPredicate, at, at, watermark, at, id)
 }
 
-// replaceContent writes a new result_json, bound twice, over the stored one while keeping the stored kind and memo as
-// they are at the time of the write, and the stored title when the new one has none.
+// automaticallyAnswered holds for a batch an automatic send went out for.
+const automaticallyAnswered = `EXISTS (SELECT 1 FROM inbox_advice_outbound o
+	WHERE o.advice_id = inbox_advice_batches.id AND o.origin = 'auto' AND o.status = 'sent')`
+
+// resolveByReeval applies a resolved decision of a re-evaluation, binding the resolution time and the time of the mark.
+// An automatically answered batch stays unresolved and gets awaiting_owner_since in result_json instead.
+const resolveByReeval = `resolved_at = CASE WHEN ` + automaticallyAnswered + ` THEN NULL ELSE ? END,
+	resolved_by = CASE WHEN ` + automaticallyAnswered + ` THEN NULL ELSE 'reeval' END,
+	result_json = CASE WHEN ` + automaticallyAnswered + ` AND json_valid(result_json)
+		THEN json_set(result_json, '$.awaiting_owner_since', ?) ELSE result_json END`
+
+// replaceContent writes a new result_json, bound twice, over the stored one while keeping the stored kind, memo and
+// awaiting_owner_since as they are at the time of the write, and the stored title when the new one has none.
 const replaceContent = `result_json = CASE WHEN json_valid(result_json)
 	THEN json_patch(json_patch(json_patch('{}', json_object('title', json_extract(result_json, '$.title'))), ?),
-		json_object('kind', json_extract(result_json, '$.kind'), 'memo', json_extract(result_json, '$.memo')))
+		json_object('kind', json_extract(result_json, '$.kind'), 'memo', json_extract(result_json, '$.memo'),
+			'awaiting_owner_since', json_extract(result_json, '$.awaiting_owner_since')))
 	ELSE ? END`
 
 // CommitReevalUpdate implements inbox.AdviceRepository.
@@ -629,7 +641,7 @@ func (repository *InboxAdviceRepository) writeGroup(tx *gorm.DB, commit inbox.Gr
 		touched[update.AdviceID] = true
 	}
 	for _, id := range commit.Resolutions {
-		if err := touch(`UPDATE inbox_advice_batches SET resolved_at = ?, resolved_by = 'reeval', `+memberWatermark+` WHERE id = ?`, stamp(commit.ResolvedAt), commit.Watermark, at, id); err != nil {
+		if err := touch(`UPDATE inbox_advice_batches SET `+resolveByReeval+`, `+memberWatermark+` WHERE id = ?`, stamp(commit.ResolvedAt), stamp(commit.ResolvedAt), commit.Watermark, at, id); err != nil {
 			return err
 		}
 		touched[id] = true
@@ -694,6 +706,31 @@ func (repository *InboxAdviceRepository) SetTodoRef(ctx context.Context, id int6
 		return recordDecision(tx, id, inbox.DecisionTodo, map[string]string{"ref": todoRef}, now)
 	})
 	return linked && err == nil, err
+}
+
+// ListAwaitingOwner implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) ListAwaitingOwner(ctx context.Context, ids []int64) (map[int64]bool, error) {
+	waiting := map[int64]bool{}
+	if len(ids) == 0 {
+		return waiting, nil
+	}
+	var marked []int64
+	// the stored times share one layout and zone, so they compare as text
+	err := repository.db.WithContext(ctx).Raw(`WITH marked AS (
+			SELECT id, owner_acted_at, json_extract(result_json, '$.awaiting_owner_since') AS since
+			FROM inbox_advice_batches WHERE id IN ? AND json_valid(result_json))
+		SELECT id FROM marked WHERE since IS NOT NULL
+			AND (owner_acted_at IS NULL OR owner_acted_at < since)
+			AND NOT EXISTS (SELECT 1 FROM inbox_advice_messages m WHERE m.advice_id = marked.id AND m.role = 'user' AND m.created_at >= since)
+			AND NOT EXISTS (SELECT 1 FROM inbox_advice_outbound o WHERE o.advice_id = marked.id AND o.origin = 'manual' AND o.created_at >= since)
+			AND NOT EXISTS (SELECT 1 FROM memories k WHERE k.source_advice_id = marked.id AND k.created_at >= since)`, ids).Scan(&marked).Error
+	if err != nil {
+		return nil, fmt.Errorf("list the advice waiting for the owner: %w", err)
+	}
+	for _, id := range marked {
+		waiting[id] = true
+	}
+	return waiting, nil
 }
 
 // SurfacedSources implements inbox.AdviceRepository.

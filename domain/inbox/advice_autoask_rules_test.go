@@ -7,9 +7,9 @@ import (
 
 var autoAskNow = time.Date(2026, 12, 7, 12, 0, 0, 0, time.FixedZone("+08", 8*3600))
 
-// eligibleCase is an advice that is eligible in every respect: content 15 minutes old, one question, nobody acted.
+// eligibleCase is an advice that is eligible in every respect: content 15 minutes old, a draft that asks, nobody acted.
 func eligibleCase() AutoAskCase {
-	result := `{"decision":"suggest","summary":"s","questions":["數量多少？"],"reply_draft":null}`
+	result := `{"decision":"suggest","summary":"s","questions":[],"reply_draft":"數量多少？"}`
 	sent := autoAskNow.Add(-15 * time.Minute)
 	return AutoAskCase{
 		FeatureOn: true, ChatAllowed: true, Now: autoAskNow,
@@ -29,17 +29,17 @@ func eligibleCase() AutoAskCase {
 // spectra-scenario: advice-auto-ask / Advice added to todos is never auto-asked
 // spectra-scenario: advice-auto-ask / Advice with a saved memory is never auto-asked
 // spectra-scenario: advice-auto-ask / Too early
-// spectra-scenario: advice-auto-ask / All questions answered, no automatic question
+// spectra-scenario: advice-auto-ask / Draft without a question is not sent
 func Test_AutoAskVerdict_EachConditionKeepsAnAdviceOut(t *testing.T) {
 	fingerprintOf := func(c AutoAskCase) *string { text := ContentFingerprint(c.Facts.Batch.ResultJSON); return &text }
 	at := func(c AutoAskCase, later time.Duration) *time.Time {
 		value := c.Facts.ContentAt.Add(later)
 		return &value
 	}
-	answered := func(questions, answers string) func(*AutoAskCase) {
+	drafted := func(draft string) func(*AutoAskCase) {
 		return func(c *AutoAskCase) {
-			result := `{"decision":"suggest","summary":"s","questions":` + questions + `}`
-			c.Facts.Batch.ResultJSON, c.Facts.Batch.AnswersJSON = &result, &answers
+			result := `{"decision":"suggest","summary":"s","reply_draft":` + draft + `}`
+			c.Facts.Batch.ResultJSON = &result
 		}
 	}
 	tests := []struct {
@@ -53,23 +53,18 @@ func Test_AutoAskVerdict_EachConditionKeepsAnAdviceOut(t *testing.T) {
 		{"dismissed", func(c *AutoAskCase) { c.Facts.Batch.DismissedAt = at(*c, time.Minute) }, AutoAskNotOpen},
 		{"resolved", func(c *AutoAskCase) { c.Facts.Batch.ResolvedAt = at(*c, time.Minute) }, AutoAskNotOpen},
 		{"not delivered", func(c *AutoAskCase) { c.Facts.Batch.Status = AdviceReady }, AutoAskNotOpen},
+		{"finished and waiting for the owner", func(c *AutoAskCase) {
+			result := `{"decision":"suggest","summary":"s","reply_draft":"q？","awaiting_owner_since":"2026-12-07 12:00:00+08:00"}`
+			c.Facts.Batch.ResultJSON = &result
+		}, AutoAskAwaitingOwner},
 		{"informational", func(c *AutoAskCase) {
-			result := `{"decision":"suggest","summary":"s","questions":["q？"],"kind":"fyi"}`
+			result := `{"decision":"suggest","summary":"s","reply_draft":"q？","kind":"fyi"}`
 			c.Facts.Batch.ResultJSON = &result
 		}, AutoAskNotAction},
-		{"no questions", func(c *AutoAskCase) {
-			result := `{"decision":"suggest","summary":"s","questions":[]}`
-			c.Facts.Batch.ResultJSON = &result
-		}, AutoAskNoQuestions},
-		{"blank question only", func(c *AutoAskCase) {
-			result := `{"decision":"suggest","summary":"s","questions":["  "]}`
-			c.Facts.Batch.ResultJSON = &result
-		}, AutoAskNoQuestions},
-		{"every question answered", answered(`["數量多少？","交期呢？"]`, `{"0":"兩百","1":"週五"}`), AutoAskNoQuestions},
-		{"one of two questions answered", answered(`["數量多少？","交期呢？"]`, `{"0":"兩百"}`), ""},
-		{"a blank answer is not an answer", answered(`["數量多少？"]`, `{"0":"  "}`), ""},
-		{"the only unanswered question is blank", answered(`["數量多少？","  "]`, `{"0":"兩百"}`), AutoAskNoQuestions},
-		{"unreadable answers answer nothing", answered(`["數量多少？"]`, `not json`), ""},
+		{"no draft", drafted(`null`), AutoAskNoQuestion},
+		{"draft without a question", drafted(`"好的，我來處理"`), AutoAskNoQuestion},
+		{"blank draft", drafted(`"  "`), AutoAskNoQuestion},
+		{"draft with a half-width mark", drafted(`"ok?"`), ""},
 		{"added to todos", func(c *AutoAskCase) { c.Facts.Batch.TodoIDs = []int64{12} }, AutoAskHasTodo},
 		{"added to todos and re-evaluated later", func(c *AutoAskCase) {
 			c.Facts.Batch.TodoIDs = []int64{12}

@@ -31,7 +31,7 @@ function adviceQuestionAnswered(answers, index) {
 }
 
 function adviceOutboundLabel(entry) {
-  return entry.origin === 'auto' ? '助理代問' : '你代發';
+  return entry.origin === 'auto' ? '助理代回' : '你代發';
 }
 
 // 討論紀錄與代發紀錄依時間合併；同一時間點討論訊息排在前面。
@@ -59,4 +59,13 @@ function adviceSendTargetParts(send) {
 function adviceSendFailureText(status, body) {
   if (body && body.error) return body.error;
   return '送出失敗（HTTP ' + status + '）';
+}
+
+// 自動送過、對方已回覆而擁有者還沒處理的建議（awaiting_owner）掛的字樣。
+const ADVICE_WAITING_LABEL = '對方已回覆，等你確認';
+
+// 失敗那一則的原因行；被擋下的自動送出另有字樣。
+function adviceOutboundFailure(entry) {
+  const label = entry.origin === 'auto' && entry.status === 'rejected' ? '未自動送出：' : '未送出：';
+  return label + (entry.error || '送出失敗');
 }

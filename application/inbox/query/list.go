@@ -30,6 +30,8 @@ type ListedAdvice struct {
 	Memories []memory.Memory
 	// AutoAsked is how many automatic questions were sent for the advice.
 	AutoAsked int
+	// Waiting is true while the finished conversation of an automatically answered advice waits for the owner.
+	Waiting bool
 }
 
 // SavedMemories finds the memories saved from advice.
@@ -140,7 +142,31 @@ func (query *ListInbox) Handle(ctx context.Context) (Listing, error) {
 	if err := query.attachAutoAsked(ctx, listing.Advice); err != nil {
 		return Listing{}, err
 	}
+	if err := query.attachAwaitingOwner(ctx, listing.Advice); err != nil {
+		return Listing{}, err
+	}
 	return listing, nil
+}
+
+// attachAwaitingOwner marks the listed advice that wait for the owner; an advice added to todos is followed by its todo.
+func (query *ListInbox) attachAwaitingOwner(ctx context.Context, listed []ListedAdvice) error {
+	var ids []int64
+	for _, advice := range listed {
+		if advice.AwaitingOwner() && !advice.HasTodo() {
+			ids = append(ids, advice.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	waiting, err := query.advice.ListAwaitingOwner(ctx, ids)
+	if err != nil {
+		return err
+	}
+	for index := range listed {
+		listed[index].Waiting = waiting[listed[index].ID] && !listed[index].HasTodo()
+	}
+	return nil
 }
 
 // attachMemories reads the memories saved from the listed advice in one lookup.

@@ -451,7 +451,6 @@ var (
 		provideAdviceAnalyzer,
 		wire.Bind(new(inboxservice.AdviceAnalyzer), new(*inboxservice.AgentAdviceAnalyzer)),
 		provideAdviceRunner,
-		wire.Bind(new(inboxservice.QuestionWriter), new(*inboxservice.AgentAdviceAnalyzer)),
 		provideAutoAsker,
 		provideHabitRunner,
 		provideOwnerHabits,

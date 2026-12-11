@@ -58,7 +58,6 @@ func (analyzer *AgentAdviceAnalyzer) today() string {
 
 var (
 	_ AdviceAnalyzer = (*AgentAdviceAnalyzer)(nil)
-	_ QuestionWriter = (*AgentAdviceAnalyzer)(nil)
 	_ HabitAnalyzer  = (*AgentAdviceAnalyzer)(nil)
 )
 
@@ -75,11 +74,6 @@ func (analyzer *AgentAdviceAnalyzer) Reevaluate(ctx context.Context, input strin
 // ReevaluateGroup implements AdviceAnalyzer.
 func (analyzer *AgentAdviceAnalyzer) ReevaluateGroup(ctx context.Context, input string, levels map[int64]domain.ReevalLevel, today string, photos []domain.PromptPhoto, habits ...string) (string, error) {
 	return analyzer.run(ctx, agent.RunAdviceReeval, domain.WithOwnerHabits(analyzer.withOwner(ctx, domain.BuildGroupReevalPrompt(input, levels, today), "", false), habits), photos)
-}
-
-// Write implements QuestionWriter: one isolated turn that holds the input snapshot of one advice and nothing else.
-func (analyzer *AgentAdviceAnalyzer) Write(ctx context.Context, snapshot string, habits ...string) (string, error) {
-	return analyzer.run(ctx, agent.RunAdviceAutoask, domain.WithOwnerHabits(analyzer.withOwner(ctx, domain.BuildAutoQuestionPrompt(snapshot), analyzer.today(), false), habits), nil)
 }
 
 // ProposeHabits implements HabitAnalyzer.

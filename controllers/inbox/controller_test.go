@@ -763,3 +763,44 @@ func Test_Advice_NamesItsTitleAndTodos(t *testing.T) {
 		t.Fatalf("advice %d %v, missing %d", status, body, missing)
 	}
 }
+
+// Feature: 收件匣 API
+//
+//	Scenario: 自動送過、對話已結束的建議照樣列出並標記等擁有者；擁有者做過事就不標（advice-auto-ask: Advice with automatic sends is not auto-resolved）
+//	  Given 一則已自動送出一次的建議，重新評估判 resolved
+//	  When 列出，之後擁有者改種類再列一次
+//	  Then 第一次 awaiting_owner 為真、auto_ask_count 為 1；第二次 awaiting_owner 為假、仍列出
+//
+// spectra-scenario: advice-auto-ask / Finished conversation stays in the inbox
+// spectra-scenario: advice-auto-ask / Card shows the automatic count
+func Test_InboxController_List_MarksAFinishedConversationWaitingForTheOwner(t *testing.T) {
+	f := newFixture(t)
+	id := f.sentAdvice(t)
+	outbound := repository.NewInboxAdviceOutboundRepository(f.db)
+	record, _, err := outbound.Begin(t.Context(), domain.NewOutbound{AdviceID: id, Origin: domain.OutboundAuto, Kind: domain.OutboundDraft, Text: "（助理代回）請問細部範圍？", ChatID: -100777}, f.now)
+	if err != nil || outbound.MarkSent(t.Context(), record, 5) != nil {
+		t.Fatalf("send: %v", err)
+	}
+	if committed, err := f.advice.CommitReevalResolved(t.Context(), id, f.now.Add(time.Minute), 7, nil); err != nil || !committed {
+		t.Fatalf("resolve: %v %v", committed, err)
+	}
+	listed := func() map[string]any {
+		_, body := f.call(t, http.MethodGet, "/api/inbox")
+		items, _ := body["advice"].([]any)
+		if len(items) != 1 {
+			t.Fatalf("advice %v", items)
+		}
+		return items[0].(map[string]any)
+	}
+
+	before := listed()
+	f.now = f.now.Add(time.Hour)
+	if err := f.advice.SetKind(t.Context(), id, domain.KindFYI, f.now); err != nil {
+		t.Fatal(err)
+	}
+	after := listed()
+
+	if before["awaiting_owner"] != true || before["auto_ask_count"] != float64(1) || after["awaiting_owner"] != false {
+		t.Fatalf("before %v/%v, after %v", before["awaiting_owner"], before["auto_ask_count"], after["awaiting_owner"])
+	}
+}

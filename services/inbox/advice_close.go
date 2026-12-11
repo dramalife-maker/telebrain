@@ -27,19 +27,54 @@ const todoTextPattern = "建議 %s 已轉待辦 %s：%s"
 func taiwanDay(now time.Time) string { return taipei.In(now).Format(time.DateOnly) }
 
 // reevalLevel is what a re-evaluation of the member may decide: everything when the triggers hold an operator record
-// newer than its watermark, a closing resolution when the operator spoke in its chat and topic since it was sent, and
-// neither otherwise.
-func (runner *AdviceRunner) reevalLevel(member domain.AdviceBatch, triggers []domain.Record) (domain.ReevalLevel, error) {
+// newer than its watermark, a closing resolution when the operator spoke in its chat and topic since it was sent, a
+// resolution of a finished matter when its reply was sent automatically, and neither otherwise.
+func (runner *AdviceRunner) reevalLevel(ctx context.Context, member domain.AdviceBatch, triggers []domain.Record) (domain.ReevalLevel, error) {
 	if slices.ContainsFunc(triggers, func(record domain.Record) bool {
 		return record.Direction == domain.Out && (member.ReevalWatermark == nil || record.MessageID > *member.ReevalWatermark)
 	}) {
 		return domain.ReevalWithReply, nil
 	}
 	replied, err := runner.operatorRepliedSinceSent(member)
-	if err != nil || !replied {
+	if err != nil {
 		return domain.ReevalFollowUp, err
 	}
-	return domain.ReevalAfterReply, nil
+	if replied {
+		return domain.ReevalAfterReply, nil
+	}
+	answered, err := runner.automaticallyAnswered(ctx, member.ID)
+	if err != nil || !answered {
+		return domain.ReevalFollowUp, err
+	}
+	return domain.ReevalAfterAutoSend, nil
+}
+
+// automaticallyAnswered reports whether an automatic send went out for the advice.
+func (runner *AdviceRunner) automaticallyAnswered(ctx context.Context, id int64) (bool, error) {
+	if runner.Outbound == nil {
+		return false, nil
+	}
+	records, err := runner.Outbound.ListForAdvice(ctx, id)
+	if err != nil {
+		return false, fmt.Errorf("read the sends of advice %d: %w", id, err)
+	}
+	return slices.ContainsFunc(records, func(record domain.OutboundRecord) bool {
+		return record.Origin == domain.OutboundAuto && record.Status == domain.OutboundSent
+	}), nil
+}
+
+// noticeResolved edits the notice of an advice a re-evaluation resolved; one that stays open for the owner keeps it.
+func (runner *AdviceRunner) noticeResolved(ctx context.Context, batch domain.AdviceBatch, at time.Time) {
+	current, err := runner.Repo.Get(ctx, batch.ID)
+	if err != nil {
+		slog.ErrorContext(ctx, "inbox advice read after resolution failed", "batch", batch.ID, "error", err)
+		return
+	}
+	if current.ResolvedAt == nil {
+		return
+	}
+	batch.ResolvedAt = &at
+	runner.editNotice(ctx, batch, domain.FormatResolvedAdviceNotice(batch, noticeLimit))
 }
 
 // operatorRepliedSinceSent reads the captured chat for a message of the operator as themselves in the source topic after

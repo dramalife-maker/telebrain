@@ -439,7 +439,7 @@ async function refreshAdviceThread() {
   }
 }
 
-// 代發紀錄的一則：標明「你代發」或「助理代問」，失敗的另寫原因。
+// 代發紀錄的一則：標明「你代發」或「助理代回」，失敗的另寫原因。
 function outboundThreadMessage(record, tz) {
   const msgWrap = document.createElement('div');
   msgWrap.className = 'inbox-thread-msg';
@@ -463,7 +463,7 @@ function outboundThreadMessage(record, tz) {
   if (record.status === 'failed' || record.status === 'rejected') {
     const failure = document.createElement('span');
     failure.className = 'inbox-thread-send-error';
-    failure.textContent = '未送出：' + (record.error || '送出失敗');
+    failure.textContent = adviceOutboundFailure(record);
     msgWrap.appendChild(failure);
   }
   msgWrap.appendChild(meta);

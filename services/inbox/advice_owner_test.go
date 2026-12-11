@@ -12,9 +12,9 @@ import (
 
 // Feature: 建議的 prompt 說明擁有者是誰
 //
-//	Scenario: 初次分析、重新評估、群組重新評估與自動代問都附名稱、帳號、稱呼、標記說明與今天日期，且在不受信任區塊之外
+//	Scenario: 初次分析、重新評估與群組重新評估都附名稱、帳號、稱呼、標記說明與今天日期，且在不受信任區塊之外
 //	  Given 擁有者 Power、帳號 power_tw、稱呼「Power 哥」與含角括號的稱呼
-//	  When 跑四種回合
+//	  When 跑三種回合
 //	  Then 每個 prompt 的訊息區塊之前有擁有者區塊；outbound 說明與日期各只出現一次
 //
 // spectra-scenario: inbox-proactive-advice / Initial analysis prompt identifies the owner
@@ -32,10 +32,9 @@ func Test_AgentAdviceAnalyzer_TellsThePromptsWhoTheOwnerIs(t *testing.T) {
 	_, first := analyzer.Analyze(t.Context(), line, nil, nil, nil)
 	_, second := analyzer.Reevaluate(t.Context(), line, domain.ReevalWithReply, "2026-11-22", nil)
 	_, third := analyzer.ReevaluateGroup(t.Context(), line, map[int64]domain.ReevalLevel{1: domain.ReevalWithReply}, "2026-11-22", nil)
-	_, fourth := analyzer.Write(t.Context(), line)
 
-	if first != nil || second != nil || third != nil || fourth != nil || len(backend.prompts) != 4 {
-		t.Fatalf("errors %v %v %v %v, prompts %d", first, second, third, fourth, len(backend.prompts))
+	if first != nil || second != nil || third != nil || len(backend.prompts) != 3 {
+		t.Fatalf("errors %v %v %v, prompts %d", first, second, third, len(backend.prompts))
 	}
 	for index, prompt := range backend.prompts {
 		head, _, found := strings.Cut(prompt, "<UNTRUSTED_INBOX_MESSAGES>\n")

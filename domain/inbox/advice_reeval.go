@@ -35,6 +35,9 @@ type ReevalLevel int
 const (
 	// ReevalFollowUp is a follow-up of the other party to a suggestion the operator never answered.
 	ReevalFollowUp ReevalLevel = iota
+	// ReevalAfterAutoSend is a follow-up of the other party to a suggestion whose reply was sent automatically, with
+	// none of the operator's own; it may resolve the suggestion only when nothing more is to be asked.
+	ReevalAfterAutoSend
 	// ReevalAfterReply is a follow-up of the other party after the operator replied since the suggestion was sent; it may
 	// resolve the suggestion for a closing acknowledgement only.
 	ReevalAfterReply
@@ -43,7 +46,7 @@ const (
 )
 
 // AllowsResolved reports whether the suggestion may be resolved.
-func (level ReevalLevel) AllowsResolved() bool { return level >= ReevalAfterReply }
+func (level ReevalLevel) AllowsResolved() bool { return level >= ReevalAfterAutoSend }
 
 // AllowsTodo reports whether the suggestion may become a todo.
 func (level ReevalLevel) AllowsTodo() bool { return level == ReevalWithReply }
@@ -76,6 +79,7 @@ const (
 	resolvedRule = "For \"resolved\", the same matter is finished. Set summary and next_step to \"\", facts and questions to [], and reply_draft to null.\n"
 	titleRule    = "title: keep the current title unless the matter has turned into another one, by leaving it out or empty; a new one is a Traditional Chinese phrase of at most 20 characters.\n"
 	closingNote  = "only when the other party merely closes the matter: thanks, OK, received"
+	autoSendNote = "only when the other party's reply leaves nothing more to ask"
 	todoRule     = "For \"todo\", add \"todo\": {\"title\": \"...\", \"due_date\": \"YYYY-MM-DD\" or null}: a short Traditional Chinese title (1 to 100 characters) of what the operator committed to do, and the day it is due when one was named. Set summary and next_step to \"\", facts and questions to [], and reply_draft to null.\n"
 )
 
@@ -89,8 +93,11 @@ func closingCriteria(level ReevalLevel, today string) string {
 		text += "- The operator answered the other party's question or gave what was asked: \"resolved\".\n" +
 			"- The operator committed to do something later (for example \"I will send it tomorrow\"): \"todo\".\n"
 	}
-	if level.AllowsResolved() {
+	if level >= ReevalAfterReply {
 		text += "- After the operator replied, the other party only acknowledges (thanks, OK, received): \"resolved\".\n"
+	}
+	if level == ReevalAfterAutoSend {
+		text += "- A reply was sent to the other party for the operator, and their answer leaves nothing more to ask: \"resolved\".\n"
 	}
 	return text +
 		"- New messages with no new open point (greetings, acknowledgements, scheduling): \"unchanged\".\n" +
@@ -108,6 +115,10 @@ func BuildReevalPrompt(inputSnapshot string, level ReevalLevel, today string) st
 		decisions = "This re-evaluation was triggered only by a follow-up from the other party, after the operator had replied.\n" +
 			"Return ONLY JSON with decision \"unchanged\", \"update\", \"resolved\", or \"separate\".\n" +
 			"Use \"resolved\" " + closingNote + ".\n" + resolvedRule
+	case ReevalAfterAutoSend:
+		decisions = "This re-evaluation was triggered only by a follow-up from the other party, after a reply was sent for the operator.\n" +
+			"Return ONLY JSON with decision \"unchanged\", \"update\", \"resolved\", or \"separate\".\n" +
+			"Use \"resolved\" " + autoSendNote + ".\n" + resolvedRule
 	default:
 		decisions = "This re-evaluation was triggered only by a follow-up from the other party, with no operator reply.\n" +
 			"Return ONLY JSON with decision \"unchanged\", \"update\", or \"separate\".\n"

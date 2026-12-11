@@ -9,7 +9,6 @@ type RunKind string
 const (
 	RunAdviceAnalysis   RunKind = "advice_analysis"
 	RunAdviceReeval     RunKind = "advice_reeval"
-	RunAdviceAutoask    RunKind = "advice_autoask"
 	RunAdviceDiscussion RunKind = "advice_discussion"
 	RunDigestClassify   RunKind = "digest_classify"
 	RunHabitLearning    RunKind = "habit_learning"
