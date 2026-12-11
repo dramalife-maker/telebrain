@@ -85,7 +85,9 @@ type Observed struct {
 	Text          *string
 	MediaKind     *string
 	MediaFileName *string
-	ReplyTo       *int64
+	// MediaTTLSeconds is how long the media of a self-destructing message stays; 0 for any other.
+	MediaTTLSeconds int
+	ReplyTo         *int64
 	// Mentioned is the flag Telegram puts on an incoming message that mentions the user or replies to them.
 	Mentioned bool
 	// HasAt says that the text holds an "@"; EntityKinds are the kinds of the entities of the text, such as "mention".

@@ -152,6 +152,11 @@ func Test_Observe_Table(t *testing.T) {
 			input: message(&tg.PeerUser{UserID: 777}, "看這張", withMedia(&tg.MessageMediaPhoto{})),
 			want:  userclient.Observed{MessageID: 10, ChatID: 777, From: text("Bob Chen"), Date: "2026-08-01T01:00:00+00:00", ChatTitle: text("Bob Chen"), Text: text("看這張"), MediaKind: text("photo")},
 		},
+		{
+			name:  "self-destructing photo",
+			input: message(&tg.PeerUser{UserID: 777}, "", withMedia(&tg.MessageMediaPhoto{TTLSeconds: 10})),
+			want:  userclient.Observed{MessageID: 10, ChatID: 777, From: text("Bob Chen"), Date: "2026-08-01T01:00:00+00:00", ChatTitle: text("Bob Chen"), MediaKind: text("photo"), MediaTTLSeconds: 10},
+		},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -240,5 +245,24 @@ func equalObserved(left, right userclient.Observed) bool {
 	return left.MessageID == right.MessageID && left.ChatID == right.ChatID && left.IsGroup == right.IsGroup && left.Outgoing == right.Outgoing &&
 		equalString(left.From, right.From) && left.Date == right.Date && equalString(left.ChatTitle, right.ChatTitle) && sameThread &&
 		equalString(left.ThreadTitle, right.ThreadTitle) && equalString(left.Text, right.Text) && equalString(left.MediaKind, right.MediaKind) &&
-		equalString(left.MediaFileName, right.MediaFileName) && sameReply && left.MentionsOperator == right.MentionsOperator && left.RepliesToOperator == right.RepliesToOperator
+		equalString(left.MediaFileName, right.MediaFileName) && left.MediaTTLSeconds == right.MediaTTLSeconds && sameReply && left.MentionsOperator == right.MentionsOperator && left.RepliesToOperator == right.RepliesToOperator
+}
+
+// Feature: 限時媒體
+//
+//	Scenario: 限時（閱後即焚）的照片在觀察紀錄帶秒數，一般照片是 0
+//	  Given 一則 ttl 10 秒的照片訊息與一則一般照片
+//	  When 轉成觀察紀錄
+//	  Then MediaTTLSeconds 依序是 10 與 0
+func Test_MediaTTLOf_Table(t *testing.T) {
+	for media, want := range map[tg.MessageMediaClass]int{
+		&tg.MessageMediaPhoto{TTLSeconds: 10}:   10,
+		&tg.MessageMediaDocument{TTLSeconds: 5}: 5,
+		&tg.MessageMediaPhoto{}:                 0,
+		&tg.MessageMediaWebPage{}:               0,
+	} {
+		if got := mediaTTLOf(media); got != want {
+			t.Errorf("mediaTTLOf(%T) = %d, want %d", media, got, want)
+		}
+	}
 }

@@ -113,6 +113,7 @@ func observe(message *tg.Message, entities tg.Entities, operator userclient.Oper
 	observed.Rich = isRich
 	observed.HasAt, observed.EntityKinds = strings.Contains(said, "@") || strings.Contains(rich.Text, "@"), entityKindsOf(message)
 	observed.MediaKind, observed.MediaFileName = mediaOf(message.Media)
+	observed.MediaTTLSeconds = mediaTTLOf(message.Media)
 	if header, hasHeader := message.GetReplyTo(); hasHeader {
 		observed.ReplyTo, observed.ThreadID = repliesOf(header)
 	}
@@ -222,6 +223,18 @@ func repliesOf(class tg.MessageReplyHeaderClass) (replyTo *int64, thread *int32)
 		}
 	}
 	return replyTo, thread
+}
+
+// mediaTTLOf is how long the media of a self-destructing message stays, 0 for any other media.
+func mediaTTLOf(media tg.MessageMediaClass) int {
+	switch typed := media.(type) {
+	case *tg.MessageMediaPhoto:
+		return typed.TTLSeconds
+	case *tg.MessageMediaDocument:
+		return typed.TTLSeconds
+	default:
+		return 0
+	}
 }
 
 // mediaOf names the kind of media of a message and the file name of a document.

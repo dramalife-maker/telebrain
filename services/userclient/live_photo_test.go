@@ -120,3 +120,45 @@ func Test_FetchPhoto_Refusals_Table(t *testing.T) {
 		})
 	}
 }
+
+// Feature: 經使用者帳號下載照片
+//
+//	Scenario: 拿不到照片時，錯誤訊息說出是哪一種情形（inbox-advice-images: Photos of an advice batch are downloaded within bounds）
+//	  Given 訊息已不存在、屬於別的對話、已改成檔案、限時照片已失效（兩種空照片），與沒有限時的空照片
+//	  When 下載
+//	  Then 錯誤各自說明原因，沒有發起下載
+func Test_FetchPhoto_SaysWhyThereIsNoPhoto_Table(t *testing.T) {
+	own := &tg.PeerUser{UserID: botDialog}
+	media := func(media tg.MessageMediaClass) tg.MessageClass { return &tg.Message{ID: 9, PeerID: own, Media: media} }
+	expiring := func(photo tg.PhotoClass, ttl int) tg.MessageClass {
+		carried := &tg.MessageMediaPhoto{TTLSeconds: ttl}
+		if photo != nil {
+			carried.SetPhoto(photo)
+		}
+		carried.TTLSeconds = ttl
+		return media(carried)
+	}
+	tests := []struct {
+		name    string
+		message tg.MessageClass
+		want    string
+	}{
+		{"deleted", &tg.MessageEmpty{ID: 9}, "message 9 no longer exists"},
+		{"another dialog", photoMessage(9, &tg.PeerUser{UserID: 7}, threeSizes...), "message 9 belongs to another dialog"},
+		{"replaced by a file", media(&tg.MessageMediaDocument{}), "message 9 carries no photo (*tg.MessageMediaDocument)"},
+		{"self-destructed, no photo", expiring(nil, 10), "message 9 is a self-destructing photo that is no longer available (ttl 10s)"},
+		{"self-destructed, empty photo", expiring(&tg.PhotoEmpty{ID: 5}, 10), "message 9 is a self-destructing photo that is no longer available (ttl 10s)"},
+		{"empty photo", expiring(&tg.PhotoEmpty{ID: 5}, 0), "the photo of message 9 is no longer available"},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			api := &fakePhotos{response: &tg.MessagesMessages{Messages: []tg.MessageClass{testCase.message}}}
+
+			err := photoFetcher{api: api, peers: &peerBook{}}.fetch(t.Context(), botDialog, 9, tenMegabytes, filepath.Join(t.TempDir(), "9.jpg"))
+
+			if err == nil || err.Error() != testCase.want || len(api.locations) != 0 {
+				t.Fatalf("err %v, downloads %d", err, len(api.locations))
+			}
+		})
+	}
+}

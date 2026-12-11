@@ -2,7 +2,6 @@ package userclient
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -63,16 +62,32 @@ func (fetcher photoFetcher) find(ctx context.Context, dialogID int64, messageID 
 		return nil, fmt.Errorf("get message %d: %w", messageID, err)
 	}
 	for _, message := range messagesIn(response) {
-		if message.ID != messageID || !inDialog(message.PeerID, dialogID) {
+		if message.ID != messageID {
 			continue
 		}
-		if media, isPhoto := message.Media.(*tg.MessageMediaPhoto); isPhoto {
-			if photo, found := media.Photo.(*tg.Photo); found {
-				return photo, nil
-			}
+		if !inDialog(message.PeerID, dialogID) {
+			return nil, fmt.Errorf("message %d belongs to another dialog", messageID)
 		}
+		return photoOf(message)
 	}
-	return nil, errors.New("the message is not a photo of the dialog")
+	// a deleted message comes back as an empty one
+	return nil, fmt.Errorf("message %d no longer exists", messageID)
+}
+
+// photoOf is the photo a message carries, or why it carries none.
+func photoOf(message *tg.Message) (*tg.Photo, error) {
+	media, isPhoto := message.Media.(*tg.MessageMediaPhoto)
+	if !isPhoto {
+		return nil, fmt.Errorf("message %d carries no photo (%T)", message.ID, message.Media)
+	}
+	if photo, found := media.Photo.(*tg.Photo); found {
+		return photo, nil
+	}
+	// Telegram drops the photo of a self-destructing message once it has been viewed or its time ran out
+	if media.TTLSeconds > 0 {
+		return nil, fmt.Errorf("message %d is a self-destructing photo that is no longer available (ttl %ds)", message.ID, media.TTLSeconds)
+	}
+	return nil, fmt.Errorf("the photo of message %d is no longer available", message.ID)
 }
 
 // largestSize is the type and byte count of the size with the most pixels among those that can be downloaded.
