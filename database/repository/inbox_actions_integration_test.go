@@ -34,7 +34,7 @@ func newBlockingSink() *sinkFake {
 	return &sinkFake{entered: make(chan struct{}, 4), release: make(chan struct{}), reference: "#12"}
 }
 
-func (sink *sinkFake) Add(ctx context.Context, _ inbox.Record, content string) (string, error) {
+func (sink *sinkFake) Add(ctx context.Context, _ inbox.Record, _, content string) (string, error) {
 	sink.mutex.Lock()
 	sink.contents = append(sink.contents, content)
 	sink.mutex.Unlock()

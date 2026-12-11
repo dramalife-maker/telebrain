@@ -50,10 +50,14 @@ type sinkFake struct {
 	failure   error
 	release   chan struct{}
 	calls     int
+	// title and content are of the last add.
+	title   string
+	content string
 }
 
-func (sink *sinkFake) Add(ctx context.Context, _ domain.Record, _ string) (string, error) {
+func (sink *sinkFake) Add(ctx context.Context, _ domain.Record, title, content string) (string, error) {
 	sink.calls++
+	sink.title, sink.content = title, content
 	if sink.release != nil {
 		select {
 		case <-sink.release:
@@ -830,5 +834,38 @@ func Test_InboxController_AdoptingAProposalEndsTheOwnChatDraft(t *testing.T) {
 	after, err := f.advice.Get(t.Context(), id)
 	if err != nil || beforeErr != nil || status != 200 || !before.OwnChatDraft() || after.OwnChatDraft() || !strings.Contains(*after.ResultJSON, "新的稿") {
 		t.Fatalf("status %d, before %v, after %v %v (%v %v)", status, before.OwnChatDraft(), after.OwnChatDraft(), *after.ResultJSON, err, beforeErr)
+	}
+}
+
+// Feature: 加入待辦的內容
+//
+//	Scenario: 從建議加入用建議的標題與摘要內文，摘要報告的候選加入維持原格式（inbox-proactive-advice: Todo added from an advice carries the advice's summary）
+//	  Given 一則有標題、摘要、下一步與問題的建議，與一則待確認的候選
+//	  When 分別加入待辦
+//	  Then 建議那筆標題為 AI 標題、內文先摘要後原始訊息；候選那筆是 [inbox] 格式，標題為其第一行
+//
+// spectra-scenario: inbox-proactive-advice / Advice todo uses the AI title and summary
+// spectra-scenario: inbox-proactive-advice / Digest confirmation keeps the old format
+func Test_InboxController_AnAdviceTodoCarriesTheSummaryAndACandidateTodoDoesNot(t *testing.T) {
+	f := newFixture(t)
+	f.seed(t, f.now, 31)
+	id := f.sentAdvice(t)
+	if err := f.db.WithContext(t.Context()).Exec(`UPDATE inbox_advice_batches SET result_json = json_set(result_json, '$.title', '確認活動範圍') WHERE id = ?`, id).Error; err != nil {
+		t.Fatal(err)
+	}
+	listed, err := f.repository.ListPending(t.Context())
+	if err != nil || len(listed) != 1 {
+		t.Fatalf("candidates %d, err %v", len(listed), err)
+	}
+
+	acceptStatus, _ := f.call(t, http.MethodPost, "/api/inbox/advice/"+itoa(id)+"/accept")
+	adviceTitle, adviceContent := f.sink.title, f.sink.content
+	candidateStatus, _ := f.call(t, http.MethodPost, "/api/inbox/candidates/"+itoa(listed[0].ID)+"/accept")
+
+	if acceptStatus != 200 || adviceTitle != "確認活動範圍" || !strings.HasPrefix(adviceContent, "摘要\n對方請確認範圍\n\n下一步\n回覆釐清\n\n待釐清\n- 範圍是什麼？\n\n---\n原始訊息\n[inbox] ") || !strings.Contains(adviceContent, "\nid: -100777:42:7\n") {
+		t.Fatalf("advice: %d %q %q", acceptStatus, adviceTitle, adviceContent)
+	}
+	if candidateStatus != 200 || !strings.HasPrefix(f.sink.content, "[inbox] ") || strings.Contains(f.sink.content, "摘要") || f.sink.title != domain.TodoTitle(f.sink.content) {
+		t.Fatalf("candidate: %d %q %q", candidateStatus, f.sink.title, f.sink.content)
 	}
 }

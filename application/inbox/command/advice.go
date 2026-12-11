@@ -83,7 +83,9 @@ func (command *AcceptAdvice) Handle(ctx context.Context, id int64) (AdviceAccept
 	if !found {
 		return AdviceAccepted{Outcome: AdviceSourceMissing}, nil
 	}
-	reference, err := command.add.Handle(ctx, candidate.ID)
+	reference, err := command.add.HandleWith(ctx, candidate.ID, func(origin string) (string, string) {
+		return inbox.AdviceTodo(advice.ResultJSON, origin)
+	})
 	var sinkErr *inbox.SinkError
 	switch {
 	case err == nil:

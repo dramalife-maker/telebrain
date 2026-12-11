@@ -34,7 +34,7 @@ func newMytodo(finder domain.TodoFinder) (*inbox.MytodoSink, *fake.Todos) {
 
 // Feature: 內建 mytodo 目的地
 //
-//	Scenario: 候選加入待辦：標題是內容第一個非空行，內文為內容，來源記下聊天、topic 與訊息；回傳的 ref 是待辦編號（go-inbox-candidates: Candidate actions are claimed）
+//	Scenario: 加入待辦：標題與內文照傳入的值，來源記下聊天、topic 與訊息；回傳的 ref 是待辦編號（go-inbox-candidates: Candidate actions are claimed）
 //	  Given 一則 topic 內的紀錄與樣板內容，沒有既有待辦
 //	  When 加入 mytodo 目的地
 //	  Then 建立一筆待辦，source_type 為 inbox_candidate，source 為 {"chat_id":-100777,"thread_id":"42","message_id":9001}；回傳 ref 為該待辦編號字串
@@ -44,10 +44,10 @@ func Test_MytodoSink_CreatesATodoFromTheMessage(t *testing.T) {
 	record := domain.Record{MessageID: 9001, ChatID: -100777, ThreadID: &thread}
 	content := domain.TodoContent(domain.Record{MessageID: 9001, ChatID: -100777, ThreadID: &thread, Text: str("請安排簡報")}, "工作群", "議題")
 
-	reference, err := sink.Add(t.Context(), record, content)
+	reference, err := sink.Add(t.Context(), record, "查標籤並回覆", content)
 
 	stored, _ := repository.Get(t.Context(), 1)
-	if err != nil || reference != "1" || stored.Title != "[inbox] 工作群 (-100777)" || stored.Content != content ||
+	if err != nil || reference != "1" || stored.Title != "查標籤並回覆" || stored.Content != content ||
 		stored.SourceType == nil || *stored.SourceType != "inbox_candidate" || stored.Source == nil || *stored.Source != `{"chat_id":-100777,"thread_id":"42","message_id":9001}` ||
 		!strings.Contains(stored.Content, "id: -100777:42:9001") {
 		t.Fatalf("reference %q, err %v, todo %+v", reference, err, stored)
@@ -62,12 +62,12 @@ func Test_MytodoSink_CreatesATodoFromTheMessage(t *testing.T) {
 //	  Then 9001 回傳 7 且沒有新待辦；9002 建立新待辦；查詢失敗回錯誤且沒有建立
 func Test_MytodoSink_ReturnsTheExistingTodo(t *testing.T) {
 	sink, repository := newMytodo(&finderFake{found: map[int64]int64{9001: 7}})
-	existing, existingErr := sink.Add(t.Context(), domain.Record{MessageID: 9001, ChatID: 1}, "id: 1:_:9001")
+	existing, existingErr := sink.Add(t.Context(), domain.Record{MessageID: 9001, ChatID: 1}, "t", "id: 1:_:9001")
 	_, created := repository.Get(t.Context(), 1)
-	fresh, freshErr := sink.Add(t.Context(), domain.Record{MessageID: 9002, ChatID: 1}, "id: 1:_:9002")
+	fresh, freshErr := sink.Add(t.Context(), domain.Record{MessageID: 9002, ChatID: 1}, "t", "id: 1:_:9002")
 
 	failing, failingRepository := newMytodo(&finderFake{err: errors.New("database is locked")})
-	_, failingErr := failing.Add(t.Context(), domain.Record{MessageID: 9003, ChatID: 1}, "id: 1:_:9003")
+	_, failingErr := failing.Add(t.Context(), domain.Record{MessageID: 9003, ChatID: 1}, "t", "id: 1:_:9003")
 	_, createdAfterFailure := failingRepository.Get(t.Context(), 1)
 
 	if existingErr != nil || existing != "7" || freshErr != nil || fresh != "1" || created == nil {

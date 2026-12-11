@@ -24,8 +24,8 @@ func NewMytodoSink(create *todocommand.CreateTodo, finder domain.TodoFinder) *My
 	return &MytodoSink{create: create, finder: finder}
 }
 
-// Add implements inbox.TodoSink: the content is the title source, and the source of the todo is the message.
-func (sink *MytodoSink) Add(ctx context.Context, record domain.Record, content string) (string, error) {
+// Add implements inbox.TodoSink: the source of the todo is the message.
+func (sink *MytodoSink) Add(ctx context.Context, record domain.Record, title, content string) (string, error) {
 	existing, found, err := sink.finder.FindInboxTodo(ctx, record.ChatID, record.ThreadID, record.MessageID)
 	if err != nil {
 		return "", err
@@ -34,7 +34,7 @@ func (sink *MytodoSink) Add(ctx context.Context, record domain.Record, content s
 		return strconv.FormatInt(existing, 10), nil
 	}
 	id, err := sink.create.Handle(ctx, tododto.CreateTodoInput{
-		Title: domain.TodoTitle(content), Content: content,
+		Title: title, Content: content,
 		Source: tododto.Source{InboxCandidate: &tododto.InboxCandidateSource{ChatID: record.ChatID, ThreadID: record.ThreadID, MessageID: record.MessageID}},
 	})
 	if err != nil {

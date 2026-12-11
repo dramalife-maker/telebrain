@@ -16,7 +16,7 @@ func (err *SinkError) Error() string { return err.Reason }
 
 // TodoSink is where a candidate is added: it returns the opaque reference of the todo it made.
 type TodoSink interface {
-	Add(ctx context.Context, record Record, content string) (reference string, err error)
+	Add(ctx context.Context, record Record, title, content string) (reference string, err error)
 }
 
 // TodoFinder finds the todo an inbox message was already added as.

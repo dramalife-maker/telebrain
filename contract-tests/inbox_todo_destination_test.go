@@ -37,6 +37,7 @@ func Test_Inbox_TodoDestination_RemovedFromSettings(t *testing.T) {
 // Feature: inbox-todo-destination — mytodo marker via advice accept
 func Test_Inbox_TodoDestination_MytodoMarker(t *testing.T) {
 	verifies(t, "inbox-todo-destination", "Todo content carries a record id marker")
+	verifies(t, "inbox-proactive-advice", "Todo added from an advice carries the advice's summary")
 	verifies(t, "inbox-todo-destination", "Sinks return an opaque ref and failures leave the record unprocessed")
 
 	ctx, inst, feed := startInboxAdvice(t, nil, []int64{inboxGroupID})
@@ -44,7 +45,9 @@ func Test_Inbox_TodoDestination_MytodoMarker(t *testing.T) {
 		harness.ObservedText(930, inboxGroupID, true, "@alice 請加入待辦標記", true),
 	)
 	_ = waitAdviceNotice(t, inst)
-	adviceID := int64(readNumber(t, listAdvice(ctx, t, inst)[0], "id"))
+	advice := listAdvice(ctx, t, inst)[0]
+	adviceID := int64(readNumber(t, advice, "id"))
+	summary := readString(t, advice, "summary")
 
 	inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost,
 		"/api/inbox/advice/"+formatTodoID(float64(adviceID))+"/accept", nil)
@@ -53,7 +56,8 @@ func Test_Inbox_TodoDestination_MytodoMarker(t *testing.T) {
 		for _, item := range readList(t, body, "todos") {
 			todo, _ := item.(map[string]any)
 			content := formatAny(todo["content"])
-			if strings.Contains(content, "id: ") && strings.Contains(content, formatTodoID(float64(inboxGroupID))) {
+			if strings.HasPrefix(content, "摘要\n"+summary+"\n\n") && strings.Contains(content, "---\n原始訊息\n[inbox] ") &&
+				strings.Contains(content, "id: ") && strings.Contains(content, formatTodoID(float64(inboxGroupID))) {
 				return true
 			}
 		}

@@ -27,11 +27,17 @@ func NewAddCandidate(candidates inbox.CandidateRepository, records inbox.RecordF
 	return &AddCandidate{candidates: candidates, records: records, sink: sink, now: now}
 }
 
-// Handle claims the candidate, calls the destination without holding anything in the database, and then completes the
-// claim with the returned reference or releases it. It returns the reference of the todo. The errors are those of
+// Handle adds the candidate with the content of its message as the todo; see HandleWith.
+func (command *AddCandidate) Handle(ctx context.Context, id int64) (string, error) {
+	return command.HandleWith(ctx, id, func(origin string) (string, string) { return inbox.TodoTitle(origin), origin })
+}
+
+// HandleWith claims the candidate, calls the destination without holding anything in the database, and then completes
+// the claim with the returned reference or releases it. compose makes the title and content of the todo from origin,
+// the TodoContent of the message. It returns the reference of the todo. The errors are those of
 // inbox.CandidateRepository.Claim, inbox.ErrRecordNotFound, a *inbox.SinkError when the destination failed (the
 // candidate stays pending) and database errors.
-func (command *AddCandidate) Handle(ctx context.Context, id int64) (string, error) {
+func (command *AddCandidate) HandleWith(ctx context.Context, id int64, compose func(origin string) (title, content string)) (string, error) {
 	candidate, err := command.candidates.Get(ctx, id)
 	if err != nil {
 		return "", err
@@ -51,7 +57,8 @@ func (command *AddCandidate) Handle(ctx context.Context, id int64) (string, erro
 	if err != nil {
 		return "", err
 	}
-	reference, sinkErr := command.sink.Add(ctx, record, inbox.TodoContent(record, chatTitleOf(record), threadTitleOf(record)))
+	title, content := compose(inbox.TodoContent(record, chatTitleOf(record), threadTitleOf(record)))
+	reference, sinkErr := command.sink.Add(ctx, record, title, content)
 	if sinkErr == nil && strings.TrimSpace(reference) == "" {
 		sinkErr = errors.New(reasonNoReference)
 	}
