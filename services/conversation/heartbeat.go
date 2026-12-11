@@ -28,20 +28,20 @@ type HeartbeatSetup struct {
 
 // HeartbeatRuns issues the credential of a background run; *mcp.RunRegistry implements it.
 type HeartbeatRuns interface {
-	BeginScheduled() (token string, end func())
+	BeginHeartbeat() (token string, end func())
 }
 
-// heartbeatAccess is what the session of a heartbeat run is opened with: that of a scheduled run, which is offered the
-// short-lived tools only. nil without a registry.
+// heartbeatAccess is what the session of a heartbeat run is opened with: a credential offered HeartbeatTools only and
+// the gate of a background run. nil without a registry.
 func (service *Service) heartbeatAccess(server domain.MCPServer, rules func(agentName, home string) *brain.HomeGate, note func(context.Context, string, string) string) func(context.Context, string, string) ([]domain.MCPServer, domain.PermissionGate, string, func()) {
 	if service.heartbeat.Runs == nil {
 		return nil
 	}
 	return func(ctx context.Context, agentName, home string) ([]domain.MCPServer, domain.PermissionGate, string, func()) {
-		token, end := service.heartbeat.Runs.BeginScheduled()
+		token, end := service.heartbeat.Runs.BeginHeartbeat()
 		run := server
 		run.Token = token
-		gate := scheduler.NewRunGate(permissionTitles(mcp.ShortLivedTools(false)), permissionTitles(mcp.ShortLivedTools(true)), server.Name, rules(agentName, home), service.audit)
+		gate := scheduler.NewRunGate(permissionTitles(mcp.HeartbeatTools()), permissionTitles(mcp.ShortLivedTools(true)), server.Name, rules(agentName, home), service.audit)
 		told := ""
 		if note != nil {
 			told = note(ctx, agentName, home) + "\n\n"

@@ -35,6 +35,7 @@ func NewHandler(todos *TodoTools, messages *MessageTools, memories *MemoryTools,
 	}
 	resident := build(func(string) bool { return true }, followups)
 	scheduled := build(allowOnly(ShortLivedTools(false)), followups)
+	beating := build(allowOnly(HeartbeatTools()), followups)
 	none := build(func(string) bool { return false }, followups)
 	discussionAllows := func(name string) bool { return !slices.Contains(withheldFromDiscussion, name) }
 	serverOf := func(request *http.Request) *sdkmcp.Server {
@@ -53,6 +54,8 @@ func NewHandler(todos *TodoTools, messages *MessageTools, memories *MemoryTools,
 			return coworkerServer(environment.Version(), memories, general, *run.Coworker)
 		case run.Discussion:
 			return build(discussionAllows, followups.forAdvice(run.AdviceID))
+		case run.Heartbeat:
+			return beating
 		case run.FollowupID == 0:
 			return scheduled
 		default:
@@ -73,8 +76,8 @@ func allowOnly(names []string) func(string) bool {
 }
 
 // ShortLivedTools are the tools a short-lived agent session is offered: send_message and send_file, which carry its
-// result to the chat, the tools that only read, and, for a followup run, followup_complete. A schedule, heartbeat or
-// followup cannot be written from such a session.
+// result to the chat, the tools that only read, and, for a followup run, followup_complete. A schedule, heartbeat
+// checklist or followup cannot be written from such a session; a heartbeat run has HeartbeatTools.
 func ShortLivedTools(followupRun bool) []string {
 	tools := []string{
 		"send_message", "send_file",
@@ -85,6 +88,12 @@ func ShortLivedTools(followupRun bool) []string {
 		tools = append(tools, "followup_complete")
 	}
 	return tools
+}
+
+// HeartbeatTools are the tools a heartbeat run is offered: those of a scheduled run and the three of the heartbeat
+// checklist.
+func HeartbeatTools() []string {
+	return append(ShortLivedTools(false), "heartbeat_list", "heartbeat_add", "heartbeat_remove")
 }
 
 // withheldFromDiscussion are the tools an advice discussion is not offered: only the operator saves what an advice

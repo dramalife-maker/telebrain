@@ -296,3 +296,45 @@ func Test_Discussion_SessionCannotWriteMemories(t *testing.T) {
 		t.Fatalf("rows %v %v, published %v, tools after end %v", rows, err, publisher.Topics(), ended)
 	}
 }
+
+// Feature: 心跳回合
+//
+//	Scenario: 心跳執行的工具＝排程那組加心跳清單三工具；不能寫記憶或改待辦；排程不因此多工具（heartbeat: Heartbeat runs in its own short-lived session）
+//	  Given 提供心跳清單、待辦與記憶工具的 handler，心跳 token 與排程 token
+//	  When 各自 tools/list，心跳 token 呼叫 heartbeat_add、mytodo_update、memory_add；撤銷後再列
+//	  Then 心跳清單恰是排程清單加 heartbeat_add／heartbeat_list／heartbeat_remove；清單寫入成功；兩個寫入被拒；排程清單沒有心跳工具；撤銷後沒有工具
+//
+// spectra-scenario: heartbeat / Main session is untouched
+func Test_ShortLived_HeartbeatRunMayEditTheChecklist(t *testing.T) {
+	directory, runs := t.TempDir(), NewRunRegistry()
+	general := NewGeneralTools(nil, nil, nil, time.Now)
+	general.WithHeartbeat(directory)
+	handler := NewHandler(newToolsFixture(t, todo.ConnectorCatalog{}).tools, NewMessageTools(relay.New()), newMemoryToolsOnly(), newScheduleFixture(nil).tools, nil, general, nil, runs)
+	beat, end := runs.BeginHeartbeat()
+	scheduledToken, endScheduled := runs.BeginScheduled()
+	defer endScheduled()
+
+	offered := toolNames(t, postAs(t, handler, beat, listRequest))
+	scheduled := toolNames(t, postAs(t, handler, scheduledToken, listRequest))
+	added := postAs(t, handler, beat, callRequest("heartbeat_add", `{"text":"查部署"}`))
+	refused := []string{
+		postAs(t, handler, beat, callRequest("mytodo_update", `{"todo_id":1,"title":"x"}`)),
+		postAs(t, handler, beat, callRequest("memory_add", `{"content":"x","chat_id":"1001"}`)),
+	}
+	end()
+	ended := toolNames(t, postAs(t, handler, beat, listRequest))
+
+	want := append(slices.Clone(scheduled), "heartbeat_add", "heartbeat_list", "heartbeat_remove")
+	slices.Sort(want)
+	if !slices.Equal(offered, want) || slices.Contains(scheduled, "heartbeat_add") || slices.Contains(scheduled, "heartbeat_list") || len(ended) != 0 {
+		t.Fatalf("heartbeat %v\nwant %v\nafter end %v", offered, want, ended)
+	}
+	if content, err := os.ReadFile(filepath.Join(directory, "HEARTBEAT.md")); err != nil || !strings.Contains(string(content), "查部署") {
+		t.Fatalf("heartbeat_add: %s (checklist %q, %v)", added, content, err)
+	}
+	for _, answer := range refused {
+		if !strings.Contains(answer, `"error"`) {
+			t.Errorf("a write was not refused: %s", answer)
+		}
+	}
+}

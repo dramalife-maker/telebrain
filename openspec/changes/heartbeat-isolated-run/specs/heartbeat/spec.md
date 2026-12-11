@@ -40,7 +40,7 @@ The system SHALL run a heartbeat loop that, every `heartbeat.interval_minutes`, 
 
 ### Requirement: Heartbeat runs in its own short-lived session
 
-Each heartbeat run SHALL open a new agent session with the coordinator's agent, model and effort, in the coordinator's working directory, with the short-lived tool set of scheduled runs, SHALL prompt it once with the heartbeat prompt, and SHALL close it afterwards. A heartbeat run SHALL NOT prompt, open or register the main conversation's session.
+Each heartbeat run SHALL open a new agent session with the coordinator's agent, model and effort, in the coordinator's working directory, with the short-lived tool set of scheduled runs plus `heartbeat_list`, `heartbeat_add` and `heartbeat_remove`, SHALL prompt it once with the heartbeat prompt, and SHALL close it afterwards. A heartbeat run SHALL NOT prompt, open or register the main conversation's session.
 
 #### Scenario: Main session is untouched
 

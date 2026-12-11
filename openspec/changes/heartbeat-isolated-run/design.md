@@ -9,7 +9,7 @@
 
 ### 執行方式
 
-- 每次心跳 tick 開一個新的短命 session：agent／模型／effort 與協調者（brain.agent）相同、cwd 為協調者的工作目錄（與排程任務相同的 home 規則）、帶 MCP，工具組用排程任務的短命工具組（讀待辦、讀記憶、心跳清單工具等；不含寫記憶以外照排程規則）；提示沿用 `BuildPresetPrompt`／`BuildPrompt`，前面加一句「這是心跳檢查，不是對話；沒有要提醒的事就只回 HEARTBEAT_OK」。
+- 每次心跳 tick 開一個新的短命 session：agent／模型／effort 與協調者（brain.agent）相同、cwd 為協調者的工作目錄（與排程任務相同的 home 規則）、帶 MCP，工具組為排程任務的短命工具組（ShortLivedTools）再加 `heartbeat_list`、`heartbeat_add`、`heartbeat_remove`（擁有者 2026-12-11 選 A）；不開寫記憶、改待辦；提示沿用 `BuildPresetPrompt`／`BuildPrompt`，前面加一句「這是心跳檢查，不是對話；沒有要提醒的事就只回 HEARTBEAT_OK」。
 - 逾時沿用心跳現行逾時；逾時或失敗只記 log（「Heartbeat failures are logged only」不變）。
 - run kind 維持 `heartbeat`。
 - 不再呼叫主對話 slot，也不再因主對話忙碌跳過。
