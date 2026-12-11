@@ -6,99 +6,6 @@ Experimental, owner-confirmed sending of an Advice reply draft or clarification 
 
 ## Requirements
 
-### Requirement: Advice sending is an opt-in experiment
-
-The setting `features.advice_send` SHALL default to false. While it is false, the console and Mini App SHALL NOT show send or ask buttons and `POST /api/inbox/advice/{id}/send` SHALL answer 403 with `建議一鍵代發未開啟`. The settings page experimental section SHALL offer the switch with the explanation that messages are sent from the owner's account after confirmation.
-
-#### Scenario: Disabled by default
-
-- **GIVEN** fresh settings
-- **WHEN** the owner opens an Advice detail with a reply draft and questions
-- **THEN** no `送出` or `代問` button is shown
-- **AND** posting to the send API answers 403
-
-
-<!-- @trace
-source: advice-send
-updated: 2026-12-07
-code:
-  - AGENTS.md
-  - CHANGELOG.md
-  - application/inbox/command/advice_outbound.go
-  - application/inbox/command/advice_thread.go
-  - application/inbox/query/advice_send_feature.go
-  - application/settings/command/save_config.go
-  - application/settings/dto/dto.go
-  - cmd/rdbms/migrate/files/1796520000_create_advice_outbound.go
-  - cmd/rdbms/migrate/version.go
-  - cmd/server/providers.go
-  - cmd/server/wire.go
-  - cmd/server/wire_gen.go
-  - contract-tests/harness/console.go
-  - contract-tests/harness/fakefeed.go
-  - controllers/inbox/advice_outbound.go
-  - controllers/inbox/advice_send.go
-  - controllers/inbox/controller.go
-  - controllers/middleware/send_guard.go
-  - controllers/miniapp/controller.go
-  - controllers/settings/controller.go
-  - controllers/settings/dto/dto.go
-  - database/repository/inbox_advice_outbound.go
-  - docs/design/frontend.md
-  - docs/design/go-inbox-db.md
-  - domain/inbox/advice.go
-  - domain/inbox/advice_discussion.go
-  - domain/inbox/advice_outbound.go
-  - domain/settings/config.go
-  - domain/settings/registry.go
-  - domain/settings/testdata/first_run_config.json
-  - domain/userclient/userclient.go
-  - routers/console.go
-  - scripts/test-mini.cjs
-  - scripts/test-views.cjs
-  - services/events/tables.go
-  - services/inbox/advice.go
-  - services/inbox/discussion.go
-  - services/inbox/feed.go
-  - services/userclient/live.go
-  - services/userclient/send.go
-  - views/css/pages.css
-  - views/index.html
-  - views/js/inbox/send.js
-  - views/js/inbox/thread.js
-  - views/js/settings/form.js
-  - views/js/settings/readfirst.js
-  - views/js/shared/advice-send.js
-  - views/mini/api.js
-  - views/mini/inbox.js
-  - views/mini/index.html
-  - views/mini/mini.css
-  - views/mini/send.js
-  - views/mini/thread.js
-tests:
-  - application/inbox/query/advice_send_feature_test.go
-  - application/settings/unit_test/command/save_config_test.go
-  - cmd/rdbms/migrate/advice_outbound_test.go
-  - contract-tests/inbox_advice_send_test.go
-  - controllers/inbox/advice_send_test.go
-  - controllers/inbox/controller_test.go
-  - controllers/middleware/send_guard_test.go
-  - controllers/miniapp/controller_test.go
-  - controllers/settings/dto/dto_test.go
-  - database/repository/inbox_advice_outbound_test.go
-  - database/repository/inbox_advice_send_command_test.go
-  - domain/inbox/advice_discussion_test.go
-  - domain/settings/registry_test.go
-  - routers/miniapp_test.go
-  - services/events/tables_test.go
-  - services/inbox/advice_outbound_recover_test.go
-  - services/inbox/advice_photo_test.go
-  - services/inbox/advice_test.go
-  - services/inbox/feed_send_test.go
-  - services/userclient/send_test.go
--->
-
----
 ### Requirement: Send an Advice message from the owner's account
 
 With the feature on, `POST /api/inbox/advice/{id}/send` with `{text, origin_kind, question_index?}` SHALL accept only an Advice that is sent and neither dismissed nor resolved, and text that is non-empty after trimming, at most 4096 characters, and free of `[請填入`; otherwise it SHALL answer 400 without sending. It SHALL send the text through the user client to the Advice source chat (and topic when the source is a topic), replying to the counterpart's latest input message of that Advice when one exists. Every attempt SHALL be recorded in `inbox_advice_outbound` with origin `manual`, the text, destination, reply target, status (`sent` or `failed`), Telegram message id or error, and time. A Telegram flood wait SHALL answer 429 `Telegram 要求暫緩 N 秒再送`, a peer flood SHALL answer 429 `Telegram 暫時限制這個帳號發訊，請稍後再試`, an unavailable user client SHALL answer 503 `個人帳號未連線`, and other failures SHALL answer 502 `送出失敗`; failures SHALL NOT be retried automatically. A successful send SHALL answer `{ok: true, message_id}`. A request repeating an `idempotency_key` already used SHALL return the earlier result without sending again. The console route SHALL reject requests without an `Origin` header equal to the console origin or without the per-launch `X-Telebrain-Send-Token`, which SHALL be handed only to the console page and never to agent prompts or tools. Logs and stored errors SHALL contain error codes, not message text.
@@ -349,4 +256,59 @@ tests:
   - services/inbox/advice_test.go
   - services/inbox/feed_send_test.go
   - services/userclient/send_test.go
+-->
+
+---
+### Requirement: Advice sending is always available
+
+Advice sending SHALL be a built-in feature with no setting to turn it off. The console and Mini App SHALL show the send and ask buttons whenever their other conditions hold, and `POST /api/inbox/advice/{id}/send` SHALL NOT refuse a request because of a feature switch. The settings page SHALL NOT offer an advice-sending switch, and the settings API SHALL neither return nor store `features.advice_send`.
+
+#### Scenario: Buttons shown without any switch
+
+- **GIVEN** fresh settings
+- **WHEN** the owner opens an Advice detail with a reply draft and questions
+- **THEN** the `送出` and `代問` buttons are shown
+
+#### Scenario: No switch in settings
+
+- **WHEN** the owner opens the settings page
+- **THEN** the experimental section has no advice-sending switch
+
+#### Scenario: Stale setting row is removed
+
+- **GIVEN** a database whose app_settings holds `features.advice_send`
+- **WHEN** telebrain starts and applies migrations
+- **THEN** that row no longer exists
+
+<!-- @trace
+source: advice-send-builtin
+updated: 2026-12-11
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - application/inbox/command/advice_outbound.go
+  - application/inbox/command/advice_thread.go
+  - application/settings/command/save_config.go
+  - application/settings/dto/dto.go
+  - cmd/rdbms/migrate/files/1797000000_delete_advice_send_setting.go
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/providers.go
+  - cmd/server/wire.go
+  - cmd/server/wire_gen.go
+  - controllers/inbox/advice_send.go
+  - controllers/settings/controller.go
+  - controllers/settings/dto/dto.go
+  - docs/design/frontend.md
+  - domain/inbox/advice_outbound.go
+  - domain/settings/config.go
+  - domain/settings/registry.go
+  - routers/console.go
+  - scripts/test-mini.cjs
+  - scripts/test-views.cjs
+  - views/index.html
+  - views/js/settings/form.js
+  - views/mini/send.js
+tests:
+  - cmd/rdbms/migrate/advice_send_setting_test.go
+  - contract-tests/inbox_advice_send_test.go
 -->
