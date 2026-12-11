@@ -79,3 +79,19 @@ func Test_PhotoSection(t *testing.T) {
 		t.Fatalf("section without photos = %q", got)
 	}
 }
+
+// Feature: 限時照片不下載
+//
+//	Scenario: 限時照片在提示中列為限時照片（inbox-advice-images: Self-destructing photos are not downloaded）
+//	  Given 一張限時照片
+//	  When 組出圖片段落
+//	  Then 該行寫「限時照片（未下載）」，仍計入未載入張數
+//
+// spectra-scenario: inbox-advice-images / Timed photo is skipped
+func Test_PhotoSection_NamesASelfDestructingPhoto(t *testing.T) {
+	section := inbox.PhotoSection([]inbox.PromptPhoto{{MessageID: 506, From: "bob", SelfDestructing: true}})
+
+	if !strings.Contains(section, "- message 506 | from bob | 限時照片（未下載）\n") || !strings.Contains(section, "1 photo(s) were not loaded.") {
+		t.Fatalf("section %q", section)
+	}
+}

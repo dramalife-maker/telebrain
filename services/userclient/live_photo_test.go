@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"telebrain/domain/userclient"
+
 	"github.com/gotd/td/tg"
 )
 
@@ -148,8 +150,9 @@ func Test_FetchPhoto_SaysWhyThereIsNoPhoto_Table(t *testing.T) {
 		{"service message", &tg.MessageService{ID: 9, PeerID: own}, "message 9 is a service message"},
 		{"another dialog", photoMessage(9, &tg.PeerUser{UserID: 7}, threeSizes...), "message 9 belongs to another dialog (PeerUser{UserID:7})"},
 		{"replaced by a file", media(&tg.MessageMediaDocument{}), "message 9 carries no photo (*tg.MessageMediaDocument)"},
-		{"self-destructed, no photo", expiring(nil, 10), "message 9 is a self-destructing photo that is no longer available (ttl 10s)"},
-		{"self-destructed, empty photo", expiring(&tg.PhotoEmpty{ID: 5}, 10), "message 9 is a self-destructing photo that is no longer available (ttl 10s)"},
+		{"self-destructed, no photo", expiring(nil, 10), "message 9: the photo is self-destructing (ttl 10s)"},
+		{"self-destructed, empty photo", expiring(&tg.PhotoEmpty{ID: 5}, 10), "message 9: the photo is self-destructing (ttl 10s)"},
+		{"self-destructing, still there", expiring(&tg.Photo{ID: 5, Sizes: threeSizes}, 10), "message 9: the photo is self-destructing (ttl 10s)"},
 		{"empty photo", expiring(&tg.PhotoEmpty{ID: 5}, 0), "the photo of message 9 is no longer available"},
 	}
 	for _, testCase := range tests {
@@ -184,5 +187,27 @@ func Test_FetchPhoto_ReadsEveryResponseShape_Table(t *testing.T) {
 		if err != nil || len(api.locations) != 1 {
 			t.Fatalf("%s: err %v, downloads %d", name, err, len(api.locations))
 		}
+	}
+}
+
+// Feature: 限時照片不下載
+//
+//	Scenario: 照片還拿得到時，限時訊息一樣不下載，錯誤可被辨認（inbox-advice-images: Self-destructing photos are not downloaded）
+//	  Given 一則 ttl 10 秒、照片還在的訊息
+//	  When 下載
+//	  Then 回 ErrSelfDestructingPhoto，沒有發起下載、沒有檔案
+//
+// spectra-scenario: inbox-advice-images / Timed photo is skipped
+func Test_FetchPhoto_NeverDownloadsASelfDestructingPhoto(t *testing.T) {
+	message := photoMessage(9, &tg.PeerUser{UserID: botDialog}, threeSizes...)
+	message.Media.(*tg.MessageMediaPhoto).TTLSeconds = 10
+	api := &fakePhotos{response: messagesOf(message)}
+	path := filepath.Join(t.TempDir(), "9.jpg")
+
+	err := photoFetcher{api: api, peers: &peerBook{}}.fetch(t.Context(), botDialog, 9, tenMegabytes, path)
+
+	_, statErr := os.Stat(path)
+	if !errors.Is(err, userclient.ErrSelfDestructingPhoto) || len(api.locations) != 0 || !os.IsNotExist(statErr) {
+		t.Fatalf("err %v, downloads %d, stat %v", err, len(api.locations), statErr)
 	}
 }

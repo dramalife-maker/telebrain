@@ -80,12 +80,17 @@ type photoAccount struct {
 	offline bool
 	// broken makes every download fail for good.
 	broken bool
+	// timed are the messages whose photo has a self-destruct timer.
+	timed []int64
 }
 
 func (account *photoAccount) DownloadPhoto(_ context.Context, chatID, messageID, limit int64, path string) error {
 	account.asked = append(account.asked, messageID)
 	if account.offline {
 		return userclient.ErrNotConnected
+	}
+	if slices.Contains(account.timed, messageID) {
+		return fmt.Errorf("message %d: %w", messageID, userclient.ErrSelfDestructingPhoto)
 	}
 	if account.broken || chatID != adviceChatID || limit != 10<<20 {
 		return errors.New("the message has no photo")
@@ -386,5 +391,56 @@ func Test_AdviceRunner_Photos_RemovedWithTheirAdvice(t *testing.T) {
 	}
 	if got, want := files(t, root), []string{"2", "keep-me"}; !slices.Equal(got, want) {
 		t.Fatalf("folders = %v, want %v", got, want)
+	}
+}
+
+// Feature: 限時照片不下載
+//
+//	Scenario: 限時照片不建檔、不延後分析，提示列為限時照片；同批的一般照片照常下載（inbox-advice-images: Self-destructing photos are not downloaded）
+//	  Given 一批有一張一般照片與一張限時照片
+//	  When tick 一次
+//	  Then 當次就分析並送出；資料夾只有一般照片；限時那張沒有路徑、標為限時
+//
+// spectra-scenario: inbox-advice-images / Timed photo is skipped
+func Test_AdviceRunner_Photos_ASelfDestructingPhotoIsNotKeptOrWaitedFor(t *testing.T) {
+	fixture := newAdviceFixture(t)
+	account, root := fixture.withPhotos(t)
+	account.timed = []int64{506}
+	fixture.media(t, 505, 30, "photo")
+	fixture.media(t, 506, 29, "photo")
+
+	delivered := fixture.tick(t)
+
+	if delivered != 1 || len(fixture.script.photos) != 1 || !slices.Equal(files(t, filepath.Join(root, "1")), []string{"505.jpg"}) {
+		t.Fatalf("delivered %d, turns %d, files %v", delivered, len(fixture.script.photos), files(t, filepath.Join(root, "1")))
+	}
+	photos := fixture.script.photos[0]
+	if len(photos) != 2 || photos[0].Path == "" || photos[0].SelfDestructing || photos[1].Path != "" || !photos[1].SelfDestructing {
+		t.Fatalf("photos %+v", photos)
+	}
+}
+
+// Feature: 限時照片不下載
+//
+//	Scenario: 群組重新評估時新到的限時照片同樣不下載、不等待（inbox-advice-images: Self-destructing photos are not downloaded）
+//	  Given 一則已送出的建議，之後同話題來了一張限時照片
+//	  When tick
+//	  Then 當次就重新評估；那張沒有路徑、標為限時
+//
+// spectra-scenario: inbox-advice-images / Timed photo is skipped
+func Test_AdviceRunner_Photos_AReevaluationSkipsASelfDestructingPhoto(t *testing.T) {
+	fixture := newAdviceFixture(t)
+	account, _ := fixture.withPhotos(t)
+	turns := fixture.groupWithANewPhoto(t, account)
+	account.timed = []int64{605}
+
+	fixture.tick(t)
+
+	if len(*turns) != 1 {
+		t.Fatalf("turns %d", len(*turns))
+	}
+	photos := (*turns)[0]
+	if len(photos) != 2 || photos[0].MessageID != 501 || photos[0].Path == "" || photos[1].MessageID != 605 || photos[1].Path != "" || !photos[1].SelfDestructing {
+		t.Fatalf("photos %+v", photos)
 	}
 }

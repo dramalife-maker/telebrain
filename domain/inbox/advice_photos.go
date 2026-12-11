@@ -16,7 +16,8 @@ const (
 // PhotoDownloader downloads the photos of captured messages through the user account.
 type PhotoDownloader interface {
 	// DownloadPhoto writes the photo of message messageID of chat chatID to path; it fails, writing nothing, for a photo
-	// over limit bytes and while the account is not connected.
+	// over limit bytes, for a self-destructing one (userclient.ErrSelfDestructingPhoto) and while the account is not
+	// connected.
 	DownloadPhoto(ctx context.Context, chatID, messageID, limit int64, path string) error
 }
 
@@ -43,6 +44,8 @@ type PromptPhoto struct {
 	Date string
 	// Path is the absolute path of the file; blank when the photo was not loaded.
 	Path string
+	// SelfDestructing is true for a photo that was not loaded because its message has a self-destruct timer.
+	SelfDestructing bool
 }
 
 // PhotoPaths are the files of the loaded photos, in order.
@@ -80,7 +83,11 @@ func PhotoSection(photos []PromptPhoto) string {
 		}
 		if photo.Path == "" {
 			missing++
-			section.WriteString(" | not loaded\n")
+			state := "not loaded"
+			if photo.SelfDestructing {
+				state = "限時照片（未下載）"
+			}
+			section.WriteString(" | " + state + "\n")
 			continue
 		}
 		fmt.Fprintf(&section, " | %s\n", photo.Path)

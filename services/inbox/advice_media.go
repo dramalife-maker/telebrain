@@ -58,6 +58,15 @@ func transientDownload(err error) bool {
 	return errors.Is(err, userclient.ErrNotConnected) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
 }
 
+// selfDestructing reports a photo that is not loaded because its message has a self-destruct timer.
+func selfDestructing(ctx context.Context, messageID int64, err error) bool {
+	if !errors.Is(err, userclient.ErrSelfDestructingPhoto) {
+		return false
+	}
+	slog.InfoContext(ctx, "a self-destructing photo is not downloaded", "message", messageID)
+	return true
+}
+
 // batchPhotos downloads the photos of the messages of a batch into its folder, newest first, until it holds
 // MaxAdvicePhotos, and returns every one of them, oldest first, with the file of the ones it holds. unavailable is a
 // transient failure of one of the downloads.
@@ -80,6 +89,7 @@ func (runner *AdviceRunner) batchPhotos(ctx context.Context, batch domain.Advice
 	for _, photo := range stored {
 		paths[photo.MessageID] = photo.Path
 	}
+	timed := map[int64]bool{}
 	for _, record := range slices.Backward(records) {
 		if len(paths) >= domain.MaxAdvicePhotos {
 			break
@@ -88,6 +98,10 @@ func (runner *AdviceRunner) batchPhotos(ctx context.Context, batch domain.Advice
 			continue
 		}
 		path, err := download(ctx, runner.Account, record.ChatID, record.MessageID, runner.Photos.folder(batch.ID))
+		if selfDestructing(ctx, record.MessageID, err) {
+			timed[record.MessageID] = true
+			continue
+		}
 		if err != nil {
 			slog.WarnContext(ctx, "could not download a photo of an advice", "advice", batch.ID, "message", record.MessageID, "error", err)
 			if transientDownload(err) {
@@ -99,7 +113,9 @@ func (runner *AdviceRunner) batchPhotos(ctx context.Context, batch domain.Advice
 	}
 	photos = make([]domain.PromptPhoto, 0, len(records))
 	for _, record := range records {
-		photos = append(photos, promptPhoto(record, paths[record.MessageID]))
+		photo := promptPhoto(record, paths[record.MessageID])
+		photo.SelfDestructing = timed[record.MessageID]
+		photos = append(photos, photo)
 	}
 	return photos, unavailable
 }
@@ -137,12 +153,16 @@ func (runner *AdviceRunner) groupPhotos(ctx context.Context, members []domain.Ad
 	if err != nil {
 		slog.WarnContext(ctx, "could not stage the photos of a group", "error", err)
 	}
-	staged := map[int64]string{}
+	staged, timed := map[int64]string{}, map[int64]bool{}
 	for _, record := range slices.Backward(arrived) {
 		if err != nil || len(staged) >= domain.MaxAdvicePhotos {
 			break
 		}
 		path, failure := download(ctx, runner.Account, record.ChatID, record.MessageID, folder)
+		if selfDestructing(ctx, record.MessageID, failure) {
+			timed[record.MessageID] = true
+			continue
+		}
 		if failure != nil {
 			slog.WarnContext(ctx, "could not download a photo of a group", "message", record.MessageID, "error", failure)
 			if transientDownload(failure) {
@@ -153,7 +173,9 @@ func (runner *AdviceRunner) groupPhotos(ctx context.Context, members []domain.Ad
 		staged[record.MessageID] = path
 	}
 	for _, record := range arrived {
-		photos = append(photos, promptPhoto(record, staged[record.MessageID]))
+		photo := promptPhoto(record, staged[record.MessageID])
+		photo.SelfDestructing = timed[record.MessageID]
+		photos = append(photos, photo)
 	}
 	if err != nil {
 		return photos, keep, done, nil

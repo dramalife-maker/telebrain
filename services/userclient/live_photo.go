@@ -89,12 +89,12 @@ func photoOf(message *tg.Message) (*tg.Photo, error) {
 	if !isPhoto {
 		return nil, fmt.Errorf("message %d carries no photo (%T)", message.ID, message.Media)
 	}
+	// a self-destructing photo is never downloaded, whether or not Telegram still hands it out
+	if media.TTLSeconds > 0 {
+		return nil, fmt.Errorf("message %d: %w (ttl %ds)", message.ID, userclient.ErrSelfDestructingPhoto, media.TTLSeconds)
+	}
 	if photo, found := media.Photo.(*tg.Photo); found {
 		return photo, nil
-	}
-	// Telegram drops the photo of a self-destructing message once it has been viewed or its time ran out
-	if media.TTLSeconds > 0 {
-		return nil, fmt.Errorf("message %d is a self-destructing photo that is no longer available (ttl %ds)", message.ID, media.TTLSeconds)
 	}
 	return nil, fmt.Errorf("the photo of message %d is no longer available", message.ID)
 }

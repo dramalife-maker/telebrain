@@ -212,6 +212,9 @@ func (*PeerFloodError) Error() string { return "Telegram 暫時限制這個帳�
 // ErrNotConnected is a request that needs the live connection of the user account while there is none.
 var ErrNotConnected = errors.New("the user client is not connected")
 
+// ErrSelfDestructingPhoto is the photo of a message with a self-destruct timer, which is never downloaded.
+var ErrSelfDestructingPhoto = errors.New("the photo is self-destructing")
+
 // Sender sends messages from the user account.
 type Sender interface {
 	// SendText sends text from the account to dialog chatID (a Bot API dialog id), into forum topic topicID when it is
