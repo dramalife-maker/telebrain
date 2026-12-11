@@ -41,9 +41,9 @@ const (
 	// chineseNumerals are the characters a number is spelled with, the formal and simplified forms included.
 	chineseNumerals = `〇○零一二三四五六七八九十百千萬億兆两兩幺壹貳參叁叄肆伍陸柒捌玖拾佰仟万亿贰陆`
 	// currencyMarks name a currency or a unit of money wherever they stand.
-	currencyMarks = `美元|美金|新台幣|新臺幣|台幣|臺幣|日圓|日幣|人民幣|港幣|歐元|英鎊|百萬|元|圓|塊|萬|千|\$|¥|€|£`
+	currencyMarks = `美元|美金|新台幣|新臺幣|台幣|臺幣|日圓|日幣|人民幣|港幣|歐元|英鎊|百萬|元|圓|円|塊|萬|千|\$|¥|€|£`
 	// currencyCodes are currency names written in Latin letters, which must not continue another word.
-	currencyCodes = `USD|NTD|NT|TWD|RMB|JPY|EUR|HKD`
+	currencyCodes = `USD|NTD|NT|TWD|RMB|JPY|EUR|HKD|USDT|USDC|BTC|ETH|bucks?|dollars?`
 	// anyNumber is a digit or a Chinese numeral.
 	anyNumber = `[\p{Nd}` + chineseNumerals + `]`
 	// topLevelDomains are the endings a bare name is taken for a domain with.
