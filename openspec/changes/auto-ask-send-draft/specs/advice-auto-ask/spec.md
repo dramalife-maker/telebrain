@@ -71,6 +71,22 @@ Right before sending the system SHALL re-read `features.advice_auto_ask` and rec
 **Migration**: 由「Reply draft is strictly checked before an automatic send」取代。
 
 ## ADDED Requirements
+### Requirement: Drafts that may be sent automatically see only their own chat
+
+When the source chat of an advice batch allows automatic asking, the prompts that write or update its reply draft (initial analysis, re-evaluation and group re-evaluation) SHALL contain, besides the batch's own input and the owner's own blocks (owner identity, habits), only suggestions from the same source chat; open or recently dismissed suggestions of other chats SHALL NOT be included, so such batches are never marked duplicates of another chat's suggestion. Chats that do not allow automatic asking SHALL keep the current prompts.
+
+#### Scenario: Other chats' suggestions are left out
+
+- **GIVEN** chat -100 allows automatic asking and chat -200 has open suggestion A-30
+- **WHEN** a batch from chat -100 is analysed
+- **THEN** the analysis prompt does not contain A-30 or any text from chat -200
+
+#### Scenario: Chats without automatic asking are unchanged
+
+- **GIVEN** chat -300 does not allow automatic asking
+- **WHEN** a batch from chat -300 is analysed
+- **THEN** the prompt lists open suggestions of all chats as before
+
 
 ### Requirement: Reply draft is strictly checked before an automatic send
 
