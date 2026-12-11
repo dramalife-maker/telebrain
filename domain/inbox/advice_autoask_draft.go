@@ -2,6 +2,7 @@ package inbox
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -26,43 +27,130 @@ const PlaceholderMark = "[請填入"
 // AutoDraftMaxChars is the longest draft that is sent without the owner.
 const AutoDraftMaxChars = 500
 
-var (
-	// digitRun is digits with at most a single space or hyphen between two of them.
-	digitRun = regexp.MustCompile(`\p{Nd}(?:[ \-]?\p{Nd})*`)
-	// wholeDate is a year-month-day date written with hyphens.
-	wholeDate = regexp.MustCompile(`^(?:19|20)\d\d-(?:1[0-2]|0?[1-9])-(?:3[01]|[12]\d|0?[1-9])$`)
+// The sizes from which the digits of a draft are taken for a phone, account or order number.
+const (
+	// digitsMax counts the Arabic digits of the whole draft, dates and times aside.
+	digitsMax = 5
+	// numeralsMax counts Chinese numerals in a row, and the digits of a group mixing them with Arabic ones.
+	numeralsMax = 4
 )
 
-// withoutDates replaces each date that stands on its own among the digits, which is no long number.
+const (
+	// chineseNumerals are the characters a number is spelled with, the formal and simplified forms included.
+	chineseNumerals = `〇○零一二三四五六七八九十百千萬億兆两兩幺壹貳參叁叄肆伍陸柒捌玖拾佰仟万亿贰陆`
+	// currencyMarks name a currency or a unit of money wherever they stand.
+	currencyMarks = `美元|美金|新台幣|新臺幣|台幣|臺幣|日圓|日幣|人民幣|港幣|歐元|英鎊|百萬|元|塊|萬|千|\$|¥|€|£`
+	// currencyCodes are currency names written in Latin letters, which must not continue another word.
+	currencyCodes = `USD|NTD|NT|TWD|RMB|JPY|EUR|HKD`
+	// anyNumber is a digit or a Chinese numeral.
+	anyNumber = `[\p{Nd}` + chineseNumerals + `]`
+	// topLevelDomains are the endings a bare name is taken for a domain with.
+	topLevelDomains = `com|net|org|io|tw|cn|jp|hk|sg|us|uk|me|co|app|dev|ai|xyz|info|biz|ly|gg|edu|gov`
+)
+
+var (
+	// dateOrTime is a year-month-day date or an HH:MM time of day.
+	dateOrTime = regexp.MustCompile(`(?:19|20)\d\d[-/.](?:1[0-2]|0?[1-9])[-/.](?:3[01]|[12]\d|0?[1-9])|(?:2[0-3]|[01]?\d):[0-5]\d`)
+	// numeralRun is Chinese numerals in a row, spaces aside.
+	numeralRun = regexp.MustCompile(`[` + chineseNumerals + `](?:\s*[` + chineseNumerals + `])*`)
+	// numberGroup is digits and Chinese numerals with no other letter between them.
+	numberGroup = regexp.MustCompile(anyNumber + `(?:[^\p{L}]*` + anyNumber + `)*`)
+
+	handlePattern = regexp.MustCompile(`@[A-Za-z0-9_]|(?i)[(\[]\s*at\s*[)\]]`)
+	// emailPattern is looked for in the spelled-out readings of the text only.
+	emailPattern = regexp.MustCompile(`(?i)[a-z0-9_]@(?:[a-z0-9-]+\.)+(?:` + topLevelDomains + `)`)
+	// a scheme, a www or t.me prefix, a name followed by a path, or a name under a common top level domain
+	linkPattern = regexp.MustCompile(`(?i)https?://|www\.|t\.me/|[a-z0-9-]+\.[a-z]{2,}/|[a-z0-9-]+\.(?:` + topLevelDomains + `)\b`)
+
+	spelledAt  = regexp.MustCompile(`(?i)\(\s*at\s*\)|\[\s*at\s*\]|\s+at\s+`)
+	spelledDot = regexp.MustCompile(`(?i)\(\s*dot\s*\)|\[\s*dot\s*\]|\s+dot\s+`)
+	spacedDot  = regexp.MustCompile(`[\s\p{Z}]*\.[\s\p{Z}]*`)
+	anySpace   = regexp.MustCompile(`[\s\p{Z}]+`)
+
+	// a currency mark or code next to a number, on either side
+	moneyPattern = regexp.MustCompile(`(?i)(?:` + currencyMarks + `|\b(?:` + currencyCodes + `))\s*` + anyNumber +
+		`|` + anyNumber + `\s*(?:` + currencyMarks + `|(?:` + currencyCodes + `)\b)`)
+)
+
+// addressReadings are the readings of the text an address is looked for in: with at and dot spelled out turned into
+// their signs and the ideographic full stop into a dot, once without the spaces around dots and once without any space.
+func addressReadings(text string) []string {
+	spelled := spelledDot.ReplaceAllString(spelledAt.ReplaceAllString(text, "@"), ".")
+	spelled = strings.ReplaceAll(spelled, "。", ".")
+	return []string{spacedDot.ReplaceAllString(spelled, "."), anySpace.ReplaceAllString(spelled, "")}
+}
+
+func hasHandle(text string) bool {
+	return handlePattern.MatchString(text) || slices.ContainsFunc(addressReadings(text), emailPattern.MatchString)
+}
+
+func hasLink(text string) bool {
+	return linkPattern.MatchString(text) || slices.ContainsFunc(addressReadings(text), linkPattern.MatchString)
+}
+
+// withoutDates replaces each date or time that no further digit touches, so their digits are not counted.
 func withoutDates(text string) string {
-	return digitRun.ReplaceAllStringFunc(text, func(run string) string {
-		words := strings.Split(run, " ")
-		for index, word := range words {
-			if wholeDate.MatchString(word) {
-				words[index] = "日期"
+	var kept strings.Builder
+	end := 0
+	for _, found := range dateOrTime.FindAllStringIndex(text, -1) {
+		before, _ := utf8.DecodeLastRuneInString(text[:found[0]])
+		after, _ := utf8.DecodeRuneInString(text[found[1]:])
+		if unicode.IsDigit(before) || unicode.IsDigit(after) {
+			continue
+		}
+		kept.WriteString(text[end:found[0]])
+		kept.WriteString("日")
+		end = found[1]
+	}
+	kept.WriteString(text[end:])
+	return kept.String()
+}
+
+// hasLongNumber counts instead of reading how the number is separated: the digits of the whole text, Chinese numerals in
+// a row, and the digits of each group mixing both.
+func hasLongNumber(text string) bool {
+	read := withoutDates(text)
+	digits := func(part string) (arabic, chinese int) {
+		for _, character := range part {
+			switch {
+			case unicode.IsDigit(character):
+				arabic++
+			case strings.ContainsRune(chineseNumerals, character):
+				chinese++
 			}
 		}
-		return strings.Join(words, " ")
+		return arabic, chinese
+	}
+	if arabic, _ := digits(read); arabic >= digitsMax {
+		return true
+	}
+	if slices.ContainsFunc(numeralRun.FindAllString(read, -1), func(run string) bool {
+		_, chinese := digits(run)
+		return chinese >= numeralsMax
+	}) {
+		return true
+	}
+	return slices.ContainsFunc(numberGroup.FindAllString(read, -1), func(group string) bool {
+		arabic, chinese := digits(group)
+		return arabic > 0 && chinese > 0 && arabic+chinese >= numeralsMax
 	})
 }
 
-// autoDraftRules are tried in this order on the normalized draft; the first that matches names the refusal.
+// autoDraftRules are tried in this order on the normalized draft; the first that holds names the refusal.
 var autoDraftRules = []struct {
-	code    string
-	pattern *regexp.Regexp
+	code  string
+	holds func(text string) bool
 }{
-	{AutoDraftHandle, regexp.MustCompile(`@[A-Za-z0-9_]`)},
-	// a scheme, a www or t.me prefix, a name followed by a path, or a name under a common top level domain
-	{AutoDraftLink, regexp.MustCompile(`(?i)https?://|www\.|t\.me/|[a-z0-9-]+\.[a-z]{2,}/|[a-z0-9-]+\.(?:com|net|org|io|tw|cn|jp|hk|sg|us|uk|me|co|app|dev|ai|xyz|info|biz|ly|gg|edu|gov)\b`)},
-	// five or more digits, a single space or hyphen allowed between two of them; read without the dates
-	{AutoDraftLongNumber, regexp.MustCompile(`\p{Nd}(?:[ \-]?\p{Nd}){4,}`)},
-	// a currency symbol or word next to a number
-	{AutoDraftMoney, regexp.MustCompile(`(?i)(?:\$|¥|\b(?:NT\$?|NTD|USD|US\$|RMB))\s?\p{Nd}|\p{Nd}\s?(?:元(?:[^老]|$)|塊|\$|¥|(?:NT\$?|NTD|USD|RMB)\b)`)},
+	{AutoDraftHandle, hasHandle},
+	{AutoDraftLink, hasLink},
+	{AutoDraftLongNumber, hasLongNumber},
+	{AutoDraftMoney, moneyPattern.MatchString},
 }
 
 // CheckAutoDraft decides whether a reply draft may be sent without the owner; it returns the empty string or the reason
 // code. The checks read the draft normalized (NFKC), without format characters such as zero-width spaces, and trimmed,
-// so disguised digits, at-signs and currency signs are seen for what they are.
+// so disguised digits, at-signs and currency signs are seen for what they are. A doubtful draft is refused: the owner is
+// told and can send it.
 func CheckAutoDraft(draft string) string {
 	text := strings.TrimSpace(strings.Map(func(character rune) rune {
 		if unicode.Is(unicode.Cf, character) {
@@ -79,11 +167,7 @@ func CheckAutoDraft(draft string) string {
 		return AutoDraftPlaceholder
 	}
 	for _, rule := range autoDraftRules {
-		subject := text
-		if rule.code == AutoDraftLongNumber {
-			subject = withoutDates(text)
-		}
-		if rule.pattern.MatchString(subject) {
+		if rule.holds(text) {
 			return rule.code
 		}
 	}
