@@ -1609,24 +1609,16 @@
     background: var(--surface);
   }
   .qa-field textarea { resize: vertical; }
-  .qa-seg {
-    display: flex;
-    gap: 8px;
-  }
+  /* .qa-seg 必須與編輯視窗的 .todo-editor-seg 同樣式 */
+  .qa-seg { display: flex; border: 1px solid var(--input-border); border-radius: var(--radius-input); overflow: hidden; }
   .qa-seg button {
-    font-size: 14px;
-    padding: 8px 16px;
-    border: 1px solid var(--input-border);
-    border-radius: var(--radius-button);
-    background: var(--surface);
-    color: var(--text);
-    cursor: pointer;
+    flex: 1; min-width: 0; margin: 0; padding: 8px 0; border: 0; border-radius: 0; border-right: 1px solid var(--input-border);
+    background: var(--surface); color: var(--text); font: inherit; font-size: var(--font-secondary); cursor: pointer;
   }
-  .qa-seg button[aria-pressed="true"] {
-    border-color: var(--primary);
-    background: var(--primary);
-    color: var(--surface);
-  }
+  .qa-seg button:last-child { border-right: 0; }
+  .qa-seg button[aria-pressed="true"] { font-weight: 600; background: var(--selected); }
+  .qa-seg button[data-status="open"][aria-pressed="true"] { background: var(--todo-open-bg); color: var(--todo-open-fg); }
+  .qa-seg button[data-status="doing"][aria-pressed="true"] { background: var(--todo-doing-bg); color: var(--todo-doing-fg); }
   @media (max-width: 420px) {
     .qa-row { grid-template-columns: 1fr; }
   }
