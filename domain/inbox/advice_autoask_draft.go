@@ -33,13 +33,15 @@ const (
 	digitsMax = 5
 	// numeralsMax counts Chinese numerals in a row, and the digits of a group mixing them with Arabic ones.
 	numeralsMax = 4
+	// datesMax is how many dates and times of a draft are left out of the digit count.
+	datesMax = 2
 )
 
 const (
 	// chineseNumerals are the characters a number is spelled with, the formal and simplified forms included.
 	chineseNumerals = `〇○零一二三四五六七八九十百千萬億兆两兩幺壹貳參叁叄肆伍陸柒捌玖拾佰仟万亿贰陆`
 	// currencyMarks name a currency or a unit of money wherever they stand.
-	currencyMarks = `美元|美金|新台幣|新臺幣|台幣|臺幣|日圓|日幣|人民幣|港幣|歐元|英鎊|百萬|元|塊|萬|千|\$|¥|€|£`
+	currencyMarks = `美元|美金|新台幣|新臺幣|台幣|臺幣|日圓|日幣|人民幣|港幣|歐元|英鎊|百萬|元|圓|塊|萬|千|\$|¥|€|£`
 	// currencyCodes are currency names written in Latin letters, which must not continue another word.
 	currencyCodes = `USD|NTD|NT|TWD|RMB|JPY|EUR|HKD`
 	// anyNumber is a digit or a Chinese numeral.
@@ -51,6 +53,10 @@ const (
 var (
 	// dateOrTime is a year-month-day date or an HH:MM time of day.
 	dateOrTime = regexp.MustCompile(`(?:19|20)\d\d[-/.](?:1[0-2]|0?[1-9])[-/.](?:3[01]|[12]\d|0?[1-9])|(?:2[0-3]|[01]?\d):[0-5]\d`)
+	// adverb is 萬一 or 千萬; beforeAmount and afterAmount tell whether a number or currency touches one.
+	adverb       = regexp.MustCompile(`萬一|千萬`)
+	beforeAmount = regexp.MustCompile(`(?i)(?:` + anyNumber + `|` + currencyMarks + `|\b(?:` + currencyCodes + `))\s*$`)
+	afterAmount  = regexp.MustCompile(`(?i)^\s*(?:` + anyNumber + `|` + currencyMarks + `|(?:` + currencyCodes + `)\b)`)
 	// numeralRun is Chinese numerals in a row, spaces aside.
 	numeralRun = regexp.MustCompile(`[` + chineseNumerals + `](?:\s*[` + chineseNumerals + `])*`)
 	// numberGroup is digits and Chinese numerals with no other letter between them.
@@ -88,22 +94,38 @@ func hasLink(text string) bool {
 	return linkPattern.MatchString(text) || slices.ContainsFunc(addressReadings(text), linkPattern.MatchString)
 }
 
-// withoutDates replaces each date or time that no further digit touches, so their digits are not counted.
-func withoutDates(text string) string {
+// masked replaces by mask the matches of pattern that alone accepts, given the text before and after each, at most limit
+// of them; a negative limit is none.
+func masked(text string, pattern *regexp.Regexp, mask string, limit int, alone func(before, after string) bool) string {
 	var kept strings.Builder
 	end := 0
-	for _, found := range dateOrTime.FindAllStringIndex(text, -1) {
-		before, _ := utf8.DecodeLastRuneInString(text[:found[0]])
-		after, _ := utf8.DecodeRuneInString(text[found[1]:])
-		if unicode.IsDigit(before) || unicode.IsDigit(after) {
+	for _, found := range pattern.FindAllStringIndex(text, -1) {
+		if limit == 0 || !alone(text[:found[0]], text[found[1]:]) {
 			continue
 		}
+		limit--
 		kept.WriteString(text[end:found[0]])
-		kept.WriteString("日")
+		kept.WriteString(mask)
 		end = found[1]
 	}
 	kept.WriteString(text[end:])
 	return kept.String()
+}
+
+// withoutDates takes the first dates and times that no further digit touches out of the digit count.
+func withoutDates(text string) string {
+	return masked(text, dateOrTime, "日", datesMax, func(before, after string) bool {
+		last, _ := utf8.DecodeLastRuneInString(before)
+		first, _ := utf8.DecodeRuneInString(after)
+		return !unicode.IsDigit(last) && !unicode.IsDigit(first)
+	})
+}
+
+// withoutAdverbs takes out 萬一 and 千萬 where they are words, no number or currency touching them.
+func withoutAdverbs(text string) string {
+	return masked(text, adverb, "若", -1, func(before, after string) bool {
+		return !beforeAmount.MatchString(before) && !afterAmount.MatchString(after)
+	})
 }
 
 // hasLongNumber counts instead of reading how the number is separated: the digits of the whole text, Chinese numerals in
@@ -166,6 +188,7 @@ func CheckAutoDraft(draft string) string {
 	case strings.Contains(text, PlaceholderMark):
 		return AutoDraftPlaceholder
 	}
+	text = withoutAdverbs(text)
 	for _, rule := range autoDraftRules {
 		if rule.holds(text) {
 			return rule.code
