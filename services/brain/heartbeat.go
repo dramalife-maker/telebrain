@@ -2,70 +2,86 @@ package brain
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"strconv"
 
 	domain "telebrain/domain/agent"
 	"telebrain/domain/chat"
 	"telebrain/domain/heartbeat"
+	"telebrain/domain/relay"
 )
 
-// RunHeartbeat runs one heartbeat turn on the main conversation, the session the user talks to. It sends no placeholder; a
-// reply is sent unless it is HEARTBEAT_OK or nothing at all. A session that is answering a message is not disturbed.
-// A failure is only logged.
+const heartbeatPreamble = "這是心跳檢查，不是對話；沒有要提醒的事就只回 HEARTBEAT_OK。"
+
+// RunHeartbeat runs one heartbeat in a session of its own, opened for this run and closed after it, and sends what it
+// says to the main conversation unless it is HEARTBEAT_OK or nothing at all. It does not touch the session of the
+// conversation. A run that comes while one is not finished is skipped. A failure is only logged.
 func (brain *Brain) RunHeartbeat(ctx context.Context, text string) heartbeat.Outcome {
-	chatID := strconv.FormatInt(brain.options.GroupID, 10)
-	var threadID *string
+	if !brain.beating.TryLock() {
+		slog.InfoContext(ctx, "heartbeat skipped, the previous one is still running")
+		return heartbeat.Busy
+	}
+	defer brain.beating.Unlock()
+	chatID, threadID := brain.homeConversation()
+	reply, err := brain.heartbeatReply(ctx, chatID, text)
+	if err != nil {
+		slog.ErrorContext(ctx, "heartbeat turn failed", "chat_id", chatID, "error", err)
+		return heartbeat.Failed
+	}
+	if (reply.text == noReplyFallback && len(reply.files) == 0) || heartbeat.IsSilentReply(reply.text, len(reply.files) > 0) {
+		return heartbeat.Silent
+	}
+	return brain.deliverHeartbeat(ctx, chatID, threadID, reply)
+}
+
+// homeConversation is the conversation the heartbeat reports to.
+func (brain *Brain) homeConversation() (chatID string, threadID *string) {
+	chatID = strconv.FormatInt(brain.options.GroupID, 10)
 	if brain.options.HomeThreadID != nil {
 		thread := strconv.FormatInt(*brain.options.HomeThreadID, 10)
 		threadID = &thread
 	}
-	if brain.Busy(chatID, threadID) {
-		return heartbeat.Busy
-	}
-	active, err := brain.ensureSlot(ctx, chatID, threadID, false)
-	if err != nil {
-		slog.ErrorContext(ctx, "heartbeat could not get the main session", "chat_id", chatID, "error", err)
-		return heartbeat.Failed
-	}
-	outcome, timedOut := brain.heartbeatTurn(ctx, active, chatID, threadID, text)
-	if timedOut {
-		brain.removeSlot(ctx, chatID, threadID)
-		if _, err := brain.ensureSlot(ctx, chatID, threadID, true); err != nil {
-			slog.ErrorContext(ctx, "could not reopen the main session after a timeout", "chat_id", chatID, "error", err)
-		}
-	}
-	return outcome
+	return chatID, threadID
 }
 
-// heartbeatTurn prompts the session while holding its turn; timedOut is true when the prompt timed out.
-func (brain *Brain) heartbeatTurn(ctx context.Context, active *slot, chatID string, threadID *string, text string) (outcome heartbeat.Outcome, timedOut bool) {
-	if !active.turn.TryLock() {
-		return heartbeat.Busy, false
+// heartbeatReply opens the session of a heartbeat run with the agent of the brain, prompts it once and closes it. The
+// reply is what the agent queued with send_message, else what it streamed.
+func (brain *Brain) heartbeatReply(ctx context.Context, chatID, text string) (resolvedReply, error) {
+	agentName := brain.options.Brain.Agent
+	resolved, err := brain.options.Resolver.Resolve(ctx, agentName)
+	if err != nil {
+		return resolvedReply{}, err
 	}
-	defer active.turn.Unlock()
-	active.mutex.Lock()
-	active.streamed, active.isStreaming = nil, true
-	active.mutex.Unlock()
-	_, promptErr := active.session.Prompt(domain.WithRunKind(ctx, domain.RunHeartbeat), text)
-	brain.syncRecord(ctx, active)
+	home, err := brain.options.Home(agentName)
+	if err != nil {
+		return resolvedReply{}, err
+	}
+	servers, gate, note, end := brain.options.MCPServers, brain.options.Gate, "", func() {}
+	if brain.options.HeartbeatAccess != nil {
+		servers, gate, note, end = brain.options.HeartbeatAccess(ctx, agentName, home)
+	}
+	defer end()
+	active := &slot{cwd: home, isStreaming: true}
+	opened, err := resolved.Backend.Open(ctx, domain.OpenOptions{
+		Cwd: home, Mode: domain.ModeAuto, Gate: gate, AskBeforeEveryTool: domain.AsksBeforeEveryTool(resolved),
+		Model: resolved.Model, Effort: resolved.Effort, MCPServers: servers,
+		OnEvent: func(event domain.Event) { active.onEvent(context.WithoutCancel(ctx), event) },
+	})
+	if err != nil {
+		return resolvedReply{}, err
+	}
+	replyThread := relay.HeartbeatThread
+	// what a former run queued and never delivered is not the reply of this one
+	brain.options.Replies.Pop(chatID, &replyThread)
+	prompt := Tag(chat.IncomingMessage{ConversationID: chatID, ThreadID: &replyThread}) + heartbeatPreamble + "\n\n" + note + text
+	_, promptErr := opened.Prompt(domain.WithRunKind(ctx, domain.RunHeartbeat), prompt)
+	if err := opened.Close(context.WithoutCancel(ctx)); err != nil {
+		slog.WarnContext(ctx, "could not close the heartbeat session", "error", err)
+	}
 	if promptErr != nil {
-		active.mutex.Lock()
-		active.streamed, active.isStreaming = nil, false
-		active.mutex.Unlock()
-		slog.ErrorContext(ctx, "heartbeat turn failed", "chat_id", chatID, "error", promptErr)
-		var timeout *domain.TimeoutError
-		return heartbeat.Failed, errors.As(promptErr, &timeout) && timeout.Phase == domain.PhasePrompt
+		return resolvedReply{}, promptErr
 	}
-	resolved := brain.takeReply(chatID, threadID, active)
-	active.mutex.Lock()
-	active.isStreaming = false
-	active.mutex.Unlock()
-	if (resolved.text == noReplyFallback && len(resolved.files) == 0) || heartbeat.IsSilentReply(resolved.text, len(resolved.files) > 0) {
-		return heartbeat.Silent, false
-	}
-	return brain.deliverHeartbeat(ctx, chatID, threadID, resolved), false
+	return brain.takeReply(chatID, &replyThread, active), nil
 }
 
 // deliverHeartbeat sends the reply and then its files to the main conversation; Failed when anything could not be sent.
@@ -79,6 +95,8 @@ func (brain *Brain) deliverHeartbeat(ctx context.Context, chatID string, threadI
 	if _, err := messenger.Send(ctx, chat.SendRequest{ChatID: chatID, ThreadID: threadID, Text: text, Format: reply.format}); err != nil {
 		slog.ErrorContext(ctx, "heartbeat could not send its reply", "error", err)
 		outcome = heartbeat.Failed
+	} else {
+		brain.noteReminder(reply.text)
 	}
 	for _, file := range reply.files {
 		err := errNoFileSender

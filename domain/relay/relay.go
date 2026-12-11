@@ -53,6 +53,10 @@ func AdviceThread(adviceID int64) string {
 	return adviceThreadPrefix + strconv.FormatInt(adviceID, 10)
 }
 
+// HeartbeatThread is the thread id the reply of a heartbeat run is queued under; like the reply of an advice discussion
+// it is only ever found under its own thread id.
+const HeartbeatThread = "heartbeat"
+
 // NormalizeThreadID turns blank, "none", "null" (any case) and the General topic "1" into nil, the main conversation.
 func NormalizeThreadID(threadID *string) *string {
 	if threadID == nil {
@@ -136,15 +140,15 @@ func (relay *Relay) AppendFile(chatID string, threadID *string, path, caption st
 }
 
 // Pop removes and returns the conversation's reply; when it has none, the newest reply of the same chat that is not the
-// reply of an advice discussion. The reply of an advice discussion is only ever found under its own thread id.
+// reply of an advice discussion or of a heartbeat. Those are only ever found under their own thread id.
 func (relay *Relay) Pop(chatID string, threadID *string) (Reply, bool) {
 	target := newKey(chatID, threadID)
 	relay.mutex.Lock()
 	defer relay.mutex.Unlock()
 	position := relay.find(target)
-	if position < 0 && !isAdviceKey(target) {
+	if position < 0 && !isPrivateKey(target) {
 		for index := len(relay.entries) - 1; index >= 0; index-- {
-			if relay.entries[index].key.chatID == chatID && !isAdviceKey(relay.entries[index].key) {
+			if relay.entries[index].key.chatID == chatID && !isPrivateKey(relay.entries[index].key) {
 				position = index
 				break
 			}
@@ -158,8 +162,9 @@ func (relay *Relay) Pop(chatID string, threadID *string) (Reply, bool) {
 	return reply, true
 }
 
-func isAdviceKey(stored key) bool {
-	return stored.hasThread && strings.HasPrefix(stored.threadID, adviceThreadPrefix)
+// isPrivateKey reports the key of a reply that no other conversation of the chat may take, and that takes no other.
+func isPrivateKey(stored key) bool {
+	return stored.hasThread && (strings.HasPrefix(stored.threadID, adviceThreadPrefix) || stored.threadID == HeartbeatThread)
 }
 
 func (relay *Relay) find(target key) int {

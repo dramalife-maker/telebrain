@@ -63,6 +63,8 @@ func activeHours(text string) *string { return &text }
 //	  Given 注入的時鐘（台北 14:30）、假的回合執行器
 //	  When 依序 tick：停用、時段 09:00-10:00、時段 14:00-15:00 但清單不存在、清單只有標題、清單有一項
 //	  Then 前四次分別是 Disabled、OutsideActiveHours、EmptyChecklist、EmptyChecklist，執行器沒被呼叫；最後一次 Ran，prompt 以 [heartbeat] 開頭並含清單項目
+//
+// spectra-scenario: heartbeat / Disabled heartbeat does nothing
 func Test_Tick_DecidesFromTheSettingsTheHoursAndTheChecklist(t *testing.T) {
 	f := newFixture(t)
 	config := f.settings.Result.Config.Heartbeat

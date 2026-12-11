@@ -118,8 +118,8 @@ func Test_Heartbeat_EqualActiveHours_Rejected(t *testing.T) {
 	}
 }
 
-func Test_Heartbeat_BusySession_Skipped(t *testing.T) {
-	verifies(t, "heartbeat", "Heartbeat skips when the main session is busy")
+func Test_Heartbeat_BusySession_StillRuns(t *testing.T) {
+	verifies(t, "heartbeat", "Heartbeat runs in its own short-lived session")
 
 	ctx, inst := startHeartbeat(t)
 	harness.WriteHeartbeatMD(t, inst.Dir, "# Heartbeat\n- check mail\n")
@@ -131,39 +131,42 @@ func Test_Heartbeat_BusySession_Skipped(t *testing.T) {
 	inst.Bot.SendText(inst.ChatID, inst.UserID, "hold-busy")
 	time.Sleep(200 * time.Millisecond)
 	result := inst.TriggerHeartbeatTick(ctx, t)
-	if result["status"] != "ran" || result["outcome"] != "busy" {
+	if result["status"] != "ran" || result["outcome"] != "silent" {
 		t.Fatalf("tick while busy = %v", result)
 	}
-	assertNoHeartbeatPromptNow(t, inst)
 	inst.Bot.WaitExactDelivered(t, inst.ChatID, "done-busy", eventTimeout)
 }
 
-func Test_Heartbeat_SharesMainSession(t *testing.T) {
-	verifies(t, "heartbeat", "Heartbeat shares and creates the main session")
+func Test_Heartbeat_OwnSession_AndReminderForTheNextMessage(t *testing.T) {
+	verifies(t, "heartbeat", "Heartbeat runs in its own short-lived session")
+	verifies(t, "heartbeat", "Delivered heartbeat reminders are noted to the main conversation")
 
 	ctx, inst := startHeartbeat(t)
 	harness.WriteHeartbeatMD(t, inst.Dir, "# Heartbeat\n- check mail\n")
+	const report = "部署失敗，請查看"
 	inst.Agent.SetScript(t, harness.Script{Rules: []harness.Rule{
-		harness.HeartbeatOKRule(),
+		harness.HeartbeatReplyRule(report),
 		pingRule(),
 	}})
-	result := inst.TriggerHeartbeatTick(ctx, t)
-	if result["status"] != "ran" {
-		t.Fatalf("tick = %v", result)
-	}
-	_ = inst.Agent.WaitPrompt(t, harness.HeartbeatPromptMarker, eventTimeout)
-	sessionsBefore := inst.Agent.ListSessions()
-	if len(sessionsBefore) == 0 {
-		t.Fatal("heartbeat must open a session")
-	}
 	inst.Bot.SendText(inst.ChatID, inst.UserID, "ping")
 	inst.Bot.WaitExactDelivered(t, inst.ChatID, "pong", eventTimeout)
-	sessionsAfter := inst.Agent.ListSessions()
-	if len(sessionsAfter) != len(sessionsBefore) {
-		t.Fatalf("user message opened extra session: before=%d after=%d", len(sessionsBefore), len(sessionsAfter))
+	sessionsBefore := len(inst.Agent.ListSessions())
+	if result := inst.TriggerHeartbeatTick(ctx, t); result["outcome"] != "delivered" {
+		t.Fatalf("tick = %v", result)
+	}
+	sessionsAfter := len(inst.Agent.ListSessions())
+
+	inst.Bot.SendText(inst.ChatID, inst.UserID, "ping-again")
+	noted := inst.Agent.WaitPrompt(t, "ping-again", eventTimeout)
+
+	if sessionsAfter != sessionsBefore+1 {
+		t.Fatalf("sessions before=%d after=%d, want one of its own", sessionsBefore, sessionsAfter)
+	}
+	header := strings.Index(noted, "[背景提醒紀錄")
+	if header < 0 || !strings.Contains(noted, report) || header > strings.Index(noted, "ping-again") {
+		t.Fatalf("next prompt = %q", noted)
 	}
 }
-
 func Test_Heartbeat_AgentError_Silent(t *testing.T) {
 	verifies(t, "heartbeat", "Heartbeat failures are logged only")
 

@@ -125,9 +125,14 @@ type Scheduler struct {
 
 // reservedTitles are the followup titles a schedule is not given.
 func (scheduler *Scheduler) reservedTitles() titleSet {
+	return reservedFor(scheduler.titles, scheduler.followupTitles)
+}
+
+// reservedFor are the titles of followup that allowed does not hold.
+func reservedFor(allowed, followup titleSet) titleSet {
 	reserved := titleSet{}
-	for title := range scheduler.followupTitles {
-		if _, isShared := scheduler.titles[title]; !isShared {
+	for title := range followup {
+		if _, isShared := allowed[title]; !isShared {
 			reserved[title] = struct{}{}
 		}
 	}

@@ -112,6 +112,10 @@ type Options struct {
 	// AdviceMCPServers are the MCP servers of one turn of the discussion of an advice, which end revokes; nil gives such a
 	// turn MCPServers.
 	AdviceMCPServers func(adviceID int64) (servers []domain.MCPServer, end func())
+	// HeartbeatAccess is what the session of one heartbeat run is opened with: the MCP servers with a credential of its
+	// own, the gate of a run nobody is online for, and what the agent may use; end revokes the credential. nil opens such a
+	// session with MCPServers and Gate.
+	HeartbeatAccess func(ctx context.Context, agentName, home string) (servers []domain.MCPServer, gate domain.PermissionGate, note string, end func())
 	// Gate is the gate of a session whose agent cannot be told to ask before every tool.
 	Gate domain.PermissionGate
 	// HomeGate makes the gate of a session in the home of an agent that can; nil leaves every session with Gate.
@@ -136,6 +140,11 @@ type Brain struct {
 	// advices are the advice whose messages are being answered, by advice id.
 	advicesMutex sync.Mutex
 	advices      map[int64]*adviceRun
+	// beating is held while a heartbeat runs.
+	beating sync.Mutex
+	// reminders are what the heartbeat sent and the session of the main conversation has not been told.
+	remindersMutex sync.Mutex
+	reminders      []string
 }
 
 type slotKey struct {
@@ -201,7 +210,8 @@ func (brain *Brain) Handle(ctx context.Context, message chat.IncomingMessage) er
 		return err
 	}
 	notice, images := brain.receiveAttachments(ctx, active.cwd, message)
-	err = brain.runTurn(ctx, active, message.ConversationID, message.ThreadID, Tag(message)+notice+message.Text, images)
+	text := Tag(message) + brain.takeReminders(message.ConversationID, message.ThreadID) + notice + message.Text
+	err = brain.runTurn(ctx, active, message.ConversationID, message.ThreadID, text, images)
 	if err != nil {
 		brain.recordFailure(brain.agentOf(ctx, message.ConversationID, message.ThreadID), failureText(err))
 	}

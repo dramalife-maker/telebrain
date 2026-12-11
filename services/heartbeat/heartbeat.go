@@ -1,5 +1,5 @@
-// Package heartbeat wakes the brain on the main conversation at a fixed interval to work through the checklist file
-// HEARTBEAT.md; a reply of HEARTBEAT_OK is not sent.
+// Package heartbeat wakes the brain at a fixed interval to work through the checklist file HEARTBEAT.md and report to
+// the main conversation; a reply of HEARTBEAT_OK is not sent.
 package heartbeat
 
 import (
@@ -17,7 +17,7 @@ import (
 	"pkg/taipei"
 )
 
-// Runner runs one heartbeat turn on the main conversation.
+// Runner runs one heartbeat turn in a session of its own.
 type Runner interface {
 	RunHeartbeat(ctx context.Context, text string) domain.Outcome
 }
@@ -152,6 +152,16 @@ func (heartbeat *Heartbeat) period(ctx context.Context) time.Duration {
 	return time.Duration(max(minutes, 1)) * time.Minute
 }
 
+// skipMissed drops the tick that came while the last one was running, and reports whether there was one.
+func skipMissed(ticks <-chan time.Time) bool {
+	select {
+	case <-ticks:
+		return true
+	default:
+		return false
+	}
+}
+
 // Run ticks until ctx ends: the first tick one interval after the start, then every interval; a tick that was missed is
 // not made up. The interval is read again after every tick and the timer is rebuilt when it changed.
 func (heartbeat *Heartbeat) Run(ctx context.Context) {
@@ -169,6 +179,9 @@ func (heartbeat *Heartbeat) Run(ctx context.Context) {
 			slog.WarnContext(ctx, "heartbeat could not read the settings, skipping the tick")
 		default:
 			slog.DebugContext(ctx, "heartbeat tick", "tick", result.Tick, "turn", result.Turn)
+		}
+		if skipMissed(ticker.C) {
+			slog.InfoContext(ctx, "heartbeat skipped a tick that came while the previous run was not finished")
 		}
 		if wanted := heartbeat.period(ctx); wanted != period {
 			period = wanted

@@ -294,8 +294,8 @@ func provideTestTicks(enabled TestTickTriggers, runner *inboxservice.AdviceRunne
 }
 
 // provideHeartbeatSetup is what the conversation service runs the heartbeat with.
-func provideHeartbeatSetup(settings settingsdomain.Repository, handle *heartbeat.Handle, source heartbeatdomain.Source, notices heartbeatdomain.NoticeStore) conversation.HeartbeatSetup {
-	return conversation.HeartbeatSetup{Settings: settings, Handle: handle, Source: source, Notices: notices}
+func provideHeartbeatSetup(settings settingsdomain.Repository, handle *heartbeat.Handle, source heartbeatdomain.Source, notices heartbeatdomain.NoticeStore, runs *mcp.RunRegistry) conversation.HeartbeatSetup {
+	return conversation.HeartbeatSetup{Settings: settings, Handle: handle, Source: source, Notices: notices, Runs: runs}
 }
 
 // provideGeneralTools serves the datetime, project, send_file and heartbeat tools; the heartbeat checklist lives in the

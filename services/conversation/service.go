@@ -240,7 +240,8 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 		Brain: config.Brain, Agents: config.Agents, GroupID: config.Chat.GroupID, HomeThreadID: config.Chat.HomeThreadID,
 		Home: brain.AgentHomes(service.homes, config.Agents), Turns: service.turns,
 		MCPServers: []domain.MCPServer{toolServer}, AdviceMCPServers: service.discussion.mcpServers(toolServer),
-		Advice: service.adviceDiscussion(), Followups: service.followups.Notices,
+		HeartbeatAccess: service.heartbeatAccess(toolServer, rules, service.accessNote(config.Agents)),
+		Advice:          service.adviceDiscussion(), Followups: service.followups.Notices,
 		Gate: brain.NewToolGate(tools).WithAudit(service.audit), HomeGate: func(agentName, home string) domain.PermissionGate { return rules(agentName, home) },
 	})
 

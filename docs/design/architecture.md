@@ -35,7 +35,7 @@
 | `services/agent/` | ACP 客戶端與各 CLI profile（`acp/`）、codex（`codex/`）、session 開啟與恢復、逾時與行程樹清理 |
 | `services/mcp/` | 本機 MCP server 與工具（待辦、排程、followup、記憶、專案、收件匣、送訊息、日期時間、心跳）；回覆 relay；短命 agent 的 run token |
 | `services/scheduler/`、`services/scheduledraft/` | 到期排程以 agent 執行；自然語言排程草稿 |
-| `services/heartbeat/` | 定時喚醒主對話 agent，依 `.brain/HEARTBEAT.md` 清單行動 |
+| `services/heartbeat/` | 定時喚醒 agent（每次開獨立的短命 session），依 `.brain/HEARTBEAT.md` 清單檢查並回報主對話 |
 | `services/userclient/` | 個人帳號登入、session 保存、長期接收與重連、活連線（文件抓取、話題名稱） |
 | `services/inbox/` | 收件匣：收訊閘門與 JSONL、名稱解析、摘要、主動建議（選批、分析、再判斷、通知、討論串）、待辦 sink |
 | `services/todosync/` | 待辦外部同步：連接器、範本渲染與參數、同步引擎、AI 建議設定 |
@@ -65,7 +65,7 @@
 | Mini App server | 常駐（`miniapp.enabled` 時，隨套用設定啟停） | 手機 Mini App 的頁面與 `/mini/api/*`（`services/supervisor/miniapp.go`） |
 | Telegram dispatcher | 常駐 | 收 Bot 訊息與 callback，分派到大腦或對應 session |
 | 排程器 | 每 `scheduler.poll_interval_seconds`（預設 30 秒） | 找到期排程並以 agent 執行 |
-| 心跳 | 依設定的分鐘間隔與活動時段 | 喚醒主對話 agent |
+| 心跳 | 依設定的分鐘間隔與活動時段 | 開短命 session 跑一次檢查 |
 | 收件匣 runtime | 每 30 秒檢查 | 依 `inbox.digest_times`（預設 12:30、20:00）跑摘要；每 10 分鐘跑主動建議 tick |
 | 個人帳號接收 | 常駐（登入後） | 把白名單訊息寫入 `.brain/inbox/chats/<chat_id>.jsonl` |
 | 待辦同步 | 每 1–24 小時（預設 3） | 把待辦推送到外部 MCP |

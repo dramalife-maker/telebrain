@@ -11,7 +11,7 @@ const (
 	Delivered
 	// Failed is a turn that could not run or deliver; the failure is only logged.
 	Failed
-	// Busy is a turn that was not started because the main session was answering.
+	// Busy is a turn that was not started because the previous heartbeat was still running.
 	Busy
 )
 

@@ -212,7 +212,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	handle := heartbeat.NewHandle()
 	heartbeatSource := repository.NewHeartbeatSource(db, scheduleRepository)
 	heartbeatNoticeRepository := repository.NewHeartbeatNoticeRepository(db)
-	heartbeatSetup := provideHeartbeatSetup(settingsRepository, handle, heartbeatSource, heartbeatNoticeRepository)
+	heartbeatSetup := provideHeartbeatSetup(settingsRepository, handle, heartbeatSource, heartbeatNoticeRepository, runRegistry)
 	listPendingNotices := query6.NewListPendingNotices(followupRepository, homeThreads)
 	markFollowupNotified := command7.NewMarkFollowupNotified(followupRepository)
 	followupNotifier := conversation.NewFollowupNotifier()

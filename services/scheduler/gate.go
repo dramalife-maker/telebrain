@@ -89,6 +89,14 @@ func (restriction *gate) Allow(ctx context.Context, ask domain.PermissionAsk) bo
 	return true
 }
 
+// NewRunGate is the gate of a background session that is not run by the scheduler, with the rules of a schedule: the
+// tools of titles are allowed, and the titles of followup that titles does not hold are refused. server is the name of
+// the attached MCP server.
+func NewRunGate(titles, followup []string, server string, rules RunRules, audit AuditWriter) domain.PermissionGate {
+	allowed := newTitleSet(titles)
+	return &gate{allowed: allowed, reserved: reservedFor(allowed, newTitleSet(followup)), attached: []string{server}, rules: rules, audit: audit}
+}
+
 // refuse records the refused request and answers false.
 func (restriction *gate) refuse(ctx context.Context, ask domain.PermissionAsk) bool {
 	slog.WarnContext(ctx, "a schedule asked beyond its permission, refused", "kind", ask.Kind, "title", ask.Title)

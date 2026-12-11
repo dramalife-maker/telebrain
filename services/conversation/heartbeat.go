@@ -5,10 +5,13 @@ import (
 	"sync"
 	"time"
 
+	domain "telebrain/domain/agent"
 	heartbeatdomain "telebrain/domain/heartbeat"
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/services/brain"
 	"telebrain/services/heartbeat"
+	"telebrain/services/mcp"
+	"telebrain/services/scheduler"
 )
 
 // HeartbeatSetup is what the heartbeat of a running brain needs; the zero value runs none.
@@ -19,6 +22,32 @@ type HeartbeatSetup struct {
 	// Source and Notices run the preset checks; both may be nil, and then only the checklist runs.
 	Source  heartbeatdomain.Source
 	Notices heartbeatdomain.NoticeStore
+	// Runs issues the MCP credential of each heartbeat run; nil leaves the runs with the credential of the brain.
+	Runs HeartbeatRuns
+}
+
+// HeartbeatRuns issues the credential of a background run; *mcp.RunRegistry implements it.
+type HeartbeatRuns interface {
+	BeginScheduled() (token string, end func())
+}
+
+// heartbeatAccess is what the session of a heartbeat run is opened with: that of a scheduled run, which is offered the
+// short-lived tools only. nil without a registry.
+func (service *Service) heartbeatAccess(server domain.MCPServer, rules func(agentName, home string) *brain.HomeGate, note func(context.Context, string, string) string) func(context.Context, string, string) ([]domain.MCPServer, domain.PermissionGate, string, func()) {
+	if service.heartbeat.Runs == nil {
+		return nil
+	}
+	return func(ctx context.Context, agentName, home string) ([]domain.MCPServer, domain.PermissionGate, string, func()) {
+		token, end := service.heartbeat.Runs.BeginScheduled()
+		run := server
+		run.Token = token
+		gate := scheduler.NewRunGate(permissionTitles(mcp.ShortLivedTools(false)), permissionTitles(mcp.ShortLivedTools(true)), server.Name, rules(agentName, home), service.audit)
+		told := ""
+		if note != nil {
+			told = note(ctx, agentName, home) + "\n\n"
+		}
+		return []domain.MCPServer{run}, gate, told, end
+	}
 }
 
 // startHeartbeat runs the heartbeat on the brain until the returned function is called, which also waits for it.
