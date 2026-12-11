@@ -61,17 +61,26 @@ func (fetcher photoFetcher) find(ctx context.Context, dialogID int64, messageID 
 	if err != nil {
 		return nil, fmt.Errorf("get message %d: %w", messageID, err)
 	}
-	for _, message := range messagesIn(response) {
-		if message.ID != messageID {
-			continue
+	if modified, ok := response.AsModified(); ok {
+		for _, class := range modified.GetMessages() {
+			if class.GetID() != messageID {
+				continue
+			}
+			switch message := class.(type) {
+			case *tg.Message:
+				if !inDialog(message.PeerID, dialogID) {
+					return nil, fmt.Errorf("message %d belongs to another dialog (%v)", messageID, message.PeerID)
+				}
+				return photoOf(message)
+			case *tg.MessageService:
+				return nil, fmt.Errorf("message %d is a service message", messageID)
+			default:
+				// a deleted message comes back as an empty one
+				return nil, fmt.Errorf("message %d no longer exists", messageID)
+			}
 		}
-		if !inDialog(message.PeerID, dialogID) {
-			return nil, fmt.Errorf("message %d belongs to another dialog", messageID)
-		}
-		return photoOf(message)
 	}
-	// a deleted message comes back as an empty one
-	return nil, fmt.Errorf("message %d no longer exists", messageID)
+	return nil, fmt.Errorf("message %d was not returned (%T)", messageID, response)
 }
 
 // photoOf is the photo a message carries, or why it carries none.

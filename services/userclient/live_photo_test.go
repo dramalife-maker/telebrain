@@ -124,7 +124,7 @@ func Test_FetchPhoto_Refusals_Table(t *testing.T) {
 // Feature: 經使用者帳號下載照片
 //
 //	Scenario: 拿不到照片時，錯誤訊息說出是哪一種情形（inbox-advice-images: Photos of an advice batch are downloaded within bounds）
-//	  Given 訊息已不存在、屬於別的對話、已改成檔案、限時照片已失效（兩種空照片），與沒有限時的空照片
+//	  Given 訊息已刪除、回應裡沒有這則、是服務訊息、屬於別的對話、已改成檔案、限時照片已失效（兩種空照片），與沒有限時的空照片
 //	  When 下載
 //	  Then 錯誤各自說明原因，沒有發起下載
 func Test_FetchPhoto_SaysWhyThereIsNoPhoto_Table(t *testing.T) {
@@ -144,7 +144,9 @@ func Test_FetchPhoto_SaysWhyThereIsNoPhoto_Table(t *testing.T) {
 		want    string
 	}{
 		{"deleted", &tg.MessageEmpty{ID: 9}, "message 9 no longer exists"},
-		{"another dialog", photoMessage(9, &tg.PeerUser{UserID: 7}, threeSizes...), "message 9 belongs to another dialog"},
+		{"not returned", &tg.MessageEmpty{ID: 8}, "message 9 was not returned (*tg.MessagesMessages)"},
+		{"service message", &tg.MessageService{ID: 9, PeerID: own}, "message 9 is a service message"},
+		{"another dialog", photoMessage(9, &tg.PeerUser{UserID: 7}, threeSizes...), "message 9 belongs to another dialog (PeerUser{UserID:7})"},
 		{"replaced by a file", media(&tg.MessageMediaDocument{}), "message 9 carries no photo (*tg.MessageMediaDocument)"},
 		{"self-destructed, no photo", expiring(nil, 10), "message 9 is a self-destructing photo that is no longer available (ttl 10s)"},
 		{"self-destructed, empty photo", expiring(&tg.PhotoEmpty{ID: 5}, 10), "message 9 is a self-destructing photo that is no longer available (ttl 10s)"},
@@ -160,5 +162,27 @@ func Test_FetchPhoto_SaysWhyThereIsNoPhoto_Table(t *testing.T) {
 				t.Fatalf("err %v, downloads %d", err, len(api.locations))
 			}
 		})
+	}
+}
+
+// Feature: 經使用者帳號下載照片
+//
+//	Scenario: messages.getMessages 以分頁或頻道型別回應時一樣取得照片（inbox-advice-images: Photos of an advice batch are downloaded within bounds）
+//	  Given 同一則私訊照片分別包在 MessagesSlice 與 ChannelMessages 裡
+//	  When 下載
+//	  Then 都下載成功
+func Test_FetchPhoto_ReadsEveryResponseShape_Table(t *testing.T) {
+	message := photoMessage(9, &tg.PeerUser{UserID: botDialog}, threeSizes...)
+	for name, response := range map[string]tg.MessagesMessagesClass{
+		"slice":   &tg.MessagesMessagesSlice{Count: 1, Messages: []tg.MessageClass{message}},
+		"channel": &tg.MessagesChannelMessages{Count: 1, Messages: []tg.MessageClass{message}},
+	} {
+		api := &fakePhotos{response: response}
+
+		err := photoFetcher{api: api, peers: &peerBook{}}.fetch(t.Context(), botDialog, 9, tenMegabytes, filepath.Join(t.TempDir(), "9.jpg"))
+
+		if err != nil || len(api.locations) != 1 {
+			t.Fatalf("%s: err %v, downloads %d", name, err, len(api.locations))
+		}
 	}
 }
