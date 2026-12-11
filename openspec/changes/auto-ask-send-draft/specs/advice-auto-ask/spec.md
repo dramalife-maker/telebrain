@@ -73,7 +73,7 @@ Right before sending the system SHALL re-read `features.advice_auto_ask` and rec
 ## ADDED Requirements
 ### Requirement: Drafts that may be sent automatically see only their own chat
 
-When the source chat of an advice batch allows automatic asking, the prompts that write or update its reply draft (initial analysis, re-evaluation and group re-evaluation) SHALL contain, besides the batch's own input and the owner's own blocks (owner identity, habits), only suggestions from the same source chat; open or recently dismissed suggestions of other chats SHALL NOT be included, so such batches are never marked duplicates of another chat's suggestion. Chats that do not allow automatic asking SHALL keep the current prompts. An advice SHALL be sent automatically only when its current reply draft was written or last updated under this restriction; a draft written before the restriction applied (before this change, or before its chat allowed automatic asking) SHALL NOT be sent automatically until a re-evaluation updates it.
+When the source chat of an advice batch allows automatic asking, the prompts that write or update its reply draft (initial analysis, re-evaluation and group re-evaluation) SHALL contain, besides the batch's own input and the owner's own blocks (owner identity, habits), only suggestions from the same source chat; open or recently dismissed suggestions of other chats SHALL NOT be included, so such batches are never marked duplicates of another chat's suggestion. Chats that do not allow automatic asking SHALL keep the current prompts. An advice SHALL be sent automatically only when its initial analysis ran under this restriction; re-evaluation keeps that status but never grants it, because it reads the stored result, and adopting a proposal that replaces the content removes it. An advice first analysed before the restriction applied (before this change, or before its chat allowed automatic asking) SHALL never be sent automatically.
 
 #### Scenario: Other chats' suggestions are left out
 
@@ -86,7 +86,7 @@ When the source chat of an advice batch allows automatic asking, the prompts tha
 - **GIVEN** advice A-40 was analysed while its chat did not allow automatic asking, and the chat now allows it
 - **WHEN** the tick runs
 - **THEN** A-40 is not sent automatically
-- **AND** after a re-evaluation updates its draft, it may be sent
+- **AND** it is still not sent after a re-evaluation updates its draft
 
 #### Scenario: Chats without automatic asking are unchanged
 
