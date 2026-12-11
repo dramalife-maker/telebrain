@@ -253,6 +253,8 @@ func (command *AdoptAdviceDraft) Handle(ctx context.Context, id int64) error {
 		_ = json.Unmarshal([]byte(*batch.ResultJSON), &result)
 	}
 	proposal.Apply(result)
+	// a proposal is written in a discussion that knows of every chat
+	delete(result, inbox.OwnChatDraftKey)
 	encoded, err := marshal(result)
 	if err != nil {
 		return err

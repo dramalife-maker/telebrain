@@ -61,6 +61,9 @@ type AdviceAnalysisResult struct {
 	Kind AdviceKind `json:"kind,omitempty"`
 	// Memo is omitted from the JSON while nil.
 	Memo *AdviceMemo `json:"memo,omitempty"`
+	// OwnChatDraft is set on the result of an analysis limited to its own source chat; decoding never reads it, so the
+	// model output cannot set it. See AdviceBatch.OwnChatDraft.
+	OwnChatDraft string `json:"own_chat_draft,omitempty"`
 	// Trimmed names the lists decoding cut down to MaxArrayItems; it is not part of the JSON.
 	Trimmed []TrimmedList `json:"-"`
 }

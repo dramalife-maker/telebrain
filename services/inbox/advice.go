@@ -137,10 +137,11 @@ type adviceSetup struct {
 	homeChatID   int64
 	homeThreadID *int64
 	whitelist    []int64
+	inbox        settingsdomain.InboxConfig
 }
 
 func setupOf(config settingsdomain.Config) adviceSetup {
-	setup := adviceSetup{homeChatID: config.Chat.GroupID, homeThreadID: config.Chat.HomeThreadID}
+	setup := adviceSetup{homeChatID: config.Chat.GroupID, homeThreadID: config.Chat.HomeThreadID, inbox: config.Inbox}
 	for _, entry := range config.Inbox.DMWhitelist {
 		setup.whitelist = append(setup.whitelist, entry.ChatID)
 	}
@@ -232,7 +233,7 @@ func (runner *AdviceRunner) analyze(ctx context.Context, setup adviceSetup, now 
 			}
 			continue
 		}
-		if err := runner.analyzeBatch(ctx, batch, now); err != nil {
+		if err := runner.analyzeBatch(ctx, batch, autoAskAllowed(setup.inbox, batch.SourceChatID), now); err != nil {
 			return err
 		}
 	}
@@ -267,13 +268,18 @@ func (runner *AdviceRunner) createBatches(ctx context.Context, setup adviceSetup
 }
 
 // analyzeBatch reserves an attempt, has the snapshot analyzed and records the outcome. A write whose precondition no
-// longer holds, such as the batch having expired during the analysis, changes nothing.
-func (runner *AdviceRunner) analyzeBatch(ctx context.Context, batch domain.AdviceBatch, now time.Time) error {
+// longer holds, such as the batch having expired during the analysis, changes nothing. With ownChatOnly, because the
+// reply draft of the batch may be sent automatically, the analysis is told of suggestions of its source chat only.
+func (runner *AdviceRunner) analyzeBatch(ctx context.Context, batch domain.AdviceBatch, ownChatOnly bool, now time.Time) error {
 	reserved, err := runner.Repo.ReserveAnalysis(ctx, batch.ID, now, domain.MaxAttempts, domain.RetryDelay)
 	if err != nil || !reserved {
 		return err
 	}
-	open, err := runner.Repo.ListOpenSuggestions(ctx, now)
+	var onlyChat *int64
+	if ownChatOnly {
+		onlyChat = &batch.SourceChatID
+	}
+	open, err := runner.Repo.ListOpenSuggestions(ctx, now, onlyChat)
 	if err != nil {
 		return err
 	}
@@ -282,7 +288,7 @@ func (runner *AdviceRunner) analyzeBatch(ctx context.Context, batch domain.Advic
 	for _, suggestion := range open {
 		allowed[suggestion.ID] = struct{}{}
 	}
-	skipped, err := runner.Repo.ListRecentlyDismissed(ctx, now)
+	skipped, err := runner.Repo.ListRecentlyDismissed(ctx, now, onlyChat)
 	if err != nil {
 		return err
 	}
@@ -311,6 +317,9 @@ func (runner *AdviceRunner) analyzeBatch(ctx context.Context, batch domain.Advic
 	}
 	if parsed.Memo != nil && parsed.Memo.Tag == "" {
 		parsed.Memo.Tag = runner.withTopicTitle(ctx, runner.withChatTitle(ctx, batch, now), now).MemoTag()
+	}
+	if ownChatOnly {
+		parsed.OwnChatDraft = domain.OwnChatDraftValue
 	}
 	encoded, err := parsed.JSON()
 	if err != nil {

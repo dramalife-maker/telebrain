@@ -1,8 +1,11 @@
 package repository
 
 import (
+	"slices"
 	"testing"
 	"time"
+
+	"telebrain/domain/inbox"
 )
 
 // Feature: 近 24 小時略過的建議
@@ -33,7 +36,7 @@ func Test_ListRecentlyDismissed_WindowAndOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	skipped, err := advice.ListRecentlyDismissed(ctx, now)
+	skipped, err := advice.ListRecentlyDismissed(ctx, now, nil)
 
 	if err != nil || len(skipped) != 4 {
 		t.Fatalf("err %v, skipped %+v", err, skipped)
@@ -67,9 +70,36 @@ func Test_ListRecentlyDismissed_AtMostTen(t *testing.T) {
 		ids = append(ids, id)
 	}
 
-	skipped, err := advice.ListRecentlyDismissed(ctx, now)
+	skipped, err := advice.ListRecentlyDismissed(ctx, now, nil)
 
 	if err != nil || len(skipped) != 10 || skipped[0].ID != ids[0] || skipped[9].ID != ids[9] {
 		t.Fatalf("err %v, skipped %+v", err, skipped)
+	}
+}
+
+// Feature: 只列一個聊天的建議
+//
+//	Scenario: 指定來源聊天時，上限套在那個聊天上，其他聊天再多、再新也不擠掉它
+//	  Given 聊天 -100 一則未結建議，之後另一聊天有 11 則更新的未結建議
+//	  When 指定 -100 讀未結清單，以及不指定
+//	  Then 指定時只有那一則；不指定時是 10 則且不含它
+//
+// spectra-scenario: advice-auto-ask / Other chats' suggestions are left out
+func Test_ListOpenSuggestions_OfOneChatKeepsItsLimitToItself(t *testing.T) {
+	ctx, db, advice := adviceDatabase(t)
+	own := sentBatch(ctx, t, advice, 1, 901)
+	for message := int64(2); message <= 12; message++ {
+		id := sentBatch(ctx, t, advice, message, 900+message)
+		if err := db.WithContext(ctx).Exec(`UPDATE inbox_advice_batches SET source_chat_id = -200 WHERE id = ?`, id).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	chat := int64(-100)
+
+	scoped, err := advice.ListOpenSuggestions(ctx, adviceNow, &chat)
+	all, allErr := advice.ListOpenSuggestions(ctx, adviceNow, nil)
+
+	if err != nil || allErr != nil || len(scoped) != 1 || scoped[0].ID != own || len(all) != 10 || slices.ContainsFunc(all, func(one inbox.OpenSuggestion) bool { return one.ID == own }) {
+		t.Fatalf("scoped %+v (%v), all %d (%v)", scoped, err, len(all), allErr)
 	}
 }

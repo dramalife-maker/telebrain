@@ -804,3 +804,31 @@ func Test_InboxController_List_MarksAFinishedConversationWaitingForTheOwner(t *t
 		t.Fatalf("before %v/%v, after %v", before["awaiting_owner"], before["auto_ask_count"], after["awaiting_owner"])
 	}
 }
+
+// Feature: 採用提議
+//
+//	Scenario: 討論裡提的稿看得到所有聊天，採用後建議不再是只看自己聊天的草稿（advice-auto-ask: Drafts that may be sent automatically see only their own chat）
+//	  Given 一則草稿只看自己聊天的建議與一則改草稿的提議
+//	  When 採用提議
+//	  Then 建議換成新草稿，且不再帶那個標記
+//
+// spectra-scenario: advice-auto-ask / Draft written before the restriction is not sent
+func Test_InboxController_AdoptingAProposalEndsTheOwnChatDraft(t *testing.T) {
+	f := newFixture(t)
+	id := f.sentAdvice(t)
+	if err := f.db.WithContext(t.Context()).Exec(`UPDATE inbox_advice_batches SET result_json = json_set(result_json, '$.own_chat_draft', 'yes') WHERE id = ?`, id).Error; err != nil {
+		t.Fatal(err)
+	}
+	proposal := `{"reply_draft":"新的稿，可以嗎？"}`
+	if ok, err := f.advice.SetProposal(t.Context(), id, &proposal, nil, f.now); err != nil || !ok {
+		t.Fatalf("propose: %v %v", ok, err)
+	}
+	before, beforeErr := f.advice.Get(t.Context(), id)
+
+	status, _ := f.call(t, http.MethodPost, "/api/inbox/advice/"+strconv.FormatInt(id, 10)+"/proposal/adopt")
+
+	after, err := f.advice.Get(t.Context(), id)
+	if err != nil || beforeErr != nil || status != 200 || !before.OwnChatDraft() || after.OwnChatDraft() || !strings.Contains(*after.ResultJSON, "新的稿") {
+		t.Fatalf("status %d, before %v, after %v %v (%v %v)", status, before.OwnChatDraft(), after.OwnChatDraft(), *after.ResultJSON, err, beforeErr)
+	}
+}

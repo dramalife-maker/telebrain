@@ -9,7 +9,7 @@ var autoAskNow = time.Date(2026, 12, 7, 12, 0, 0, 0, time.FixedZone("+08", 8*360
 
 // eligibleCase is an advice that is eligible in every respect: content 15 minutes old, a draft that asks, nobody acted.
 func eligibleCase() AutoAskCase {
-	result := `{"decision":"suggest","summary":"s","questions":[],"reply_draft":"數量多少？"}`
+	result := `{"decision":"suggest","summary":"s","questions":[],"reply_draft":"數量多少？","own_chat_draft":"yes"}`
 	sent := autoAskNow.Add(-15 * time.Minute)
 	return AutoAskCase{
 		FeatureOn: true, ChatAllowed: true, Now: autoAskNow,
@@ -38,7 +38,7 @@ func Test_AutoAskVerdict_EachConditionKeepsAnAdviceOut(t *testing.T) {
 	}
 	drafted := func(draft string) func(*AutoAskCase) {
 		return func(c *AutoAskCase) {
-			result := `{"decision":"suggest","summary":"s","reply_draft":` + draft + `}`
+			result := `{"decision":"suggest","summary":"s","own_chat_draft":"yes","reply_draft":` + draft + `}`
 			c.Facts.Batch.ResultJSON = &result
 		}
 	}
@@ -65,6 +65,10 @@ func Test_AutoAskVerdict_EachConditionKeepsAnAdviceOut(t *testing.T) {
 		{"draft without a question", drafted(`"好的，我來處理"`), AutoAskNoQuestion},
 		{"blank draft", drafted(`"  "`), AutoAskNoQuestion},
 		{"draft with a half-width mark", drafted(`"ok?"`), ""},
+		{"draft written knowing of other chats", func(c *AutoAskCase) {
+			result := `{"decision":"suggest","summary":"s","reply_draft":"q？"}`
+			c.Facts.Batch.ResultJSON = &result
+		}, AutoAskSawOtherChats},
 		{"added to todos", func(c *AutoAskCase) { c.Facts.Batch.TodoIDs = []int64{12} }, AutoAskHasTodo},
 		{"added to todos and re-evaluated later", func(c *AutoAskCase) {
 			c.Facts.Batch.TodoIDs = []int64{12}

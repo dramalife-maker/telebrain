@@ -24,6 +24,7 @@ const (
 	AutoAskOwnerActed    = "owner_acted"
 	AutoAskOwnerSpoke    = "owner_spoke"
 	AutoAskAwaitingOwner = "awaiting_owner"
+	AutoAskSawOtherChats = "saw_other_chats"
 )
 
 // AutoAskCase is everything the decision to ask about an advice reads. Every field is data the caller has read; none of
@@ -61,6 +62,8 @@ func AutoAskVerdict(c AutoAskCase) string {
 		return AutoAskNotAction
 	case !asksSomething(result.ReplyDraft):
 		return AutoAskNoQuestion
+	case !batch.OwnChatDraft():
+		return AutoAskSawOtherChats
 	case batch.HasTodo():
 		return AutoAskHasTodo
 	case c.Facts.HasMemory:

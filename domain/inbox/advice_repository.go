@@ -132,10 +132,12 @@ type AdviceRepository interface {
 	LoadDueDelivery(ctx context.Context, now time.Time, limit int) ([]AdviceBatch, error)
 	// ListTopicGroup returns the open batches of a topic delivered in the 24 hours before now, newest first, at most 5.
 	ListTopicGroup(ctx context.Context, chatID int64, threadKey string, now time.Time) ([]AdviceBatch, error)
-	// ListOpenSuggestions returns at most 10 batches an analysis may refer to.
-	ListOpenSuggestions(ctx context.Context, now time.Time) ([]OpenSuggestion, error)
-	// ListRecentlyDismissed returns at most 10 batches the owner dismissed in the 24 hours up to now, latest first.
-	ListRecentlyDismissed(ctx context.Context, now time.Time) ([]OpenSuggestion, error)
+	// ListOpenSuggestions returns at most 10 batches an analysis may refer to; onlyChat, when not nil, is the one source
+	// chat they come from.
+	ListOpenSuggestions(ctx context.Context, now time.Time, onlyChat *int64) ([]OpenSuggestion, error)
+	// ListRecentlyDismissed returns at most 10 batches the owner dismissed in the 24 hours up to now, latest first, of
+	// onlyChat when it is not nil.
+	ListRecentlyDismissed(ctx context.Context, now time.Time, onlyChat *int64) ([]OpenSuggestion, error)
 	// TopicHasUnsent reports whether a topic has a batch that is pending_analysis or ready.
 	TopicHasUnsent(ctx context.Context, chatID int64, threadKey string) (bool, error)
 	// ListOpenSent returns the open batches that have a watermark, oldest first.

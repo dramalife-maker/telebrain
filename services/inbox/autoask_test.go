@@ -81,13 +81,19 @@ type autoFixture struct {
 func newAutoFixture(t *testing.T) *autoFixture { return newAutoFixtureWithDraft(t, goodDraft) }
 
 func newAutoFixtureWithDraft(t *testing.T, draft string) *autoFixture {
+	return newAutoFixtureAnalyzed(t, draft, true)
+}
+
+// newAutoFixtureAnalyzed lets the chat allow automatic asking already at the analysis, or only after it.
+func newAutoFixtureAnalyzed(t *testing.T, draft string, allowedAtAnalysis bool) *autoFixture {
 	t.Helper()
 	base := newAdviceFixture(t)
 	base.config.Features.AdviceAutoAsk = true
-	base.config.Inbox.GroupWhitelist = []settingsdomain.InboxWhitelistEntry{{ChatID: adviceChatID, AllowAutoAsk: true}}
+	base.config.Inbox.GroupWhitelist = []settingsdomain.InboxWhitelistEntry{{ChatID: adviceChatID, AllowAutoAsk: allowedAtAnalysis}}
 	base.script.analyze = func(context.Context, string, []domain.OpenSuggestion) (string, error) { return draftResult(draft), nil }
 	base.capture(t, domain.In, 1, 30, "請幫我報價")
 	base.tick(t)
+	base.config.Inbox.GroupWhitelist[0].AllowAutoAsk = true
 	fixture := &autoFixture{
 		adviceFixture: base, sender: &autoSender{}, notifier: &autoNotifier{},
 		settings: &fake.Settings{Result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: base.config}},
@@ -524,6 +530,33 @@ func Test_AutoAsker_AFinishedConversationWaitsForTheOwner(t *testing.T) {
 
 		if records := fixture.records(t); len(records) != 1 {
 			t.Fatalf("single %v: records %+v", single, records)
+		}
+	}
+}
+
+// Feature: 自動送出的草稿只看自己的聊天
+//
+//	Scenario: 限縮前分析出的草稿永遠不自動送，重新評估換稿也不會；限縮下分析的建議換稿後仍可送（advice-auto-ask: Drafts that may be sent automatically see only their own chat）
+//	  Given 一則在聊天允許自動詢問之前分析的建議，與一則在允許之後分析的
+//	  When 允許自動詢問後 tick，重新評估換稿，安靜 11 分鐘後再 tick
+//	  Then 前者沒有任何寄送紀錄；後者兩次各送出一則
+//
+// spectra-scenario: advice-auto-ask / Draft written before the restriction is not sent
+func Test_AutoAsker_SendsOnlyDraftsWrittenKnowingTheirOwnChatOnly(t *testing.T) {
+	for _, allowedAtAnalysis := range []bool{false, true} {
+		fixture := newAutoFixtureAnalyzed(t, goodDraft, allowedAtAnalysis)
+
+		fixture.tickAsk(t)
+		fixture.redraft(t, "數量改成一批可以嗎？")
+		fixture.now = fixture.now.Add(11 * time.Minute)
+		fixture.tickAsk(t)
+
+		want := 0
+		if allowedAtAnalysis {
+			want = 2
+		}
+		if records := fixture.records(t); len(records) != want {
+			t.Fatalf("allowed at analysis %v: records %+v", allowedAtAnalysis, records)
 		}
 	}
 }

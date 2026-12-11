@@ -355,11 +355,14 @@ const suggestionColumns = `SELECT id, source_chat_title, source_thread_title,
 		CASE WHEN json_valid(result_json) THEN json_extract(result_json, '$.summary') END AS summary
 	FROM inbox_advice_batches `
 
+// ofChat narrows a suggestion list to one source chat, binding the chat id twice; a nil id keeps every chat.
+const ofChat = ` AND (? IS NULL OR source_chat_id = ?)`
+
 // ListOpenSuggestions implements inbox.AdviceRepository.
-func (repository *InboxAdviceRepository) ListOpenSuggestions(ctx context.Context, now time.Time) ([]inbox.OpenSuggestion, error) {
+func (repository *InboxAdviceRepository) ListOpenSuggestions(ctx context.Context, now time.Time, onlyChat *int64) ([]inbox.OpenSuggestion, error) {
 	open, err := repository.suggestions(ctx, suggestionColumns+`WHERE dismissed_at IS NULL AND resolved_at IS NULL
-		  AND (status = 'ready' OR (status = 'sent' AND sent_at IS NOT NULL AND sent_at >= ? AND sent_at <= ?))
-		ORDER BY created_at DESC, id DESC LIMIT ?`, stamp(now.Add(-openWindow)), stamp(now), openListSize)
+		  AND (status = 'ready' OR (status = 'sent' AND sent_at IS NOT NULL AND sent_at >= ? AND sent_at <= ?))`+ofChat+`
+		ORDER BY created_at DESC, id DESC LIMIT ?`, stamp(now.Add(-openWindow)), stamp(now), onlyChat, onlyChat, openListSize)
 	if err != nil {
 		return nil, fmt.Errorf("list open advice: %w", err)
 	}
@@ -367,10 +370,10 @@ func (repository *InboxAdviceRepository) ListOpenSuggestions(ctx context.Context
 }
 
 // ListRecentlyDismissed implements inbox.AdviceRepository.
-func (repository *InboxAdviceRepository) ListRecentlyDismissed(ctx context.Context, now time.Time) ([]inbox.OpenSuggestion, error) {
+func (repository *InboxAdviceRepository) ListRecentlyDismissed(ctx context.Context, now time.Time, onlyChat *int64) ([]inbox.OpenSuggestion, error) {
 	// dismissed_at is always Taiwan time with +08:00, so string order is time order.
-	dismissed, err := repository.suggestions(ctx, suggestionColumns+`WHERE dismissed_at >= ? AND dismissed_at <= ?
-		ORDER BY dismissed_at DESC, id DESC LIMIT ?`, stamp(now.Add(-dismissedWindow)), stamp(now), openListSize)
+	dismissed, err := repository.suggestions(ctx, suggestionColumns+`WHERE dismissed_at >= ? AND dismissed_at <= ?`+ofChat+`
+		ORDER BY dismissed_at DESC, id DESC LIMIT ?`, stamp(now.Add(-dismissedWindow)), stamp(now), onlyChat, onlyChat, openListSize)
 	if err != nil {
 		return nil, fmt.Errorf("list dismissed advice: %w", err)
 	}
@@ -545,12 +548,14 @@ const resolveByReeval = `resolved_at = CASE WHEN ` + automaticallyAnswered + ` T
 	result_json = CASE WHEN ` + automaticallyAnswered + ` AND json_valid(result_json)
 		THEN json_set(result_json, '$.awaiting_owner_since', ?) ELSE result_json END`
 
-// replaceContent writes a new result_json, bound twice, over the stored one while keeping the stored kind, memo and
-// awaiting_owner_since as they are at the time of the write, and the stored title when the new one has none.
+// replaceContent writes a new result_json, bound twice, over the stored one while keeping the stored kind, memo,
+// awaiting_owner_since and own_chat_draft as they are at the time of the write, and the stored title when the new one
+// has none.
 const replaceContent = `result_json = CASE WHEN json_valid(result_json)
 	THEN json_patch(json_patch(json_patch('{}', json_object('title', json_extract(result_json, '$.title'))), ?),
 		json_object('kind', json_extract(result_json, '$.kind'), 'memo', json_extract(result_json, '$.memo'),
-			'awaiting_owner_since', json_extract(result_json, '$.awaiting_owner_since')))
+			'awaiting_owner_since', json_extract(result_json, '$.awaiting_owner_since'),
+			'own_chat_draft', json_extract(result_json, '$.own_chat_draft')))
 	ELSE ? END`
 
 // CommitReevalUpdate implements inbox.AdviceRepository.
