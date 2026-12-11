@@ -661,32 +661,51 @@ code:
 ---
 ### Requirement: Quick add todo
 
-The Overview and Calendar tools SHALL show an Add Todo button at the bottom right above the runtime info label. It SHALL open a small card with a content input and date options for today, tomorrow, the selected day when it differs from both, and no date. The option matching the selected day SHALL be chosen by default. Enter SHALL submit, Shift+Enter SHALL insert a line break and Escape SHALL close the card. Submitting SHALL send the first non-blank line, trimmed, as `title` and the remaining lines, trimmed, as `content`. Closing SHALL keep the draft. On failure the card SHALL remain open, input SHALL remain and the API error SHALL be visible. Each day list SHALL also accept a new todo for that day from an inline input submitted with Enter, sent as `title`.
+The Overview and Calendar tools SHALL show an Add Todo button at the bottom right above the runtime info label. It SHALL open a card with a form: a single-line title; a status choice of 未開始 or 進行中 (default 未開始) on the left and a type list (same options as the todo editor, default 一般) on the right; an optional start date-time and a due date that defaults to the selected day and may be cleared; an optional content area ten lines high; and Cancel and Add buttons. Add SHALL be disabled while the title is blank. Ctrl+Enter (Cmd+Enter on macOS) SHALL submit from any field, Enter SHALL NOT submit, and Escape SHALL close the card. Submitting SHALL send `title`, `content`, `status`, the type, `start_at` and `due_at` as entered. Closing SHALL keep the draft. On failure the card SHALL remain open, input SHALL remain and the API error SHALL be visible. When the chosen type defines params, the todo editor SHALL open for the new todo after it is created. Each day list SHALL also accept a new todo for that day from an inline input submitted with Enter, sent as `title`.
 
-#### Scenario: First line becomes the title
+#### Scenario: Form submits all fields
 
-- **WHEN** the operator types `報價單` then Shift+Enter then `記得附上運費` and presses Enter
-- **THEN** the panel posts `title` `報價單` and `content` `記得附上運費`
+- **WHEN** the operator types title `報價單`, chooses 進行中, keeps type 一般, keeps the due date, types content `記得附上運費` and presses Ctrl+Enter
+- **THEN** the panel posts `title` `報價單`, `status` `doing`, `due_at` of the selected day and `content` `記得附上運費`
+
+#### Scenario: Enter does not submit
+
+- **WHEN** the operator presses Enter in the title field
+- **THEN** nothing is posted
 
 #### Scenario: Failure keeps the draft
 
 - **GIVEN** posting a todo returns HTTP 400 with `error`
 - **WHEN** the operator submits the quick add card
-- **THEN** the card stays open with the typed text and shows the error
+- **THEN** the card stays open with the typed fields and shows the error
+
+#### Scenario: Type with params opens the editor
+
+- **WHEN** the operator adds a todo whose type defines params
+- **THEN** the todo editor opens for the new todo
 
 
 <!-- @trace
-source: console-todo-editor
-updated: 2026-11-17
+source: quick-add-form
+updated: 2026-12-11
 code:
-  - src/static/js/planning/todos.js
-  - src/static/js/settings/actions.js
-  - src/static/js/planning/overview.js
-  - src/static/index.html
-  - src/static/js/planning/calendar.js
-  - src/static/js/shell/page-state.js
-  - scripts/test-control-panel.cjs
-  - src/static/css/pages.css
+  - CHANGELOG.md
+  - application/todo/command/create_todo.go
+  - application/todo/dto/dto.go
+  - application/todo/unit_test/fake/fake.go
+  - controllers/todo/controller.go
+  - controllers/todo/dto/dto.go
+  - database/repository/todo.go
+  - domain/todo/repository.go
+  - scripts/test-views.cjs
+  - views/css/pages.css
+  - views/index.html
+  - views/js/planning/calendar.js
+  - views/js/planning/todos.js
+tests:
+  - application/todo/unit_test/command/create_todo_test.go
+  - controllers/todo/controller_test.go
+  - database/repository/todo_test.go
 -->
 
 ---
