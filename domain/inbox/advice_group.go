@@ -110,7 +110,7 @@ func BuildGroupReevalPrompt(inputSnapshot string, levels map[int64]ReevalLevel, 
 		"Use null assignment only for a clearly new request or question.\n" +
 		closingCriteria(highest, today) +
 		decisions +
-		"For \"update\", summary, facts, questions, and next_step MUST use Traditional Chinese. reply_draft follows the conversation language. summary and next_step must be non-empty, and either questions has at least one item or reply_draft is non-empty. facts has at most 5 items and questions has at most 5 items; keep only the 5 most important if there are more. Total characters under 4000.\n" +
+		"For \"update\", summary, facts, questions, and next_step MUST use Traditional Chinese. reply_draft follows the conversation language. " + draftPlaceholderRule + " summary and next_step must be non-empty, and either questions has at least one item or reply_draft is non-empty. facts has at most 5 items and questions has at most 5 items; keep only the 5 most important if there are more. Total characters under 4000.\n" +
 		"For \"update\" the " + titleRule +
 		"Return ONLY JSON with:\n" +
 		"- \"assignments\": a list that names every triggering inbound message_id exactly once, each with \"advice_id\" set to a group member id or null\n" +

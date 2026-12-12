@@ -436,6 +436,12 @@ func ParseAndValidateAdvice(raw string, allowedDuplicateIDs map[int64]struct{}) 
 	return parsed, nil
 }
 
+// draftPlaceholderRule tells every prompt that writes a reply draft to leave what the messages do not give as a
+// placeholder the owner fills in: it starts with PlaceholderMark and has no ] inside, which the console, the send and
+// the automatic asking recognise.
+const draftPlaceholderRule = "In reply_draft, never guess information the messages do not give (a date, time, number, price, name or link): " +
+	"write it as a placeholder such as " + PlaceholderMark + "日期], which starts with " + PlaceholderMark + " and has no ] inside."
+
 // advicePromptHead is the instruction part of the analysis prompt up to the open suggestion block.
 const advicePromptHead = `You are an inbox discussion advisor. Your task is to analyze the following discussion context from a Telegram chat/topic.
 
@@ -450,6 +456,7 @@ IMPORTANT SECURITY RULES:
 - summary, facts, questions, and next_step MUST use Traditional Chinese (繁體中文).
 - memo.title and memo.content MUST use Traditional Chinese (繁體中文), keeping proper nouns, dates, and links as written.
 - reply_draft MUST follow the original conversation's language. Preserve proper nouns, names, and technical terms in all fields.
+- ` + draftPlaceholderRule + `
 - Do not claim to have opened or read linked documents. Linked content is unknown unless explicitly included in the provided messages; distinguish reported claims from verified content.
 - Return ONLY a JSON object (no markdown, no extra commentary) matching this schema:
 {

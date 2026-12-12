@@ -32,6 +32,7 @@ func Test_DiscussionNote_Format(t *testing.T) {
 		"若使用者要求修改或更新回覆草稿、回答了待釐清問題，或討論中確認了新事實、改變了下一步、解決或新增了待釐清問題，必須呼叫 inbox_advice_propose（advice_id 為 A-7）：" +
 		"新草稿放 reply_draft；只記答案時放 answers（問題序號從 0 起算）；要改內容時，summary、facts、next_step、questions 一次送整份最新內容，已回答的內容寫進 facts" +
 		"（questions 與 answers 不可同時帶，facts 與 questions 各最多 5 項）。未成功呼叫前不得回覆已更新；提議成功後，告訴使用者可在控制台按「採用提議」。\n" +
+		"草稿裡來源訊息和討論都沒給的資訊（日期、時間、數字、價格、名稱、連結）不要自己編，寫成 [請填入日期] 這樣的空格讓使用者自己填；空格以 [請填入 開頭，裡面不能有 ]。\n" +
 		"這裡不能直接寫記憶：使用者要記下或修改記憶內容時，用 inbox_advice_propose 的 memo 提議整份草稿；要改卡片是知會還是待辦時用 kind。\n\n"
 	if note != want {
 		t.Fatalf("note =\n%s\nwant\n%s", note, want)
