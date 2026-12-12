@@ -50,7 +50,7 @@ New installations SHALL default to heartbeat enabled, active hours `08:00-21:00`
 #### Scenario: Prompt turns on the defaults
 
 - **WHEN** the owner presses `打開` on the prompt and saves
-- **THEN** the heartbeat is enabled with `check_due` and `check_inbox` on
+- **THEN** the heartbeat is enabled with `check_due`, `check_inbox` and `check_briefing` on
 
 ## ADDED Requirements
 
