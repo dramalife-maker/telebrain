@@ -170,9 +170,8 @@ func schedulePrompt(row schedule.Schedule, serverName, note string) string {
 		"最終產出必須呼叫 %s 的 send_message 或 send_file，帶 chat_id=%d%s；"+
 		"文字用 send_message 並指定 format（plain／html／richMessage），檔案用 send_file（路徑須在專案內）。\n"+
 		"需要粗斜體／標題／表格／<details> 等格式時用 format=richMessage + Telegram Rich Markdown。\n"+
-		"整段 text 不要再包一層 ```；內容裡的程式碼區塊可以。\n"+
-		"只把成品放進 send_message：過程說明不要送，也不要用 ```markdown 之類的\n"+
-		"code fence 包住內容——format 參數已經表明格式了。\n"+
+		"只把成品放進 send_message，過程說明不要送；整段 text 不要包在 ``` 或 ```markdown 裡，format 參數已經表明格式了，內容裡的程式碼區塊可以。\n"+
+		"第 1 行直接講結論（推播預覽只看得到這行），整則盡量短；下面的排程指令另外指定格式時照指令。\n"+
 		"權限詢問一律視為拒絕，不要等人回答。\n\n"+
 		"%s---\n\n%s", serverName, row.ChatID, thread, note, row.Prompt)
 }

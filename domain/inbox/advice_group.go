@@ -74,15 +74,15 @@ func groupDecisions(levels map[int64]ReevalLevel) (decisions string, highest Ree
 		case ReevalWithReply:
 			decisions = "Allowed member decisions: \"unchanged\", \"update\", \"resolved\", or \"todo\".\n"
 		case ReevalAfterReply:
-			decisions = "This re-evaluation was triggered only by follow-ups from the other party, after the operator had replied.\n" +
+			decisions = "This re-evaluation was triggered only by follow-ups from the other party, after the owner had replied.\n" +
 				"Allowed member decisions: \"unchanged\", \"update\", or \"resolved\".\n" +
 				"Use \"resolved\" " + closingNote + ".\n"
 		case ReevalAfterAutoSend:
-			decisions = "This re-evaluation was triggered only by follow-ups from the other party, after replies were sent for the operator.\n" +
+			decisions = "This re-evaluation was triggered only by follow-ups from the other party, after replies were sent for the owner.\n" +
 				"Allowed member decisions: \"unchanged\", \"update\", or \"resolved\".\n" +
 				"Use \"resolved\" " + autoSendNote + ".\n"
 		default:
-			decisions = "This re-evaluation was triggered only by follow-ups from the other party, with no operator reply.\n" +
+			decisions = "This re-evaluation was triggered only by follow-ups from the other party, with no owner reply.\n" +
 				"Allowed member decisions: \"unchanged\" or \"update\".\n"
 		}
 	}
@@ -110,7 +110,7 @@ func BuildGroupReevalPrompt(inputSnapshot string, levels map[int64]ReevalLevel, 
 		"Use null assignment only for a clearly new request or question.\n" +
 		closingCriteria(highest, today) +
 		decisions +
-		"For \"update\", summary, facts, questions, and next_step MUST use Traditional Chinese. reply_draft follows the conversation language. " + draftPlaceholderRule + " summary and next_step must be non-empty, and either questions has at least one item or reply_draft is non-empty. facts has at most 5 items and questions has at most 5 items; keep only the 5 most important if there are more. Total characters under 4000.\n" +
+		"For \"update\", " + updateFieldsRule +
 		"For \"update\" the " + titleRule +
 		"Return ONLY JSON with:\n" +
 		"- \"assignments\": a list that names every triggering inbound message_id exactly once, each with \"advice_id\" set to a group member id or null\n" +

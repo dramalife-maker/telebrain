@@ -31,7 +31,7 @@ func Test_ReevalPrompts_StateWhoIsWhoTheDateAndTheCriteria(t *testing.T) {
 	single := inbox.BuildReevalPrompt("改好了", inbox.ReevalWithReply, closeToday)
 
 	shared := []string{
-		"outbound are the operator, for whom these suggestions are made; records marked inbound are the other party.",
+		"outbound are the owner, for whom these suggestions are made; records marked inbound are the other party.",
 		"Today is 2026-12-07 (Asia/Taipei).",
 		`answered the other party's question or gave what was asked: "resolved"`,
 		`committed to do something later`,
@@ -140,7 +140,7 @@ func Test_ReevalOutput_Todo(t *testing.T) {
 		t.Errorf("resolved after a reply: %v", err)
 	}
 	if _, err := inbox.ParseGroupReevalOutput(`{"assignments":[],"suggestions":[{"advice_id":20,"decision":"resolved"},{"advice_id":21,"decision":"resolved"}]}`, []int64{20, 21}, nil, map[int64]inbox.ReevalLevel{20: inbox.ReevalAfterReply, 21: inbox.ReevalFollowUp}); err == nil {
-		t.Error("a member the operator never answered was resolved")
+		t.Error("a member the owner never answered was resolved")
 	}
 	if got, err := inbox.ParseReevalOutput(`{"decision":"unchanged"}`, inbox.ReevalFollowUp); err != nil || got.Decision != inbox.ReevalUnchanged {
 		t.Errorf("unchanged: %+v %v", got, err)

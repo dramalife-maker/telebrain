@@ -321,7 +321,7 @@ func assembleReevalInput(result string, lines []snapshotLine, truncated bool, tr
 		snapshot.WriteByte('\n')
 	}
 	var out strings.Builder
-	fmt.Fprintf(&out, "Stored result:\n%s\n\nStored snapshot:\n%s\nTriggering operator replies:\n%sOther newer records:\n", result, snapshot.String(), triggering)
+	fmt.Fprintf(&out, "Stored result:\n%s\n\nStored snapshot:\n%s\nTriggering owner replies:\n%sOther newer records:\n", result, snapshot.String(), triggering)
 	for _, line := range others {
 		out.WriteString(line)
 		out.WriteByte('\n')

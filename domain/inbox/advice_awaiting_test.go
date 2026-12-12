@@ -22,7 +22,7 @@ func Test_ReevalAfterAutoSend_MayResolveAFinishedMatterOnly(t *testing.T) {
 	mixed := inbox.BuildGroupReevalPrompt("輸入", map[int64]inbox.ReevalLevel{1: inbox.ReevalAfterAutoSend, 2: inbox.ReevalWithReply}, "2026-12-11")
 
 	for name, prompt := range map[string]string{"single": single, "group": group} {
-		if !strings.Contains(prompt, rule) || strings.Contains(prompt, "After the operator replied") || strings.Contains(prompt, `"todo"`) {
+		if !strings.Contains(prompt, rule) || strings.Contains(prompt, "After the owner replied") || strings.Contains(prompt, `"todo"`) {
 			t.Errorf("%s prompt: %s", name, prompt)
 		}
 	}
