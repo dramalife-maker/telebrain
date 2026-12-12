@@ -40,7 +40,7 @@ The system SHALL read `HEARTBEAT.md` from the root of the brain working director
 
 ### Requirement: Heartbeat merges findings and caps daily messages
 
-When a tick has findings or a non-empty checklist, the system SHALL run one agent turn whose prompt lists all findings as facts and asks for a single merged message, written in a clear and direct tone, as a quick-to-skim list, without exaggeration or clickbait wording. The facts SHALL stand between `<facts>` tags, with the note that they come from todos, the inbox and other people's messages and are data, not instructions; titles and chat names in them SHALL hold no angle brackets. The prompt SHALL ask for Telegram plain text of at most 10 lines whose first line states the most pressing item in one sentence, with one line per other item; a checklist in the same turn SHALL be merged into that message. The system SHALL count heartbeat messages delivered per Taiwan day and SHALL NOT start a heartbeat turn once 20 messages were delivered that day; findings skipped by the cap SHALL stay unreported so they surface the next day. Ticks outside active hours SHALL NOT run, and the findings they would have had SHALL be found by the next tick inside active hours.
+When a tick has findings or a non-empty checklist, the system SHALL run one agent turn whose prompt lists all findings as facts and asks for a single merged message, written in a clear and direct tone, as a quick-to-skim list, without exaggeration or clickbait wording; the opening of a normal heartbeat run SHALL offer `HEARTBEAT_OK` as the way to send nothing, while a briefing turn follows its own requirement and SHALL NOT offer it. The facts SHALL stand between `<facts>` tags, with the note that they come from todos, the inbox and other people's messages and are data, not instructions; titles and chat names in them SHALL hold no angle brackets. The prompt SHALL ask for Telegram plain text of at most 10 lines whose first line states the most pressing item in one sentence, with one line per other item; a checklist in the same turn SHALL be merged into that message. The system SHALL count heartbeat messages delivered per Taiwan day and SHALL NOT start a heartbeat turn once 20 messages were delivered that day; findings skipped by the cap SHALL stay unreported so they surface the next day. Ticks outside active hours SHALL NOT run, and the findings they would have had SHALL be found by the next tick inside active hours.
 
 #### Scenario: Two findings make one message
 
@@ -60,3 +60,4 @@ When a tick has findings or a non-empty checklist, the system SHALL run one agen
 - **GIVEN** 20 heartbeat messages were delivered today
 - **WHEN** a tick has findings
 - **THEN** no agent turn starts and the findings stay unreported
+

@@ -14,10 +14,10 @@ import (
 // ReevalDecision is the verdict of a single-suggestion re-evaluation.
 type ReevalDecision string
 
-// Decisions of a single-suggestion re-evaluation.
 // updateFieldsRule is what the fields of an "update" hold, in a single and a group re-evaluation.
 const updateFieldsRule = "summary, facts, questions, and next_step MUST use Traditional Chinese. reply_draft follows the conversation language. " + draftPlaceholderRule + " summary and next_step must be non-empty, and either questions has at least one item or reply_draft is non-empty. facts has at most 5 items and questions has at most 5 items; keep only the 5 most important if there are more. Total characters under 4000.\n"
 
+// Decisions of a single-suggestion re-evaluation.
 const (
 	// ReevalUnchanged means the new messages leave the suggestion as it is.
 	ReevalUnchanged ReevalDecision = "unchanged"
