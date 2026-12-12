@@ -54,3 +54,11 @@
   - services/conversation、services/mcp：簡報輪拿不到 heartbeat_add／heartbeat_remove。
   - database/repository：待確認請求分組計數、只讀 active followup。
   - migrate：舊表拒絕 briefing、遷移後接受且保留資料、重跑不變。
+
+## 移除預告（2026-12-12 擁有者決定）
+
+- `check_briefing` 改預設開：registry 預設 true、first_run_config 開；既有安裝未存此列即視為開。
+- 移除 `heartbeat.check_preview`：registry 項目、Config 欄位、設定頁開關、preview 檢查（domain/heartbeat 的 preview finding 與其提示）。行事曆排程只經由簡報送出；關掉簡報就沒有預告。
+- `heartbeat_notices` 既有 `preview` 列保留，kind CHECK 不動。
+- migration：新 `Migrate<ts>`，`db.Transaction` 內 `DELETE FROM app_settings WHERE key = 'heartbeat.check_preview';`，0 列不算錯、可重跑；寫法比照 1797000000（dev:dba 2026-12-11 審過的刪設定列）。回滾靠自動備份。
+- 設定 API 不回傳也不儲存 `check_preview`；舊頁面帶了就忽略不報錯（比照 advice_send 移除）。
