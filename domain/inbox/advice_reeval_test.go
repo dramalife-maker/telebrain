@@ -48,7 +48,7 @@ func Test_BuildReevalPrompt(t *testing.T) {
 	t.Run("operator reply allows resolved", func(t *testing.T) {
 		prompt := inbox.BuildReevalPrompt("改好了", inbox.ReevalWithReply, closeToday)
 		for _, want := range []string{
-			"You are re-evaluating an inbox suggestion after new messages arrived in the source topic. Those messages may be an operator reply or a follow-up from the other party.\n",
+			"You are re-evaluating an inbox suggestion after new messages arrived in the source topic. Those messages may be an owner reply or a follow-up from the other party.\n",
 			"Return ONLY JSON with decision \"unchanged\", \"update\", \"resolved\", \"todo\", or \"separate\".\nFor \"resolved\", the same matter is finished. Set summary and next_step to \"\", facts and questions to [], and reply_draft to null.\nFor \"todo\", add",
 			"For \"separate\", the new messages are a different matter.",
 			"Do not keep the previous wording when the new reply changes the open question.\n\n<UNTRUSTED_INBOX_MESSAGES>\n改好了\n</UNTRUSTED_INBOX_MESSAGES>",
@@ -62,7 +62,7 @@ func Test_BuildReevalPrompt(t *testing.T) {
 		prompt := inbox.BuildReevalPrompt("這件事已處理，不用管了", inbox.ReevalFollowUp, closeToday)
 		for _, want := range []string{
 			"這件事已處理，不用管了",
-			"This re-evaluation was triggered only by a follow-up from the other party, with no operator reply.\nReturn ONLY JSON with decision \"unchanged\", \"update\", or \"separate\".\n",
+			"This re-evaluation was triggered only by a follow-up from the other party, with no owner reply.\nReturn ONLY JSON with decision \"unchanged\", \"update\", or \"separate\".\n",
 		} {
 			if !strings.Contains(prompt, want) {
 				t.Fatalf("prompt lacks %q", want)
@@ -335,7 +335,7 @@ func Test_AdviceBatch_BuildReevalInput_InboundTrigger(t *testing.T) {
 		testRecord(610, "42", inbox.In, "FOLLOW_UP_INBOUND"),
 	}
 	text := batch.BuildReevalInput(records, true)
-	_, after, found := strings.Cut(text, "Triggering operator replies:\n")
+	_, after, found := strings.Cut(text, "Triggering owner replies:\n")
 	if !found {
 		t.Fatalf("input lacks the trigger section: %s", text)
 	}
@@ -363,7 +363,7 @@ func Test_AdviceBatch_BuildReevalInput_Layout(t *testing.T) {
 	}
 	want := "Stored result:\n" + *batch.ResultJSON + "\n\nStored snapshot:\n" +
 		"[d] from 小美 (ID: 100, inbound): ANCHOR\n[d] from me (ID: 101, outbound): CONTEXT\n" +
-		"\nTriggering operator replies:\n" +
+		"\nTriggering owner replies:\n" +
 		"[2026-11-20T12:50:00+08:00] from me (ID: 530, outbound): REPLY\n" +
 		"Other newer records:\n" +
 		"[2026-11-20T12:30:00+08:00] from me (ID: 510, inbound): FIRST\n" +

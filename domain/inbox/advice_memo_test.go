@@ -114,7 +114,7 @@ func Test_BuildAdvicePrompt_DescribesInformationalResults(t *testing.T) {
 	for _, want := range []string{
 		"\"kind\": \"action\" | \"fyi\",\n",
 		"\"memo\": {\"title\": \"one sentence stating the point\", \"content\": \"what to remember\", \"tag\": \"project or topic, or null\", \"expires_at\": \"YYYY-MM-DD, or null\"},\n",
-		"- Information shared with the operator (mentioning or addressing the operator) that needs no response or action is a \"suggest\" of kind \"fyi\".",
+		"- Information shared with the owner (mentioning or addressing the owner) that needs no response or action is a \"suggest\" of kind \"fyi\".",
 		"- For kind \"fyi\", summary and memo (title and content) must be non-empty; next_step may be \"\", questions [] and reply_draft null.",
 		"- For \"skip\" and \"duplicate\", set memo to null.",
 		"memo.title must be at most 60 characters, memo.content at most 1200 and memo.tag at most 30.",

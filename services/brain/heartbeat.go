@@ -11,10 +11,12 @@ import (
 	"telebrain/domain/relay"
 )
 
-const heartbeatPreamble = "這是心跳檢查，不是對話；沒有要提醒的事就只回 HEARTBEAT_OK。"
+// heartbeatPreamble opens a heartbeat run: what the run is and its silent exit. The prompt of the turn does not say
+// them again.
+const heartbeatPreamble = "這是心跳檢查，不是使用者訊息；不要推測或重做先前對話中的舊任務。沒有要提醒的事就只回 HEARTBEAT_OK。"
 
 // briefingPreamble opens the run of the daily briefing, which is always sent.
-const briefingPreamble = "這是心跳的每日簡報，不是對話；這則一定要寫出簡報送出，不要回 HEARTBEAT_OK。"
+const briefingPreamble = "這是心跳的每日簡報，不是使用者訊息；不要推測或重做先前對話中的舊任務。這則一定要寫出簡報送出，不要回 HEARTBEAT_OK。"
 
 // RunHeartbeat runs one heartbeat in a session of its own, opened for this run and closed after it, and sends what it
 // says to the main conversation unless it is HEARTBEAT_OK or nothing at all. It does not touch the session of the

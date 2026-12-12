@@ -97,3 +97,27 @@ func Test_BuildPrompt(t *testing.T) {
 		t.Fatalf("prompt head or null thread: %q", bare)
 	}
 }
+
+// Feature: 排程草稿
+//
+//	Scenario: 提示說明一次性排程的時間放在 cron、is_recurring 為 false，並各給重複與一次性的輸出範例；agent 指令要寫成不靠對話也懂的完整指令
+//	  Given 一句描述
+//	  When 組提示
+//	  Then 有一次性的規則與兩個輸出範例，也有 agent 指令要自足的規則
+//
+// spectra-scenario: schedule-management / One-time schedule puts its time in cron
+// spectra-scenario: schedule-management / Agent instruction stands alone
+func Test_BuildPrompt_ExplainsOneTimeAndSelfContainedInstructions(t *testing.T) {
+	prompt := scheduledraft.BuildPrompt("下週一下午兩點提醒我交報告", scheduledraft.Context{LocalNow: "2026-12-12 14:00"})
+
+	for _, want := range []string{
+		"一次性的排程：is_recurring 為 false，cron 欄位填本地時間 YYYY-MM-DD HH:MM。",
+		`輸出格式（重複）：{"title":"…","kind":"static|agent","prompt":"…","is_recurring":true,"cron":"0 9 * * 1"`,
+		`輸出格式（一次性）：{"title":"…","kind":"static|agent","prompt":"…","is_recurring":false,"cron":"YYYY-MM-DD HH:MM"`,
+		"agent 的指令會在之後執行，那時沒有這段對話，也沒有人可以問",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("prompt lacks %q:\n%s", want, prompt)
+		}
+	}
+}

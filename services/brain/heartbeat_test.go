@@ -85,7 +85,7 @@ func Test_RunHeartbeat_RunsInItsOwnSession(t *testing.T) {
 		}
 	}
 	first := prompts[1][len(prompts[1])-1]
-	for _, part := range []string{"[chat_id=1001 thread=heartbeat]\n", "這是心跳檢查，不是對話；沒有要提醒的事就只回 HEARTBEAT_OK", "你可以讀專案甲。", beatPrompt} {
+	for _, part := range []string{"[chat_id=1001 thread=heartbeat]\n", "這是心跳檢查，不是使用者訊息；不要推測或重做先前對話中的舊任務。沒有要提醒的事就只回 HEARTBEAT_OK。", "你可以讀專案甲。", beatPrompt} {
 		if !strings.Contains(first, part) {
 			t.Errorf("prompt lacks %q: %q", part, first)
 		}
@@ -271,7 +271,7 @@ func Test_RunHeartbeat_BriefingHasNoSilentExit(t *testing.T) {
 	if outcome != heartbeat.Delivered || !slices.Equal(briefings, []bool{true}) {
 		t.Fatalf("outcome %v, briefings %v", outcome, briefings)
 	}
-	if !strings.Contains(prompt, "這是心跳的每日簡報，不是對話；這則一定要寫出簡報送出，不要回 HEARTBEAT_OK。") || strings.Contains(prompt, "沒有要提醒的事就只回 HEARTBEAT_OK") {
+	if !strings.Contains(prompt, "這是心跳的每日簡報，不是使用者訊息；不要推測或重做先前對話中的舊任務。這則一定要寫出簡報送出，不要回 HEARTBEAT_OK。") || strings.Contains(prompt, "沒有要提醒的事就只回 HEARTBEAT_OK") {
 		t.Fatalf("prompt %q", prompt)
 	}
 }
@@ -298,5 +298,41 @@ func Test_RunHeartbeat_TextSentFilesFailedIsPartlyDelivered(t *testing.T) {
 	operations := fixture.messenger.operations()
 	if outcome != heartbeat.PartlyDelivered || len(operations) != 1 || operations[0].text != "今天最要緊：T-1 交預算" {
 		t.Fatalf("outcome %v, operations %+v", outcome, operations)
+	}
+}
+
+// Feature: 心跳回合
+//
+//	Scenario: 心跳 run 的開場只說一次這是什麼和出口：一般提醒、清單與簡報的 prompt 都不再重複
+//	  Given 一般提醒（兩件事實加清單）、只有清單、每日簡報三種回合
+//	  When 各跑一次心跳
+//	  Then 送給 agent 的 prompt 裡「不是使用者訊息」「舊任務」各出現一次；一般提醒和清單的 HEARTBEAT_OK 只出現一次
+//
+// spectra-scenario: heartbeat / Heartbeat run says what it is once
+func Test_RunHeartbeat_OpeningIsSaidOnce(t *testing.T) {
+	findings := []heartbeat.Finding{
+		{Kind: heartbeat.DueSoon, Subject: "todo:1", Facts: "待辦「交預算」今天 17:00 到期（進行中）。"},
+		{Kind: heartbeat.InboxStale, Subject: "advice:2", Facts: "收件匣建議 A-2 超過 4 小時沒處理。"},
+	}
+	presetPrompt, listed := heartbeat.BuildPresetPrompt("- check the deploy status\n", findings)
+	briefing := heartbeat.Finding{Kind: heartbeat.Briefing, Subject: "briefing:2026-12-07", Facts: "T-1「交預算」今天到期"}
+	turns := []heartbeat.Turn{
+		heartbeat.NewTurn(presetPrompt, listed),
+		heartbeat.NewTurn(heartbeat.BuildPrompt("- check the deploy status\n"), nil),
+		heartbeat.NewTurn(heartbeat.BuildBriefingPrompt("", briefing), []heartbeat.Finding{briefing}),
+	}
+	fixture := newFixture(t, nil)
+	fixture.streamOnHeartbeat("HEARTBEAT_OK")
+
+	for index, turn := range turns {
+		fixture.brain.RunHeartbeat(t.Context(), turn)
+		_, prompts := fixture.sessionsPrompted()
+		prompt := prompts[len(prompts)-1][0]
+		if strings.Count(prompt, "不是使用者訊息") != 1 || strings.Count(prompt, "舊任務") != 1 {
+			t.Errorf("turn %d says what it is more than once:\n%s", index, prompt)
+		}
+		if !turn.Briefing && strings.Count(prompt, heartbeat.Token) != 1 {
+			t.Errorf("turn %d says its exit more than once:\n%s", index, prompt)
+		}
 	}
 }

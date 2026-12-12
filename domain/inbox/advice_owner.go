@@ -20,7 +20,7 @@ const ownerMarksRule = "Marks after (…, inbound): （@你） and （回覆你�
 // says either must be given neither.
 func WithOwner(prompt string, owner PromptOwner, today string, directions bool) string {
 	var block strings.Builder
-	block.WriteString("<OWNER>\nThe owner is the operator, the person these suggestions are made for.\n")
+	block.WriteString("<OWNER>\nThe owner is the person these suggestions are made for.\n")
 	if directions {
 		block.WriteString("Records marked outbound are the owner; records marked inbound are the other party.\n")
 	}

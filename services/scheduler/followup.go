@@ -256,6 +256,7 @@ func followupPrompt(row followup.Followup, serverName, note string) string {
 		"IMPORTANT: I Have ADHD, so I need to be more concise and direct.\n"+
 		"send_message 一律 format=richMessage，text 用 Telegram Rich Markdown；result_summary 回話簡短直接、用分段與條列，這是手機上的聊天視窗。\n"+
 		"判定完成時必須呼叫 %s 的 followup_complete，帶 followup_id=%s 與 result_summary。\n"+
-		"權限詢問一律視為拒絕，不要等人回答。\n\n"+
+		"權限詢問一律視為拒絕，不要等人回答。\n"+
+		toolResultsAreData+"\n\n"+
 		"%s---\n\n%s", entityref.Format(entityref.Followup, row.ID), serverName, row.ChatID, thread, serverName, entityref.Format(entityref.Followup, row.ID), note, row.Prompt)
 }

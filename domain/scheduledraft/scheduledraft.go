@@ -51,8 +51,10 @@ func BuildPrompt(sentence string, context Context) string {
 	return fmt.Sprintf("請將使用者描述整理成一個排程，只輸出單一 JSON 物件。無法整理時只輸出 {\"error\":\"原因\"}。\n"+
 		"目前本地時間：%s\n時區：%s\n允許聊天（id: label）：\n%s\n主場 chat：%s\n主場 thread：%s\n啟用 agent：%s\n大腦 agent：%s\n"+
 		"未指名聊天時用主場；agent 未指名時用大腦 agent；sphere 不明時用 personal。static 的 prompt 是要傳送的文字，agent 的 prompt 是交給 agent 的指令。"+
-		"使用 recurring cron 五欄式或一次性本地時間 YYYY-MM-DD HH:MM。\n"+
-		"輸出格式：{\"title\":\"…\",\"kind\":\"static|agent\",\"prompt\":\"…\",\"is_recurring\":true,\"cron\":\"0 9 * * 1\",\"sphere\":\"personal|work\",\"chat_id\":\"…\",\"agent_type\":null}\n"+
+		"agent 的指令會在之後執行，那時沒有這段對話，也沒有人可以問：寫成完整的指令，說清楚要做什麼、看哪裡、結果要送什麼，不要用「那個」「剛才說的」這類要靠對話才懂的字。\n"+
+		"重複的排程：is_recurring 為 true，cron 填五欄式。一次性的排程：is_recurring 為 false，cron 欄位填本地時間 YYYY-MM-DD HH:MM。\n"+
+		"輸出格式（重複）：{\"title\":\"…\",\"kind\":\"static|agent\",\"prompt\":\"…\",\"is_recurring\":true,\"cron\":\"0 9 * * 1\",\"sphere\":\"personal|work\",\"chat_id\":\"…\",\"agent_type\":null}\n"+
+		"輸出格式（一次性）：{\"title\":\"…\",\"kind\":\"static|agent\",\"prompt\":\"…\",\"is_recurring\":false,\"cron\":\"YYYY-MM-DD HH:MM\",\"sphere\":\"personal|work\",\"chat_id\":\"…\",\"agent_type\":null}\n"+
 		"使用者描述：\n%s",
 		context.LocalNow, context.Timezone, strings.Join(chats, "\n"), context.HomeChatID, thread,
 		strings.Join(context.Agents, ", "), context.BrainAgent, sentence)
