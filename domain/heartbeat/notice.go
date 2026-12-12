@@ -16,6 +16,7 @@ const (
 	InboxStale Kind = "inbox_stale"
 	Stuck      Kind = "stuck"
 	Preview    Kind = "preview"
+	Briefing   Kind = "briefing"
 )
 
 // Limits of the heartbeat messages.
@@ -28,8 +29,8 @@ const (
 	NoticeRetentionDays = 30
 )
 
-// Finding is a fact the system found by itself. Subject is "todo:<id>", "advice:<id>" or "preview:<YYYY-MM-DD>"; Facts is
-// the one line the agent gets.
+// Finding is a fact the system found by itself. Subject is "todo:<id>", "advice:<id>", "preview:<YYYY-MM-DD>" or
+// "briefing:<YYYY-MM-DD>"; Facts is the one line the agent gets, or the lines of the briefing.
 type Finding struct {
 	Kind    Kind
 	Subject string

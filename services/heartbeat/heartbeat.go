@@ -76,9 +76,10 @@ func (heartbeat *Heartbeat) Tick(ctx context.Context, config settingsdomain.Hear
 	return domain.Ran, outcome
 }
 
-// findings are what the enabled preset checks find that was not reported yet; a source that cannot be read finds none.
+// findings are what the enabled preset checks and the daily briefing find that was not reported yet, the briefing
+// first; a source that cannot be read finds none.
 func (heartbeat *Heartbeat) findings(ctx context.Context, config settingsdomain.HeartbeatConfig, now time.Time) []domain.Finding {
-	if heartbeat.Source == nil || heartbeat.Notices == nil || (!config.CheckDue && !config.CheckInbox && !config.CheckStuck && !config.CheckPreview) {
+	if heartbeat.Source == nil || heartbeat.Notices == nil || (!config.CheckDue && !config.CheckInbox && !config.CheckStuck && !config.CheckPreview && !config.CheckBriefing) {
 		return nil
 	}
 	snapshot, err := heartbeat.Source.Snapshot(ctx, now)
@@ -87,13 +88,18 @@ func (heartbeat *Heartbeat) findings(ctx context.Context, config settingsdomain.
 		return nil
 	}
 	found := domain.Evaluate(now, config, snapshot)
-	if len(found) == 0 {
+	if len(found) == 0 && !config.CheckBriefing {
 		return nil
 	}
 	notices, err := heartbeat.Notices.Notices(ctx)
 	if err != nil {
 		slog.WarnContext(ctx, "could not read the heartbeat notices", "error", err)
 		return nil
+	}
+	if config.CheckBriefing {
+		if briefing, due := domain.EvaluateBriefing(now, snapshot, notices); due {
+			found = append([]domain.Finding{briefing}, found...)
+		}
 	}
 	return domain.Filter(now, found, notices)
 }

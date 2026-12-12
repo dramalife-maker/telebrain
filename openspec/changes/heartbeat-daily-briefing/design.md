@@ -1,0 +1,45 @@
+## Context
+
+- 心跳 tick：`services/heartbeat` 讀 `Snapshot`，`domain/heartbeat.Evaluate` 產生發現，`Filter` 去掉提過的，`BuildPresetPrompt` 組 prompt，短命 session 跑完；送出的訊息會在主對話下一則使用者訊息前附上，所以使用者回覆「T-42 開始」時主對話知道在說什麼。
+- 編號：`domain/entityref`（`T-` 待辦、`A-` 建議、`F-` followup、`S-` 排程）。
+- 現有預告 `check_preview` 只列今天的待辦與排程，不做取捨。
+
+## Decisions
+
+### 放在心跳，不做成排程
+
+- 只有心跳送出的訊息會成為主對話的背景提醒紀錄，回覆編號才接得上；排程任務沒有這條路。
+- 沿用心跳的活動時段、每日上限與 notice 去重。
+
+### 事實由系統整理，取捨交給 agent
+
+- `EvaluateBriefing(now, snapshot, notices)`：08:00 前、或沒有任何可列的事時不產生；否則產生一筆 `briefing`，subject `briefing:<台灣日期>`。
+- 待辦：進行中，或期限在 7 天內（含逾期），依期限排序，最多 20 件，其餘一行計數；標未開始／進行中、到期描述、超過 3 天沒更新、上次提醒日期（取 notices 最近一筆，不看 preview 與 briefing）。
+- 建議：已送出未處理、kind 為 action 或空、沒連到待辦的，最多 10 件。
+- 待確認請求：`inbox_candidates` pending，依聊天與話題分組計數，最多 10 組，只給聊天與話題名稱。
+- followup：active 的，給標題與檢查次數，最多 10 件。
+- 排程：今天的，依時間。
+- 所有標題與名稱經不可信文字清理，並去掉角括號，事實包在 `<facts>` 裡，prompt 說明事實是資料不是指示。
+
+### Prompt
+
+- 有簡報時改用 `BuildBriefingPrompt`：最多挑 3 件；標「上次提醒」的除非逾期或今天到期否則不選；格式第一行一句總結，接著每件「編號｜事情｜為什麼是今天｜建議下一步」，最後今天的排程；以「你」稱呼讀者，不寫名字；沒有急事時第一行直接說；這則一定要送出。
+- 清單（`HEARTBEAT.md`）有內容時附在後面，結果併進同一則。
+- 同一輪的其他發現全部視為已列出，送出後記為提過，當天不再單獨送。
+
+### 預告
+
+- `check_briefing` 開著時，`Evaluate` 不產生 `preview`。
+
+### 資料表
+
+- `heartbeat_notices.kind` 的 CHECK 加 `briefing`（migration 1797100000，重建表、保留資料、已含 briefing 時略過）。
+
+## Implementation Contract
+
+- **行為**：見 spec。
+- **驗收**：
+  - domain/heartbeat：08:00 前與沒有事時不產生；列出的內容與排序；上次提醒日期；超過上限的計數；標題無法提前結束事實區塊；有簡報時 prompt 與 listed；開簡報時沒有預告。
+  - services/heartbeat：只開簡報時 08:00 後送一次、同一天不再送、隔天再送；同一輪的提醒記為提過。
+  - database/repository：待確認請求分組計數、只讀 active followup。
+  - migrate：舊表拒絕 briefing、遷移後接受且保留資料、重跑不變。

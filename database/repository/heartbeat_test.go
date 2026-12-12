@@ -233,3 +233,44 @@ func Test_HeartbeatSource_ListsTodaysSchedules(t *testing.T) {
 		t.Fatalf("err %v, schedules %+v", snapshotErr, snapshot.Schedules)
 	}
 }
+
+// Feature: 心跳每日簡報的資料
+//
+//	Scenario: 待確認的收件匣請求依聊天與話題分組計數，只算 pending；followup 只讀 active
+//	  Given 業務群兩則 pending、業務群「報價」話題一則 pending、一則已確認；兩個 followup，一個 active、一個 done
+//	  When 讀快照
+//	  Then 兩組：業務群 2 則、業務群 › 報價 1 則；followup 只有 active 那個，含檢查次數
+//
+// spectra-scenario: heartbeat / Briefing lists what may need the owner today
+func Test_HeartbeatSource_ReadsPendingCandidatesAndActiveFollowups(t *testing.T) {
+	ctx, db, _ := adviceDatabase(t)
+	for _, statement := range []string{
+		`INSERT INTO inbox_candidates (chat_id, thread_key, message_id, label, chat_title, status) VALUES (1, '', 1, 'request', '業務群', 'pending')`,
+		`INSERT INTO inbox_candidates (chat_id, thread_key, message_id, label, chat_title, status) VALUES (1, '', 2, 'request', '業務群', 'pending')`,
+		`INSERT INTO inbox_candidates (chat_id, thread_key, message_id, label, chat_title, thread_title, status) VALUES (1, '9', 3, 'request', '業務群', '報價', 'pending')`,
+		`INSERT INTO inbox_candidates (chat_id, thread_key, message_id, label, chat_title, status) VALUES (2, '', 4, 'request', '別的群', 'dismissed')`,
+		`INSERT INTO followups (title, prompt, chat_id, agent_type, next_run, attempt_count, status) VALUES ('等部署完成', 'p', 1, 'claude', '2026-12-07 16:00:00+08:00', 4, 'active')`,
+		`INSERT INTO followups (title, prompt, chat_id, agent_type, next_run, status) VALUES ('已完成', 'p', 1, 'claude', '2026-12-07 16:00:00+08:00', 'done')`,
+	} {
+		if err := db.WithContext(ctx).Exec(statement).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	source := NewHeartbeatSource(db, NewScheduleRepository(db))
+
+	snapshot, err := source.Snapshot(ctx, heartbeatClock(15, 0))
+
+	if err != nil || len(snapshot.Candidates) != 2 || len(snapshot.Followups) != 1 {
+		t.Fatalf("err %v, candidates %+v, followups %+v", err, snapshot.Candidates, snapshot.Followups)
+	}
+	groups := map[string]int{}
+	for _, group := range snapshot.Candidates {
+		groups[group.Source] = group.Count
+	}
+	if groups["業務群"] != 2 || groups["業務群 › 報價"] != 1 {
+		t.Errorf("candidates %+v", snapshot.Candidates)
+	}
+	if item := snapshot.Followups[0]; item.Title != "等部署完成" || item.Attempts != 4 {
+		t.Errorf("followup %+v", item)
+	}
+}

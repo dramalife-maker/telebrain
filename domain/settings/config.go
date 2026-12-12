@@ -219,6 +219,9 @@ type HeartbeatConfig struct {
 	CheckInbox   bool `json:"check_inbox"`
 	CheckStuck   bool `json:"check_stuck"`
 	CheckPreview bool `json:"check_preview"`
+	// CheckBriefing switches on the daily briefing: once a day, from the hour of the preview, the agent picks what
+	// needs the owner today. While it is on, the preview is part of the briefing and is not reported on its own.
+	CheckBriefing bool `json:"check_briefing"`
 }
 
 // DefaultHeartbeatActiveHours are the active hours of a new installation.

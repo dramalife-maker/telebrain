@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"telebrain/database/models"
@@ -38,6 +39,18 @@ type heartbeatTodoRow struct {
 	Status    string
 	DueAt     *models.When
 	UpdatedAt models.Time
+}
+
+type heartbeatCandidateRow struct {
+	ChatTitle   *string
+	ThreadTitle *string
+	Count       int
+}
+
+type heartbeatFollowupRow struct {
+	ID           int64
+	Title        string
+	AttemptCount int
 }
 
 type heartbeatAdviceRow struct {
@@ -81,8 +94,51 @@ func (source *HeartbeatSource) Snapshot(ctx context.Context, now time.Time) (hea
 		snapshot.Advice = append(snapshot.Advice, item)
 	}
 
+	if snapshot.Candidates, err = source.pendingCandidates(ctx); err != nil {
+		return snapshot, err
+	}
+	if snapshot.Followups, err = source.activeFollowups(ctx); err != nil {
+		return snapshot, err
+	}
 	snapshot.Schedules, err = source.todaysSchedules(ctx, now)
 	return snapshot, err
+}
+
+// pendingCandidates counts the inbox candidates still pending, per chat and topic, the oldest waiting group first.
+func (source *HeartbeatSource) pendingCandidates(ctx context.Context) ([]heartbeat.CandidateGroup, error) {
+	var rows []heartbeatCandidateRow
+	err := source.db.WithContext(ctx).Raw(`SELECT max(chat_title) AS chat_title, max(thread_title) AS thread_title, count(*) AS count
+		FROM inbox_candidates WHERE status = 'pending' GROUP BY chat_id, thread_key ORDER BY min(created_at), chat_id, thread_key LIMIT ?`,
+		heartbeatReadLimit).Scan(&rows).Error
+	if err != nil {
+		return nil, fmt.Errorf("read inbox candidates of the heartbeat: %w", err)
+	}
+	groups := make([]heartbeat.CandidateGroup, 0, len(rows))
+	for _, row := range rows {
+		var names []string
+		for _, name := range []*string{row.ChatTitle, row.ThreadTitle} {
+			if name != nil && *name != "" {
+				names = append(names, *name)
+			}
+		}
+		groups = append(groups, heartbeat.CandidateGroup{Source: strings.Join(names, " › "), Count: row.Count})
+	}
+	return groups, nil
+}
+
+// activeFollowups are the active followups, oldest first.
+func (source *HeartbeatSource) activeFollowups(ctx context.Context) ([]heartbeat.FollowupItem, error) {
+	var rows []heartbeatFollowupRow
+	err := source.db.WithContext(ctx).Raw(`SELECT id, title, attempt_count FROM followups WHERE status = 'active' ORDER BY id LIMIT ?`,
+		heartbeatReadLimit).Scan(&rows).Error
+	if err != nil {
+		return nil, fmt.Errorf("read followups of the heartbeat: %w", err)
+	}
+	items := make([]heartbeat.FollowupItem, 0, len(rows))
+	for _, row := range rows {
+		items = append(items, heartbeat.FollowupItem{ID: row.ID, Title: row.Title, Attempts: row.AttemptCount})
+	}
+	return items, nil
 }
 
 func (row heartbeatTodoRow) item() heartbeat.TodoItem {

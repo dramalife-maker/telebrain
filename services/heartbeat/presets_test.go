@@ -361,3 +361,60 @@ func Test_Tick_PrunesOncePerDay(t *testing.T) {
 		t.Fatalf("pruned %v, want %v", f.store.pruned, want)
 	}
 }
+
+// Feature: 心跳每日簡報的 tick
+//
+//	Scenario: 只開簡報時，08:00 後第一個 tick 送簡報；送出後同一天不再送，隔天再送
+//	  Given 只開 check_briefing、一個明天到期的待辦、沒有清單檔，執行器回 Delivered
+//	  When 07:30、08:30、09:00 tick，再隔天 08:30 tick
+//	  Then 07:30 不呼叫；08:30 呼叫一次，prompt 是簡報；09:00 不再呼叫；隔天 08:30 再呼叫一次
+//
+// spectra-scenario: heartbeat / Briefing once a day
+func Test_Tick_BriefingIsSentOnceADay(t *testing.T) {
+	f := newPresetFixture(t)
+	f.config.CheckDue, f.config.CheckInbox, f.config.CheckBriefing = false, false, true
+	f.runner.outcome = domain.Delivered
+	morning := time.Date(2026, 11, 22, 7, 30, 0, 0, taipei.Location)
+	f.now = morning
+	f.dueIn(42, "備 release note", 26*time.Hour)
+
+	f.tick(t, morning)
+	early := len(f.runner.prompts)
+	f.tick(t, morning.Add(time.Hour))
+	f.tick(t, morning.Add(90*time.Minute))
+	sameDay := len(f.runner.prompts)
+	f.tick(t, morning.Add(25*time.Hour))
+
+	if early != 0 || sameDay != 1 || len(f.runner.prompts) != 2 {
+		t.Fatalf("before eight %d, same day %d, all %d", early, sameDay, len(f.runner.prompts))
+	}
+	if !strings.HasPrefix(f.runner.prompts[0], "[heartbeat] 這是每日簡報") || !strings.Contains(f.runner.prompts[0], "T-42「備 release note」") {
+		t.Fatalf("prompt:\n%s", f.runner.prompts[0])
+	}
+	if !f.store.has("briefing:2026-11-22", domain.Briefing) || !f.store.has("briefing:2026-11-23", domain.Briefing) {
+		t.Fatalf("notices %+v", f.store.notices)
+	}
+}
+
+// Feature: 心跳每日簡報的 tick
+//
+//	Scenario: 簡報和同一輪的提醒一起送出後，那些提醒當天不再單獨送
+//	  Given 開 check_due 與 check_briefing、一個 90 分鐘後到期的待辦，執行器回 Delivered
+//	  When 08:30 與 09:00 tick
+//	  Then 08:30 送簡報一次，due_soon 也記為提過；09:00 不呼叫
+//
+// spectra-scenario: heartbeat / Briefing replaces the preview
+func Test_Tick_BriefingCoversTheFindingsOfItsTurn(t *testing.T) {
+	f := newPresetFixture(t)
+	f.config.CheckBriefing = true
+	f.runner.outcome = domain.Delivered
+	f.now = time.Date(2026, 11, 22, 8, 30, 0, 0, taipei.Location)
+	f.dueIn(42, "備 release note", 90*time.Minute)
+
+	f.tick(t, f.now)
+	f.tick(t, f.now.Add(30*time.Minute))
+
+	if len(f.runner.prompts) != 1 || !strings.HasPrefix(f.runner.prompts[0], "[heartbeat] 這是每日簡報") || !f.store.has("todo:42", domain.DueSoon) {
+		t.Fatalf("prompts %d, notices %+v", len(f.runner.prompts), f.store.notices)
+	}
+}
