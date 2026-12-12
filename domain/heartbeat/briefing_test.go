@@ -1,6 +1,7 @@
 package heartbeat_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -144,20 +145,86 @@ func Test_BuildBriefingPrompt_FactsCannotCloseTheBlock(t *testing.T) {
 
 // Feature: 心跳每日簡報
 //
-//	Scenario: 有簡報時用簡報 prompt，同一輪的其他發現一起記為已提過；清單有內容時附在後面
-//	  Given 一筆簡報、一筆 due_soon，清單「- check the deploy status」
+//	Scenario: 有簡報時用簡報 prompt；只把事實裡列出的待辦與建議的發現記為已提過，due_soon 與沒列出的留給下一輪；清單附在後面
+//	  Given 22 件今天到期的待辦（T-1…T-22，只列前 20），簡報之外有 T-1 的 due_today、T-2 的 due_soon、T-21 的 due_today、A-7 的 inbox_stale；清單「- check the deploy status」
 //	  When BuildPresetPrompt
-//	  Then prompt 是簡報 prompt、含清單；listed 是兩筆
+//	  Then prompt 是簡報 prompt、含清單、沒有一般發現的標題；listed 是簡報、T-1 的 due_today、A-7 的 inbox_stale
 //
-// spectra-scenario: heartbeat / Briefing replaces the preview
-func Test_BuildPresetPrompt_BriefingCoversTheOtherFindings(t *testing.T) {
-	briefing, _ := heartbeat.EvaluateBriefing(clock(8, 0), briefingData(), nil)
-	other := heartbeat.Finding{Kind: heartbeat.DueSoon, Subject: "todo:2", Facts: "待辦「回覆合約」今天 09:30 到期（未開始）。"}
+// spectra-scenario: heartbeat / Briefing records only what its facts list
+func Test_BuildPresetPrompt_BriefingRecordsOnlyWhatItLists(t *testing.T) {
+	data := heartbeat.Snapshot{Advice: []heartbeat.AdviceItem{{ID: 7, ChatTitle: "專案群", Kind: "action", SentAt: clock(2, 0)}}}
+	for id := int64(1); id <= 22; id++ {
+		data.Todos = append(data.Todos, dateOnly(id, "待辦", todo.StatusOpen, "2026-12-07", clock(7, 0)))
+	}
+	briefing, _ := heartbeat.EvaluateBriefing(clock(8, 0), data, nil)
+	findings := []heartbeat.Finding{
+		briefing,
+		{Kind: heartbeat.DueToday, Subject: "todo:1"},
+		{Kind: heartbeat.DueSoon, Subject: "todo:2"},
+		{Kind: heartbeat.DueToday, Subject: "todo:21"},
+		{Kind: heartbeat.InboxStale, Subject: "advice:7"},
+	}
 
-	prompt, listed := heartbeat.BuildPresetPrompt("# Heartbeat\n- check the deploy status\n", []heartbeat.Finding{briefing, other})
+	prompt, listed := heartbeat.BuildPresetPrompt("# Heartbeat\n- check the deploy status\n", findings)
 
-	if !strings.Contains(prompt, "<facts>\nT-2") || !strings.Contains(prompt, "- check the deploy status") || strings.Contains(prompt, "系統找到的事") || len(listed) != 2 {
-		t.Fatalf("listed %d, prompt:\n%s", len(listed), prompt)
+	if !heartbeat.IsBriefing(prompt) || !strings.Contains(prompt, "- check the deploy status") || strings.Contains(prompt, "系統找到的事") {
+		t.Fatalf("prompt:\n%s", prompt)
+	}
+	var got []string
+	for _, finding := range listed {
+		got = append(got, string(finding.Kind)+" "+finding.Subject)
+	}
+	if want := []string{"briefing briefing:2026-12-07", "due_today todo:1", "inbox_stale advice:7"}; strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("listed %v, want %v", got, want)
+	}
+}
+
+// Feature: 心跳每日簡報
+//
+//	Scenario: 建議、待確認來源與 followup 超過上限時，只列上限內的，其餘一行計數；簡報涵蓋的建議只有列出的
+//	  Given 12 則 action 建議、11 組待確認、12 個 followup
+//	  When EvaluateBriefing
+//	  Then 各列 10、10、10，計數行各是「（另有 2 則收件匣建議沒列出）」「（另有 1 個聊天的待確認請求沒列出）」「（另有 2 個 followup 沒列出）」；Covers 是 advice:1…advice:10
+//
+// spectra-scenario: heartbeat / Briefing lists what may need the owner today
+func Test_EvaluateBriefing_CountsTheOverflowOfEachKind(t *testing.T) {
+	var data heartbeat.Snapshot
+	for id := int64(1); id <= 12; id++ {
+		data.Advice = append(data.Advice, heartbeat.AdviceItem{ID: id, ChatTitle: "群", Kind: "action", SentAt: clock(7, 0)})
+		data.Followups = append(data.Followups, heartbeat.FollowupItem{ID: id, Title: "追", Attempts: 1})
+	}
+	for index := range 11 {
+		data.Candidates = append(data.Candidates, heartbeat.CandidateGroup{Source: fmt.Sprintf("群%d", index), Count: 1})
+	}
+
+	finding, _ := heartbeat.EvaluateBriefing(clock(8, 0), data, nil)
+
+	for _, line := range []string{"（另有 2 則收件匣建議沒列出）", "（另有 1 個聊天的待確認請求沒列出）", "（另有 2 個 followup 沒列出）"} {
+		if !strings.Contains(finding.Facts, line+"\n") && !strings.HasSuffix(finding.Facts, line) {
+			t.Errorf("facts lack %q", line)
+		}
+	}
+	if strings.Contains(finding.Facts, "A-11 ") || strings.Contains(finding.Facts, "群10）") || strings.Contains(finding.Facts, "F-11「") || len(finding.Covers) != 10 || finding.Covers[9] != "advice:10" {
+		t.Fatalf("covers %v, facts:\n%s", finding.Covers, finding.Facts)
+	}
+}
+
+// Feature: 心跳每日簡報
+//
+//	Scenario: 時鐘是 UTC 時以台灣日期與時刻判斷
+//	  Given 2026-12-06 23:59Z（台灣 12-07 07:59）與 2026-12-07 00:30Z（台灣 12-07 08:30）
+//	  When EvaluateBriefing
+//	  Then 前者沒有；後者是 briefing:2026-12-07，今天到期的待辦寫「今天到期」
+//
+// spectra-scenario: heartbeat / Briefing lists what may need the owner today
+func Test_EvaluateBriefing_UsesTheTaiwanDay(t *testing.T) {
+	data := heartbeat.Snapshot{Todos: []heartbeat.TodoItem{dateOnly(1, "交 Q4 預算", todo.StatusOpen, "2026-12-07", clock(7, 0))}}
+
+	_, early := heartbeat.EvaluateBriefing(time.Date(2026, 12, 6, 23, 59, 0, 0, time.UTC), data, nil)
+	finding, found := heartbeat.EvaluateBriefing(time.Date(2026, 12, 7, 0, 30, 0, 0, time.UTC), data, nil)
+
+	if early || !found || finding.Subject != "briefing:2026-12-07" || !strings.Contains(finding.Facts, "今天到期") {
+		t.Fatalf("early %v, found %v, %+v", early, found, finding)
 	}
 }
 

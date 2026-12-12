@@ -30,7 +30,8 @@ const (
 
 // EvaluateBriefing is the briefing of the Taiwan day of now: one finding whose Facts are the lines the briefing prompt
 // lists, one fact a line. found is false before BriefingFrom or when there is nothing to list. notices give the day a
-// todo or an Advice was last reported. A briefing that was delivered is taken out by Filter like any other finding.
+// todo or an Advice was last reported. Covers are the todos and Advice the facts list. A briefing that was recorded is
+// taken out by Filter like any other finding.
 func EvaluateBriefing(now time.Time, data Snapshot, notices []Notice) (finding Finding, found bool) {
 	local := taipei.In(now)
 	if local.Hour() < BriefingFrom {
@@ -38,16 +39,21 @@ func EvaluateBriefing(now time.Time, data Snapshot, notices []Notice) (finding F
 	}
 	today := local.Format(dateLayout)
 	last := lastReported(notices)
-	var lines []string
-	lines = append(lines, briefingTodos(local, today, data.Todos, last)...)
-	lines = append(lines, briefingAdvice(data.Advice, last)...)
+	todoLines, todoSubjects := briefingTodos(local, today, data.Todos, last)
+	adviceLines, adviceSubjects := briefingAdvice(data.Advice, last)
+	lines := append(todoLines, adviceLines...)
 	lines = append(lines, briefingCandidates(data.Candidates)...)
 	lines = append(lines, briefingFollowups(data.Followups)...)
 	lines = append(lines, briefingSchedules(data.Schedules)...)
 	if len(lines) == 0 {
 		return Finding{}, false
 	}
-	return Finding{Kind: Briefing, Subject: "briefing:" + today, Facts: strings.Join(lines, "\n")}, true
+	return Finding{Kind: Briefing, Subject: BriefingSubject(now), Facts: strings.Join(lines, "\n"), Covers: append(todoSubjects, adviceSubjects...)}, true
+}
+
+// BriefingSubject is the subject of the briefing of the Taiwan day of now.
+func BriefingSubject(now time.Time) string {
+	return "briefing:" + taipei.In(now).Format(dateLayout)
 }
 
 // lastReported is the newest report of each todo and Advice subject, whatever its kind.
@@ -81,12 +87,11 @@ func overflow(rest int, what string) []string {
 }
 
 // briefingTodos lists the open and doing todos that are overdue, due within BriefingDueWithin, or doing: the earliest
-// due first, those without a due time last.
-func briefingTodos(local time.Time, today string, todos []TodoItem, last map[string]time.Time) []string {
+// due first, those without a due time last. subjects are those of the todos listed.
+func briefingTodos(local time.Time, today string, todos []TodoItem, last map[string]time.Time) (lines, subjects []string) {
 	horizon := local.Add(BriefingDueWithin).Format(dateLayout)
 	type entry struct {
-		order string
-		line  string
+		order, line, subject string
 	}
 	var entries []entry
 	for _, item := range todos {
@@ -104,14 +109,13 @@ func briefingTodos(local time.Time, today string, todos []TodoItem, last map[str
 		}
 		line := fmt.Sprintf("%s「%s」%s%s", entityref.Format(entityref.Todo, item.ID), clean(item.Title, TitleChars),
 			strings.Join(parts, "，"), reportedNote(last, todoSubject(item.ID)))
-		entries = append(entries, entry{order, line})
+		entries = append(entries, entry{order, line, todoSubject(item.ID)})
 	}
 	slices.SortStableFunc(entries, func(left, right entry) int { return cmp.Compare(left.order, right.order) })
-	lines := make([]string, 0, min(len(entries), BriefingTodoLimit)+1)
 	for _, item := range entries[:min(len(entries), BriefingTodoLimit)] {
-		lines = append(lines, item.line)
+		lines, subjects = append(lines, item.line), append(subjects, item.subject)
 	}
-	return append(lines, overflow(len(entries)-BriefingTodoLimit, "件待辦")...)
+	return append(lines, overflow(len(entries)-BriefingTodoLimit, "件待辦")...), subjects
 }
 
 // dueText is the due of a todo as the briefing says it, and the key it is sorted by: a due time sorts at its minute,
@@ -144,8 +148,8 @@ func dueText(local time.Time, today string, item TodoItem) (text, order string) 
 }
 
 // briefingAdvice lists the sent Advice that wait for a decision: of kind action or without a kind, and without a todo.
-func briefingAdvice(advice []AdviceItem, last map[string]time.Time) []string {
-	var lines []string
+// subjects are those of the Advice listed.
+func briefingAdvice(advice []AdviceItem, last map[string]time.Time) (lines, subjects []string) {
 	waiting := 0
 	for _, item := range advice {
 		if (item.Kind != "" && item.Kind != adviceKindAction) || item.HasTodo {
@@ -159,10 +163,12 @@ func briefingAdvice(advice []AdviceItem, last map[string]time.Time) []string {
 		if chat := clean(item.ChatTitle, ChatTitleChars); chat != "" {
 			source = "（來源：" + chat + "）"
 		}
+		subject := adviceSubject(item.ID)
 		lines = append(lines, fmt.Sprintf("%s 收件匣建議等你處理%s，%s 送出%s", entityref.Format(entityref.Advice, item.ID), source,
-			taipei.In(item.SentAt).Format("01-02 15:04"), reportedNote(last, fmt.Sprintf("advice:%d", item.ID))))
+			taipei.In(item.SentAt).Format("01-02 15:04"), reportedNote(last, subject)))
+		subjects = append(subjects, subject)
 	}
-	return append(lines, overflow(waiting-BriefingAdviceLimit, "則收件匣建議")...)
+	return append(lines, overflow(waiting-BriefingAdviceLimit, "則收件匣建議")...), subjects
 }
 
 // briefingCandidates counts the inbox requests waiting for confirmation, one line per chat or topic.
@@ -184,7 +190,7 @@ func briefingFollowups(followups []FollowupItem) []string {
 	for _, item := range followups[:min(len(followups), BriefingFollowupLimit)] {
 		lines = append(lines, fmt.Sprintf("%s「%s」還在追蹤，已檢查 %d 次", entityref.Format(entityref.Followup, item.ID), clean(item.Title, TitleChars), item.Attempts))
 	}
-	return append(lines, overflow(len(followups)-BriefingFollowupLimit, "個 followup")...)
+	return append(lines, overflow(len(followups)-BriefingFollowupLimit, "個 followup ")...)
 }
 
 // briefingSchedules lists the schedule runs of today by time.

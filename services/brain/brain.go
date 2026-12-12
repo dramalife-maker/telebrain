@@ -113,9 +113,9 @@ type Options struct {
 	// turn MCPServers.
 	AdviceMCPServers func(adviceID int64) (servers []domain.MCPServer, end func())
 	// HeartbeatAccess is what the session of one heartbeat run is opened with: the MCP servers with a credential of its
-	// own, the gate of a run nobody is online for, and what the agent may use; end revokes the credential. nil opens such a
-	// session with MCPServers and Gate.
-	HeartbeatAccess func(ctx context.Context, agentName, home string) (servers []domain.MCPServer, gate domain.PermissionGate, note string, end func())
+	// own, the gate of a run nobody is online for, and what the agent may use; end revokes the credential. briefing marks
+	// the run of the daily briefing. nil opens such a session with MCPServers and Gate.
+	HeartbeatAccess func(ctx context.Context, agentName, home string, briefing bool) (servers []domain.MCPServer, gate domain.PermissionGate, note string, end func())
 	// Gate is the gate of a session whose agent cannot be told to ask before every tool.
 	Gate domain.PermissionGate
 	// HomeGate makes the gate of a session in the home of an agent that can; nil leaves every session with Gate.

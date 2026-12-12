@@ -13,6 +13,9 @@ import (
 
 const heartbeatPreamble = "這是心跳檢查，不是對話；沒有要提醒的事就只回 HEARTBEAT_OK。"
 
+// briefingPreamble opens the run of the daily briefing, which is always sent.
+const briefingPreamble = "這是心跳的每日簡報，不是對話；這則一定要寫出簡報送出，不要回 HEARTBEAT_OK。"
+
 // RunHeartbeat runs one heartbeat in a session of its own, opened for this run and closed after it, and sends what it
 // says to the main conversation unless it is HEARTBEAT_OK or nothing at all. It does not touch the session of the
 // conversation. A run that comes while one is not finished is skipped. A failure is only logged.
@@ -56,9 +59,13 @@ func (brain *Brain) heartbeatReply(ctx context.Context, chatID, text string) (re
 	if err != nil {
 		return resolvedReply{}, err
 	}
+	briefing, preamble := heartbeat.IsBriefing(text), heartbeatPreamble
+	if briefing {
+		preamble = briefingPreamble
+	}
 	servers, gate, note, end := brain.options.MCPServers, brain.options.Gate, "", func() {}
 	if brain.options.HeartbeatAccess != nil {
-		servers, gate, note, end = brain.options.HeartbeatAccess(ctx, agentName, home)
+		servers, gate, note, end = brain.options.HeartbeatAccess(ctx, agentName, home, briefing)
 	}
 	defer end()
 	active := &slot{cwd: home, isStreaming: true}
@@ -73,7 +80,7 @@ func (brain *Brain) heartbeatReply(ctx context.Context, chatID, text string) (re
 	replyThread := relay.HeartbeatThread
 	// what a former run queued and never delivered is not the reply of this one
 	brain.options.Replies.Pop(chatID, &replyThread)
-	prompt := Tag(chat.IncomingMessage{ConversationID: chatID, ThreadID: &replyThread}) + heartbeatPreamble + "\n\n" + note + text
+	prompt := Tag(chat.IncomingMessage{ConversationID: chatID, ThreadID: &replyThread}) + preamble + "\n\n" + note + text
 	_, promptErr := opened.Prompt(domain.WithRunKind(ctx, domain.RunHeartbeat), prompt)
 	if err := opened.Close(context.WithoutCancel(ctx)); err != nil {
 		slog.WarnContext(ctx, "could not close the heartbeat session", "error", err)

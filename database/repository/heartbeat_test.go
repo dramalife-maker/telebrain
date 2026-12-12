@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -245,7 +246,7 @@ func Test_HeartbeatSource_ListsTodaysSchedules(t *testing.T) {
 func Test_HeartbeatSource_ReadsPendingCandidatesAndActiveFollowups(t *testing.T) {
 	ctx, db, _ := adviceDatabase(t)
 	for _, statement := range []string{
-		`INSERT INTO inbox_candidates (chat_id, thread_key, message_id, label, chat_title, status) VALUES (1, '', 1, 'request', '業務群', 'pending')`,
+		`INSERT INTO inbox_candidates (chat_id, thread_key, message_id, label, chat_title, text, status) VALUES (1, '', 1, 'request', '業務群', '請把報價單寄給我', 'pending')`,
 		`INSERT INTO inbox_candidates (chat_id, thread_key, message_id, label, chat_title, status) VALUES (1, '', 2, 'request', '業務群', 'pending')`,
 		`INSERT INTO inbox_candidates (chat_id, thread_key, message_id, label, chat_title, thread_title, status) VALUES (1, '9', 3, 'request', '業務群', '報價', 'pending')`,
 		`INSERT INTO inbox_candidates (chat_id, thread_key, message_id, label, chat_title, status) VALUES (2, '', 4, 'request', '別的群', 'dismissed')`,
@@ -272,5 +273,8 @@ func Test_HeartbeatSource_ReadsPendingCandidatesAndActiveFollowups(t *testing.T)
 	}
 	if item := snapshot.Followups[0]; item.Title != "等部署完成" || item.Attempts != 4 {
 		t.Errorf("followup %+v", item)
+	}
+	if briefing, found := heartbeat.EvaluateBriefing(heartbeatClock(15, 0), snapshot, nil); !found || strings.Contains(briefing.Facts, "報價單") || !strings.Contains(briefing.Facts, "收件匣抓到 2 則請求") {
+		t.Errorf("found %v, facts:\n%s", found, briefing.Facts)
 	}
 }

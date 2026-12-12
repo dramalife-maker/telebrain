@@ -36,6 +36,7 @@ func NewHandler(todos *TodoTools, messages *MessageTools, memories *MemoryTools,
 	resident := build(func(string) bool { return true }, followups)
 	scheduled := build(allowOnly(ShortLivedTools(false)), followups)
 	beating := build(allowOnly(HeartbeatTools()), followups)
+	briefing := build(allowOnly(BriefingTools()), followups)
 	none := build(func(string) bool { return false }, followups)
 	discussionAllows := func(name string) bool { return !slices.Contains(withheldFromDiscussion, name) }
 	serverOf := func(request *http.Request) *sdkmcp.Server {
@@ -54,6 +55,8 @@ func NewHandler(todos *TodoTools, messages *MessageTools, memories *MemoryTools,
 			return coworkerServer(environment.Version(), memories, general, *run.Coworker)
 		case run.Discussion:
 			return build(discussionAllows, followups.forAdvice(run.AdviceID))
+		case run.Briefing:
+			return briefing
 		case run.Heartbeat:
 			return beating
 		case run.FollowupID == 0:
@@ -94,6 +97,13 @@ func ShortLivedTools(followupRun bool) []string {
 // checklist.
 func HeartbeatTools() []string {
 	return append(ShortLivedTools(false), "heartbeat_list", "heartbeat_add", "heartbeat_remove")
+}
+
+// BriefingTools are the tools the heartbeat run of the daily briefing is offered: those of a scheduled run and
+// heartbeat_list. The checklist cannot be written from it: its facts and the Advice it may read come from other
+// people's messages.
+func BriefingTools() []string {
+	return append(ShortLivedTools(false), "heartbeat_list")
 }
 
 // withheldFromDiscussion are the tools an advice discussion is not offered: only the operator saves what an advice

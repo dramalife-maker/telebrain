@@ -52,7 +52,10 @@ func Test_RunHeartbeat_RunsInItsOwnSession(t *testing.T) {
 	var asked []string
 	ended := 0
 	fixture := newFixture(t, func(options *brain.Options) {
-		options.HeartbeatAccess = func(_ context.Context, agentName, home string) ([]agent.MCPServer, agent.PermissionGate, string, func()) {
+		options.HeartbeatAccess = func(_ context.Context, agentName, home string, briefing bool) ([]agent.MCPServer, agent.PermissionGate, string, func()) {
+			if briefing {
+				t.Errorf("a checklist run was opened as a briefing")
+			}
 			asked = append(asked, agentName)
 			return []agent.MCPServer{{Name: "telebrain", Token: "beat"}}, brain.NewToolGate(nil), "你可以讀專案甲。\n\n", func() { ended++ }
 		}
@@ -240,5 +243,35 @@ func Test_RunHeartbeat_KeepsTheNewestFiveReminders(t *testing.T) {
 	if strings.Contains(prompt, "提醒1號") || !strings.Contains(prompt, "提醒2號") || !strings.Contains(prompt, "提醒5號") ||
 		!strings.Contains(prompt, strings.Repeat("長", 999)+"尾") || strings.Contains(prompt, "尾巴") {
 		t.Fatalf("prompt = %q", prompt)
+	}
+}
+
+// Feature: 心跳每日簡報
+//
+//	Scenario: 簡報的心跳 run 用簡報的開場說明，沒有回 HEARTBEAT_OK 的出口，並以簡報身分取存取
+//	  Given 心跳的存取記下是否為簡報
+//	  When 用簡報 prompt 跑一次心跳
+//	  Then 存取被要求一次且標為簡報；prompt 有簡報的開場說明，不含「沒有要提醒的事就只回 HEARTBEAT_OK」
+//
+// spectra-scenario: heartbeat / Briefing is tried once a day
+func Test_RunHeartbeat_BriefingHasNoSilentExit(t *testing.T) {
+	var briefings []bool
+	fixture := newFixture(t, func(options *brain.Options) {
+		options.HeartbeatAccess = func(_ context.Context, _, _ string, briefing bool) ([]agent.MCPServer, agent.PermissionGate, string, func()) {
+			briefings = append(briefings, briefing)
+			return nil, brain.NewToolGate(nil), "", func() {}
+		}
+	})
+	fixture.streamOnHeartbeat("今天最要緊：T-1 交預算")
+
+	outcome := fixture.brain.RunHeartbeat(t.Context(), heartbeat.BriefingOpening+"，不是使用者訊息。")
+
+	_, prompts := fixture.sessionsPrompted()
+	prompt := prompts[len(prompts)-1][0]
+	if outcome != heartbeat.Delivered || !slices.Equal(briefings, []bool{true}) {
+		t.Fatalf("outcome %v, briefings %v", outcome, briefings)
+	}
+	if !strings.Contains(prompt, "這是心跳的每日簡報，不是對話；這則一定要寫出簡報送出，不要回 HEARTBEAT_OK。") || strings.Contains(prompt, "沒有要提醒的事就只回 HEARTBEAT_OK") {
+		t.Fatalf("prompt %q", prompt)
 	}
 }

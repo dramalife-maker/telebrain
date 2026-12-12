@@ -35,6 +35,8 @@ type Finding struct {
 	Kind    Kind
 	Subject string
 	Facts   string
+	// Covers, on a briefing, are the subjects of the todos and Advice its facts list.
+	Covers []string
 }
 
 // Notice is the last time a finding of Kind about Subject was reported.
@@ -52,6 +54,9 @@ type NoticeStore interface {
 	CountDelivered(ctx context.Context, day time.Time) (int, error)
 	// RecordDelivery stores one delivered message and the notices of its findings, in one transaction.
 	RecordDelivery(ctx context.Context, findings []Finding, at time.Time) error
+	// RecordNotices stores the notices of findings without a delivered message: the briefing of a turn that sent
+	// nothing is not tried again that day.
+	RecordNotices(ctx context.Context, findings []Finding, at time.Time) error
 	// Prune deletes the notices and deliveries from before the given time.
 	Prune(ctx context.Context, before time.Time) error
 }

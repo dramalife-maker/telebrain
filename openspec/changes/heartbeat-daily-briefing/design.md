@@ -25,7 +25,16 @@
 
 - 有簡報時改用 `BuildBriefingPrompt`：最多挑 3 件；標「上次提醒」的除非逾期或今天到期否則不選；格式第一行一句總結，接著每件「編號｜事情｜為什麼是今天｜建議下一步」，最後今天的排程；以「你」稱呼讀者，不寫名字；沒有急事時第一行直接說；這則一定要送出。
 - 清單（`HEARTBEAT.md`）有內容時附在後面，結果併進同一則。
-- 同一輪的其他發現全部視為已列出，送出後記為提過，當天不再單獨送。
+- 心跳 run 的開場說明：簡報輪改用「這則一定要寫出簡報送出，不要回 HEARTBEAT_OK」，不給靜默的出口（`heartbeat.IsBriefing` 認 prompt 開頭）。
+- 送出後記錄簡報，以及同一輪裡、待辦或建議有列在事實中的發現；`due_soon` 不記，因為 agent 可能沒選它，到期前的提醒仍單獨送。沒列進事實的（超過上限的）也不記，留給下一輪。
+
+### 沒送出的簡報
+
+- 簡報輪跑了但沒送出（靜默、失敗，含文字送出但附件失敗）時，只記簡報本身（`NoticeStore.RecordNotices`，不算一則送出），當天不再重做；下一輪照常用一般 prompt 送其他發現。上一次心跳還在跑而沒開始（Busy）時什麼都不記，下一輪再做。
+
+### 工具
+
+- 簡報的事實與它可能去讀的建議都來自別人的訊息，所以簡報輪不給 `heartbeat_add`、`heartbeat_remove`：MCP 端用簡報 token（`RunRegistry.BeginBriefing`）只給排程那組加 `heartbeat_list`，閘門也把兩個寫入工具列為保留、拒絕。
 
 ### 預告
 
@@ -40,6 +49,8 @@
 - **行為**：見 spec。
 - **驗收**：
   - domain/heartbeat：08:00 前與沒有事時不產生；列出的內容與排序；上次提醒日期；超過上限的計數；標題無法提前結束事實區塊；有簡報時 prompt 與 listed；開簡報時沒有預告。
-  - services/heartbeat：只開簡報時 08:00 後送一次、同一天不再送、隔天再送；同一輪的提醒記為提過。
+  - services/heartbeat：只開簡報時 08:00 後送一次、同一天不再送、隔天再送；只記事實列出的發現、due_soon 下一輪照送；簡報靜默或失敗後不重做、下一輪送一般提醒；Busy 下一輪再做；時段外與達上限不送。
+  - services/brain：簡報輪的開場說明沒有 HEARTBEAT_OK 的出口，存取以簡報身分取。
+  - services/conversation、services/mcp：簡報輪拿不到 heartbeat_add／heartbeat_remove。
   - database/repository：待確認請求分組計數、只讀 active followup。
   - migrate：舊表拒絕 briefing、遷移後接受且保留資料、重跑不變。

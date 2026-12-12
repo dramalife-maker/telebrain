@@ -68,12 +68,29 @@ func (heartbeat *Heartbeat) Tick(ctx context.Context, config settingsdomain.Hear
 	}
 	prompt, listed := domain.BuildPresetPrompt(checklist, findings)
 	outcome := heartbeat.Runner.RunHeartbeat(ctx, prompt)
-	if outcome == domain.Delivered && heartbeat.Notices != nil {
+	heartbeat.record(ctx, outcome, listed, now)
+	return domain.Ran, outcome
+}
+
+// record remembers what a turn reported. A delivered turn records its listed findings and one delivery. A briefing
+// turn that ran and was not delivered records the briefing alone, without a delivery: the briefing is tried once a
+// day, and the other findings are reported by the next tick.
+func (heartbeat *Heartbeat) record(ctx context.Context, outcome domain.Outcome, listed []domain.Finding, now time.Time) {
+	if heartbeat.Notices == nil {
+		return
+	}
+	if outcome == domain.Delivered {
 		if err := heartbeat.Notices.RecordDelivery(ctx, listed, now); err != nil {
 			slog.WarnContext(ctx, "could not record the heartbeat delivery", "error", err)
 		}
+		return
 	}
-	return domain.Ran, outcome
+	if outcome == domain.Busy || len(listed) == 0 || listed[0].Kind != domain.Briefing {
+		return
+	}
+	if err := heartbeat.Notices.RecordNotices(ctx, listed[:1], now); err != nil {
+		slog.WarnContext(ctx, "could not record the briefing that was not delivered", "error", err)
+	}
 }
 
 // findings are what the enabled preset checks and the daily briefing find that was not reported yet, the briefing

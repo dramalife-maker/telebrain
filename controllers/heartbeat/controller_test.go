@@ -33,6 +33,7 @@ func (store storeFake) CountDelivered(_ context.Context, day time.Time) (int, er
 	return count, nil
 }
 func (store storeFake) RecordDelivery(context.Context, []domain.Finding, time.Time) error { return nil }
+func (store storeFake) RecordNotices(context.Context, []domain.Finding, time.Time) error  { return nil }
 func (store storeFake) Prune(context.Context, time.Time) error                            { return nil }
 
 func serve(t *testing.T, store storeFake, directory string) *fiber.App {

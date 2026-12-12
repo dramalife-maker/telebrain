@@ -23,8 +23,8 @@ type Run struct {
 	AdviceID   int64
 	// Coworker, when set, marks a session of a coworker group.
 	Coworker *CoworkerRun
-	// Heartbeat marks a heartbeat run.
-	Heartbeat bool
+	// Heartbeat marks a heartbeat run, and Briefing the run of the daily briefing among them.
+	Heartbeat, Briefing bool
 }
 
 // RunRegistry issues the credentials of the agent sessions that get fewer tools than the resident brain: the runs of
@@ -50,6 +50,12 @@ func (registry *RunRegistry) BeginScheduled() (token string, end func()) {
 // BeginHeartbeat issues the token of a heartbeat run; end revokes it and may be called more than once.
 func (registry *RunRegistry) BeginHeartbeat() (token string, end func()) {
 	return registry.begin(Run{Heartbeat: true})
+}
+
+// BeginBriefing issues the token of the heartbeat run of the daily briefing; end revokes it and may be called more
+// than once.
+func (registry *RunRegistry) BeginBriefing() (token string, end func()) {
+	return registry.begin(Run{Heartbeat: true, Briefing: true})
 }
 
 // BeginFollowup issues the token of the run of followup id; end revokes it and may be called more than once.

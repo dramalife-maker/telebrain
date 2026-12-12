@@ -111,7 +111,7 @@ func Evaluate(now time.Time, config settingsdomain.HeartbeatConfig, data Snapsho
 	if config.CheckInbox {
 		for _, item := range data.Advice {
 			if (item.Kind == "" || item.Kind == adviceKindAction) && !item.HasTodo && item.SentAt.Before(now.Add(-InboxStaleAfter)) {
-				findings = append(findings, Finding{Kind: InboxStale, Subject: fmt.Sprintf("advice:%d", item.ID), Facts: staleFacts(item)})
+				findings = append(findings, Finding{Kind: InboxStale, Subject: adviceSubject(item.ID), Facts: staleFacts(item)})
 			}
 		}
 	}
@@ -125,6 +125,8 @@ func Evaluate(now time.Time, config settingsdomain.HeartbeatConfig, data Snapsho
 }
 
 func todoSubject(id int64) string { return fmt.Sprintf("todo:%d", id) }
+
+func adviceSubject(id int64) string { return fmt.Sprintf("advice:%d", id) }
 
 func isActive(item TodoItem) bool {
 	return item.Status == todo.StatusOpen || item.Status == todo.StatusDoing

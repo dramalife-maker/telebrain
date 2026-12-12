@@ -81,3 +81,9 @@
   - 可讀標籤的記憶內容等於整份公開給群組；同一群組、同一話題的人共用一個 session，看得到彼此問過的脈絡。
   - 擁有者以自己帳號代發的訊息（建議回覆、自動詢問）不受「不能當目標」限制，那是收件匣的聊天設定。
   - 速率限制與「已記下」只在記憶體，重啟歸零。
+
+## 2026-12-12：心跳每日簡報不給清單寫入（heartbeat-daily-briefing）
+
+- 風險：每日簡報要寫「建議下一步」，agent 可能呼叫 `inbox_advice_get`，把由他人訊息整理出的內容帶進心跳 session；一般心跳 run 有 `heartbeat_add`，被注入的文字可能變成 `HEARTBEAT.md` 的永久項目，之後每次心跳都「嚴格依照清單逐項處理」。
+- 處理：簡報輪用自己的 run token（`RunRegistry.BeginBriefing`），MCP 端只給排程那組加 `heartbeat_list`（`mcp.BriefingTools`）；閘門把 `heartbeat_add`、`heartbeat_remove` 列為保留、拒絕。事實裡的待確認請求只給件數，標題與聊天名稱經清理、去掉角括號。
+- 仍然存在：一般心跳 run（非簡報）仍有 `heartbeat_add`／`heartbeat_remove`，也能讀建議；它的輸入是預設檢查的事實（只有標題、時間、編號、聊天名稱）與 `HEARTBEAT.md`，但 agent 自己讀到的建議內容沒有限制。是否整個心跳 run 都改成更嚴格，待擁有者決定。
