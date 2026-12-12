@@ -3626,13 +3626,14 @@ async function check(name, body) {
 
       assert.equal(await page.locator('#heartbeat-upgrade').isVisible(), true, 'the prompt is shown');
       assert.equal(await page.locator('[id="f-heartbeat.enabled"]').isChecked(), false, 'the stored switch is not changed');
-      for (const name of ['due', 'inbox', 'stuck', 'preview', 'briefing']) assert.equal(await page.locator(`[id="f-heartbeat.check_${name}"]`).isChecked(), false);
+      assert.deepEqual(await page.locator('.heartbeat-check input').evaluateAll(inputs => inputs.map(input => input.id.replace('f-heartbeat.check_', ''))), ['due', 'inbox', 'stuck', 'briefing'], 'four checks, no calendar preview');
+      for (const name of ['due', 'inbox', 'stuck', 'briefing']) assert.equal(await page.locator(`[id="f-heartbeat.check_${name}"]`).isChecked(), false);
       assert.equal(await page.locator('[id="f-heartbeat.active_hours"]').inputValue(), '20:00-23:00');
       assert.equal(lastConfigCall(calls), undefined, 'nothing was saved by showing the prompt');
 
       await page.locator('#heartbeat-upgrade-on').click();
       assert.equal(await page.locator('#heartbeat-upgrade').isHidden(), true);
-      assert.deepEqual(await page.evaluate(() => ['f-heartbeat.enabled', 'f-heartbeat.check_due', 'f-heartbeat.check_inbox', 'f-heartbeat.check_stuck', 'f-heartbeat.check_preview', 'f-heartbeat.check_briefing'].map(id => document.getElementById(id).checked)), [true, true, true, false, false, false]);
+      assert.deepEqual(await page.evaluate(() => ['f-heartbeat.enabled', 'f-heartbeat.check_due', 'f-heartbeat.check_inbox', 'f-heartbeat.check_stuck', 'f-heartbeat.check_briefing'].map(id => document.getElementById(id).checked)), [true, true, true, false, true]);
       assert.equal(lastConfigCall(calls), undefined, 'turning them on only edits the form');
       assert.equal(await page.locator('#heartbeat-save-bar').isVisible(), true);
 
@@ -3640,7 +3641,7 @@ async function check(name, body) {
       await page.locator('#confirm-settings-apply').click();
       await page.waitForFunction(() => document.getElementById('heartbeat-save-bar').hidden);
       const saved = lastConfigCall(calls).body.heartbeat;
-      assert.deepEqual([saved.enabled, saved.check_due, saved.check_inbox, saved.check_stuck, saved.check_preview, saved.check_briefing, saved.interval_minutes, saved.active_hours], [true, true, true, false, false, false, 60, '20:00-23:00']);
+      assert.deepEqual([saved.enabled, saved.check_due, saved.check_inbox, saved.check_stuck, saved.check_preview, saved.check_briefing, saved.interval_minutes, saved.active_hours], [true, true, true, false, undefined, true, 60, '20:00-23:00']);
       await context.close();
     });
 
@@ -3665,11 +3666,11 @@ async function check(name, body) {
       assert.equal(await page.locator('#heartbeat-upgrade').isHidden(), true, 'not now is remembered by the browser');
       await context.close();
 
-      const fresh = await fixture(browser, { config: { ...config, heartbeat: { enabled: true, interval_minutes: 30, active_hours: '08:00-21:00', check_due: true, check_inbox: true, check_stuck: false, check_preview: false, check_briefing: false } } });
+      const fresh = await fixture(browser, { config: { ...config, heartbeat: { enabled: true, interval_minutes: 30, active_hours: '08:00-21:00', check_due: true, check_inbox: true, check_stuck: false, check_briefing: true } } });
       await fresh.page.locator('nav.tools [data-tool="schedule"]').click();
       await fresh.page.locator('#automation-side [data-automation="heartbeat"]').click();
       assert.equal(await fresh.page.locator('#heartbeat-upgrade').isHidden(), true, 'a new installation has the defaults on');
-      assert.deepEqual(await fresh.page.evaluate(() => ['due', 'inbox', 'stuck', 'preview', 'briefing'].map(name => document.getElementById('f-heartbeat.check_' + name).checked)), [true, true, false, false, false]);
+      assert.deepEqual(await fresh.page.evaluate(() => ['due', 'inbox', 'stuck', 'briefing'].map(name => document.getElementById('f-heartbeat.check_' + name).checked)), [true, true, false, true]);
       await fresh.context.close();
     });
 

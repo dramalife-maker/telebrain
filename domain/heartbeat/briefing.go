@@ -16,7 +16,7 @@ import (
 // Limits of the daily briefing; the heartbeat has no setting for them.
 const (
 	// BriefingFrom is the hour from which the briefing of the day is made.
-	BriefingFrom = PreviewFrom
+	BriefingFrom = 8
 	// BriefingDueWithin is how far ahead a due todo is listed.
 	BriefingDueWithin = 7 * 24 * time.Hour
 	// BriefingTodoLimit, BriefingAdviceLimit, BriefingSourceLimit, BriefingFollowupLimit and BriefingScheduleLimit are

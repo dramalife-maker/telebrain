@@ -117,8 +117,8 @@ function renderHeartbeatSummary() {
 }
 
 const HEARTBEAT_UPGRADE_DISMISSED_KEY = 'telebrain.heartbeatUpgradeDismissed';
-const HEARTBEAT_CHECK_IDS = ['due', 'inbox', 'stuck', 'preview', 'briefing'].map(name => 'f-heartbeat.check_' + name);
-const HEARTBEAT_DEFAULT_ON_IDS = ['f-heartbeat.enabled', 'f-heartbeat.check_due', 'f-heartbeat.check_inbox'];
+const HEARTBEAT_CHECK_IDS = ['due', 'inbox', 'stuck', 'briefing'].map(name => 'f-heartbeat.check_' + name);
+const HEARTBEAT_DEFAULT_ON_IDS = ['f-heartbeat.enabled', 'f-heartbeat.check_due', 'f-heartbeat.check_inbox', 'f-heartbeat.check_briefing'];
 const HEARTBEAT_DAILY_CAP_FALLBACK = 20;
 let heartbeatChecklistSaved = null;
 let heartbeatRequest = 0;
@@ -133,7 +133,7 @@ function renderHeartbeatUpgrade() {
   el('heartbeat-upgrade').hidden = !off || heartbeatUpgradeDismissed();
 }
 
-// 「打開」只勾選表單上的心跳與前兩項檢查，由使用者儲存。
+// 「打開」只勾選表單上的心跳與預設檢查，由使用者儲存。
 el('heartbeat-upgrade-on').addEventListener('click', () => {
   for (const id of HEARTBEAT_DEFAULT_ON_IDS) {
     const input = el(id);

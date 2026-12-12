@@ -39,7 +39,7 @@ func Test_Filter_ReportsEachStateOnce(t *testing.T) {
 
 // Feature: 心跳防重複
 //
-//	Scenario: 逾期、收件匣積壓、卡住的發現，隔天的第一個 tick 會再提一次，同一天之後不再提；快到期、今日到期、預告不會再提
+//	Scenario: 逾期、收件匣積壓、卡住的發現，隔天的第一個 tick 會再提一次，同一天之後不再提；快到期、今日到期不會再提
 //	  Given 昨天 15:30 提過各種發現
 //	  When 今天 08:00 過濾，再以今天 08:00 提過的紀錄在 08:30 過濾
 //	  Then 08:00 時 overdue、inbox_stale、stuck 再次出現，其餘沒有；08:30 一個也沒有
@@ -49,7 +49,7 @@ func Test_Filter_RepeatsStaleKindsOncePerDay(t *testing.T) {
 	yesterday := clock(15, 30).Add(-24 * time.Hour)
 	findings := []heartbeat.Finding{
 		finding(heartbeat.Overdue, "todo:1"), finding(heartbeat.InboxStale, "advice:2"), finding(heartbeat.Stuck, "todo:3"),
-		finding(heartbeat.DueSoon, "todo:4"), finding(heartbeat.DueToday, "todo:5"), finding(heartbeat.Preview, "preview:2026-12-06"),
+		finding(heartbeat.DueSoon, "todo:4"), finding(heartbeat.DueToday, "todo:5"),
 	}
 	var notices, todayNotices []heartbeat.Notice
 	for _, item := range findings {
@@ -62,25 +62,6 @@ func Test_Filter_RepeatsStaleKindsOncePerDay(t *testing.T) {
 
 	if got := kinds(morning); !sameList(got, []string{"overdue todo:1", "inbox_stale advice:2", "stuck todo:3"}) || len(later) != 0 {
 		t.Fatalf("morning %v, later %v", got, later)
-	}
-}
-
-// Feature: 心跳防重複
-//
-//	Scenario: 預告一天只做一次：08:00 提過 preview:今天，08:30 的預告被過濾
-//	  Given 08:00 提過 preview:2026-12-07
-//	  When 08:30 過濾同一份預告
-//	  Then 沒有預告；隔天的 subject 不同，照常出現
-//
-// spectra-scenario: heartbeat / Preview only once a day
-func Test_Filter_PreviewIsOncePerDay(t *testing.T) {
-	notices := []heartbeat.Notice{notice(heartbeat.Preview, "preview:2026-12-07", clock(8, 0))}
-
-	sameDay := heartbeat.Filter(clock(8, 30), []heartbeat.Finding{finding(heartbeat.Preview, "preview:2026-12-07")}, notices)
-	nextDay := heartbeat.Filter(clock(8, 0).Add(24*time.Hour), []heartbeat.Finding{finding(heartbeat.Preview, "preview:2026-12-08")}, notices)
-
-	if len(sameDay) != 0 || len(nextDay) != 1 {
-		t.Fatalf("same day %v, next day %v", sameDay, nextDay)
 	}
 }
 

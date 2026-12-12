@@ -86,6 +86,21 @@ func (request *SaveConfigRequest) UnmarshalJSON(data []byte) error {
 		}
 	}
 
+	// a console page loaded while the calendar preview still had a switch sends this field
+	if rawHeartbeat, hasHeartbeat := sections["heartbeat"]; hasHeartbeat {
+		var heartbeatFields map[string]json.RawMessage
+		if err := json.Unmarshal(rawHeartbeat, &heartbeatFields); err == nil {
+			if _, sent := heartbeatFields["check_preview"]; sent {
+				delete(heartbeatFields, "check_preview")
+				remaining, err := json.Marshal(heartbeatFields)
+				if err != nil {
+					return err
+				}
+				sections["heartbeat"] = remaining
+			}
+		}
+	}
+
 	if rawFeatures, hasFeatures := sections["features"]; hasFeatures {
 		var featureFields map[string]json.RawMessage
 		if err := json.Unmarshal(rawFeatures, &featureFields); err == nil {

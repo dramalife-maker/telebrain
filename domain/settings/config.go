@@ -213,14 +213,13 @@ type HeartbeatConfig struct {
 	Enabled         bool    `json:"enabled"`
 	IntervalMinutes uint64  `json:"interval_minutes"`
 	ActiveHours     *string `json:"active_hours,omitempty"`
-	// CheckDue, CheckInbox, CheckStuck and CheckPreview switch on the checks the system runs itself on every tick:
-	// todos due soon or overdue, Advice left unhandled, doing todos left untouched, and the morning preview.
-	CheckDue     bool `json:"check_due"`
-	CheckInbox   bool `json:"check_inbox"`
-	CheckStuck   bool `json:"check_stuck"`
-	CheckPreview bool `json:"check_preview"`
-	// CheckBriefing switches on the daily briefing: once a day, from the hour of the preview, the agent picks what
-	// needs the owner today. While it is on, the preview is part of the briefing and is not reported on its own.
+	// CheckDue, CheckInbox and CheckStuck switch on the checks the system runs itself on every tick: todos due soon or
+	// overdue, Advice left unhandled, and doing todos left untouched.
+	CheckDue   bool `json:"check_due"`
+	CheckInbox bool `json:"check_inbox"`
+	CheckStuck bool `json:"check_stuck"`
+	// CheckBriefing switches on the daily briefing: once a day, from 08:00 Taiwan time, the agent picks what needs the
+	// owner today and lists the schedules of the day.
 	CheckBriefing bool `json:"check_briefing"`
 }
 
@@ -311,13 +310,16 @@ func newDefaultInbox() InboxConfig {
 	}
 }
 
-// newDefaultHeartbeat is what a field absent from stored or submitted settings takes: off.
-func newDefaultHeartbeat() HeartbeatConfig { return HeartbeatConfig{IntervalMinutes: 30} }
+// newDefaultHeartbeat is what a field absent from stored or submitted settings takes: off, except the daily briefing.
+func newDefaultHeartbeat() HeartbeatConfig {
+	return HeartbeatConfig{IntervalMinutes: 30, CheckBriefing: true}
+}
 
-// newFirstRunHeartbeat is the heartbeat of a new installation: on, in the daytime, with the due and inbox checks on.
+// newFirstRunHeartbeat is the heartbeat of a new installation: on, in the daytime, with the due and inbox checks and the
+// daily briefing on.
 func newFirstRunHeartbeat() HeartbeatConfig {
 	hours := DefaultHeartbeatActiveHours
-	return HeartbeatConfig{Enabled: true, IntervalMinutes: 30, ActiveHours: &hours, CheckDue: true, CheckInbox: true}
+	return HeartbeatConfig{Enabled: true, IntervalMinutes: 30, ActiveHours: &hours, CheckDue: true, CheckInbox: true, CheckBriefing: true}
 }
 
 func newDefaultMiniApp() MiniAppConfig { return MiniAppConfig{Port: DefaultMiniAppPort} }

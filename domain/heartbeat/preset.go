@@ -23,8 +23,7 @@ const (
 	InboxStaleAfter = 4 * time.Hour
 	// StuckAfter is how long a doing todo may stay untouched.
 	StuckAfter = 72 * time.Hour
-	// PreviewFrom is the hour from which the preview of the day is made.
-	PreviewFrom = 8
+
 	// TitleChars is how many characters of a todo or schedule title a fact keeps.
 	TitleChars = 60
 	// ChatTitleChars is how many characters of a chat name a fact keeps.
@@ -89,15 +88,15 @@ type Snapshot struct {
 }
 
 // kindOrder is the order findings are listed in.
-var kindOrder = map[Kind]int{Briefing: -1, Preview: 0, Overdue: 1, DueToday: 2, DueSoon: 3, InboxStale: 4, Stuck: 5}
+var kindOrder = map[Kind]int{Briefing: -1, Overdue: 0, DueToday: 1, DueSoon: 2, InboxStale: 3, Stuck: 4}
 
 // Evaluate is what the enabled checks find at now, in Taiwan time. Findings that were reported before are still in it:
-// Filter takes them out. The briefing is not one of them (EvaluateBriefing); while it is on there is no preview.
+// Filter takes them out. The briefing is not one of them (EvaluateBriefing).
 func Evaluate(now time.Time, config settingsdomain.HeartbeatConfig, data Snapshot) []Finding {
 	local := taipei.In(now)
 	today := local.Format(dateLayout)
 	var findings []Finding
-	if config.CheckDue || config.CheckStuck || config.CheckPreview {
+	if config.CheckDue || config.CheckStuck {
 		for _, item := range data.Todos {
 			if config.CheckDue {
 				findings = append(findings, dueFinding(local, today, item)...)
@@ -115,11 +114,7 @@ func Evaluate(now time.Time, config settingsdomain.HeartbeatConfig, data Snapsho
 			}
 		}
 	}
-	if config.CheckPreview && !config.CheckBriefing && local.Hour() >= PreviewFrom {
-		if facts, found := previewFacts(today, data); found {
-			findings = append(findings, Finding{Kind: Preview, Subject: "preview:" + today, Facts: facts})
-		}
-	}
+
 	slices.SortStableFunc(findings, func(left, right Finding) int { return kindOrder[left.Kind] - kindOrder[right.Kind] })
 	return findings
 }
@@ -180,36 +175,6 @@ func staleFacts(item AdviceItem) string {
 		return fmt.Sprintf("收件匣建議 %s（來源：%s）超過 4 小時沒處理。", entityref.Format(entityref.Advice, item.ID), chat)
 	}
 	return fmt.Sprintf("收件匣建議 %s 超過 4 小時沒處理。", entityref.Format(entityref.Advice, item.ID))
-}
-
-// previewFacts lists today's todos and schedules by time; found is false when there is none.
-func previewFacts(today string, data Snapshot) (facts string, found bool) {
-	type entry struct{ clock, text string }
-	var timedEntries, untimed []entry
-	for _, item := range data.Schedules {
-		timedEntries = append(timedEntries, entry{item.Time, item.Time + " " + clean(item.Title, TitleChars) + "（排程）"})
-	}
-	for _, item := range data.Todos {
-		if !isActive(item) || item.DueDate != today {
-			continue
-		}
-		title := clean(item.Title, TitleChars)
-		if item.DueAt != nil {
-			clock := taipei.In(*item.DueAt).Format("15:04")
-			timedEntries = append(timedEntries, entry{clock, clock + " " + title + "（待辦）"})
-		} else {
-			untimed = append(untimed, entry{"", title + "（待辦，今天到期，沒有指定時間）"})
-		}
-	}
-	slices.SortStableFunc(timedEntries, func(left, right entry) int { return strings.Compare(left.clock, right.clock) })
-	parts := make([]string, 0, len(timedEntries)+len(untimed))
-	for _, item := range append(timedEntries, untimed...) {
-		parts = append(parts, item.text)
-	}
-	if len(parts) == 0 {
-		return "", false
-	}
-	return "今天的安排：" + strings.Join(parts, "；") + "。", true
 }
 
 // clean is a title as one line without angle brackets, cut to limit characters.

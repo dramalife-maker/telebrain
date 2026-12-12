@@ -97,7 +97,7 @@ func (heartbeat *Heartbeat) record(ctx context.Context, outcome domain.Outcome, 
 // findings are what the enabled preset checks and the daily briefing find that was not reported yet, the briefing
 // first; a source that cannot be read finds none.
 func (heartbeat *Heartbeat) findings(ctx context.Context, config settingsdomain.HeartbeatConfig, now time.Time) []domain.Finding {
-	if heartbeat.Source == nil || heartbeat.Notices == nil || (!config.CheckDue && !config.CheckInbox && !config.CheckStuck && !config.CheckPreview && !config.CheckBriefing) {
+	if heartbeat.Source == nil || heartbeat.Notices == nil || (!config.CheckDue && !config.CheckInbox && !config.CheckStuck && !config.CheckBriefing) {
 		return nil
 	}
 	snapshot, err := heartbeat.Source.Snapshot(ctx, now)

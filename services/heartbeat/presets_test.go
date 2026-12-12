@@ -86,14 +86,14 @@ type presetFixture struct {
 	config settingsdomain.HeartbeatConfig
 }
 
-// newPresetFixture has the due and inbox checks on, the clock at 2026-11-22 15:30 Taiwan time and no checklist file.
+// newPresetFixture has the due and inbox checks on and the briefing off, the clock at 2026-11-22 15:30 Taiwan time and no checklist file.
 func newPresetFixture(t *testing.T) *presetFixture {
 	t.Helper()
 	f := &presetFixture{fixture: newFixture(t), store: &storeFake{}, source: &sourceFake{}}
 	f.now = time.Date(2026, 11, 22, 15, 30, 0, 0, taipei.Location)
 	f.heartbeat.Notices, f.heartbeat.Source = f.store, f.source
 	f.config = f.settings.Result.Config.Heartbeat
-	f.config.CheckDue, f.config.CheckInbox = true, true
+	f.config.CheckDue, f.config.CheckInbox, f.config.CheckBriefing = true, true, false
 	return f
 }
 
@@ -531,5 +531,33 @@ func Test_Tick_BriefingWhoseFilesFailedCountsAsSent(t *testing.T) {
 	delivered, _ := f.store.CountDelivered(t.Context(), f.now)
 	if len(f.runner.briefings) != 1 || !f.runner.briefings[0] || !f.store.has("briefing:2026-11-22", domain.Briefing) || !f.store.has("todo:7", domain.Overdue) || delivered != 1 {
 		t.Fatalf("briefings %v, notices %+v, delivered %d", f.runner.briefings, f.store.notices, delivered)
+	}
+}
+
+// Feature: 心跳每日簡報的 tick
+//
+//	Scenario: 簡報沒送出時，它列出的逾期待辦與積壓建議留給下一輪，以一般提醒送出
+//	  Given 開 check_due、check_inbox 與 check_briefing、一個昨天到期的待辦、一則積壓建議；08:00 執行器回靜默
+//	  When 08:00、08:30 tick
+//	  Then 08:30 是一般提醒，兩件都在；兩件都記為已提醒
+//
+// spectra-scenario: heartbeat / Unsent briefing leaves the listed findings for the next tick
+func Test_Tick_AnUnsentBriefingLeavesItsFindingsForTheNextTick(t *testing.T) {
+	f := newPresetFixture(t)
+	f.config.CheckBriefing = true
+	f.now = time.Date(2026, 11, 22, 8, 0, 0, 0, taipei.Location)
+	f.source.snapshot.Todos = []domain.TodoItem{{ID: 7, Title: "交 Q4 預算", Status: todo.StatusOpen, DueDate: "2026-11-21", UpdatedAt: f.now.Add(-time.Hour)}}
+	f.staleAdvice(9, "業務群")
+
+	f.runner.outcome = domain.Silent
+	f.tick(t, f.now)
+	f.runner.outcome = domain.Delivered
+	f.tick(t, f.now.Add(30*time.Minute))
+
+	if len(f.runner.prompts) != 2 || !f.runner.briefings[0] || f.runner.briefings[1] || !strings.Contains(f.runner.prompts[1], "交 Q4 預算") || !strings.Contains(f.runner.prompts[1], "A-9") {
+		t.Fatalf("prompts %q", f.runner.prompts)
+	}
+	if !f.store.has("todo:7", domain.Overdue) || !f.store.has("advice:9", domain.InboxStale) || len(f.store.deliveries) != 1 {
+		t.Fatalf("notices %+v, deliveries %d", f.store.notices, len(f.store.deliveries))
 	}
 }

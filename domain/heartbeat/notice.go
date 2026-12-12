@@ -15,8 +15,9 @@ const (
 	DueToday   Kind = "due_today"
 	InboxStale Kind = "inbox_stale"
 	Stuck      Kind = "stuck"
-	Preview    Kind = "preview"
-	Briefing   Kind = "briefing"
+	// Preview is the kind of the stored notices of the retired calendar preview; no finding has it.
+	Preview  Kind = "preview"
+	Briefing Kind = "briefing"
 )
 
 // Limits of the heartbeat messages.
@@ -29,8 +30,8 @@ const (
 	NoticeRetentionDays = 30
 )
 
-// Finding is a fact the system found by itself. Subject is "todo:<id>", "advice:<id>", "preview:<YYYY-MM-DD>" or
-// "briefing:<YYYY-MM-DD>"; Facts is the one line the agent gets, or the lines of the briefing.
+// Finding is a fact the system found by itself. Subject is "todo:<id>", "advice:<id>" or "briefing:<YYYY-MM-DD>"; Facts
+// is the one line the agent gets, or the lines of the briefing.
 type Finding struct {
 	Kind    Kind
 	Subject string

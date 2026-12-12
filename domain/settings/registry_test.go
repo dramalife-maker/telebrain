@@ -15,7 +15,7 @@ var settingKeys = []string{
 	"brain.session_reset_after_hours", "brain.doc_download_retention_hours", "scheduler.poll_interval_seconds",
 	"scheduler.max_lateness_minutes", "inbox.digest_times", "inbox.raw_retention_days", "inbox.summary_retention_days",
 	"inbox.processed_retention_days", "heartbeat.enabled", "heartbeat.interval_minutes", "heartbeat.active_hours",
-	"heartbeat.check_due", "heartbeat.check_inbox", "heartbeat.check_stuck", "heartbeat.check_preview", "heartbeat.check_briefing",
+	"heartbeat.check_due", "heartbeat.check_inbox", "heartbeat.check_stuck", "heartbeat.check_briefing",
 	"inbox.user_client_api_id", "inbox.user_client_api_hash", "inbox.advice_enabled", "inbox.show_tab", "inbox.owner_aliases", "features.todo_sync", "features.advice_auto_ask", "features.habit_learning", "features.coworker_bot", "miniapp.enabled", "miniapp.port", "miniapp.public_url",
 	"state.inbox_user_client_configured", "state.onboarding_checklist_dismissed", "state.schedule_interest_feed_seeded", "state.update_auto_check", "state.update_skipped_version", "state.habit_last_run_date",
 }
@@ -67,7 +67,7 @@ func Test_Registry_DefaultsMatchTheFirstRunTemplate(t *testing.T) {
 	for name, pair := range map[string][2]any{
 		"chat": {config.Chat.Token + "|" + string(rune(config.Chat.GroupID)), template.Chat.Token + "|" + string(rune(template.Chat.GroupID))},
 		"mcp":  {config.MCP, template.MCP}, "brain": {config.Brain, template.Brain}, "scheduler": {config.Scheduler, template.Scheduler},
-		"inbox": {config.Inbox, template.Inbox}, "heartbeat": {config.Heartbeat, HeartbeatConfig{IntervalMinutes: 30}},
+		"inbox": {config.Inbox, template.Inbox}, "heartbeat": {config.Heartbeat, HeartbeatConfig{IntervalMinutes: 30, CheckBriefing: true}},
 		"features": {config.Features, FeaturesConfig{}}, "miniapp": {config.MiniApp, template.MiniApp},
 	} {
 		got, want := pair[0], pair[1]
@@ -114,7 +114,7 @@ func Test_Registry_RowsRoundTripAConfig(t *testing.T) {
 	original.Inbox.ShowTab = false
 	original.Inbox.OwnerAliases = []string{"Power", "老大"}
 	original.Heartbeat.Enabled, original.Heartbeat.IntervalMinutes, original.Heartbeat.ActiveHours = true, 15, &hours
-	original.Heartbeat.CheckDue, original.Heartbeat.CheckInbox, original.Heartbeat.CheckStuck, original.Heartbeat.CheckPreview = false, true, true, true
+	original.Heartbeat.CheckDue, original.Heartbeat.CheckInbox, original.Heartbeat.CheckStuck, original.Heartbeat.CheckBriefing = false, true, true, false
 
 	rows, err := original.SettingRows()
 	stored := map[string]string{}
@@ -167,7 +167,7 @@ func Test_Registry_EmptyValuesHaveNoRow(t *testing.T) {
 			t.Errorf("%s = %q, want %q", key, keys[key], want)
 		}
 	}
-	if err != nil || len(rows) != 28 || keys["features.advice_auto_ask"] != "false" || keys["features.habit_learning"] != "false" || keys["features.coworker_bot"] != "false" {
+	if err != nil || len(rows) != 27 || keys["features.advice_auto_ask"] != "false" || keys["features.habit_learning"] != "false" || keys["features.coworker_bot"] != "false" {
 		t.Fatalf("err %v, %d rows: %v", err, len(rows), keys)
 	}
 }
@@ -316,12 +316,12 @@ func Test_Heartbeat_NewInstallDefaultsAndExistingRows(t *testing.T) {
 
 	_, err := existing.ApplyRows(map[string]string{"heartbeat.enabled": "false", "heartbeat.interval_minutes": "60", "heartbeat.active_hours": `"20:00-23:00"`})
 
-	if template.ActiveHours == nil || *template.ActiveHours != "08:00-21:00" || !template.Enabled || !template.CheckDue || !template.CheckInbox || template.CheckStuck || template.CheckPreview {
+	if template.ActiveHours == nil || *template.ActiveHours != "08:00-21:00" || !template.Enabled || !template.CheckDue || !template.CheckInbox || template.CheckStuck || !template.CheckBriefing {
 		t.Fatalf("first run heartbeat %+v", template)
 	}
 	heartbeat := existing.Heartbeat
 	if err != nil || heartbeat.Enabled || heartbeat.IntervalMinutes != 60 || heartbeat.ActiveHours == nil || *heartbeat.ActiveHours != "20:00-23:00" ||
-		heartbeat.CheckDue || heartbeat.CheckInbox || heartbeat.CheckStuck || heartbeat.CheckPreview {
+		heartbeat.CheckDue || heartbeat.CheckInbox || heartbeat.CheckStuck || !heartbeat.CheckBriefing {
 		t.Fatalf("existing heartbeat %+v, err %v", heartbeat, err)
 	}
 }

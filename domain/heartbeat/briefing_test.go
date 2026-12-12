@@ -232,19 +232,21 @@ func Test_EvaluateBriefing_UsesTheTaiwanDay(t *testing.T) {
 
 // Feature: 心跳每日簡報
 //
-//	Scenario: 簡報開著時不產生預告
-//	  Given check_preview 與 check_briefing 都開、今天有排程
-//	  When 08:00 Evaluate
-//	  Then 沒有 preview
+//	Scenario: 今天的排程只經由簡報送出，其他檢查不把排程列成發現
+//	  Given 今天有排程、三個檢查與簡報都開
+//	  When 08:00 Evaluate 與 EvaluateBriefing
+//	  Then 檢查沒有發現；簡報事實列出該排程
 //
-// spectra-scenario: heartbeat / Briefing replaces the preview
-func Test_Evaluate_NoPreviewWhileTheBriefingIsOn(t *testing.T) {
+// spectra-scenario: heartbeat / Schedules come only with the briefing
+func Test_SchedulesReachTheOwnerThroughTheBriefingOnly(t *testing.T) {
 	config := allChecks()
-	config.CheckPreview, config.CheckBriefing = true, true
+	config.CheckBriefing = true
+	data := heartbeat.Snapshot{Schedules: []heartbeat.AgendaItem{{Time: "09:00", Title: "晨報"}}}
 
-	found := heartbeat.Evaluate(clock(8, 0), config, heartbeat.Snapshot{Schedules: []heartbeat.AgendaItem{{Time: "09:00", Title: "晨報"}}})
+	found := heartbeat.Evaluate(clock(8, 0), config, data)
+	briefing, due := heartbeat.EvaluateBriefing(clock(8, 0), data, nil)
 
-	if len(found) != 0 {
-		t.Fatalf("findings %v", kinds(found))
+	if len(found) != 0 || !due || !strings.Contains(briefing.Facts, "排程 09:00「晨報」") {
+		t.Fatalf("findings %v, briefing %v %q", kinds(found), due, briefing.Facts)
 	}
 }

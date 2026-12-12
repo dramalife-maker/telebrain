@@ -295,7 +295,7 @@
         <button type="button" class="drill-back btn-icon" aria-label="自動化" data-tip="自動化" data-tip-align="start"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"/></svg></button>
         <div class="settings-detail-heading"><h2>心跳</h2><span class="settings-effect">重啟後生效</span></div>
         <div id="heartbeat-upgrade" class="heartbeat-banner" role="region" aria-label="心跳預設檢查" hidden>
-          <span>心跳新增了預設檢查（快到期提醒、收件匣積壓），要打開嗎？</span>
+          <span>心跳新增了預設檢查（快到期提醒、收件匣積壓、每日簡報），要打開嗎？</span>
           <span class="heartbeat-banner-actions"><button id="heartbeat-upgrade-on" type="button">打開</button><button id="heartbeat-upgrade-later" type="button" class="secondary">先不要</button></span>
         </div>
         <p class="automation-desc">定時看看有沒有需要提醒你的事；沒事就不出聲。系統先自己檢查下列項目，有事才叫<span data-assistant-name>助理</span>寫成一則提醒；回覆 <code>HEARTBEAT_OK</code> 時不發訊息。</p>
@@ -316,8 +316,7 @@
         <label class="heartbeat-check" for="f-heartbeat.check_due"><input id="f-heartbeat.check_due" type="checkbox"><span><b>快到期／已逾期的待辦<em class="heartbeat-default">預設開</em></b><small>有時間的：到期前 2 小時提醒；只有日期的：當天早上提醒。逾期後每天最多再提一次。</small></span></label>
         <label class="heartbeat-check" for="f-heartbeat.check_inbox"><input id="f-heartbeat.check_inbox" type="checkbox"><span><b>收件匣積壓<em class="heartbeat-default">預設開</em></b><small>建議卡片超過 4 小時沒處理（已轉待辦、知會卡不算）。</small></span></label>
         <label class="heartbeat-check" for="f-heartbeat.check_stuck"><input id="f-heartbeat.check_stuck" type="checkbox"><span><b>卡住的進行中</b><small>標成「進行中」超過 3 天沒更新。</small></span></label>
-        <label class="heartbeat-check" for="f-heartbeat.check_preview"><input id="f-heartbeat.check_preview" type="checkbox"><span><b>今天的行事曆預告</b><small>每天早上 8 點後的第一次心跳，列出今天的待辦和排程。</small></span></label>
-        <label class="heartbeat-check" for="f-heartbeat.check_briefing"><input id="f-heartbeat.check_briefing" type="checkbox"><span><b>每日簡報</b><small>每天早上 8 點後的第一次心跳，挑出今天最需要你處理的事（最多 3 件），可以直接回覆編號處理。開啟後不另外送行事曆預告。</small></span></label>
+        <label class="heartbeat-check" for="f-heartbeat.check_briefing"><input id="f-heartbeat.check_briefing" type="checkbox"><span><b>每日簡報</b><small>每天早上 8 點後的第一次心跳，挑出今天最需要你處理的事（最多 3 件），可以直接回覆編號處理；最後附今天的排程。</small></span></label>
         <div class="heartbeat-custom">
           <b>自訂項目</b><span id="heartbeat-checklist-count">…</span><span id="heartbeat-checklist-state" role="status"></span>
           <button id="heartbeat-checklist-edit" type="button" class="btn-icon" aria-haspopup="dialog" aria-label="編輯自訂項目" data-tip="編輯自訂項目" data-tip-align="end"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-pencil"/></svg></button>

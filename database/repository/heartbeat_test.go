@@ -200,12 +200,12 @@ func Test_HeartbeatSource_ReadsOpenSentAdvice(t *testing.T) {
 
 // Feature: 心跳預設檢查的資料
 //
-//	Scenario: 預告用的排程是今天會跑的、啟用且沒暫停的排程，含今天已過的時間
+//	Scenario: 簡報用的排程是今天會跑的、啟用且沒暫停的排程，含今天已過的時間
 //	  Given 每天 09:00 的排程、暫停中的排程與一個只在別天執行的單次排程
 //	  When 在今天 15:00 讀快照
 //	  Then 只有每天 09:00 的排程在內，時間為 09:00
 //
-// spectra-scenario: heartbeat / Preview only once a day
+// spectra-scenario: heartbeat / Schedules come only with the briefing
 func Test_HeartbeatSource_ListsTodaysSchedules(t *testing.T) {
 	ctx, db, _ := adviceDatabase(t)
 	schedules := NewScheduleRepository(db)

@@ -30,6 +30,7 @@ func Test_SaveConfigRequest_UnmarshalJSON_RecordsPresence_Table(t *testing.T) {
 	}{
 		{name: "neither field", body: `{` + baseConfigJSON + `}`, wantHeartbeatMinutes: 30},
 		{name: "heartbeat only", body: `{` + baseConfigJSON + `,"heartbeat":{"interval_minutes":5}}`, wantHeartbeat: true, wantHeartbeatMinutes: 5},
+		{name: "retired preview check", body: `{` + baseConfigJSON + `,"heartbeat":{"interval_minutes":5,"check_preview":true}}`, wantHeartbeat: true, wantHeartbeatMinutes: 5},
 		{name: "advice only", body: `{` + baseConfigJSON + `,"inbox":{"advice_enabled":true}}`, wantAdviceEnabled: true, wantHeartbeatMinutes: 30},
 		{name: "inbox without advice", body: `{` + baseConfigJSON + `,"inbox":{"raw_retention_days":3}}`, wantHeartbeatMinutes: 30},
 		{name: "show tab only", body: `{` + baseConfigJSON + `,"inbox":{"show_tab":false}}`, wantShowTab: true, wantHeartbeatMinutes: 30},

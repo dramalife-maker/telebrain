@@ -140,50 +140,8 @@ func Test_Evaluate_StuckNeedsMoreThanThreeDays(t *testing.T) {
 
 // Feature: 心跳預設檢查
 //
-//	Scenario: 預告在 08:00 起產生，列出今天的待辦與排程；08:00 前、今天沒有任何項目、check_preview 關閉都沒有
-//	  Given 今天有兩個待辦（一個有時間）與一個排程
-//	  When 07:59、08:00 與關閉 check_preview 時 Evaluate；再用沒有項目的資料
-//	  Then 只有 08:00 有 preview，subject 是 preview:今天，事實含時間與標題
-//
-// spectra-scenario: heartbeat / Preview only once a day
-func Test_Evaluate_PreviewStartsAtEightAndListsTheDay(t *testing.T) {
-	data := heartbeat.Snapshot{
-		Todos: []heartbeat.TodoItem{
-			timed(1, "部署前檢查", todo.StatusOpen, clock(14, 0), clock(1, 0)),
-			dateOnly(2, "整理預算表", todo.StatusOpen, "2026-12-07", clock(1, 0)),
-			dateOnly(3, "明天的事", todo.StatusOpen, "2026-12-08", clock(1, 0)),
-		},
-		Schedules: []heartbeat.AgendaItem{{Time: "10:00", Title: "週會"}},
-	}
-	off := allChecks()
-	off.CheckPreview = false
-	onlyPreview := settingsdomain.HeartbeatConfig{CheckPreview: true}
-
-	before := heartbeat.Evaluate(clock(7, 59), onlyPreview, data)
-	at := heartbeat.Evaluate(clock(8, 0), onlyPreview, data)
-	disabled := heartbeat.Evaluate(clock(8, 0), off, heartbeat.Snapshot{Schedules: data.Schedules})
-	empty := heartbeat.Evaluate(clock(8, 0), onlyPreview, heartbeat.Snapshot{})
-
-	if len(before) != 0 || len(disabled) != 0 || len(empty) != 0 || len(at) != 1 {
-		t.Fatalf("before %v, at %v, disabled %v, empty %v", before, at, disabled, empty)
-	}
-	if at[0].Kind != heartbeat.Preview || at[0].Subject != "preview:2026-12-07" {
-		t.Fatalf("finding %+v", at[0])
-	}
-	for _, want := range []string{"10:00 週會", "14:00 部署前檢查", "整理預算表"} {
-		if !strings.Contains(at[0].Facts, want) {
-			t.Errorf("facts %q lack %q", at[0].Facts, want)
-		}
-	}
-	if strings.Contains(at[0].Facts, "明天的事") {
-		t.Errorf("facts %q list a todo of another day", at[0].Facts)
-	}
-}
-
-// Feature: 心跳預設檢查
-//
 //	Scenario: 關閉的檢查不產生發現
-//	  Given 四個檢查都關閉，資料裡有逾期待辦、積壓建議與卡住的待辦
+//	  Given 三個檢查都關閉，資料裡有逾期待辦、積壓建議與卡住的待辦
 //	  When Evaluate
 //	  Then 沒有發現
 func Test_Evaluate_DisabledChecksFindNothing(t *testing.T) {
@@ -241,7 +199,7 @@ func Test_Evaluate_FactsAreSanitizedAndTruncated(t *testing.T) {
 //	Scenario: 發現依逾期、今日到期、快到期、積壓、卡住的順序排列，同類依資料原本的順序
 //	  Given 各種狀態的資料
 //	  When Evaluate
-//	  Then 順序為 preview、overdue、due_today、due_soon、inbox_stale、stuck
+//	  Then 順序為 overdue、due_today、due_soon、inbox_stale、stuck
 func Test_Evaluate_OrdersFindingsByKind(t *testing.T) {
 	now := clock(15, 30)
 	data := heartbeat.Snapshot{
@@ -255,11 +213,9 @@ func Test_Evaluate_OrdersFindingsByKind(t *testing.T) {
 		Schedules: []heartbeat.AgendaItem{{Time: "18:00", Title: "部署"}},
 	}
 
-	withPreview := allChecks()
-	withPreview.CheckPreview = true
-	got := kinds(heartbeat.Evaluate(now, withPreview, data))
+	got := kinds(heartbeat.Evaluate(now, allChecks(), data))
 
-	want := []string{"preview preview:2026-12-07", "overdue todo:4", "due_today todo:3", "due_soon todo:2", "inbox_stale advice:5", "stuck todo:1"}
+	want := []string{"overdue todo:4", "due_today todo:3", "due_soon todo:2", "inbox_stale advice:5", "stuck todo:1"}
 	if !sameList(got, want) {
 		t.Fatalf("findings %v, want %v", got, want)
 	}
