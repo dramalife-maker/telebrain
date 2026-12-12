@@ -19,7 +19,7 @@ import (
 
 // Runner runs one heartbeat turn in a session of its own.
 type Runner interface {
-	RunHeartbeat(ctx context.Context, text string) domain.Outcome
+	RunHeartbeat(ctx context.Context, turn domain.Turn) domain.Outcome
 }
 
 // Heartbeat decides at every tick whether the brain is woken.
@@ -67,18 +67,37 @@ func (heartbeat *Heartbeat) Tick(ctx context.Context, config settingsdomain.Hear
 		return domain.EmptyChecklist, 0
 	}
 	prompt, listed := domain.BuildPresetPrompt(checklist, findings)
-	outcome := heartbeat.Runner.RunHeartbeat(ctx, prompt)
-	if outcome == domain.Delivered && heartbeat.Notices != nil {
-		if err := heartbeat.Notices.RecordDelivery(ctx, listed, now); err != nil {
-			slog.WarnContext(ctx, "could not record the heartbeat delivery", "error", err)
-		}
-	}
+	turn := domain.NewTurn(prompt, listed)
+	outcome := heartbeat.Runner.RunHeartbeat(ctx, turn)
+	heartbeat.record(ctx, outcome, turn, listed, now)
 	return domain.Ran, outcome
 }
 
-// findings are what the enabled preset checks find that was not reported yet; a source that cannot be read finds none.
+// record remembers what a turn reported. A delivered turn, also one whose text was sent and some files were not, records
+// its listed findings and one delivery. A briefing turn that ran and was not delivered records the briefing alone,
+// without a delivery: the briefing is tried once a day, and the other findings are reported by the next tick.
+func (heartbeat *Heartbeat) record(ctx context.Context, outcome domain.Outcome, turn domain.Turn, listed []domain.Finding, now time.Time) {
+	if heartbeat.Notices == nil {
+		return
+	}
+	if outcome == domain.Delivered || outcome == domain.PartlyDelivered {
+		if err := heartbeat.Notices.RecordDelivery(ctx, listed, now); err != nil {
+			slog.WarnContext(ctx, "could not record the heartbeat delivery", "error", err)
+		}
+		return
+	}
+	if outcome == domain.Busy || !turn.Briefing {
+		return
+	}
+	if err := heartbeat.Notices.RecordNotices(ctx, listed[:1], now); err != nil {
+		slog.WarnContext(ctx, "could not record the briefing that was not delivered", "error", err)
+	}
+}
+
+// findings are what the enabled preset checks and the daily briefing find that was not reported yet, the briefing
+// first; a source that cannot be read finds none.
 func (heartbeat *Heartbeat) findings(ctx context.Context, config settingsdomain.HeartbeatConfig, now time.Time) []domain.Finding {
-	if heartbeat.Source == nil || heartbeat.Notices == nil || (!config.CheckDue && !config.CheckInbox && !config.CheckStuck && !config.CheckPreview) {
+	if heartbeat.Source == nil || heartbeat.Notices == nil || (!config.CheckDue && !config.CheckInbox && !config.CheckStuck && !config.CheckPreview && !config.CheckBriefing) {
 		return nil
 	}
 	snapshot, err := heartbeat.Source.Snapshot(ctx, now)
@@ -87,13 +106,18 @@ func (heartbeat *Heartbeat) findings(ctx context.Context, config settingsdomain.
 		return nil
 	}
 	found := domain.Evaluate(now, config, snapshot)
-	if len(found) == 0 {
+	if len(found) == 0 && !config.CheckBriefing {
 		return nil
 	}
 	notices, err := heartbeat.Notices.Notices(ctx)
 	if err != nil {
 		slog.WarnContext(ctx, "could not read the heartbeat notices", "error", err)
 		return nil
+	}
+	if config.CheckBriefing {
+		if briefing, due := domain.EvaluateBriefing(now, snapshot, notices); due {
+			found = append([]domain.Finding{briefing}, found...)
+		}
 	}
 	return domain.Filter(now, found, notices)
 }

@@ -60,6 +60,20 @@ type AgendaItem struct {
 	Title string
 }
 
+// CandidateGroup is how many inbox requests of one chat or topic wait for confirmation. Source is the chat name, with
+// the topic after " › " when there is one; "" when neither is known.
+type CandidateGroup struct {
+	Source string
+	Count  int
+}
+
+// FollowupItem is an active followup; Attempts is how many checks did not finish it.
+type FollowupItem struct {
+	ID       int64
+	Title    string
+	Attempts int
+}
+
 // Snapshot is the data of one tick.
 type Snapshot struct {
 	// Todos are the open and doing todos.
@@ -68,13 +82,17 @@ type Snapshot struct {
 	Advice []AdviceItem
 	// Schedules are the runs of today.
 	Schedules []AgendaItem
+	// Candidates are the inbox requests waiting for confirmation, by chat and topic; only the briefing reads them.
+	Candidates []CandidateGroup
+	// Followups are the active followups; only the briefing reads them.
+	Followups []FollowupItem
 }
 
 // kindOrder is the order findings are listed in.
-var kindOrder = map[Kind]int{Preview: 0, Overdue: 1, DueToday: 2, DueSoon: 3, InboxStale: 4, Stuck: 5}
+var kindOrder = map[Kind]int{Briefing: -1, Preview: 0, Overdue: 1, DueToday: 2, DueSoon: 3, InboxStale: 4, Stuck: 5}
 
 // Evaluate is what the enabled checks find at now, in Taiwan time. Findings that were reported before are still in it:
-// Filter takes them out.
+// Filter takes them out. The briefing is not one of them (EvaluateBriefing); while it is on there is no preview.
 func Evaluate(now time.Time, config settingsdomain.HeartbeatConfig, data Snapshot) []Finding {
 	local := taipei.In(now)
 	today := local.Format(dateLayout)
@@ -93,11 +111,11 @@ func Evaluate(now time.Time, config settingsdomain.HeartbeatConfig, data Snapsho
 	if config.CheckInbox {
 		for _, item := range data.Advice {
 			if (item.Kind == "" || item.Kind == adviceKindAction) && !item.HasTodo && item.SentAt.Before(now.Add(-InboxStaleAfter)) {
-				findings = append(findings, Finding{Kind: InboxStale, Subject: fmt.Sprintf("advice:%d", item.ID), Facts: staleFacts(item)})
+				findings = append(findings, Finding{Kind: InboxStale, Subject: adviceSubject(item.ID), Facts: staleFacts(item)})
 			}
 		}
 	}
-	if config.CheckPreview && local.Hour() >= PreviewFrom {
+	if config.CheckPreview && !config.CheckBriefing && local.Hour() >= PreviewFrom {
 		if facts, found := previewFacts(today, data); found {
 			findings = append(findings, Finding{Kind: Preview, Subject: "preview:" + today, Facts: facts})
 		}
@@ -107,6 +125,8 @@ func Evaluate(now time.Time, config settingsdomain.HeartbeatConfig, data Snapsho
 }
 
 func todoSubject(id int64) string { return fmt.Sprintf("todo:%d", id) }
+
+func adviceSubject(id int64) string { return fmt.Sprintf("advice:%d", id) }
 
 func isActive(item TodoItem) bool {
 	return item.Status == todo.StatusOpen || item.Status == todo.StatusDoing

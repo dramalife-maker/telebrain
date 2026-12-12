@@ -67,15 +67,24 @@ func (repository *HeartbeatNoticeRepository) RecordDelivery(ctx context.Context,
 		if err := tx.Exec(`INSERT INTO heartbeat_deliveries (delivered_at) VALUES (?)`, stamp(at)).Error; err != nil {
 			return fmt.Errorf("record heartbeat delivery: %w", err)
 		}
-		for _, finding := range findings {
-			err := tx.Exec(`INSERT INTO heartbeat_notices (subject, kind, last_notified_at) VALUES (?, ?, ?)
-				ON CONFLICT (subject, kind) DO UPDATE SET last_notified_at = excluded.last_notified_at`, finding.Subject, string(finding.Kind), stamp(at)).Error
-			if err != nil {
-				return fmt.Errorf("record heartbeat notice %s: %w", finding.Subject, err)
-			}
-		}
-		return nil
+		return recordNotices(tx, findings, at)
 	})
+}
+
+// RecordNotices implements heartbeat.NoticeStore.
+func (repository *HeartbeatNoticeRepository) RecordNotices(ctx context.Context, findings []heartbeat.Finding, at time.Time) error {
+	return repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return recordNotices(tx, findings, at) })
+}
+
+func recordNotices(tx *gorm.DB, findings []heartbeat.Finding, at time.Time) error {
+	for _, finding := range findings {
+		err := tx.Exec(`INSERT INTO heartbeat_notices (subject, kind, last_notified_at) VALUES (?, ?, ?)
+			ON CONFLICT (subject, kind) DO UPDATE SET last_notified_at = excluded.last_notified_at`, finding.Subject, string(finding.Kind), stamp(at)).Error
+		if err != nil {
+			return fmt.Errorf("record heartbeat notice %s: %w", finding.Subject, err)
+		}
+	}
+	return nil
 }
 
 // Prune implements heartbeat.NoticeStore.

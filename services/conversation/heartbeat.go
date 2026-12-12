@@ -29,19 +29,25 @@ type HeartbeatSetup struct {
 // HeartbeatRuns issues the credential of a background run; *mcp.RunRegistry implements it.
 type HeartbeatRuns interface {
 	BeginHeartbeat() (token string, end func())
+	BeginBriefing() (token string, end func())
 }
 
-// heartbeatAccess is what the session of a heartbeat run is opened with: a credential offered HeartbeatTools only and
-// the gate of a background run. nil without a registry.
-func (service *Service) heartbeatAccess(server domain.MCPServer, rules func(agentName, home string) *brain.HomeGate, note func(context.Context, string, string) string) func(context.Context, string, string) ([]domain.MCPServer, domain.PermissionGate, string, func()) {
+// heartbeatAccess is what the session of a heartbeat run is opened with: a credential offered HeartbeatTools only, or
+// BriefingTools for the run of the daily briefing, and the gate of a background run, which refuses the checklist tools
+// to the briefing. nil without a registry.
+func (service *Service) heartbeatAccess(server domain.MCPServer, rules func(agentName, home string) *brain.HomeGate, note func(context.Context, string, string) string) func(context.Context, string, string, bool) ([]domain.MCPServer, domain.PermissionGate, string, func()) {
 	if service.heartbeat.Runs == nil {
 		return nil
 	}
-	return func(ctx context.Context, agentName, home string) ([]domain.MCPServer, domain.PermissionGate, string, func()) {
-		token, end := service.heartbeat.Runs.BeginHeartbeat()
+	return func(ctx context.Context, agentName, home string, briefing bool) ([]domain.MCPServer, domain.PermissionGate, string, func()) {
+		begin, tools := service.heartbeat.Runs.BeginHeartbeat, mcp.HeartbeatTools()
+		if briefing {
+			begin, tools = service.heartbeat.Runs.BeginBriefing, mcp.BriefingTools()
+		}
+		token, end := begin()
 		run := server
 		run.Token = token
-		gate := scheduler.NewRunGate(permissionTitles(mcp.HeartbeatTools()), permissionTitles(mcp.ShortLivedTools(true)), server.Name, rules(agentName, home), service.audit)
+		gate := scheduler.NewRunGate(permissionTitles(tools), permissionTitles(append(mcp.HeartbeatTools(), "followup_complete")), server.Name, rules(agentName, home), service.audit)
 		told := ""
 		if note != nil {
 			told = note(ctx, agentName, home) + "\n\n"

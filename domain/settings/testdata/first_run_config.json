@@ -50,7 +50,8 @@
     "check_due": true,
     "check_inbox": true,
     "check_stuck": false,
-    "check_preview": false
+    "check_preview": false,
+    "check_briefing": false
   },
   "features": {
     "todo_sync": false,

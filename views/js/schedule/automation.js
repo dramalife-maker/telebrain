@@ -117,7 +117,7 @@ function renderHeartbeatSummary() {
 }
 
 const HEARTBEAT_UPGRADE_DISMISSED_KEY = 'telebrain.heartbeatUpgradeDismissed';
-const HEARTBEAT_CHECK_IDS = ['due', 'inbox', 'stuck', 'preview'].map(name => 'f-heartbeat.check_' + name);
+const HEARTBEAT_CHECK_IDS = ['due', 'inbox', 'stuck', 'preview', 'briefing'].map(name => 'f-heartbeat.check_' + name);
 const HEARTBEAT_DEFAULT_ON_IDS = ['f-heartbeat.enabled', 'f-heartbeat.check_due', 'f-heartbeat.check_inbox'];
 const HEARTBEAT_DAILY_CAP_FALLBACK = 20;
 let heartbeatChecklistSaved = null;

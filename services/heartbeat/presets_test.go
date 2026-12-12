@@ -36,8 +36,12 @@ func (store *storeFake) CountDelivered(_ context.Context, day time.Time) (int, e
 	return count, nil
 }
 
-func (store *storeFake) RecordDelivery(_ context.Context, findings []domain.Finding, at time.Time) error {
+func (store *storeFake) RecordDelivery(ctx context.Context, findings []domain.Finding, at time.Time) error {
 	store.deliveries = append(store.deliveries, at)
+	return store.RecordNotices(ctx, findings, at)
+}
+
+func (store *storeFake) RecordNotices(_ context.Context, findings []domain.Finding, at time.Time) error {
 	for _, finding := range findings {
 		replaced := false
 		for index, notice := range store.notices {
@@ -359,5 +363,173 @@ func Test_Tick_PrunesOncePerDay(t *testing.T) {
 	want := []time.Time{start.AddDate(0, 0, -30), start.Add(24*time.Hour).AddDate(0, 0, -30)}
 	if len(f.store.pruned) != 2 || !f.store.pruned[0].Equal(want[0]) || !f.store.pruned[1].Equal(want[1]) {
 		t.Fatalf("pruned %v, want %v", f.store.pruned, want)
+	}
+}
+
+// Feature: 心跳每日簡報的 tick
+//
+//	Scenario: 只開簡報時，08:00 後第一個 tick 送簡報；送出後同一天不再送，隔天再送
+//	  Given 只開 check_briefing、一個明天到期的待辦、沒有清單檔，執行器回 Delivered
+//	  When 07:30、08:30、09:00 tick，再隔天 08:30 tick
+//	  Then 07:30 不呼叫；08:30 呼叫一次，prompt 是簡報；09:00 不再呼叫；隔天 08:30 再呼叫一次
+//
+// spectra-scenario: heartbeat / Briefing once a day
+func Test_Tick_BriefingIsSentOnceADay(t *testing.T) {
+	f := newPresetFixture(t)
+	f.config.CheckDue, f.config.CheckInbox, f.config.CheckBriefing = false, false, true
+	f.runner.outcome = domain.Delivered
+	morning := time.Date(2026, 11, 22, 7, 30, 0, 0, taipei.Location)
+	f.now = morning
+	f.dueIn(42, "備 release note", 26*time.Hour)
+
+	f.tick(t, morning)
+	early := len(f.runner.prompts)
+	f.tick(t, morning.Add(time.Hour))
+	f.tick(t, morning.Add(90*time.Minute))
+	sameDay := len(f.runner.prompts)
+	f.tick(t, morning.Add(25*time.Hour))
+
+	if early != 0 || sameDay != 1 || len(f.runner.prompts) != 2 {
+		t.Fatalf("before eight %d, same day %d, all %d", early, sameDay, len(f.runner.prompts))
+	}
+	if !strings.HasPrefix(f.runner.prompts[0], "[heartbeat] 這是每日簡報") || !strings.Contains(f.runner.prompts[0], "T-42「備 release note」") {
+		t.Fatalf("prompt:\n%s", f.runner.prompts[0])
+	}
+	if !f.store.has("briefing:2026-11-22", domain.Briefing) || !f.store.has("briefing:2026-11-23", domain.Briefing) {
+		t.Fatalf("notices %+v", f.store.notices)
+	}
+}
+
+// Feature: 心跳每日簡報的 tick
+//
+//	Scenario: 簡報送出後，簡報列出的逾期待辦當天不再單獨提；只提一次的 due_soon 與 due_today 下一輪照常單獨提醒
+//	  Given 開 check_due 與 check_briefing、一個昨天到期的待辦、一個今天到期的待辦、一個 90 分鐘後到期的待辦，執行器回 Delivered
+//	  When 08:30、09:00、09:30 tick
+//	  Then 08:30 送簡報；09:00 送一般提醒，有 due_soon 與 due_today 那兩件、沒有逾期那件；09:30 不呼叫
+//
+// spectra-scenario: heartbeat / Briefing records only what its facts list
+func Test_Tick_BriefingCoversWhatItLists(t *testing.T) {
+	f := newPresetFixture(t)
+	f.config.CheckBriefing = true
+	f.runner.outcome = domain.Delivered
+	f.now = time.Date(2026, 11, 22, 8, 30, 0, 0, taipei.Location)
+	f.dueIn(42, "備 release note", 90*time.Minute)
+	f.source.snapshot.Todos = append(f.source.snapshot.Todos,
+		domain.TodoItem{ID: 7, Title: "交 Q4 預算", Status: todo.StatusOpen, DueDate: "2026-11-21", UpdatedAt: f.now.Add(-time.Hour)},
+		domain.TodoItem{ID: 8, Title: "簽合約", Status: todo.StatusOpen, DueDate: "2026-11-22", UpdatedAt: f.now.Add(-time.Hour)})
+
+	f.tick(t, f.now)
+	f.tick(t, f.now.Add(30*time.Minute))
+	f.tick(t, f.now.Add(time.Hour))
+
+	if len(f.runner.prompts) != 2 || !f.runner.briefings[0] || f.runner.briefings[1] || !strings.Contains(f.runner.prompts[0], "簽合約") {
+		t.Fatalf("prompts %q", f.runner.prompts)
+	}
+	if !strings.Contains(f.runner.prompts[1], "備 release note") || !strings.Contains(f.runner.prompts[1], "簽合約") || strings.Contains(f.runner.prompts[1], "交 Q4 預算") {
+		t.Fatalf("second prompt:\n%s", f.runner.prompts[1])
+	}
+}
+
+// Feature: 心跳每日簡報的 tick
+//
+//	Scenario: 簡報跑了但沒送出（靜默或失敗）時，當天不再重做簡報，下一輪照常送一般提醒，沒送出的那輪不算進每日則數
+//	  Given 開 check_due 與 check_briefing、一個 90 分鐘後到期的待辦；08:30 執行器回靜默（或失敗），之後回 Delivered
+//	  When 08:30、09:00、09:30 tick
+//	  Then 08:30 是簡報；09:00 是一般提醒並送出；09:30 不呼叫；簡報記為當天已試過；送出紀錄只有一筆
+//
+// spectra-scenario: heartbeat / Briefing is tried once a day
+func Test_Tick_BriefingThatWasNotSentIsNotRetried(t *testing.T) {
+	for _, first := range []domain.Outcome{domain.Silent, domain.Failed} {
+		f := newPresetFixture(t)
+		f.config.CheckBriefing = true
+		f.now = time.Date(2026, 11, 22, 8, 30, 0, 0, taipei.Location)
+		f.dueIn(42, "備 release note", 90*time.Minute)
+
+		f.runner.outcome = first
+		f.tick(t, f.now)
+		f.runner.outcome = domain.Delivered
+		f.tick(t, f.now.Add(30*time.Minute))
+		f.tick(t, f.now.Add(time.Hour))
+
+		if len(f.runner.prompts) != 2 || !f.runner.briefings[0] || f.runner.briefings[1] || !strings.Contains(f.runner.prompts[1], "備 release note") {
+			t.Fatalf("first outcome %v, prompts %q", first, f.runner.prompts)
+		}
+		if !f.store.has("briefing:2026-11-22", domain.Briefing) || !f.store.has("todo:42", domain.DueSoon) || len(f.store.deliveries) != 1 {
+			t.Fatalf("first outcome %v, notices %+v, deliveries %d", first, f.store.notices, len(f.store.deliveries))
+		}
+	}
+}
+
+// Feature: 心跳每日簡報的 tick
+//
+//	Scenario: 上一次心跳還在跑而沒開始的簡報，下一輪再做
+//	  Given 只開 check_briefing、一個明天到期的待辦；08:30 執行器回 Busy，之後回 Delivered
+//	  When 08:30、09:00 tick
+//	  Then 兩次都是簡報 prompt；簡報只在 09:00 後記錄
+//
+// spectra-scenario: heartbeat / Briefing is tried once a day
+func Test_Tick_BriefingThatDidNotStartIsTriedAgain(t *testing.T) {
+	f := newPresetFixture(t)
+	f.config.CheckDue, f.config.CheckInbox, f.config.CheckBriefing = false, false, true
+	f.now = time.Date(2026, 11, 22, 8, 30, 0, 0, taipei.Location)
+	f.dueIn(42, "備 release note", 26*time.Hour)
+
+	f.runner.outcome = domain.Busy
+	f.tick(t, f.now)
+	recordedWhileBusy := f.store.has("briefing:2026-11-22", domain.Briefing)
+	f.runner.outcome = domain.Delivered
+	f.tick(t, f.now.Add(30*time.Minute))
+
+	if recordedWhileBusy || len(f.runner.prompts) != 2 || !f.runner.briefings[1] || !f.store.has("briefing:2026-11-22", domain.Briefing) {
+		t.Fatalf("recorded while busy %v, prompts %d", recordedWhileBusy, len(f.runner.prompts))
+	}
+}
+
+// Feature: 心跳每日簡報的 tick
+//
+//	Scenario: 活躍時段外或當天已達則數上限時不送簡報
+//	  Given 只開 check_briefing、一個明天到期的待辦；時段 09:00-21:00；當天已送 20 則
+//	  When 08:30 tick（時段外）；10:00 tick（達上限）
+//	  Then 都不呼叫執行器，結果分別是 OutsideActiveHours 與 DailyCapReached
+//
+// spectra-scenario: heartbeat / Briefing once a day
+func Test_Tick_BriefingKeepsTheHoursAndTheCap(t *testing.T) {
+	f := newPresetFixture(t)
+	f.config.CheckDue, f.config.CheckInbox, f.config.CheckBriefing = false, false, true
+	f.config.ActiveHours = activeHours("09:00-21:00")
+	f.now = time.Date(2026, 11, 22, 8, 30, 0, 0, taipei.Location)
+	f.dueIn(42, "備 release note", 26*time.Hour)
+
+	outside, _ := f.tick(t, f.now)
+	for range domain.DailyCap {
+		f.store.deliveries = append(f.store.deliveries, f.now)
+	}
+	capped, _ := f.tick(t, f.now.Add(90*time.Minute))
+
+	if outside != domain.OutsideActiveHours || capped != domain.DailyCapReached || len(f.runner.prompts) != 0 {
+		t.Fatalf("outside %v, capped %v, prompts %d", outside, capped, len(f.runner.prompts))
+	}
+}
+
+// Feature: 心跳每日簡報的 tick
+//
+//	Scenario: 簡報文字送出、附件沒送出時算送出：記下簡報與它列出的發現，也算進當天則數
+//	  Given 開 check_due 與 check_briefing、一個昨天到期的待辦，執行器回 PartlyDelivered
+//	  When 08:30 tick
+//	  Then 這輪是簡報；簡報與逾期那件記為已提；當天送出紀錄一筆
+//
+// spectra-scenario: heartbeat / Briefing whose files failed counts as sent
+func Test_Tick_BriefingWhoseFilesFailedCountsAsSent(t *testing.T) {
+	f := newPresetFixture(t)
+	f.config.CheckBriefing = true
+	f.runner.outcome = domain.PartlyDelivered
+	f.now = time.Date(2026, 11, 22, 8, 30, 0, 0, taipei.Location)
+	f.source.snapshot.Todos = append(f.source.snapshot.Todos, domain.TodoItem{ID: 7, Title: "交 Q4 預算", Status: todo.StatusOpen, DueDate: "2026-11-21", UpdatedAt: f.now.Add(-time.Hour)})
+
+	f.tick(t, f.now)
+
+	delivered, _ := f.store.CountDelivered(t.Context(), f.now)
+	if len(f.runner.briefings) != 1 || !f.runner.briefings[0] || !f.store.has("briefing:2026-11-22", domain.Briefing) || !f.store.has("todo:7", domain.Overdue) || delivered != 1 {
+		t.Fatalf("briefings %v, notices %+v, delivered %d", f.runner.briefings, f.store.notices, delivered)
 	}
 }

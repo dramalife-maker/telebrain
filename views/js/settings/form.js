@@ -67,6 +67,7 @@ function collectFields() {
       check_inbox: el('f-heartbeat.check_inbox').checked,
       check_stuck: el('f-heartbeat.check_stuck').checked,
       check_preview: el('f-heartbeat.check_preview').checked,
+      check_briefing: el('f-heartbeat.check_briefing').checked,
     },
     scheduler: {
       poll_interval_seconds: num('f-scheduler.poll_interval_seconds'),
@@ -143,7 +144,7 @@ function fillForm(config) {
   el('f-heartbeat.enabled').checked = !!heartbeat.enabled;
   setVal('f-heartbeat.interval_minutes', heartbeat.interval_minutes);
   setVal('f-heartbeat.active_hours', heartbeat.active_hours || '');
-  for (const name of ['due', 'inbox', 'stuck', 'preview']) el('f-heartbeat.check_' + name).checked = !!heartbeat['check_' + name];
+  for (const name of ['due', 'inbox', 'stuck', 'preview', 'briefing']) el('f-heartbeat.check_' + name).checked = !!heartbeat['check_' + name];
   if (typeof renderHeartbeatSummary === 'function') renderHeartbeatSummary();
   el('f-features.todo_sync').checked = !!config.features?.todo_sync;
   el('f-features.advice_auto_ask').checked = !!config.features?.advice_auto_ask;

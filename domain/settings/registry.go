@@ -481,6 +481,7 @@ var registry = []Setting{
 	boolSetting("heartbeat.check_inbox", false, func(config *Config) *bool { return &config.Heartbeat.CheckInbox }),
 	boolSetting("heartbeat.check_stuck", false, func(config *Config) *bool { return &config.Heartbeat.CheckStuck }),
 	boolSetting("heartbeat.check_preview", false, func(config *Config) *bool { return &config.Heartbeat.CheckPreview }),
+	boolSetting("heartbeat.check_briefing", false, func(config *Config) *bool { return &config.Heartbeat.CheckBriefing }),
 	nullableInteger(KeyUserClientAPIID, 1, math.MaxInt32, func(config *Config) **int32 { return &config.Inbox.UserClientAPIID }),
 	stringSetting(KeyUserClientAPIHash, "", true, func(config *Config) *string { return &config.Inbox.UserClientAPIHash }),
 	boolSetting("inbox.advice_enabled", false, func(config *Config) *bool { return &config.Inbox.AdviceEnabled }),
