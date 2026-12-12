@@ -157,12 +157,13 @@ func maskServerError(ctx fiber.Ctx) {
 }
 
 // clientAddress is the address the request came from: CF-Connecting-IP, which only the tunnel on this machine sets,
-// or the connection address.
+// or the connection address. The result is a copy that stays valid after the request: the strings of a fiber.Ctx point
+// into a buffer the next request overwrites.
 func clientAddress(ctx fiber.Ctx) string {
 	if forwarded := strings.TrimSpace(ctx.Get("CF-Connecting-IP")); forwarded != "" {
-		return forwarded[:min(len(forwarded), maxAddressLength)]
+		return strings.Clone(forwarded[:min(len(forwarded), maxAddressLength)])
 	}
-	return ctx.IP()
+	return strings.Clone(ctx.IP())
 }
 
 // requireJSON refuses a body that is not JSON.
