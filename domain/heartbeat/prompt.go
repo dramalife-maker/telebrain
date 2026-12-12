@@ -14,8 +14,8 @@ const findingsHeader = "系統找到的事（事實，請合成一則簡短提�
 // BuildPresetPrompt is the prompt of a turn that has findings or a checklist. listed are the findings the prompt
 // carries, at most MaxFindingsPerMessage; the rest wait for a later tick. Without findings it is BuildPrompt. With a
 // briefing among them it is the briefing prompt, and listed are the briefing and the findings of the todos and Advice
-// its facts list, but for due_soon: the agent may leave a todo out of the briefing, and the reminder before a due time
-// is still sent on its own.
+// its facts list that are reported again the next day (overdue, stuck, inbox_stale): the agent may leave a todo out of
+// the briefing, and a finding reported once per state (due_today, due_soon) is still sent on its own.
 func BuildPresetPrompt(checklist string, findings []Finding) (prompt string, listed []Finding) {
 	if len(findings) == 0 {
 		return BuildPrompt(checklist), nil
@@ -24,7 +24,7 @@ func BuildPresetPrompt(checklist string, findings []Finding) (prompt string, lis
 		briefing := findings[index]
 		listed = []Finding{briefing}
 		for _, finding := range findings {
-			if finding.Kind != Briefing && finding.Kind != DueSoon && slices.Contains(briefing.Covers, finding.Subject) {
+			if repeatsDaily(finding.Kind) && slices.Contains(briefing.Covers, finding.Subject) {
 				listed = append(listed, finding)
 			}
 		}
@@ -47,11 +47,19 @@ func BuildPresetPrompt(checklist string, findings []Finding) (prompt string, lis
 	return text.String(), listed
 }
 
-// BriefingOpening starts the prompt of the daily briefing and only that prompt.
+// BriefingOpening starts the prompt of the daily briefing.
 const BriefingOpening = "[heartbeat] 這是每日簡報"
 
-// IsBriefing reports whether prompt is the prompt of the daily briefing.
-func IsBriefing(prompt string) bool { return strings.HasPrefix(prompt, BriefingOpening) }
+// Turn is what one heartbeat turn runs: the prompt, and whether it is the daily briefing.
+type Turn struct {
+	Prompt   string
+	Briefing bool
+}
+
+// NewTurn is the turn of a prompt and the findings it listed; it is the briefing when the briefing leads them.
+func NewTurn(prompt string, listed []Finding) Turn {
+	return Turn{Prompt: prompt, Briefing: len(listed) > 0 && listed[0].Kind == Briefing}
+}
 
 const (
 	briefingIntro = BriefingOpening + "，不是使用者訊息。不要推測或重做先前對話中的舊任務。\n\n" +

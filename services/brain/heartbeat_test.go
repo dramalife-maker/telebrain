@@ -66,11 +66,11 @@ func Test_RunHeartbeat_RunsInItsOwnSession(t *testing.T) {
 	before := len(fixture.messenger.operations())
 
 	fixture.streamOnHeartbeat("HEARTBEAT_OK")
-	silent := fixture.brain.RunHeartbeat(t.Context(), beatPrompt)
+	silent := fixture.brain.RunHeartbeat(t.Context(), heartbeat.Turn{Prompt: beatPrompt})
 	fixture.streamOnHeartbeat("部署失敗，請查看")
-	delivered := fixture.brain.RunHeartbeat(t.Context(), beatPrompt)
+	delivered := fixture.brain.RunHeartbeat(t.Context(), heartbeat.Turn{Prompt: beatPrompt})
 	fixture.streamOnHeartbeat("")
-	nothing := fixture.brain.RunHeartbeat(t.Context(), beatPrompt)
+	nothing := fixture.brain.RunHeartbeat(t.Context(), heartbeat.Turn{Prompt: beatPrompt})
 
 	sessions, prompts := fixture.sessionsPrompted()
 	if silent != heartbeat.Silent || delivered != heartbeat.Delivered || nothing != heartbeat.Silent {
@@ -118,7 +118,7 @@ func Test_RunHeartbeat_QueuedReplyIsItsOwn(t *testing.T) {
 		return nil
 	}
 
-	outcome := fixture.brain.RunHeartbeat(t.Context(), beatPrompt)
+	outcome := fixture.brain.RunHeartbeat(t.Context(), heartbeat.Turn{Prompt: beatPrompt})
 
 	operations := fixture.messenger.operations()
 	queued, found := fixture.relay.Pop("1001", nil)
@@ -161,15 +161,15 @@ func Test_RunHeartbeat_RunsBesideABusyConversationButNotBesideItself(t *testing.
 	}()
 	<-entered
 
-	beside := fixture.brain.RunHeartbeat(t.Context(), beatPrompt)
+	beside := fixture.brain.RunHeartbeat(t.Context(), heartbeat.Turn{Prompt: beatPrompt})
 	close(release)
 	<-done
 	slow = true
 	failed := make(chan heartbeat.Outcome)
-	go func() { failed <- fixture.brain.RunHeartbeat(t.Context(), beatPrompt) }()
+	go func() { failed <- fixture.brain.RunHeartbeat(t.Context(), heartbeat.Turn{Prompt: beatPrompt}) }()
 	<-started
 	opened := fixture.backend.opened
-	second := fixture.brain.RunHeartbeat(t.Context(), beatPrompt)
+	second := fixture.brain.RunHeartbeat(t.Context(), heartbeat.Turn{Prompt: beatPrompt})
 	openedAfter, sent := fixture.backend.opened, len(fixture.messenger.operations())
 	close(finish)
 	first := <-failed
@@ -193,9 +193,9 @@ func Test_RunHeartbeat_NotesTheReminderForTheNextUserMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	fixture.streamOnHeartbeat("T-56 期限是今天")
-	fixture.brain.RunHeartbeat(t.Context(), beatPrompt)
+	fixture.brain.RunHeartbeat(t.Context(), heartbeat.Turn{Prompt: beatPrompt})
 	fixture.streamOnHeartbeat("HEARTBEAT_OK")
-	fixture.brain.RunHeartbeat(t.Context(), beatPrompt)
+	fixture.brain.RunHeartbeat(t.Context(), heartbeat.Turn{Prompt: beatPrompt})
 	other := message("別的聊天")
 	other.ConversationID = "2002"
 	turns := len(fixture.backend.snapshotPrompts())
@@ -232,10 +232,10 @@ func Test_RunHeartbeat_KeepsTheNewestFiveReminders(t *testing.T) {
 	fixture := newFixture(t, nil)
 	for index := 1; index <= 5; index++ {
 		fixture.streamOnHeartbeat("提醒" + string(rune('0'+index)) + "號")
-		fixture.brain.RunHeartbeat(t.Context(), beatPrompt)
+		fixture.brain.RunHeartbeat(t.Context(), heartbeat.Turn{Prompt: beatPrompt})
 	}
 	fixture.streamOnHeartbeat(strings.Repeat("長", 999) + "尾巴超過")
-	fixture.brain.RunHeartbeat(t.Context(), beatPrompt)
+	fixture.brain.RunHeartbeat(t.Context(), heartbeat.Turn{Prompt: beatPrompt})
 
 	_ = fixture.brain.Handle(t.Context(), message("嗨"))
 
@@ -248,9 +248,9 @@ func Test_RunHeartbeat_KeepsTheNewestFiveReminders(t *testing.T) {
 
 // Feature: 心跳每日簡報
 //
-//	Scenario: 簡報的心跳 run 用簡報的開場說明，沒有回 HEARTBEAT_OK 的出口，並以簡報身分取存取
+//	Scenario: 標為簡報的心跳 run 用簡報的開場說明，沒有回 HEARTBEAT_OK 的出口，並以簡報身分取存取；不看 prompt 開頭
 //	  Given 心跳的存取記下是否為簡報
-//	  When 用簡報 prompt 跑一次心跳
+//	  When 跑一次標為簡報的心跳，prompt 前面另外加了字
 //	  Then 存取被要求一次且標為簡報；prompt 有簡報的開場說明，不含「沒有要提醒的事就只回 HEARTBEAT_OK」
 //
 // spectra-scenario: heartbeat / Briefing is tried once a day
@@ -264,7 +264,7 @@ func Test_RunHeartbeat_BriefingHasNoSilentExit(t *testing.T) {
 	})
 	fixture.streamOnHeartbeat("今天最要緊：T-1 交預算")
 
-	outcome := fixture.brain.RunHeartbeat(t.Context(), heartbeat.BriefingOpening+"，不是使用者訊息。")
+	outcome := fixture.brain.RunHeartbeat(t.Context(), heartbeat.Turn{Prompt: "前面加的字\n" + heartbeat.BriefingOpening + "，不是使用者訊息。", Briefing: true})
 
 	_, prompts := fixture.sessionsPrompted()
 	prompt := prompts[len(prompts)-1][0]
@@ -273,5 +273,30 @@ func Test_RunHeartbeat_BriefingHasNoSilentExit(t *testing.T) {
 	}
 	if !strings.Contains(prompt, "這是心跳的每日簡報，不是對話；這則一定要寫出簡報送出，不要回 HEARTBEAT_OK。") || strings.Contains(prompt, "沒有要提醒的事就只回 HEARTBEAT_OK") {
 		t.Fatalf("prompt %q", prompt)
+	}
+}
+
+// Feature: 心跳回合
+//
+//	Scenario: 文字送出、附件沒送出的心跳算送出（PartlyDelivered），附件失敗只記錄
+//	  Given 心跳的 agent 排了一則文字和一個檔案，沒有送檔案的工具
+//	  When 跑一次心跳
+//	  Then 文字送到主對話，結果是 PartlyDelivered
+//
+// spectra-scenario: heartbeat / Briefing whose files failed counts as sent
+func Test_RunHeartbeat_TextSentFilesFailedIsPartlyDelivered(t *testing.T) {
+	fixture := newFixture(t, nil)
+	fixture.backend.script = func(_ context.Context, _ *fakeSession, _ string) error {
+		thread := "heartbeat"
+		fixture.relay.Put("1001", &thread, "今天最要緊：T-1 交預算", "plain")
+		fixture.relay.AppendFile("1001", &thread, "/tmp/report.pdf", "報表")
+		return nil
+	}
+
+	outcome := fixture.brain.RunHeartbeat(t.Context(), heartbeat.Turn{Prompt: beatPrompt, Briefing: true})
+
+	operations := fixture.messenger.operations()
+	if outcome != heartbeat.PartlyDelivered || len(operations) != 1 || operations[0].text != "今天最要緊：T-1 交預算" {
+		t.Fatalf("outcome %v, operations %+v", outcome, operations)
 	}
 }

@@ -149,6 +149,7 @@ func Test_Controller_Heartbeat(t *testing.T) {
 		{"silent", ticked(heartbeat.Ran, heartbeat.Silent), "ran", "silent"},
 		{"delivered", ticked(heartbeat.Ran, heartbeat.Delivered), "ran", "delivered"},
 		{"failed", ticked(heartbeat.Ran, heartbeat.Failed), "ran", "failed"},
+		{"partly delivered", ticked(heartbeat.Ran, heartbeat.PartlyDelivered), "ran", "partly_delivered"},
 		{"busy", ticked(heartbeat.Ran, heartbeat.Busy), "ran", "busy"},
 		{"no settings", heartbeatFake{running: true, result: heartbeat.Result{Status: heartbeat.ConfigUnavailable}}, "error", "config_unavailable"},
 		{"not running", heartbeatFake{}, "skipped", "heartbeat_unavailable"},

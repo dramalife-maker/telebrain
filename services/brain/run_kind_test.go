@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"telebrain/domain/agent"
+	heartbeatdomain "telebrain/domain/heartbeat"
 	"telebrain/domain/memory"
 )
 
@@ -33,7 +34,7 @@ func Test_Brain_StatesTheRunKindOfEveryTurn(t *testing.T) {
 	}
 
 	opened := step(func() { _ = fixture.brain.Handle(t.Context(), message("hi")) })
-	heartbeat := step(func() { fixture.brain.RunHeartbeat(t.Context(), "[heartbeat] 清單") })
+	heartbeat := step(func() { fixture.brain.RunHeartbeat(t.Context(), heartbeatdomain.Turn{Prompt: "[heartbeat] 清單"}) })
 	noticed := step(func() { fixture.brain.NotifyMemoryAdded(t.Context(), "喜歡簡短回覆", memory.Scope{}) })
 	finishedFollowup(repository, 1001, nil, "部署完成")
 	delivered := step(func() { fixture.brain.Deliver(t.Context(), "1001", nil) })

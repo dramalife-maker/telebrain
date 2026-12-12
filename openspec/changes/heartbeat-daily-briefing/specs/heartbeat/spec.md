@@ -19,7 +19,7 @@ New installations SHALL default to heartbeat enabled, active hours `08:00-21:00`
 
 ### Requirement: Heartbeat daily briefing
 
-The heartbeat settings SHALL have a switch `check_briefing`. While it is on, the first tick at or after 08:00 Taiwan time each day SHALL produce one `briefing` finding with subject `briefing:<YYYY-MM-DD>`, unless there is nothing to list. Its facts SHALL list, each with its entity ref: todos that are in progress or due within 7 days (overdue included), with their due, status, whether they were untouched for more than 3 days, and the date a heartbeat last reported them; sent, open Advice of kind `action` without `todo_ref`; pending inbox candidates counted per chat and topic, without their text; active followups with their attempt count; and today's schedules. Titles and names SHALL pass the untrusted-text sanitiser and SHALL NOT contain angle brackets. The prompt of that turn, and the preamble the run opens with, SHALL ask the agent to pick at most 3 items, each with its ref, what it is, why today, and the suggested next step, followed by today's schedules, and to always send the message; neither SHALL offer `HEARTBEAT_OK`. When the turn is delivered, the system SHALL record the briefing and the findings of that turn whose todo or Advice the facts list, except `due_soon`; the other findings SHALL be left for the next tick. When the turn runs and is not delivered (silent or failed), the system SHALL record the briefing alone, without counting a delivered message, so the briefing is tried once a day and the next tick reports the other findings as usual; a turn that did not start because the previous heartbeat was running SHALL record nothing. The run of the briefing SHALL NOT be offered `heartbeat_add` or `heartbeat_remove`. While `check_briefing` is on, `check_preview` SHALL NOT produce a `preview`.
+The heartbeat settings SHALL have a switch `check_briefing`. While it is on, the first tick at or after 08:00 Taiwan time each day SHALL produce one `briefing` finding with subject `briefing:<YYYY-MM-DD>`, unless there is nothing to list. Its facts SHALL list, each with its entity ref: todos that are in progress or due within 7 days (overdue included), with their due, status, whether they were untouched for more than 3 days, and the date a heartbeat last reported them; sent, open Advice of kind `action` without `todo_ref`; pending inbox candidates counted per chat and topic, without their text; active followups with their attempt count; and today's schedules. Titles and names SHALL pass the untrusted-text sanitiser and SHALL NOT contain angle brackets. The prompt of that turn, and the preamble the run opens with, SHALL ask the agent to pick at most 3 items, each with its ref, what it is, why today, and the suggested next step, followed by today's schedules, and to always send the message; neither SHALL offer `HEARTBEAT_OK`. The system SHALL know a briefing turn from an explicit flag of the turn, not from the text of its prompt. When the turn is delivered, including when its text was sent and an attached file was not, the system SHALL record the briefing, count one delivered message, and record the findings of that turn whose todo or Advice the facts list and that are reported again on a later day (`overdue`, `stuck`, `inbox_stale`); findings reported once per state (`due_today`, `due_soon`) and the other findings SHALL be left for the next tick. When the turn runs and is not delivered (silent, or its text failed), the system SHALL record the briefing alone, without counting a delivered message, so the briefing is tried once a day and the next tick reports the other findings as usual; a turn that did not start because the previous heartbeat was running SHALL record nothing. The run of the briefing SHALL NOT be offered `heartbeat_add` or `heartbeat_remove`. While `check_briefing` is on, `check_preview` SHALL NOT produce a `preview`.
 
 #### Scenario: Briefing lists what may need the owner today
 
@@ -41,15 +41,21 @@ The heartbeat settings SHALL have a switch `check_briefing`. While it is on, the
 
 #### Scenario: Briefing records only what its facts list
 
-- **GIVEN** `check_due` and `check_briefing` are on, a todo overdue since yesterday and a todo due in 90 minutes
+- **GIVEN** `check_due` and `check_briefing` are on, a todo overdue since yesterday, a todo due today and a todo due in 90 minutes
 - **WHEN** a tick runs at 08:30 and is delivered, then ticks run at 09:00 and 09:30
-- **THEN** 08:30 is the briefing, 09:00 is an ordinary reminder of the todo due in 90 minutes only, and 09:30 runs nothing
+- **THEN** 08:30 is the briefing, 09:00 is an ordinary reminder of the todo due today and the todo due in 90 minutes and not of the overdue todo, and 09:30 runs nothing
 
 #### Scenario: Briefing is tried once a day
 
 - **GIVEN** `check_due` and `check_briefing` are on and a todo is due in 90 minutes
 - **WHEN** the briefing at 08:30 is silent or fails, and ticks run at 09:00 and 09:30
 - **THEN** 09:00 is an ordinary reminder that is delivered, 09:30 runs nothing, the briefing is recorded for the day, and one message is counted
+
+#### Scenario: Briefing whose files failed counts as sent
+
+- **GIVEN** `check_due` and `check_briefing` are on and a todo is overdue since yesterday
+- **WHEN** the briefing at 08:30 sends its text and an attached file fails
+- **THEN** the briefing and the overdue todo are recorded and one message is counted for the day
 
 #### Scenario: Briefing run cannot write the checklist
 

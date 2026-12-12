@@ -402,10 +402,10 @@ func Test_Tick_BriefingIsSentOnceADay(t *testing.T) {
 
 // Feature: 心跳每日簡報的 tick
 //
-//	Scenario: 簡報送出後，簡報列出的逾期待辦當天不再單獨提；due_soon 下一輪照常單獨提醒
-//	  Given 開 check_due 與 check_briefing、一個昨天到期的待辦、一個 90 分鐘後到期的待辦，執行器回 Delivered
+//	Scenario: 簡報送出後，簡報列出的逾期待辦當天不再單獨提；只提一次的 due_soon 與 due_today 下一輪照常單獨提醒
+//	  Given 開 check_due 與 check_briefing、一個昨天到期的待辦、一個今天到期的待辦、一個 90 分鐘後到期的待辦，執行器回 Delivered
 //	  When 08:30、09:00、09:30 tick
-//	  Then 08:30 送簡報；09:00 送一般提醒，只有 due_soon 那件；09:30 不呼叫
+//	  Then 08:30 送簡報；09:00 送一般提醒，有 due_soon 與 due_today 那兩件、沒有逾期那件；09:30 不呼叫
 //
 // spectra-scenario: heartbeat / Briefing records only what its facts list
 func Test_Tick_BriefingCoversWhatItLists(t *testing.T) {
@@ -414,16 +414,18 @@ func Test_Tick_BriefingCoversWhatItLists(t *testing.T) {
 	f.runner.outcome = domain.Delivered
 	f.now = time.Date(2026, 11, 22, 8, 30, 0, 0, taipei.Location)
 	f.dueIn(42, "備 release note", 90*time.Minute)
-	f.source.snapshot.Todos = append(f.source.snapshot.Todos, domain.TodoItem{ID: 7, Title: "交 Q4 預算", Status: todo.StatusOpen, DueDate: "2026-11-21", UpdatedAt: f.now.Add(-time.Hour)})
+	f.source.snapshot.Todos = append(f.source.snapshot.Todos,
+		domain.TodoItem{ID: 7, Title: "交 Q4 預算", Status: todo.StatusOpen, DueDate: "2026-11-21", UpdatedAt: f.now.Add(-time.Hour)},
+		domain.TodoItem{ID: 8, Title: "簽合約", Status: todo.StatusOpen, DueDate: "2026-11-22", UpdatedAt: f.now.Add(-time.Hour)})
 
 	f.tick(t, f.now)
 	f.tick(t, f.now.Add(30*time.Minute))
 	f.tick(t, f.now.Add(time.Hour))
 
-	if len(f.runner.prompts) != 2 || !domain.IsBriefing(f.runner.prompts[0]) || domain.IsBriefing(f.runner.prompts[1]) {
+	if len(f.runner.prompts) != 2 || !f.runner.briefings[0] || f.runner.briefings[1] || !strings.Contains(f.runner.prompts[0], "簽合約") {
 		t.Fatalf("prompts %q", f.runner.prompts)
 	}
-	if !strings.Contains(f.runner.prompts[1], "備 release note") || strings.Contains(f.runner.prompts[1], "交 Q4 預算") {
+	if !strings.Contains(f.runner.prompts[1], "備 release note") || !strings.Contains(f.runner.prompts[1], "簽合約") || strings.Contains(f.runner.prompts[1], "交 Q4 預算") {
 		t.Fatalf("second prompt:\n%s", f.runner.prompts[1])
 	}
 }
@@ -449,7 +451,7 @@ func Test_Tick_BriefingThatWasNotSentIsNotRetried(t *testing.T) {
 		f.tick(t, f.now.Add(30*time.Minute))
 		f.tick(t, f.now.Add(time.Hour))
 
-		if len(f.runner.prompts) != 2 || !domain.IsBriefing(f.runner.prompts[0]) || domain.IsBriefing(f.runner.prompts[1]) || !strings.Contains(f.runner.prompts[1], "備 release note") {
+		if len(f.runner.prompts) != 2 || !f.runner.briefings[0] || f.runner.briefings[1] || !strings.Contains(f.runner.prompts[1], "備 release note") {
 			t.Fatalf("first outcome %v, prompts %q", first, f.runner.prompts)
 		}
 		if !f.store.has("briefing:2026-11-22", domain.Briefing) || !f.store.has("todo:42", domain.DueSoon) || len(f.store.deliveries) != 1 {
@@ -478,7 +480,7 @@ func Test_Tick_BriefingThatDidNotStartIsTriedAgain(t *testing.T) {
 	f.runner.outcome = domain.Delivered
 	f.tick(t, f.now.Add(30*time.Minute))
 
-	if recordedWhileBusy || len(f.runner.prompts) != 2 || !domain.IsBriefing(f.runner.prompts[1]) || !f.store.has("briefing:2026-11-22", domain.Briefing) {
+	if recordedWhileBusy || len(f.runner.prompts) != 2 || !f.runner.briefings[1] || !f.store.has("briefing:2026-11-22", domain.Briefing) {
 		t.Fatalf("recorded while busy %v, prompts %d", recordedWhileBusy, len(f.runner.prompts))
 	}
 }
@@ -506,5 +508,28 @@ func Test_Tick_BriefingKeepsTheHoursAndTheCap(t *testing.T) {
 
 	if outside != domain.OutsideActiveHours || capped != domain.DailyCapReached || len(f.runner.prompts) != 0 {
 		t.Fatalf("outside %v, capped %v, prompts %d", outside, capped, len(f.runner.prompts))
+	}
+}
+
+// Feature: 心跳每日簡報的 tick
+//
+//	Scenario: 簡報文字送出、附件沒送出時算送出：記下簡報與它列出的發現，也算進當天則數
+//	  Given 開 check_due 與 check_briefing、一個昨天到期的待辦，執行器回 PartlyDelivered
+//	  When 08:30 tick
+//	  Then 這輪是簡報；簡報與逾期那件記為已提；當天送出紀錄一筆
+//
+// spectra-scenario: heartbeat / Briefing whose files failed counts as sent
+func Test_Tick_BriefingWhoseFilesFailedCountsAsSent(t *testing.T) {
+	f := newPresetFixture(t)
+	f.config.CheckBriefing = true
+	f.runner.outcome = domain.PartlyDelivered
+	f.now = time.Date(2026, 11, 22, 8, 30, 0, 0, taipei.Location)
+	f.source.snapshot.Todos = append(f.source.snapshot.Todos, domain.TodoItem{ID: 7, Title: "交 Q4 預算", Status: todo.StatusOpen, DueDate: "2026-11-21", UpdatedAt: f.now.Add(-time.Hour)})
+
+	f.tick(t, f.now)
+
+	delivered, _ := f.store.CountDelivered(t.Context(), f.now)
+	if len(f.runner.briefings) != 1 || !f.runner.briefings[0] || !f.store.has("briefing:2026-11-22", domain.Briefing) || !f.store.has("todo:7", domain.Overdue) || delivered != 1 {
+		t.Fatalf("briefings %v, notices %+v, delivered %d", f.runner.briefings, f.store.notices, delivered)
 	}
 }

@@ -16,12 +16,13 @@ import (
 )
 
 type runnerFake struct {
-	outcome domain.Outcome
-	prompts []string
+	outcome   domain.Outcome
+	prompts   []string
+	briefings []bool
 }
 
-func (runner *runnerFake) RunHeartbeat(_ context.Context, text string) domain.Outcome {
-	runner.prompts = append(runner.prompts, text)
+func (runner *runnerFake) RunHeartbeat(_ context.Context, turn domain.Turn) domain.Outcome {
+	runner.prompts, runner.briefings = append(runner.prompts, turn.Prompt), append(runner.briefings, turn.Briefing)
 	return runner.outcome
 }
 

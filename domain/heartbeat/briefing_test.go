@@ -145,10 +145,10 @@ func Test_BuildBriefingPrompt_FactsCannotCloseTheBlock(t *testing.T) {
 
 // Feature: 心跳每日簡報
 //
-//	Scenario: 有簡報時用簡報 prompt；只把事實裡列出的待辦與建議的發現記為已提過，due_soon 與沒列出的留給下一輪；清單附在後面
-//	  Given 22 件今天到期的待辦（T-1…T-22，只列前 20），簡報之外有 T-1 的 due_today、T-2 的 due_soon、T-21 的 due_today、A-7 的 inbox_stale；清單「- check the deploy status」
+//	Scenario: 有簡報時用簡報 prompt；只把事實裡列出、隔天會再提的發現（overdue、stuck、inbox_stale）記為已提過，只提一次的 due_today、due_soon 與沒列出的留給下一輪；清單附在後面
+//	  Given 22 件今天到期的待辦（T-1…T-22，只列前 20），簡報之外有 T-1 的 due_today、T-2 的 due_soon、T-3 的 overdue、T-4 的 stuck、T-21 的 overdue、A-7 的 inbox_stale；清單「- check the deploy status」
 //	  When BuildPresetPrompt
-//	  Then prompt 是簡報 prompt、含清單、沒有一般發現的標題；listed 是簡報、T-1 的 due_today、A-7 的 inbox_stale
+//	  Then prompt 是簡報 prompt、含清單、沒有一般發現的標題，這輪是簡報；listed 是簡報、T-3 的 overdue、T-4 的 stuck、A-7 的 inbox_stale
 //
 // spectra-scenario: heartbeat / Briefing records only what its facts list
 func Test_BuildPresetPrompt_BriefingRecordsOnlyWhatItLists(t *testing.T) {
@@ -161,20 +161,22 @@ func Test_BuildPresetPrompt_BriefingRecordsOnlyWhatItLists(t *testing.T) {
 		briefing,
 		{Kind: heartbeat.DueToday, Subject: "todo:1"},
 		{Kind: heartbeat.DueSoon, Subject: "todo:2"},
-		{Kind: heartbeat.DueToday, Subject: "todo:21"},
+		{Kind: heartbeat.Overdue, Subject: "todo:3"},
+		{Kind: heartbeat.Stuck, Subject: "todo:4"},
+		{Kind: heartbeat.Overdue, Subject: "todo:21"},
 		{Kind: heartbeat.InboxStale, Subject: "advice:7"},
 	}
 
 	prompt, listed := heartbeat.BuildPresetPrompt("# Heartbeat\n- check the deploy status\n", findings)
 
-	if !heartbeat.IsBriefing(prompt) || !strings.Contains(prompt, "- check the deploy status") || strings.Contains(prompt, "系統找到的事") {
+	if !strings.HasPrefix(prompt, heartbeat.BriefingOpening) || !heartbeat.NewTurn(prompt, listed).Briefing || !strings.Contains(prompt, "- check the deploy status") || strings.Contains(prompt, "系統找到的事") {
 		t.Fatalf("prompt:\n%s", prompt)
 	}
 	var got []string
 	for _, finding := range listed {
 		got = append(got, string(finding.Kind)+" "+finding.Subject)
 	}
-	if want := []string{"briefing briefing:2026-12-07", "due_today todo:1", "inbox_stale advice:7"}; strings.Join(got, ",") != strings.Join(want, ",") {
+	if want := []string{"briefing briefing:2026-12-07", "overdue todo:3", "stuck todo:4", "inbox_stale advice:7"}; strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("listed %v, want %v", got, want)
 	}
 }

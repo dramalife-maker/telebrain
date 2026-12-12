@@ -19,7 +19,7 @@ import (
 
 // Runner runs one heartbeat turn in a session of its own.
 type Runner interface {
-	RunHeartbeat(ctx context.Context, text string) domain.Outcome
+	RunHeartbeat(ctx context.Context, turn domain.Turn) domain.Outcome
 }
 
 // Heartbeat decides at every tick whether the brain is woken.
@@ -67,25 +67,26 @@ func (heartbeat *Heartbeat) Tick(ctx context.Context, config settingsdomain.Hear
 		return domain.EmptyChecklist, 0
 	}
 	prompt, listed := domain.BuildPresetPrompt(checklist, findings)
-	outcome := heartbeat.Runner.RunHeartbeat(ctx, prompt)
-	heartbeat.record(ctx, outcome, listed, now)
+	turn := domain.NewTurn(prompt, listed)
+	outcome := heartbeat.Runner.RunHeartbeat(ctx, turn)
+	heartbeat.record(ctx, outcome, turn, listed, now)
 	return domain.Ran, outcome
 }
 
-// record remembers what a turn reported. A delivered turn records its listed findings and one delivery. A briefing
-// turn that ran and was not delivered records the briefing alone, without a delivery: the briefing is tried once a
-// day, and the other findings are reported by the next tick.
-func (heartbeat *Heartbeat) record(ctx context.Context, outcome domain.Outcome, listed []domain.Finding, now time.Time) {
+// record remembers what a turn reported. A delivered turn, also one whose text was sent and some files were not, records
+// its listed findings and one delivery. A briefing turn that ran and was not delivered records the briefing alone,
+// without a delivery: the briefing is tried once a day, and the other findings are reported by the next tick.
+func (heartbeat *Heartbeat) record(ctx context.Context, outcome domain.Outcome, turn domain.Turn, listed []domain.Finding, now time.Time) {
 	if heartbeat.Notices == nil {
 		return
 	}
-	if outcome == domain.Delivered {
+	if outcome == domain.Delivered || outcome == domain.PartlyDelivered {
 		if err := heartbeat.Notices.RecordDelivery(ctx, listed, now); err != nil {
 			slog.WarnContext(ctx, "could not record the heartbeat delivery", "error", err)
 		}
 		return
 	}
-	if outcome == domain.Busy || len(listed) == 0 || listed[0].Kind != domain.Briefing {
+	if outcome == domain.Busy || !turn.Briefing {
 		return
 	}
 	if err := heartbeat.Notices.RecordNotices(ctx, listed[:1], now); err != nil {

@@ -18,15 +18,16 @@ const briefingPreamble = "這是心跳的每日簡報，不是對話；這則一
 
 // RunHeartbeat runs one heartbeat in a session of its own, opened for this run and closed after it, and sends what it
 // says to the main conversation unless it is HEARTBEAT_OK or nothing at all. It does not touch the session of the
-// conversation. A run that comes while one is not finished is skipped. A failure is only logged.
-func (brain *Brain) RunHeartbeat(ctx context.Context, text string) heartbeat.Outcome {
+// conversation. A run that comes while one is not finished is skipped. A failure is only logged. The briefing run has its
+// own opening and tools.
+func (brain *Brain) RunHeartbeat(ctx context.Context, turn heartbeat.Turn) heartbeat.Outcome {
 	if !brain.beating.TryLock() {
 		slog.InfoContext(ctx, "heartbeat skipped, the previous one is still running")
 		return heartbeat.Busy
 	}
 	defer brain.beating.Unlock()
 	chatID, threadID := brain.homeConversation()
-	reply, err := brain.heartbeatReply(ctx, chatID, text)
+	reply, err := brain.heartbeatReply(ctx, chatID, turn)
 	if err != nil {
 		slog.ErrorContext(ctx, "heartbeat turn failed", "chat_id", chatID, "error", err)
 		return heartbeat.Failed
@@ -49,7 +50,7 @@ func (brain *Brain) homeConversation() (chatID string, threadID *string) {
 
 // heartbeatReply opens the session of a heartbeat run with the agent of the brain, prompts it once and closes it. The
 // reply is what the agent queued with send_message, else what it streamed.
-func (brain *Brain) heartbeatReply(ctx context.Context, chatID, text string) (resolvedReply, error) {
+func (brain *Brain) heartbeatReply(ctx context.Context, chatID string, turn heartbeat.Turn) (resolvedReply, error) {
 	agentName := brain.options.Brain.Agent
 	resolved, err := brain.options.Resolver.Resolve(ctx, agentName)
 	if err != nil {
@@ -59,13 +60,13 @@ func (brain *Brain) heartbeatReply(ctx context.Context, chatID, text string) (re
 	if err != nil {
 		return resolvedReply{}, err
 	}
-	briefing, preamble := heartbeat.IsBriefing(text), heartbeatPreamble
-	if briefing {
+	preamble := heartbeatPreamble
+	if turn.Briefing {
 		preamble = briefingPreamble
 	}
 	servers, gate, note, end := brain.options.MCPServers, brain.options.Gate, "", func() {}
 	if brain.options.HeartbeatAccess != nil {
-		servers, gate, note, end = brain.options.HeartbeatAccess(ctx, agentName, home, briefing)
+		servers, gate, note, end = brain.options.HeartbeatAccess(ctx, agentName, home, turn.Briefing)
 	}
 	defer end()
 	active := &slot{cwd: home, isStreaming: true}
@@ -80,7 +81,7 @@ func (brain *Brain) heartbeatReply(ctx context.Context, chatID, text string) (re
 	replyThread := relay.HeartbeatThread
 	// what a former run queued and never delivered is not the reply of this one
 	brain.options.Replies.Pop(chatID, &replyThread)
-	prompt := Tag(chat.IncomingMessage{ConversationID: chatID, ThreadID: &replyThread}) + preamble + "\n\n" + note + text
+	prompt := Tag(chat.IncomingMessage{ConversationID: chatID, ThreadID: &replyThread}) + preamble + "\n\n" + note + turn.Prompt
 	_, promptErr := opened.Prompt(domain.WithRunKind(ctx, domain.RunHeartbeat), prompt)
 	if err := opened.Close(context.WithoutCancel(ctx)); err != nil {
 		slog.WarnContext(ctx, "could not close the heartbeat session", "error", err)
@@ -91,17 +92,18 @@ func (brain *Brain) heartbeatReply(ctx context.Context, chatID, text string) (re
 	return brain.takeReply(chatID, &replyThread, active), nil
 }
 
-// deliverHeartbeat sends the reply and then its files to the main conversation; Failed when anything could not be sent.
+// deliverHeartbeat sends the reply and then its files to the main conversation; Failed when the text could not be sent,
+// PartlyDelivered when the text was sent and a file was not.
 func (brain *Brain) deliverHeartbeat(ctx context.Context, chatID string, threadID *string, reply resolvedReply) heartbeat.Outcome {
 	messenger := brain.options.Messenger
 	text := reply.text
 	if reply.format != chat.FormatRichMessage {
 		text = Fit(text, messenger.MaxMessageLength())
 	}
-	outcome := heartbeat.Delivered
+	outcome, fileOutcome := heartbeat.Delivered, heartbeat.PartlyDelivered
 	if _, err := messenger.Send(ctx, chat.SendRequest{ChatID: chatID, ThreadID: threadID, Text: text, Format: reply.format}); err != nil {
 		slog.ErrorContext(ctx, "heartbeat could not send its reply", "error", err)
-		outcome = heartbeat.Failed
+		outcome, fileOutcome = heartbeat.Failed, heartbeat.Failed
 	} else {
 		brain.noteReminder(reply.text)
 	}
@@ -112,7 +114,7 @@ func (brain *Brain) deliverHeartbeat(ctx context.Context, chatID string, threadI
 		}
 		if err != nil {
 			slog.ErrorContext(ctx, "heartbeat could not send a file", "file", FileDisplayName(file.Path), "error", err)
-			outcome = heartbeat.Failed
+			outcome = fileOutcome
 		}
 	}
 	return outcome

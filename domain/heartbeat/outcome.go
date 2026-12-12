@@ -13,6 +13,9 @@ const (
 	Failed
 	// Busy is a turn that was not started because the previous heartbeat was still running.
 	Busy
+	// PartlyDelivered is a turn whose reply text was sent to the home and some of whose files were not; it counts as
+	// delivered, and the files that failed are only logged.
+	PartlyDelivered
 )
 
 // TickOutcome is what one tick did.
