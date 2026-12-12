@@ -267,7 +267,7 @@ tests:
 ---
 ### Requirement: Adopted habits guide Advice
 
-While the feature is on, the initial analysis, re-evaluation and automatic question prompts SHALL include an owner habits block with the unexpired memories tagged `習慣` that apply to the Advice's source chat (no scope, or that chat), newest first, at most 20 and 2000 characters, sanitised, stating that they are the owner's confirmed preferences to follow unless they would break a rule of the prompt. Without applicable habits, or with the feature off, the block SHALL be absent. The memory page SHALL show the scope of a habit as `適用：全部` or `適用：<chat title>`.
+While the feature is on, the initial analysis and re-evaluation prompts SHALL include an owner habits block with the unexpired memories tagged `習慣` that apply to the Advice's source chat (no scope, or that chat), newest first, at most 20 and 2000 characters, sanitised, stating that they are the owner's confirmed preferences to follow unless they would break a rule of the prompt. Without applicable habits, or with the feature off, the block SHALL be absent. The memory page SHALL show the scope of a habit as `適用：全部` or `適用：<chat title>`.
 
 #### Scenario: Scoped habit applies only to its chat
 
@@ -282,64 +282,59 @@ While the feature is on, the initial analysis, re-evaluation and automatic quest
 - **THEN** the prompt has no owner habits block
 
 <!-- @trace
-source: habit-learning
-updated: 2026-12-08
+source: auto-ask-send-draft
+updated: 2026-12-12
 code:
   - AGENTS.md
   - CHANGELOG.md
-  - application/memory/query/memory.go
-  - application/settings/command/save_config.go
-  - application/settings/dto/dto.go
-  - cmd/rdbms/migrate/files/1796580000_create_habit_learning.go
-  - cmd/rdbms/migrate/version.go
+  - application/inbox/command/advice_outbound.go
+  - application/inbox/command/advice_thread.go
+  - application/inbox/query/list.go
   - cmd/server/providers.go
   - cmd/server/wire.go
   - cmd/server/wire_gen.go
-  - controllers/memory/controller.go
-  - controllers/memory/dto/dto.go
-  - controllers/settings/controller.go
-  - controllers/settings/dto/dto.go
+  - controllers/inbox/advice_outbound.go
+  - controllers/inbox/controller.go
   - database/repository/inbox_advice.go
-  - database/repository/inbox_advice_memo.go
-  - database/repository/inbox_advice_outbound.go
-  - database/repository/inbox_decision.go
-  - database/repository/inbox_habit.go
-  - database/repository/memory.go
-  - database/repository/update_preferences.go
-  - domain/inbox/advice_related.go
-  - domain/inbox/habit.go
-  - domain/inbox/habit_analysis.go
-  - domain/memory/details.go
-  - domain/memory/memory.go
-  - domain/settings/config.go
-  - domain/settings/registry.go
-  - domain/settings/testdata/first_run_config.json
+  - domain/agent/run.go
+  - domain/inbox/advice_analysis.go
+  - domain/inbox/advice_autoask.go
+  - domain/inbox/advice_autoask_draft.go
+  - domain/inbox/advice_autoask_rules.go
+  - domain/inbox/advice_awaiting.go
+  - domain/inbox/advice_group.go
+  - domain/inbox/advice_own_chat.go
+  - domain/inbox/advice_reeval.go
+  - domain/inbox/advice_repository.go
+  - scripts/test-mini.cjs
   - scripts/test-views.cjs
   - services/inbox/advice.go
   - services/inbox/advice_agent.go
+  - services/inbox/advice_close.go
   - services/inbox/advice_reeval.go
   - services/inbox/autoask.go
-  - services/inbox/habits.go
-  - services/inbox/service.go
-  - services/inbox/telegram.go
-  - services/mcp/memory_tools.go
   - views/css/pages.css
   - views/index.html
-  - views/js/data/memory.js
-  - views/js/settings/form.js
+  - views/js/inbox/detail.js
+  - views/js/inbox/list.js
+  - views/js/inbox/thread.js
+  - views/js/shared/advice-send.js
+  - views/mini/inbox.js
+  - views/mini/mini.css
+  - views/mini/thread.js
 tests:
-  - application/memory/unit_test/query/query_test.go
-  - application/settings/unit_test/command/save_config_test.go
-  - cmd/rdbms/migrate/habit_tables_test.go
-  - controllers/memory/controller_test.go
-  - controllers/settings/dto/dto_test.go
-  - database/repository/inbox_decision_test.go
-  - database/repository/memory_habit_test.go
+  - application/inbox/query/list_test.go
+  - controllers/inbox/controller_test.go
+  - database/repository/inbox_advice_autoask_test.go
+  - database/repository/inbox_advice_skipped_test.go
+  - domain/inbox/advice_autoask_draft_test.go
+  - domain/inbox/advice_autoask_rules_test.go
+  - domain/inbox/advice_awaiting_test.go
   - domain/inbox/habit_analysis_test.go
-  - domain/settings/registry_test.go
+  - services/inbox/advice_own_chat_test.go
+  - services/inbox/advice_owner_test.go
   - services/inbox/advice_test.go
   - services/inbox/autoask_test.go
   - services/inbox/habit_prompts_test.go
-  - services/inbox/habits_test.go
-  - services/mcp/memory_habit_tools_test.go
+  - services/inbox/run_kind_test.go
 -->

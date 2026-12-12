@@ -770,7 +770,7 @@ code:
 ---
 ### Requirement: Inbound-only re-evaluation cannot resolve
 
-When a re-evaluation includes no outbound operator record newer than a member's watermark, it SHALL NOT mark that suggestion resolved unless the operator has spoken as themselves in the suggestion's source chat and topic after the suggestion was sent (automatic questions do not count); without such a reply a `resolved` decision for that member SHALL count as invalid output and follow the existing re-evaluation failure handling. When the operator has replied after delivery, the prompt SHALL allow `resolved` for that member only for a closing acknowledgement from the other party. The re-evaluation prompt SHALL state which decisions are allowed for the trigger. Re-evaluations that include a newer operator outbound record SHALL allow `unchanged`, `update`, `resolved` and `todo`.
+When a re-evaluation includes no outbound operator record newer than a member's watermark, it SHALL NOT mark that suggestion resolved unless the operator has spoken as themselves in the suggestion's source chat and topic after the suggestion was sent (automatic sends do not count), or the suggestion has at least one automatic send; without either,  a `resolved` decision for that member SHALL count as invalid output and follow the existing re-evaluation failure handling. When the operator has replied after delivery, the prompt SHALL allow `resolved` for that member only for a closing acknowledgement from the other party. When the suggestion has an automatic send, the prompt SHALL allow `resolved` only when the other party's reply leaves nothing more to ask, and a `resolved` decision SHALL NOT resolve it but SHALL mark it `對方已回覆，等你確認` and stop automatic sends. The re-evaluation prompt SHALL state which decisions are allowed for the trigger. Re-evaluations that include a newer operator outbound record SHALL allow `unchanged`, `update`, `resolved` and `todo`.
 
 #### Scenario: Counterpart cannot close the matter
 
@@ -790,32 +790,69 @@ When a re-evaluation includes no outbound operator record newer than a member's 
 - **WHEN** the analyzer returns `resolved` for suggestion 20
 - **THEN** suggestion 20 is resolved
 
+#### Scenario: Finished conversation after an automatic send is marked, not resolved
+
+- **GIVEN** suggestion 30 had one automatic send, the operator has not spoken since, and a newer inbound message arrives
+- **WHEN** the analyzer returns `resolved` for suggestion 30
+- **THEN** suggestion 30 is not resolved, shows `對方已回覆，等你確認` and gets no further automatic send
+
 
 <!-- @trace
-source: advice-close-criteria
-updated: 2026-12-08
+source: auto-ask-send-draft
+updated: 2026-12-12
 code:
   - AGENTS.md
   - CHANGELOG.md
+  - application/inbox/command/advice_outbound.go
+  - application/inbox/command/advice_thread.go
+  - application/inbox/query/list.go
   - cmd/server/providers.go
+  - cmd/server/wire.go
   - cmd/server/wire_gen.go
+  - controllers/inbox/advice_outbound.go
+  - controllers/inbox/controller.go
   - database/repository/inbox_advice.go
+  - domain/agent/run.go
+  - domain/inbox/advice_analysis.go
+  - domain/inbox/advice_autoask.go
+  - domain/inbox/advice_autoask_draft.go
+  - domain/inbox/advice_autoask_rules.go
+  - domain/inbox/advice_awaiting.go
   - domain/inbox/advice_group.go
+  - domain/inbox/advice_own_chat.go
   - domain/inbox/advice_reeval.go
   - domain/inbox/advice_repository.go
+  - scripts/test-mini.cjs
+  - scripts/test-views.cjs
   - services/inbox/advice.go
   - services/inbox/advice_agent.go
   - services/inbox/advice_close.go
   - services/inbox/advice_reeval.go
+  - services/inbox/autoask.go
+  - views/css/pages.css
+  - views/index.html
+  - views/js/inbox/detail.js
+  - views/js/inbox/list.js
+  - views/js/inbox/thread.js
+  - views/js/shared/advice-send.js
+  - views/mini/inbox.js
+  - views/mini/mini.css
+  - views/mini/thread.js
 tests:
-  - domain/inbox/advice_analysis_test.go
-  - domain/inbox/advice_close_test.go
-  - domain/inbox/advice_group_shapes_test.go
-  - domain/inbox/advice_group_test.go
-  - domain/inbox/advice_reeval_test.go
-  - domain/inbox/advice_sanitize_test.go
-  - services/inbox/advice_close_test.go
+  - application/inbox/query/list_test.go
+  - controllers/inbox/controller_test.go
+  - database/repository/inbox_advice_autoask_test.go
+  - database/repository/inbox_advice_skipped_test.go
+  - domain/inbox/advice_autoask_draft_test.go
+  - domain/inbox/advice_autoask_rules_test.go
+  - domain/inbox/advice_awaiting_test.go
+  - domain/inbox/habit_analysis_test.go
+  - services/inbox/advice_own_chat_test.go
+  - services/inbox/advice_owner_test.go
   - services/inbox/advice_test.go
+  - services/inbox/autoask_test.go
+  - services/inbox/habit_prompts_test.go
+  - services/inbox/run_kind_test.go
 -->
 
 ---
@@ -1368,7 +1405,7 @@ tests:
 ---
 ### Requirement: Analysis prompts identify the owner
 
-The initial analysis, re-evaluation and automatic question prompts SHALL state that `outbound` records are the owner, for whom the advice is made, and `inbound` records are the other party; SHALL give the owner's display name, @username and aliases outside the untrusted block, sanitised; SHALL explain that `（@你）` and `（回覆你）` are confirmed by Telegram, that an alias mark is a text match to be read in context, and that names without a mark are only a hint; and SHALL give today's date in Asia/Taipei.
+The initial analysis and re-evaluation prompts SHALL state that `outbound` records are the owner, for whom the advice is made, and `inbound` records are the other party; SHALL give the owner's display name, @username and aliases outside the untrusted block, sanitised; SHALL explain that `（@你）` and `（回覆你）` are confirmed by Telegram, that an alias mark is a text match to be read in context, and that names without a mark are only a hint; and SHALL give today's date in Asia/Taipei.
 
 #### Scenario: Initial analysis prompt identifies the owner
 
@@ -1376,51 +1413,63 @@ The initial analysis, re-evaluation and automatic question prompts SHALL state t
 - **WHEN** an initial analysis prompt is built
 - **THEN** it states that outbound records are the owner, lists `Power`, `@power_tw` and `Power 哥`, explains the marks, and gives today's date
 
+
 <!-- @trace
-source: advice-owner-identity
-updated: 2026-12-08
+source: auto-ask-send-draft
+updated: 2026-12-12
 code:
   - AGENTS.md
   - CHANGELOG.md
-  - application/settings/command/save_config.go
-  - application/settings/dto/dto.go
+  - application/inbox/command/advice_outbound.go
+  - application/inbox/command/advice_thread.go
+  - application/inbox/query/list.go
   - cmd/server/providers.go
+  - cmd/server/wire.go
   - cmd/server/wire_gen.go
-  - controllers/settings/controller.go
-  - controllers/settings/dto/dto.go
+  - controllers/inbox/advice_outbound.go
+  - controllers/inbox/controller.go
+  - database/repository/inbox_advice.go
+  - domain/agent/run.go
+  - domain/inbox/advice_analysis.go
+  - domain/inbox/advice_autoask.go
+  - domain/inbox/advice_autoask_draft.go
+  - domain/inbox/advice_autoask_rules.go
+  - domain/inbox/advice_awaiting.go
   - domain/inbox/advice_group.go
-  - domain/inbox/advice_owner.go
-  - domain/inbox/advice_snapshot.go
-  - domain/inbox/capture.go
-  - domain/inbox/record.go
-  - domain/settings/config.go
-  - domain/settings/registry.go
-  - domain/settings/testdata/first_run_config.json
-  - domain/settings/validate.go
-  - domain/userclient/state.go
-  - domain/userclient/userclient.go
+  - domain/inbox/advice_own_chat.go
+  - domain/inbox/advice_reeval.go
+  - domain/inbox/advice_repository.go
+  - scripts/test-mini.cjs
   - scripts/test-views.cjs
   - services/inbox/advice.go
   - services/inbox/advice_agent.go
-  - services/inbox/feed.go
-  - services/userclient/mapping.go
-  - services/userclient/receive.go
-  - services/userclient/source.go
+  - services/inbox/advice_close.go
+  - services/inbox/advice_reeval.go
+  - services/inbox/autoask.go
+  - views/css/pages.css
   - views/index.html
-  - views/js/settings/form.js
-  - views/js/settings/readfirst.js
+  - views/js/inbox/detail.js
+  - views/js/inbox/list.js
+  - views/js/inbox/thread.js
+  - views/js/shared/advice-send.js
+  - views/mini/inbox.js
+  - views/mini/mini.css
+  - views/mini/thread.js
 tests:
-  - application/settings/unit_test/command/save_config_test.go
-  - contract-tests/inbox_owner_alias_test.go
-  - domain/inbox/advice_addressed_test.go
-  - domain/inbox/capture_test.go
-  - domain/settings/config_test.go
-  - domain/settings/owner_aliases_test.go
-  - domain/settings/registry_test.go
-  - services/inbox/advice_addressed_test.go
+  - application/inbox/query/list_test.go
+  - controllers/inbox/controller_test.go
+  - database/repository/inbox_advice_autoask_test.go
+  - database/repository/inbox_advice_skipped_test.go
+  - domain/inbox/advice_autoask_draft_test.go
+  - domain/inbox/advice_autoask_rules_test.go
+  - domain/inbox/advice_awaiting_test.go
+  - domain/inbox/habit_analysis_test.go
+  - services/inbox/advice_own_chat_test.go
   - services/inbox/advice_owner_test.go
-  - services/userclient/mapping_test.go
-  - services/userclient/receive_test.go
+  - services/inbox/advice_test.go
+  - services/inbox/autoask_test.go
+  - services/inbox/habit_prompts_test.go
+  - services/inbox/run_kind_test.go
 -->
 
 ---
@@ -1605,4 +1654,45 @@ tests:
   - services/inbox/advice_buttons_test.go
   - services/inbox/advice_close_test.go
   - services/mcp/todo_tools_test.go
+-->
+
+---
+### Requirement: Todo added from an advice carries the advice's summary
+
+When a todo is created by adding an advice to todos (the console, the Mini App or the `advice:add:<id>` notification button), its title SHALL be the advice's AI title, and its content SHALL be, in order and separated by blank lines: `摘要` followed by the summary, `下一步` followed by the next step, `待釐清` followed by the clarification questions as a `- ` list, then a `---` line, `原始訊息` and the existing `[inbox]` multi-line content of the source message including its `id:` line. A section whose value is empty SHALL be omitted, and known facts SHALL NOT be included. When the advice has no readable AI result, the title and content SHALL fall back to the existing `[inbox]` format; when only the AI title is blank, the title SHALL fall back to the first line of the `[inbox]` content while the content keeps the new layout. Adding a message from the inbox digest confirmation SHALL keep the existing format.
+
+#### Scenario: Advice todo uses the AI title and summary
+
+- **GIVEN** advice A-267 titled `查玩家標籤 0 的原因並回覆 Danny` with a summary, a next step and two clarification questions
+- **WHEN** the owner adds it to todos
+- **THEN** the new todo's title is `查玩家標籤 0 的原因並回覆 Danny`
+- **AND** its content starts with `摘要`, then `下一步`, then `待釐清` with two `- ` lines, then `---`, `原始訊息` and the `[inbox]` block with its `id:` line
+
+#### Scenario: Empty sections are omitted
+
+- **GIVEN** an advice with a summary and a next step but no clarification questions
+- **WHEN** it is added to todos
+- **THEN** the content has no `待釐清` section
+
+#### Scenario: Digest confirmation keeps the old format
+
+- **WHEN** the owner adds a message from the inbox digest confirmation
+- **THEN** the todo content is the `[inbox]` multi-line format as before
+
+<!-- @trace
+source: advice-todo-content
+updated: 2026-12-12
+code:
+  - CHANGELOG.md
+  - application/inbox/command/actions.go
+  - application/inbox/command/advice.go
+  - domain/inbox/actions.go
+  - domain/inbox/advice_todo.go
+  - services/inbox/sink.go
+tests:
+  - contract-tests/inbox_todo_destination_test.go
+  - controllers/inbox/controller_test.go
+  - database/repository/inbox_actions_integration_test.go
+  - domain/inbox/advice_todo_test.go
+  - services/inbox/sink_test.go
 -->
