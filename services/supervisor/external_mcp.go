@@ -17,7 +17,7 @@ import (
 const (
 	gatewayReadTimeout  = 10 * time.Second
 	gatewayWriteTimeout = 60 * time.Second
-	gatewayIdleTimeout  = 60 * time.Second
+	gatewayIdleTimeout  = 15 * time.Second
 	gatewayHeaderBytes  = 16 << 10
 	// gatewayConnectionLimit is how many connections are served at once; further ones wait.
 	gatewayConnectionLimit = 256

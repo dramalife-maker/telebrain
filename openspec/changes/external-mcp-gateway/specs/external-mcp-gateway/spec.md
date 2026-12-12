@@ -36,7 +36,7 @@ The system SHALL start the external MCP gateway only when `mcp_gateway.enabled` 
 
 ### Requirement: Gateway checks path, host, token, rate and size
 
-The gateway SHALL answer only the paths `/mcp` and `/mcp/`, both handled directly without a redirect; any other path SHALL get 404. A request whose `Host` (case-insensitive) is not in `mcp_gateway.allowed_hosts` SHALL get 421. A request SHALL get 401 unless its `Authorization` header is `Bearer <token>` where the token starts with `telebrain-ext-` and its SHA-256 matches an enabled client; the lookup SHALL read the database on every request. A request carrying an `Origin` header SHALL be logged and SHALL NOT be rejected for it. Each client SHALL be limited to 60 requests per rolling 60 seconds, the excess getting 429. Request bodies over 64 KiB SHALL be refused. The listener SHALL serve at most 256 concurrent connections. A successful authentication SHALL update the client's `last_used_at`. Authentication failures SHALL be written to the application log without the token and SHALL NOT be written to the call log.
+The gateway SHALL answer only the paths `/mcp` and `/mcp/`, both handled directly without a redirect; any other path SHALL get 404. A request whose `Host` (case-insensitive) is not in `mcp_gateway.allowed_hosts` SHALL get 421. A request SHALL get 401 unless its `Authorization` header is `Bearer <token>` where the token starts with `telebrain-ext-` and its SHA-256 matches an enabled client; the lookup SHALL read the database on every request. A request carrying an `Origin` header SHALL be logged and SHALL NOT be rejected for it. Each client SHALL be limited to 60 requests per rolling 60 seconds, the excess getting 429. Request bodies over 64 KiB SHALL be refused. The listener SHALL serve at most 256 concurrent connections; every refused response (404, 421, 401, 429, 413) SHALL close its connection, and an idle connection SHALL be closed after 15 seconds. A successful authentication SHALL update the client's `last_used_at`. Authentication failures SHALL be written to the application log without the token and SHALL NOT be written to the call log.
 
 #### Scenario: Gateway responses by request
 
@@ -57,6 +57,11 @@ The gateway SHALL answer only the paths `/mcp` and `/mcp/`, both handled directl
 | `/mcp` | allowed | token of a disabled client | 401 |
 | `/mcp` | allowed | valid, `initialize` | 200 |
 | `/mcp/` | allowed | valid, `initialize` | 200, not a redirect |
+
+#### Scenario: Refused request closes its connection
+
+- **WHEN** a request without a token gets 401
+- **THEN** the response carries `Connection: close` and the server closes that connection
 
 #### Scenario: Disabling takes effect on the next request
 

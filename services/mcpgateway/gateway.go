@@ -91,7 +91,9 @@ func (gateway *Gateway) ServeHTTP(response http.ResponseWriter, request *http.Re
 	gateway.next.ServeHTTP(response, request.WithContext(mcp.WithExternalClient(ctx, client)))
 }
 
+// refuse answers a request that is not served and closes its connection.
 func refuse(response http.ResponseWriter, status int) {
+	response.Header().Set("Connection", "close")
 	http.Error(response, http.StatusText(status), status)
 }
 

@@ -38,7 +38,7 @@
 3. 帶 `Origin` 只記 warn，不拒絕（Claude／Muse 是否帶 Origin 未實測）。
 4. `Authorization: Bearer <token>`：token 必須以 `telebrain-ext-` 開頭，雜湊在 `mcp_clients` 找得到且 `enabled=1`；否則 401。每次都查資料庫，不快取。成功後更新 `last_used_at`。
 5. 每個 client 每 60 秒最多 60 次請求（記憶體內滑動視窗，重啟歸零）；超過回 429。
-6. 請求本文上限 64 KiB；listener 同時連線最多 256 條（與 Mini App 相同），超過的連線排隊等待。
+6. 請求本文上限 64 KiB；listener 同時連線最多 256 條（與 Mini App 相同），超過的連線排隊等待。被拒絕的回應（404、421、401、429、413）帶 `Connection: close`，回應後關閉連線；閒置連線 15 秒後關閉。
 7. 交給外部 MCP handler，context 帶著 client。
 
 認證失敗只寫應用程式 log（不含 token），不寫 `mcp_client_calls`。

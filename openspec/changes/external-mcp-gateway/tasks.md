@@ -20,6 +20,7 @@
 - [ ] 3.4 [after: 3.3] 整體驗證：`make build`、`make test`、`make linter` 通過；契約測試（`GOWORK=off`）全綠；全部測試只用暫存資料庫。驗證：指令輸出摘要附在回報。
 
 - [x] 3.5 [after: 3.1, 2.6] 補 pm2 驗收提出的兩點：主 MCP 的待辦確認卡（`mytodo_add`／`update`／`start`／`complete`／`cancel`）對外部待辦加 `[外部:<名稱>]` 前綴並消毒標題；外部入口 listener 同時連線上限 256。驗證：情境「Brain completes an external todo」；listener 測試確認連線上限設定（以 `netutil.LimitListener` 或等效機制，第 257 條連線在前 256 條釋放前不被服務）。
+- [x] 3.6 [after: 3.5] 外部入口被拒絕的回應（404／421／401／429／413）帶 `Connection: close` 並在回應後關閉連線，listener 閒置逾時改 15 秒。驗證：情境「Refused request closes its connection」（測試確認回應標頭與連線已關閉），另測成功的 `initialize` 不帶 `Connection: close`。
 
 ## 4. 擁有者驗收
 
