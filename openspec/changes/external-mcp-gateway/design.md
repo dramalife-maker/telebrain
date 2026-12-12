@@ -143,7 +143,7 @@ supervisor 比照 Mini App 記錄外部入口狀態（是否開啟、位址、�
 
 ### 控制台發放與撤銷
 
-設定頁實驗功能區的「外部 AI 連線」區塊（與三個 `mcp_gateway.*` 設定同區）管理 client；不提供 CLI。API 掛在 `/settings/api` 群組（`middleware.SameOrigin`），不需 telebrain 執行中（只讀寫資料庫）：
+設定頁「AI」分類下的「外部 AI 連線」頁管理 client；不提供 CLI。API 掛在 `/settings/api` 群組（`middleware.SameOrigin`），不需 telebrain 執行中（只讀寫資料庫）：
 
 | 方法與路徑 | 行為 |
 |---|---|
@@ -159,7 +159,7 @@ UI 照擁有者核可的 v2 原型（見「Design Source」）。設定頁「AI�
 
 - **開頭說明**：一句話說明用途，並寫明「你的訊息、收件匣和付款資料永遠不會給它們」。
 - **狀態卡**，依狀態三選一：
-  - 未設定（`allowed_hosts` 為空）：「還沒設定好」與三步準備清單：① 安裝並登入 Tailscale（連到 https://tailscale.com/download）② 複製指令 `tailscale funnel --bg <port>`（帶目前 port、有複製鈕）在命令提示字元執行 ③ 把它顯示的網址貼進輸入框，按「完成設定」→ 解析出 host 寫入 `mcp_gateway.allowed_hosts`、開啟 `mcp_gateway.enabled`、儲存並套用設定。
+  - 未設定（`allowed_hosts` 為空）：「還沒設定好」與三步準備清單：① 安裝並登入 Tailscale（連到 https://tailscale.com/download）② 複製指令 `tailscale funnel --bg <port>`（帶目前 port、有複製鈕）在命令提示字元執行 ③ 把它顯示的網址貼進輸入框，按「完成設定」→ 解析出 host 寫入 `mcp_gateway.allowed_hosts`、開啟 `mcp_gateway.enabled`，經既有的「套用並重啟 bot？」確認後儲存並套用。入口開關同樣走這個確認。
   - 已設定且運作中：綠燈「外部 AI 可以連進來」＋說明「只有你給了鑰匙的 AI 才連得進來」＋開關（`mcp_gateway.enabled`）＋「連線網址」`https://<第一個 host>/mcp` 與複製鈕。
   - 已設定但關閉或起不來：灰燈「外部 AI 目前連不進來」，起不來時顯示錯誤原因（來自 `/api/status` 的外部入口狀態）。
   - 「進階設定」折疊區：本機連接埠、網址主機。
