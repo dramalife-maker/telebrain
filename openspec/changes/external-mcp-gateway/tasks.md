@@ -19,6 +19,8 @@
 - [ ] 3.3 [after: 2.6, 3.1, 3.2] 文件：`AGENTS.md` 外部入口一節（工具上限、token、資料表、清理）；`README.md` 開啟步驟（Funnel 指令 `tailscale funnel --bg 8768`、`allowed_hosts`、在設定頁發 token、claude.ai 加連線、只公開 8768）；`CHANGELOG.md` Added 一句白話。驗證：工人 content review，文件不含任何人名或真實 tailnet 網址。
 - [ ] 3.4 [after: 3.3] 整體驗證：`make build`、`make test`、`make linter` 通過；契約測試（`GOWORK=off`）全綠；全部測試只用暫存資料庫。驗證：指令輸出摘要附在回報。
 
+- [x] 3.5 [after: 3.1, 2.6] 補 pm2 驗收提出的兩點：主 MCP 的待辦確認卡（`mytodo_add`／`update`／`start`／`complete`／`cancel`）對外部待辦加 `[外部:<名稱>]` 前綴並消毒標題；外部入口 listener 同時連線上限 256。驗證：情境「Brain completes an external todo」；listener 測試確認連線上限設定（以 `netutil.LimitListener` 或等效機制，第 257 條連線在前 256 條釋放前不被服務）。
+
 ## 4. 擁有者驗收
 
 - [ ] 4.1 [after: 3.4] 擁有者在設定頁看到實驗功能區的三個外部入口設定與「外部 AI 連線」區塊，能新增、複製 token、停用、換 token、刪除，外觀可接受。驗證：擁有者確認。

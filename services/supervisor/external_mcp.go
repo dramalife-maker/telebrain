@@ -10,13 +10,17 @@ import (
 	"time"
 
 	settingsdomain "telebrain/domain/settings"
+
+	"golang.org/x/net/netutil"
 )
 
 const (
-	gatewayReadTimeout     = 10 * time.Second
-	gatewayWriteTimeout    = 60 * time.Second
-	gatewayIdleTimeout     = 60 * time.Second
-	gatewayHeaderBytes     = 16 << 10
+	gatewayReadTimeout  = 10 * time.Second
+	gatewayWriteTimeout = 60 * time.Second
+	gatewayIdleTimeout  = 60 * time.Second
+	gatewayHeaderBytes  = 16 << 10
+	// gatewayConnectionLimit is how many connections are served at once; further ones wait.
+	gatewayConnectionLimit = 256
 	gatewayShutdownTimeout = 2 * time.Second
 )
 
@@ -52,7 +56,7 @@ func (supervisor *Supervisor) startExternalMCP(ctx context.Context, config setti
 	serveDone := make(chan struct{})
 	go func() {
 		defer close(serveDone)
-		if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
+		if err := server.Serve(netutil.LimitListener(listener, gatewayConnectionLimit)); !errors.Is(err, http.ErrServerClosed) {
 			slog.Error("external mcp listener stopped", "error", err)
 		}
 	}()

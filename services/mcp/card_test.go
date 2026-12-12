@@ -42,7 +42,7 @@ func Test_EscapeRichMarkdown_EscapesControlCharacters_Table(t *testing.T) {
 //	  When 建立新增確認卡
 //	  Then 卡片只有標題行、狀態行與回覆指示
 func Test_BuildCard_OmitsEmptyFields(t *testing.T) {
-	card := buildCard(actionAdd, todo.Todo{ID: 1, Title: "純待辦", Status: todo.StatusOpen}, nil)
+	card := buildCard(actionAdd, "", todo.Todo{ID: 1, Title: "純待辦", Status: todo.StatusOpen}, nil)
 
 	want := strings.Join([]string{"✅ 已新增待辦 T-1", "純待辦", "狀態：未開始", cardRelayInstruction}, "\n")
 	if card != want {
@@ -73,7 +73,7 @@ func Test_BuildCard_ActionHeaders_Table(t *testing.T) {
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
-			card := buildCard(testCase.action, todo.Todo{ID: 7, Title: "標題", Status: testCase.status}, nil)
+			card := buildCard(testCase.action, "", todo.Todo{ID: 7, Title: "標題", Status: testCase.status}, nil)
 
 			if !strings.HasPrefix(card, testCase.want) || !strings.HasSuffix(card, cardRelayInstruction) {
 				t.Fatalf("card:\n%s", card)
@@ -94,7 +94,7 @@ func Test_BuildCard_StatusLineSegments(t *testing.T) {
 		TypeName: pointerTo("工作"), StartAt: whenOf("2026-12-01 09:00"), DueAt: whenOf("2026-12-02"),
 	}
 
-	card := buildCard(actionStart, row, nil)
+	card := buildCard(actionStart, "", row, nil)
 
 	want := "▶️ 已開始待辦 T-2\n\\*內文\\*\n狀態：進行中｜類型：工作｜開始：2026-12-01 09:00｜期限：2026-12-02\n" + cardRelayInstruction
 	if card != want {
@@ -114,8 +114,8 @@ func Test_BuildCard_ConnectorParams(t *testing.T) {
 		{Name: "priority", Label: "優先級"},
 		{Name: "project", Label: "專案", Required: true, Default: pointerTo("預設專案")},
 	}}
-	missing := buildCard(actionAdd, todo.Todo{ID: 1, Title: "報價單", Status: todo.StatusOpen}, connector)
-	filled := buildCard(actionUpdate, todo.Todo{
+	missing := buildCard(actionAdd, "", todo.Todo{ID: 1, Title: "報價單", Status: todo.StatusOpen}, connector)
+	filled := buildCard(actionUpdate, "", todo.Todo{
 		ID: 1, Title: "報價單", Status: todo.StatusOpen, Params: pointerTo(`{"assignee":"小_明","priority":"高"}`),
 	}, connector)
 

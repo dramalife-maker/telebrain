@@ -29,11 +29,29 @@ func isUntrusted(ctx context.Context, row todo.Todo) bool {
 // lineWriter writes the lines of the todos one answer lists. The line of a todo of an outside client starts with that
 // client and carries no angle brackets or line breaks of its title.
 func (tools *TodoTools) lineWriter(ctx context.Context) func(todo.Todo) string {
-	var names map[int64]string
+	nameOf := tools.outsideNamer(ctx)
 	return func(row todo.Todo) string {
 		if !isUntrusted(ctx, row) {
 			return formatTodoLine(row)
 		}
+		return outsideMark(nameOf(row)) + formatTodoLine(sanitized(row))
+	}
+}
+
+// outsideMark goes before the title of a todo of the outside client of name.
+func outsideMark(name string) string { return "[外部:" + name + "] " }
+
+// sanitized is row with a title and content that cannot close a block or start a line; the content stands in for a title
+// that is empty once sanitized.
+func sanitized(row todo.Todo) todo.Todo {
+	row.Title, row.Content = untrusted.Sanitize(row.Title), untrusted.Sanitize(row.Content)
+	return row
+}
+
+// outsideNamer names the client that added a todo of an outside client; the names are read on first use.
+func (tools *TodoTools) outsideNamer(ctx context.Context) func(todo.Todo) string {
+	var names map[int64]string
+	return func(row todo.Todo) string {
 		if names == nil {
 			names = tools.clientNames(ctx)
 		}
@@ -48,9 +66,7 @@ func (tools *TodoTools) lineWriter(ctx context.Context) func(todo.Todo) string {
 		if !known {
 			name = "#" + strconv.FormatInt(source.ClientID, 10)
 		}
-		// the content stands in for a title that is empty once sanitized
-		row.Title, row.Content = untrusted.Sanitize(row.Title), untrusted.Sanitize(row.Content)
-		return "[外部:" + untrusted.Sanitize(name) + "] " + formatTodoLine(row)
+		return untrusted.Sanitize(name)
 	}
 }
 

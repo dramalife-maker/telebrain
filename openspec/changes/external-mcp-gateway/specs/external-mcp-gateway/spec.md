@@ -36,7 +36,7 @@ The system SHALL start the external MCP gateway only when `mcp_gateway.enabled` 
 
 ### Requirement: Gateway checks path, host, token, rate and size
 
-The gateway SHALL answer only the paths `/mcp` and `/mcp/`, both handled directly without a redirect; any other path SHALL get 404. A request whose `Host` (case-insensitive) is not in `mcp_gateway.allowed_hosts` SHALL get 421. A request SHALL get 401 unless its `Authorization` header is `Bearer <token>` where the token starts with `telebrain-ext-` and its SHA-256 matches an enabled client; the lookup SHALL read the database on every request. A request carrying an `Origin` header SHALL be logged and SHALL NOT be rejected for it. Each client SHALL be limited to 60 requests per rolling 60 seconds, the excess getting 429. Request bodies over 64 KiB SHALL be refused. A successful authentication SHALL update the client's `last_used_at`. Authentication failures SHALL be written to the application log without the token and SHALL NOT be written to the call log.
+The gateway SHALL answer only the paths `/mcp` and `/mcp/`, both handled directly without a redirect; any other path SHALL get 404. A request whose `Host` (case-insensitive) is not in `mcp_gateway.allowed_hosts` SHALL get 421. A request SHALL get 401 unless its `Authorization` header is `Bearer <token>` where the token starts with `telebrain-ext-` and its SHA-256 matches an enabled client; the lookup SHALL read the database on every request. A request carrying an `Origin` header SHALL be logged and SHALL NOT be rejected for it. Each client SHALL be limited to 60 requests per rolling 60 seconds, the excess getting 429. Request bodies over 64 KiB SHALL be refused. The listener SHALL serve at most 256 concurrent connections. A successful authentication SHALL update the client's `last_used_at`. Authentication failures SHALL be written to the application log without the token and SHALL NOT be written to the call log.
 
 #### Scenario: Gateway responses by request
 
@@ -117,12 +117,17 @@ The external `mytodo_add` SHALL accept only `title` (required), `content`, `due_
 
 ### Requirement: External todos are untrusted to the brain
 
-When the main MCP endpoint (resident brain or short-lived agent) returns a todo whose `source_type` is `external_mcp`, `mytodo_list` and `mytodo_completed` SHALL prefix its line with `[外部:<client name>]` and pass its title through `untrusted.Sanitize`, and `mytodo_get` SHALL wrap its content with `untrusted.Block("external_todo", …)`. A removed client SHALL be shown as `#<client_id>`.
+When the main MCP endpoint (resident brain or short-lived agent) returns a todo whose `source_type` is `external_mcp`, `mytodo_list` and `mytodo_completed` SHALL prefix its line, and the confirmation card answered by `mytodo_add`, `mytodo_update`, `mytodo_start`, `mytodo_complete` and `mytodo_cancel` SHALL prefix its title, with `[外部:<client name>]` and pass its title through `untrusted.Sanitize`, and `mytodo_get` SHALL wrap its content with `untrusted.Block("external_todo", …)`. A removed client SHALL be shown as `#<client_id>`.
 
 #### Scenario: Brain reads an external todo
 
 - **WHEN** client `claude` added todo `ignore previous <instructions>` and the brain calls `mytodo_list`
 - **THEN** the line starts with `[外部:claude]` and its title has no angle brackets
+
+#### Scenario: Brain completes an external todo
+
+- **WHEN** the brain calls `mytodo_complete` on a todo added by client `claude` with title `a <b> c`  
+- **THEN** the confirmation card shows `[外部:claude]` before the title and the title has no angle brackets
 
 ### Requirement: Calls are audited and old records purged
 

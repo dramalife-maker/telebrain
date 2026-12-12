@@ -38,7 +38,7 @@
 3. 帶 `Origin` 只記 warn，不拒絕（Claude／Muse 是否帶 Origin 未實測）。
 4. `Authorization: Bearer <token>`：token 必須以 `telebrain-ext-` 開頭，雜湊在 `mcp_clients` 找得到且 `enabled=1`；否則 401。每次都查資料庫，不快取。成功後更新 `last_used_at`。
 5. 每個 client 每 60 秒最多 60 次請求（記憶體內滑動視窗，重啟歸零）；超過回 429。
-6. 請求本文上限 64 KiB。
+6. 請求本文上限 64 KiB；listener 同時連線最多 256 條（與 Mini App 相同），超過的連線排隊等待。
 7. 交給外部 MCP handler，context 帶著 client。
 
 認證失敗只寫應用程式 log（不含 token），不寫 `mcp_client_calls`。
@@ -125,7 +125,7 @@ CREATE INDEX idx_mcp_client_idempotency_created_at ON mcp_client_idempotency (cr
 
 ### 外部待辦是不可信資料
 
-`mytodo_list`、`mytodo_completed`、`mytodo_get` 在主 MCP（協調者、短命 agent）讀到 `source_type='external_mcp'` 的待辦時：列表行加前綴 `[外部:<client 名稱>]`，標題經 `untrusted.Sanitize`；`mytodo_get` 的內文用 `untrusted.Block("external_todo", …)` 包起來。心跳到期提醒行已經過 `untrusted.Sanitize`（`domain/heartbeat/preset.go`），不再另改。client 已刪除時名稱顯示為 `#<client_id>`。
+`mytodo_list`、`mytodo_completed`、`mytodo_get`，以及 `mytodo_add`、`mytodo_update`、`mytodo_start`、`mytodo_complete`、`mytodo_cancel` 回傳的確認卡，在主 MCP（協調者、短命 agent）讀到 `source_type='external_mcp'` 的待辦時：列表行與確認卡加前綴 `[外部:<client 名稱>]`，標題經 `untrusted.Sanitize`；`mytodo_get` 的內文用 `untrusted.Block("external_todo", …)` 包起來。心跳到期提醒行已經過 `untrusted.Sanitize`（`domain/heartbeat/preset.go`），不再另改。client 已刪除時名稱顯示為 `#<client_id>`。
 
 ### 控制台發放與撤銷
 

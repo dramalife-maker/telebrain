@@ -86,3 +86,42 @@ func Test_TodoTools_DoesNotLabelForOutsideClients(t *testing.T) {
 		t.Fatalf("list:\n%s", listed)
 	}
 }
+
+// Feature: 外部待辦是不可信資料
+//
+//	Scenario: 主 MCP 的確認卡對外部待辦標出來源並消毒標題（external-mcp-gateway: External todos are untrusted to the brain）
+//	  Given client claude 新增的 a <b> c、已刪除 client 7 新增的待辦、自己新增的待辦
+//	  When 協調者更新、開始、完成、取消它們
+//	  Then 外部的卡片標題行以 [外部:claude]／[外部:#7] 開頭且沒有角括號；自己的卡片標題原樣
+//
+// spectra-scenario: external-mcp-gateway / Brain completes an external todo
+func Test_TodoTools_MarksTheCardsOfOutsideTodos_Table(t *testing.T) {
+	ctx := context.Background()
+	due := "2026-11-09"
+	actions := map[string]func(*TodoTools, int64) string{
+		"update": func(tools *TodoTools, id int64) string {
+			return tools.Update(ctx, UpdateArguments{TodoID: id, DueAt: &due})
+		},
+		"start": func(tools *TodoTools, id int64) string { return tools.Start(ctx, IDArguments{TodoID: id}) },
+		"complete": func(tools *TodoTools, id int64) string {
+			return tools.Complete(ctx, IDArguments{TodoID: id})
+		},
+		"cancel": func(tools *TodoTools, id int64) string { return tools.Cancel(ctx, IDArguments{TodoID: id}) },
+	}
+	titles := map[int64]string{1: "[外部:claude] a b c", 2: `[外部:\#7] bbold/b`, 3: `自己的 \<待辦\>`}
+	for name, act := range actions {
+		for id, want := range titles {
+			t.Run(name+" "+want, func(t *testing.T) {
+				tools := newExternalTodoFixture(t)
+				title := "a <b> c"
+				tools.Update(ctx, UpdateArguments{TodoID: 1, Title: &title})
+
+				card := strings.Split(act(tools, id), "\n")
+
+				if len(card) < 3 || card[1] != want {
+					t.Fatalf("card %q", card)
+				}
+			})
+		}
+	}
+}

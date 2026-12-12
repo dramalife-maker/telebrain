@@ -320,7 +320,12 @@ func (tools *TodoTools) card(ctx context.Context, action cardAction, id int64, f
 			connector = connectorOf(catalog, row.TypeID)
 		}
 	}
-	return buildCard(action, row, connector)
+	mark := ""
+	if isUntrusted(ctx, row) {
+		mark = outsideMark(escapeRichMarkdown(tools.outsideNamer(ctx)(row)))
+		row = sanitized(row)
+	}
+	return buildCard(action, mark, row, connector)
 }
 
 // syncEnabled reads the todo sync switch; a switch that cannot be read is off.
