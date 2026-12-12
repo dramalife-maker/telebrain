@@ -4,8 +4,8 @@
 
 ## 2. 整體驗證
 
-- [ ] 2.1 [after: 1.1] `make build`、`make test`、`make linter`、契約測試通過；`CHANGELOG.md` Changed 一句白話。
+- [x] 2.1 [after: 1.1] `make build`、`make test`、`make linter`、契約測試通過；`CHANGELOG.md` Changed 一句白話。 2026-12-12 pm2 合併 PR #4 時驗收（build、test、契約全過）。
 
 ## 3. 擁有者驗收
 
-- [ ] 3.1 [after: 2.1] 觀察幾天心跳提醒：第一行就是最要緊的事、整則不超過 10 行，沒事時照樣不發訊息。
+- [x] 3.1 [after: 2.1] 觀察幾天心跳提醒：第一行就是最要緊的事、整則不超過 10 行，沒事時照樣不發訊息。 2026-12-12 擁有者指示封存，觀察項目未逐項確認。

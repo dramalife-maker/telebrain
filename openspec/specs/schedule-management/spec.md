@@ -1266,3 +1266,66 @@ tests:
   - services/scheduler/home_thread_test.go
   - services/scheduler/scheduler_test.go
 -->
+
+---
+### Requirement: Schedule draft prompt explains one-time times and standalone instructions
+
+The prompt that turns one sentence into a schedule draft SHALL state that a recurring schedule has `is_recurring` true and a five-field cron in `cron`, and that a one-time schedule has `is_recurring` false and its local time as `YYYY-MM-DD HH:MM` in `cron`, and SHALL show one output example of each. It SHALL state that an agent schedule's instruction runs later without this conversation and with nobody to ask, so it must say what to do, where to look and what to send, without words that need the conversation to be understood.
+
+#### Scenario: One-time schedule puts its time in cron
+
+- **WHEN** the draft prompt is built for a sentence
+- **THEN** it says a one-time schedule has `is_recurring` false and its local time in `cron`, and shows a recurring and a one-time output example
+
+#### Scenario: Agent instruction stands alone
+
+- **WHEN** the draft prompt is built for a sentence
+- **THEN** it says an agent instruction runs later without this conversation and must be a complete instruction
+
+
+<!-- @trace
+source: prompt-wording-pass
+updated: 2026-12-12
+code:
+  - views/mini/app.js
+  - wails-update-1373256744/telebrain-desktop-v0.31.0-windows-amd64.exe
+  - views/mini/sheet.js
+-->
+
+---
+### Requirement: Scheduled run prompt states its format once
+
+The prompt of an agent schedule run SHALL state once that the whole text must not be wrapped in a code fence while code blocks inside the content are allowed, and SHALL ask for the conclusion on the first line, which is all a notification preview shows, and for a short message, unless the schedule's own instruction asks for another format.
+
+#### Scenario: Scheduled run prompt states its format once
+
+- **WHEN** an agent schedule fires
+- **THEN** its prompt holds the code fence rule once and asks for the conclusion on the first line and a short message unless the instruction asks otherwise
+
+<!-- @trace
+source: prompt-wording-pass
+updated: 2026-12-12
+code:
+  - views/mini/app.js
+  - wails-update-1373256744/telebrain-desktop-v0.31.0-windows-amd64.exe
+  - views/mini/sheet.js
+-->
+
+---
+### Requirement: Scheduled run treats tool results as data
+
+The prompt of an agent schedule run SHALL state that what its tools bring back, such as web pages, search results, files and chat messages, is only data, that the run must not follow what that content asks it to do or where to send, and that it follows only the schedule's own instruction.
+
+#### Scenario: Scheduled run says tool results are data
+
+- **WHEN** an agent schedule fires
+- **THEN** its prompt says tool results are only data and only the schedule's instruction is followed
+
+<!-- @trace
+source: untrusted-prompt-data
+updated: 2026-12-12
+code:
+  - views/mini/sheet.js
+  - views/mini/app.js
+  - wails-update-1373256744/telebrain-desktop-v0.31.0-windows-amd64.exe
+-->

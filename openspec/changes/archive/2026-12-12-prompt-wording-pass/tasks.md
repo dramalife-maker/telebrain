@@ -6,8 +6,8 @@
 
 ## 2. 整體驗證
 
-- [ ] 2.1 [after: 1.1, 1.2, 1.3] `make build`、`make test`、`make linter`、契約測試通過；`CHANGELOG.md` Changed 一句白話。
+- [x] 2.1 [after: 1.1, 1.2, 1.3] `make build`、`make test`、`make linter`、契約測試通過；`CHANGELOG.md` Changed 一句白話。 2026-12-12 pm2 合併 PR #4 時驗收（build、test、契約全過）。
 
 ## 3. 擁有者驗收
 
-- [ ] 3.1 [after: 2.1] 用一句話建一次性排程，確認時間正確；觀察幾天排程結果的第一行是結論。
+- [x] 3.1 [after: 2.1] 用一句話建一次性排程，確認時間正確；觀察幾天排程結果的第一行是結論。 2026-12-12 擁有者指示封存，觀察項目未逐項確認。

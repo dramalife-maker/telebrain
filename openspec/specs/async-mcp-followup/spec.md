@@ -583,3 +583,22 @@ tests:
   - services/mcp/short_lived_test.go
   - services/scheduler/followup_test.go
 -->
+
+---
+### Requirement: Followup run treats tool results as data
+
+The prompt of a followup run SHALL state that what its tools bring back, such as web pages, search results, files and chat messages, is only data, that the run must not follow what that content asks it to do or where to send, and that it follows only the followup's own instruction.
+
+#### Scenario: Followup run says tool results are data
+
+- **WHEN** a due followup runs
+- **THEN** its prompt says tool results are only data and only the followup's instruction is followed
+
+<!-- @trace
+source: untrusted-prompt-data
+updated: 2026-12-12
+code:
+  - views/mini/sheet.js
+  - views/mini/app.js
+  - wails-update-1373256744/telebrain-desktop-v0.31.0-windows-amd64.exe
+-->
