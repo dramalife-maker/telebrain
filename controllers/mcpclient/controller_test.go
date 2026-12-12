@@ -15,6 +15,7 @@ import (
 
 	"telebrain/application/mcpclient/command"
 	"telebrain/application/mcpclient/query"
+	memoryquery "telebrain/application/memory/query"
 	"telebrain/cmd/rdbms/migrate"
 	mcpclientctrl "telebrain/controllers/mcpclient"
 	"telebrain/controllers/mcpclient/dto"
@@ -51,7 +52,8 @@ func newFixture(t *testing.T) fixture {
 		t.Fatal(err)
 	}
 	clients := repository.NewMCPClientRepository(db)
-	controller := mcpclientctrl.NewController(query.NewListClients(clients), command.NewManageClients(clients, mcp.ExternalTools(), time.Now))
+	controller := mcpclientctrl.NewController(query.NewListClients(clients), command.NewManageClients(clients, mcp.ExternalTools(), time.Now),
+		query.NewListShareableTags(memoryquery.NewListActiveMemories(repository.NewMemoryRepository(db), time.Now)))
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 	routers.NewConsole(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, routers.Extras{MCPClients: controller}, nil).Register(app)
 	return fixture{app: app, db: db, clients: clients}
@@ -114,6 +116,28 @@ func Test_Controller_ShowsTheTokenOnce(t *testing.T) {
 	if client.ID != created.ID || client.Name != "claude" || !client.Enabled || client.TokenHint != secret[:6] || client.LastUsedAt != nil || client.CreatedAt.IsZero() ||
 		!slices.Equal(client.Tools, []string{"datetime_now", "memory_list"}) || !slices.Equal(client.Tags, []string{"共享"}) || !slices.Equal(listed.AvailableTools, mcp.ExternalTools()) {
 		t.Fatalf("client %+v, available %v", client, listed.AvailableTools)
+	}
+}
+
+// Feature: 外部 AI 連線的管理
+//
+//	Scenario: 清單附現有可分享的記憶標籤（external-mcp-gateway: Clients are managed from the console）
+//	  Given 全域記憶帶標籤 共享（兩筆）、工作、習慣、已過期的 舊，一筆沒標籤，一筆聊天記憶帶標籤 聊天
+//	  When 讀清單
+//	  Then available_tags 只有 共享、工作
+func Test_Controller_ListsTheShareableMemoryTags(t *testing.T) {
+	f := newFixture(t)
+	empty, _ := f.list(t)
+	for _, row := range []string{`'共享', NULL, NULL`, `'共享', NULL, NULL`, `'工作', NULL, '2999-01-01'`, `'習慣', NULL, NULL`, `'舊', NULL, '2000-01-01'`, `NULL, NULL, NULL`, `'聊天', 42, NULL`} {
+		if err := f.db.Exec(`INSERT INTO memories (content, tag, chat_id, expires_at, created_at, updated_at) VALUES ('x', ` + row + `, '2026-12-12 10:00:00+08:00', '2026-12-12 10:00:00+08:00')`).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	listed, content := f.list(t)
+
+	if empty.AvailableTags == nil || len(empty.AvailableTags) != 0 || !slices.Equal(listed.AvailableTags, []string{"共享", "工作"}) {
+		t.Fatalf("empty %v, listed %s", empty.AvailableTags, content)
 	}
 }
 

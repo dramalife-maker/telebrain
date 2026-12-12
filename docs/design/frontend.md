@@ -91,6 +91,7 @@ views/
     │   ├── setup.js    # 首次設定精靈：步驟列與一次一步、token 格式檢查、對話偵測（POST /settings/api/setup/detect）、續填 cookie、啟動前摘要、儲存並啟動（submitFirstStart，POST /settings/api/setup/start）、啟動步驟（轉到執行中控制台並等啟動完成）與完成畫面（refreshSetupSteps, enterSetupMode, showSetupStarting, awaitStartup, showCompletionView）
     │   ├── port-conflict.js # 設定模式因 port 被占用時的頁面與「改用空的 port」（POST /settings/api/setup/use-free-port）
     │   ├── inbox-setup.js # 收件匣連接元件（#inbox-connect）：申請教學、登入使用者帳號、勾選監聽聊天、主動建議；兩種外殼——精靈第 5 步內嵌（openInboxSetup, leaveInboxSetup）與設定頁置中對話框（openInboxConnect 的 connect／relogin 模式，已存 API 金鑰時跳過金鑰步驟）
+    │   ├── external-ai.js # 外部 AI 連線頁：入口狀態卡與三步準備清單（GET /api/status 的 mcp_gateway，由 status.js 呼叫 renderExternalStatus）、已連接的 AI 卡片與「⋯」選單、連接／修改／換鑰匙的原生 dialog（#external-dialog，在 .shell 外；/settings/api/mcp-clients）；鑰匙只存在打開中的對話框
     │   ├── ai-overview.js # AI 總覽（三張卡與安裝狀態，資料取自表單與 providers.js）與大腦頁的工作指示對話框
     │   ├── updates.js  # 設定的「更新」區（refreshUpdate, renderUpdate）：版本、更新說明（排版同更新紀錄對話框，只放文字節點；行內程式碼共用 changelog.js 的 appendChangelogItemText）、依狀態啟用的四個按鈕與自動檢查開關（/settings/api/update…，下載中每秒重抓）
     │   ├── readfirst.js # 先讀後改列初始化與狀態刷新（initializeReadfirstRows, refreshReadfirstRows）、分組清單摘要與搜尋過濾、共用確認框（openConfirmDialog）

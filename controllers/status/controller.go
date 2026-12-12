@@ -48,6 +48,16 @@ type Response struct {
 	UpdateAvailable bool `json:"updateAvailable"`
 	// MiniApp is the listener of the Telegram Mini App: whether it is switched on, where it listens, why it did not start.
 	MiniApp MiniAppResponse `json:"miniapp"`
+	// MCPGateway is the listener of the external MCP gateway, in the same terms as MiniApp.
+	MCPGateway GatewayResponse `json:"mcp_gateway"`
+}
+
+// GatewayResponse is the external MCP gateway part of the status.
+type GatewayResponse struct {
+	Enabled bool   `json:"enabled"`
+	Running bool   `json:"running"`
+	Address string `json:"address"`
+	Error   string `json:"error"`
 }
 
 // MiniAppResponse is the Mini App part of the status.
@@ -72,5 +82,6 @@ func (controller *Controller) Get(request *handler.EmptyRequest) (Response, erro
 		StartupComplete:      snapshot.StartupComplete,
 		UpdateAvailable:      controller.updates != nil && controller.updates.Available(request.Ctx.Context()),
 		MiniApp:              MiniAppResponse{Enabled: snapshot.MiniApp.Enabled, Running: snapshot.MiniApp.Address != "", Address: snapshot.MiniApp.Address, Error: snapshot.MiniApp.Error},
+		MCPGateway:           GatewayResponse{Enabled: snapshot.MCPGateway.Enabled, Running: snapshot.MCPGateway.Address != "", Address: snapshot.MCPGateway.Address, Error: snapshot.MCPGateway.Error},
 	}, nil
 }

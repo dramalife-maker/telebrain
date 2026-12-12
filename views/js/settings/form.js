@@ -8,7 +8,7 @@ function loadBrainBriefingDefault() {
   updateSettingsState();
 }
 // 逐鍵覆蓋的區塊；其餘的值（providers、agents）整個以畫面為準。
-const SETTINGS_SECTIONS = ['chat', 'mcp', 'brain', 'heartbeat', 'scheduler', 'inbox', 'features', 'miniapp'];
+const SETTINGS_SECTIONS = ['chat', 'mcp', 'brain', 'heartbeat', 'scheduler', 'inbox', 'features', 'miniapp', 'mcp_gateway'];
 
 // collect 是要送出的整份設定：以 savedConfig（最近一次讀到或存成功的整份設定）的深複製為底，再蓋上畫面欄位，
 // 沒有畫面欄位的鍵必須原樣送回。區塊裡的清單與對照表（allowed、白名單）整個以畫面為準。
@@ -97,6 +97,11 @@ function collectFields() {
       port: num('f-miniapp.port'),
       public_url: val('f-miniapp.public_url').trim(),
     },
+    mcp_gateway: {
+      enabled: el('f-mcp_gateway.enabled').checked,
+      port: num('f-mcp_gateway.port'),
+      allowed_hosts: val('f-mcp_gateway.allowed_hosts').split(/[\s,，、]+/).filter(Boolean),
+    },
     providers: collectProviders(),
     agents: collectAgents(),
   };
@@ -153,6 +158,10 @@ function fillForm(config) {
   el('f-miniapp.enabled').checked = !!miniapp.enabled;
   setVal('f-miniapp.port', miniapp.port ?? 8767);
   setVal('f-miniapp.public_url', miniapp.public_url || '');
+  const gateway = config.mcp_gateway || {};
+  el('f-mcp_gateway.enabled').checked = !!gateway.enabled;
+  setVal('f-mcp_gateway.port', gateway.port ?? 8768);
+  setVal('f-mcp_gateway.allowed_hosts', (gateway.allowed_hosts || []).join('\n'));
   renderMiniAppSection();
   setVal('f-scheduler.poll_interval_seconds', config.scheduler && config.scheduler.poll_interval_seconds);
   setVal('f-scheduler.max_lateness_minutes', config.scheduler && config.scheduler.max_lateness_minutes);
@@ -184,6 +193,7 @@ function sectionFor(field) {
   if (field.startsWith('heartbeat.')) return 'heartbeat';
   if (field.startsWith('features.')) return 'features';
   if (field.startsWith('miniapp.')) return 'miniapp';
+  if (field.startsWith('mcp_gateway.')) return 'external-ai';
   if (field.startsWith('agents')) return 'agents';
   if (field.startsWith('providers')) return 'models';
   return null;
@@ -191,6 +201,8 @@ function sectionFor(field) {
 
 function markFieldError(input, errorId, message) {
   if (typeof openSettingsRow === 'function') openSettingsRow(input);
+  const folded = input.closest('details');
+  if (folded) folded.open = true;
   if (typeof revealAgentField === 'function') revealAgentField(input);
   input.classList.add('invalid');
   const div = document.createElement('div');

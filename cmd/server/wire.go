@@ -527,6 +527,7 @@ var (
 		onboardingctrl.NewController,
 		setupctrl.NewController,
 		mcpclientquery.NewListClients,
+		mcpclientquery.NewListShareableTags,
 		provideManageMCPClients,
 		mcpclientctrl.NewController,
 		provideConsoleExtras,

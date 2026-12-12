@@ -20,20 +20,25 @@ import (
 type Controller struct {
 	list   *query.ListClients
 	manage *command.ManageClients
+	tags   *query.ListShareableTags
 }
 
 // NewController creates the controller.
-func NewController(list *query.ListClients, manage *command.ManageClients) *Controller {
-	return &Controller{list: list, manage: manage}
+func NewController(list *query.ListClients, manage *command.ManageClients, tags *query.ListShareableTags) *Controller {
+	return &Controller{list: list, manage: manage, tags: tags}
 }
 
-// List returns the clients and the tools one may be given.
+// List returns the clients, and the tools and memory tags one may be given.
 func (controller *Controller) List(req *handler.EmptyRequest) (dto.ListResponse, error) {
 	clients, err := controller.list.Handle(req.Ctx.Context())
 	if err != nil {
 		return dto.ListResponse{}, describe(err, "讀取外部 AI 清單失敗")
 	}
-	response := dto.ListResponse{OK: true, Clients: make([]dto.Client, 0, len(clients)), AvailableTools: controller.manage.AvailableTools()}
+	tags, err := controller.tags.Handle(req.Ctx.Context())
+	if err != nil {
+		return dto.ListResponse{}, describe(err, "讀取記憶標籤失敗")
+	}
+	response := dto.ListResponse{OK: true, Clients: make([]dto.Client, 0, len(clients)), AvailableTools: controller.manage.AvailableTools(), AvailableTags: tags}
 	for _, client := range clients {
 		response.Clients = append(response.Clients, dto.Client{
 			ID: client.ID, Name: client.Name, Enabled: client.Enabled,

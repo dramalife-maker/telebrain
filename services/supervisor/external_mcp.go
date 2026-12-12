@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	runtimedomain "telebrain/domain/runtime"
 	settingsdomain "telebrain/domain/settings"
 
 	"golang.org/x/net/netutil"
@@ -33,18 +34,21 @@ type ExternalGateway interface {
 }
 
 // startExternalMCP runs the listener of the external MCP gateway when the settings switch it on and returns the function
-// that stops it. The listener is its own net/http server bound to 127.0.0.1 only; a failure to start is logged and
-// nothing else stops.
+// that stops it. The listener is its own net/http server bound to 127.0.0.1 only; a failure to start is reported in the
+// status and the log and nothing else stops.
 func (supervisor *Supervisor) startExternalMCP(ctx context.Context, config settingsdomain.Config) (stop func()) {
 	gatewayConfig := config.MCPGateway
+	cleared := func() { supervisor.State.setGateway(runtimedomain.GatewayStatus{}) }
 	if !gatewayConfig.Enabled || supervisor.ExternalMCP == nil {
+		cleared()
 		return func() {}
 	}
 	address := net.JoinHostPort(loopbackHost, strconv.Itoa(int(gatewayConfig.Port)))
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", address)
 	if err != nil {
 		slog.ErrorContext(ctx, "external mcp listener did not start", "address", address, "error", err)
-		return func() {}
+		supervisor.State.setGateway(runtimedomain.GatewayStatus{Enabled: true, Error: err.Error()})
+		return cleared
 	}
 	server := &http.Server{
 		Handler:        supervisor.ExternalMCP.Handler(gatewayConfig.AllowedHosts),
@@ -66,6 +70,7 @@ func (supervisor *Supervisor) startExternalMCP(ctx context.Context, config setti
 		defer close(purgeDone)
 		supervisor.ExternalMCP.KeepPurging(purging)
 	}()
+	supervisor.State.setGateway(runtimedomain.GatewayStatus{Enabled: true, Address: address})
 	slog.InfoContext(ctx, "external mcp listener ready", "address", address, "allowed_hosts", gatewayConfig.AllowedHosts)
 	return func() {
 		stopPurging()
@@ -76,5 +81,6 @@ func (supervisor *Supervisor) startExternalMCP(ctx context.Context, config setti
 		}
 		<-serveDone
 		<-purgeDone
+		cleared()
 	}
 }

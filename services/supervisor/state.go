@@ -26,6 +26,7 @@ type State struct {
 	occupied   *uint16
 	mcpToken   string
 	miniApp    runtimedomain.MiniAppStatus
+	gateway    runtimedomain.GatewayStatus
 	address    string
 	onSetup    func(url string)
 	onStarted  func()
@@ -49,6 +50,7 @@ func (state *State) Snapshot() runtimedomain.Snapshot {
 		OccupiedPort:         state.occupied,
 		StartupComplete:      state.started,
 		MiniApp:              state.miniApp,
+		MCPGateway:           state.gateway,
 	}
 }
 
@@ -126,7 +128,14 @@ func (state *State) enterSetup(cause setupCause, address string) {
 	defer state.mutex.Unlock()
 	state.mode, state.reason, state.boundPort, state.mcpToken, state.startedAt = entity.ModeSetup, &cause.reason, nil, "", time.Now()
 	state.address, state.occupied = address, cause.occupiedPort
-	state.started, state.miniApp = false, runtimedomain.MiniAppStatus{}
+	state.started, state.miniApp, state.gateway = false, runtimedomain.MiniAppStatus{}, runtimedomain.GatewayStatus{}
+}
+
+// setGateway records the state of the listener of the external MCP gateway.
+func (state *State) setGateway(status runtimedomain.GatewayStatus) {
+	state.mutex.Lock()
+	defer state.mutex.Unlock()
+	state.gateway = status
 }
 
 // setMiniApp records the state of the Mini App listener.
@@ -152,6 +161,6 @@ func (state *State) enterRunning(port uint16, mcpToken string) {
 	defer state.mutex.Unlock()
 	state.mode, state.reason, state.boundPort, state.mcpToken, state.startedAt = entity.ModeRunning, nil, &port, mcpToken, time.Now()
 	state.address, state.occupied = net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port))), nil
-	state.started, state.miniApp = false, runtimedomain.MiniAppStatus{}
+	state.started, state.miniApp, state.gateway = false, runtimedomain.MiniAppStatus{}, runtimedomain.GatewayStatus{}
 	state.hasPending.Store(false)
 }

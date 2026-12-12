@@ -98,6 +98,11 @@ async function fillInboxAccount(page) {
 
 // settleLayout 等改變寬度後的事件處理與重排完成。
 const settleLayout = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+// expectCall 等 done 成立：頁面送出的請求是非同步的。
+const expectCall = async done => {
+  for (let tries = 0; tries < 100 && !done(); tries++) await new Promise(resolve => setTimeout(resolve, 20));
+  assert(done(), 'the expected request was not sent');
+};
 
 // fitsNarrow 在三種寬度確認沒有水平溢出並存截圖。
 async function fitsNarrow(page, name) {
@@ -1197,6 +1202,181 @@ async function check(name, body) {
       await context.close();
     });
 
+    // externalPage opens the external AI connections page over fake client APIs; gateway is the stored settings block.
+    const externalPage = async ({ gateway, clients = [], tags = ['共享', '工作'], status = () => ({}) }) => {
+      const state = { clients };
+      const stored = { ...config, mcp_gateway: gateway };
+      const fx = await fixture(browser, {
+        config: stored,
+        status: () => ({ ok: true, mode: 'running', startup_complete: true, version: 'review fixture', uptime_seconds: 60, settings_pending_apply: false, mcp_gateway: status() }),
+        write: route => {
+          const url = new URL(route.request().url());
+          const body = url.pathname.startsWith('/settings/api/mcp-clients') && route.request().method() === 'POST'
+            ? { ok: true, id: 9, token: 'telebrain-ext-' + 'f1'.repeat(32) }
+            : { ok: true };
+          return route.fulfill({ json: body });
+        },
+      });
+      // the test origin is not a secure context, which the console on 127.0.0.1 is: the clipboard is stood in for
+      await fx.context.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.__copied = text; } } }));      await fx.context.route('http://telebrain.test/settings/api/mcp-clients**', route => route.request().method() === 'GET'
+        ? route.fulfill({ json: { ok: true, clients: state.clients, available_tools: [], available_tags: tags } })
+        : route.fallback());
+      await fx.page.goto('http://telebrain.test/?view=settings&section=external-ai');
+      await fx.page.waitForFunction(() => savedBaseline !== null);
+      await fx.page.locator('[data-section-panel="external-ai"]').waitFor();
+      return { ...fx, state };
+    };
+    const clientCalls = calls => calls.filter(call => call.path.startsWith('/settings/api/mcp-clients')).map(call => [call.method, call.path, call.body]);
+    const gatewayReady = { enabled: true, port: 8768, allowed_hosts: ['box.tail1.ts.net'] };
+    const allTools = ['datetime_now', 'memory_get', 'memory_list', 'memory_search', 'mytodo_add', 'mytodo_completed', 'mytodo_get', 'mytodo_list'];
+
+    // spectra-scenario: external-mcp-gateway / Invalid gateway settings are rejected
+    // spectra-scenario: external-mcp-gateway / Setup checklist saves the host
+    await check('external AI page: the setup checklist saves the pasted host and turns the entrance on', async () => {
+      const { context, page, calls, errors } = await externalPage({ gateway: { enabled: false, port: 8768, allowed_hosts: [] } });
+      assert.equal(await page.locator('#external-setup').isVisible(), true);
+      assert.equal(await page.locator('.external-status').isVisible(), false);
+      assert.equal(await page.locator('#external-command').innerText(), 'tailscale funnel --bg 8768');
+      await page.screenshot({ path: path.join(output, 'external-ai-setup.png') });
+      assert.equal(await page.locator('#external-empty').isVisible(), true);
+      assert.equal(await page.locator('.external-connect:visible').count(), 1);
+
+      await page.locator('#external-setup-url').fill('not a url');
+      await page.locator('#external-setup-done').click();
+      assert.match(await page.locator('#external-setup-error').innerText(), /看不出網址/);
+      assert.equal(await page.locator('#settings-apply-overlay').isVisible(), false);
+
+      await page.locator('#external-setup-url').fill('https://box.tail1.ts.net/ (Funnel on)');
+      await page.locator('#external-setup-done').click();
+      await page.locator('#cancel-settings-apply').click();
+      assert.equal(await page.evaluate(() => settingsDirty()), false, 'declining leaves nothing changed');
+
+      await page.locator('#external-setup-done').click();
+      assert.match(await page.locator('#settings-apply-groups').innerText(), /外部 AI 連線/);
+      await page.locator('#confirm-settings-apply').click();
+      await page.waitForFunction(() => document.getElementById('external-setup').hidden);
+      assert.deepEqual(calls.filter(call => call.path === '/settings/api/config').at(-1).body.mcp_gateway, { enabled: true, port: 8768, allowed_hosts: ['box.tail1.ts.net'] });
+      assert(calls.some(call => call.path === '/settings/api/apply'));
+      assert.equal(await page.locator('#external-url').innerText(), 'https://box.tail1.ts.net/mcp');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: external-mcp-gateway / Choices map to tools
+    await check('external AI page: the three steps create a client with the chosen tools and show the key once', async () => {
+      const { context, page, calls, errors } = await externalPage({ gateway: gatewayReady, status: () => ({ enabled: true, running: true, address: '127.0.0.1:8768', error: '' }) });
+      await page.locator('#external-empty .external-connect').click();
+      await page.locator('.external-tile', { hasText: 'Muse' }).click();
+      await page.getByRole('button', { name: '下一步' }).click();
+      assert.equal(await page.locator('#external-dialog-title').innerText(), 'Muse 可以看到什麼？');
+      assert.deepEqual(await page.locator('.external-chip[aria-pressed="true"]').allInnerTexts(), ['共享']);
+      assert.equal(await page.locator('#external-can-memory').isChecked(), true);
+      assert.equal(await page.locator('#external-can-todos').isChecked(), true);
+      assert.equal(await page.locator('#external-can-add').isChecked(), false);
+      await page.screenshot({ path: path.join(output, 'external-ai-step2.png') });
+
+      await page.locator('.external-chip', { hasText: '共享' }).click();
+      await page.getByRole('button', { name: '產生鑰匙' }).click();
+      assert.match(await page.locator('#external-dialog-error').innerText(), /選至少一個標籤/);
+      await page.locator('.external-chip', { hasText: '共享' }).click();
+      await page.getByRole('button', { name: '產生鑰匙' }).click();
+
+      await page.locator('#external-key').waitFor();
+      const [method, target, body] = clientCalls(calls)[0];
+      assert.deepEqual([method, target, body.name, body.tags], ['POST', '/settings/api/mcp-clients', 'Muse', ['共享']]);
+      assert.deepEqual([...body.tools].sort(), allTools.filter(tool => tool !== 'mytodo_add'));
+      const key = 'telebrain-ext-' + 'f1'.repeat(32);
+      assert.equal(await page.locator('#external-key').innerText(), key);
+      assert.equal(await page.locator('#external-key-url').innerText(), 'https://box.tail1.ts.net/mcp');
+      assert.match(await page.locator('#external-dialog').innerText(), /不要貼在對話裡/);
+      await page.getByRole('button', { name: '複製鑰匙' }).click();
+      await page.getByRole('button', { name: '已複製' }).waitFor();
+      assert.equal(await page.evaluate(() => window.__copied), key);
+      await page.screenshot({ path: path.join(output, 'external-ai-step3.png') });
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('#external-dialog').isVisible(), true, 'the key is not lost by Escape');
+      await page.getByRole('button', { name: '完成' }).click();
+      assert.equal(await page.locator('#external-dialog').isVisible(), false);
+      assert.equal(await page.evaluate(value => document.documentElement.outerHTML.includes(value), key), false, 'the key leaves the page');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: external-mcp-gateway / Token is shown once
+    await check('external AI page: cards tell what each AI can see, and pause, edit, rotate and remove it', async () => {
+      const used = new Date(Date.now() - 10 * 60000).toISOString();
+      const clients = [
+        { id: 1, name: 'Claude', enabled: true, tools: allTools, tags: ['共享', '工作'], token_hint: 'a1b2c3', created_at: used, last_used_at: used },
+        { id: 2, name: '家裡的助手', enabled: false, tools: ['datetime_now', 'memory_list'], tags: ['共享'], token_hint: 'd4e5f6', created_at: used, last_used_at: null },
+      ];
+      let gatewayState = { enabled: true, running: true, address: '127.0.0.1:8768', error: '' };
+      const { context, page, calls, errors } = await externalPage({ gateway: gatewayReady, clients, status: () => gatewayState });
+      await page.waitForFunction(() => document.getElementById('external-state-title').textContent === '外部 AI 可以連進來');
+      const cards = page.locator('.external-ai-card');
+      assert.equal(await cards.count(), 2);
+      assert.deepEqual(await cards.nth(0).locator('.external-can li').allInnerTexts(), ['看得到標了「共享」「工作」的記憶', '看得到你的待辦清單', '可以幫你新增待辦']);
+      assert.equal(await cards.nth(0).locator('.external-when').innerText(), '10 分鐘前用過');
+      assert.equal(await cards.nth(1).locator('.external-when').innerText(), '還沒用過');
+      assert.equal(await cards.nth(1).locator('.external-pill').innerText(), '已暫停');
+      assert.equal(await cards.nth(1).locator('.external-avatar').innerText(), '家');
+      assert.doesNotMatch(await page.locator('[data-section-panel="external-ai"] .external-lead').innerText(), /token|MCP|port|host/i);
+      await page.screenshot({ path: path.join(output, 'external-ai-page.png'), fullPage: true });
+
+      await page.getByRole('switch', { name: '暫停 Claude' }).click();
+      await page.waitForFunction(() => document.querySelectorAll('.external-ai-card').length === 2);
+      assert.deepEqual(clientCalls(calls).at(-1), ['PATCH', '/settings/api/mcp-clients/1', { enabled: false }]);
+
+      const more = () => cards.nth(0).getByRole('button', { name: '更多' });
+      await more().click();
+      await page.screenshot({ path: path.join(output, 'external-ai-menu.png') });
+      await page.getByRole('button', { name: '修改它能看什麼' }).click();
+      assert.equal(await page.locator('#external-progress').isVisible(), false);
+      await page.locator('#external-can-add').uncheck();
+      await page.getByRole('button', { name: '＋ 新標籤' }).click();
+      await page.getByLabel('新標籤名稱，按 Enter 加入').fill('家人');
+      await page.keyboard.press('Enter');
+      await page.getByRole('button', { name: '儲存', exact: true }).last().click();
+      await page.waitForFunction(() => !document.getElementById('external-dialog').open);
+      const [method, target, body] = clientCalls(calls).at(-1);
+      assert.deepEqual([method, target, body.tags], ['PATCH', '/settings/api/mcp-clients/1', ['共享', '工作', '家人']]);
+      assert.deepEqual([...body.tools].sort(), allTools.filter(tool => tool !== 'mytodo_add'));
+
+      await more().click();
+      await page.getByRole('button', { name: '換一把新鑰匙' }).click();
+      await page.locator('#confirm-settings-apply').click();
+      await page.locator('#external-key').waitFor();
+      assert.deepEqual(clientCalls(calls).at(-1).slice(0, 2), ['POST', '/settings/api/mcp-clients/1/rotate']);
+      await page.getByRole('button', { name: '完成' }).click();
+
+      await more().click();
+      await page.getByRole('button', { name: '移除這個 AI' }).click();
+      assert.match(await page.locator('#settings-apply-description').innerText(), /使用紀錄也會一併刪除/);
+      await page.locator('#cancel-settings-apply').click();
+      assert.equal(clientCalls(calls).some(call => call[0] === 'DELETE'), false);
+      await more().click();
+      await page.getByRole('button', { name: '移除這個 AI' }).click();
+      await page.locator('#confirm-settings-apply').click();
+      await page.waitForFunction(() => document.getElementById('external-error').hidden);
+      await expectCall(() => clientCalls(calls).some(call => call[0] === 'DELETE' && call[1] === '/settings/api/mcp-clients/1'));
+
+      gatewayState = { enabled: true, running: false, address: '', error: 'listen tcp 127.0.0.1:8768: bind: address already in use' };
+      await page.evaluate(() => refreshStatus());
+      assert.equal(await page.locator('#external-state-title').innerText(), '外部 AI 目前連不進來');
+      assert.match(await page.locator('#external-state-note').innerText(), /啟動失敗：listen tcp/);
+
+      await page.getByRole('switch', { name: '允許外部 AI 連線' }).click();
+      await page.locator('#cancel-settings-apply').click();
+      assert.equal(await page.getByRole('switch', { name: '允許外部 AI 連線' }).isChecked(), true);
+      assert.equal(await page.evaluate(() => settingsDirty()), false);
+      await page.locator('.external-advanced summary').click();
+      assert.equal(await page.getByLabel('網址主機').inputValue(), 'box.tail1.ts.net');
+      await page.setViewportSize({ width: 390, height: 844 });
+      await settleLayout(page);
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the page overflows horizontally at 390');
+      await page.screenshot({ path: path.join(output, 'external-ai-390.png'), fullPage: true });
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
     // spectra-scenario: coworker-bot / Feature off ignores the group
     await check('coworker bot: the experimental switch is off by default and saved with the settings', async () => {
       const { context, page, calls } = await fixture(browser, { config });
@@ -3397,8 +3577,8 @@ async function check(name, body) {
         }
       });
       assert.deepEqual(await page.locator('.settings-group-heading').allTextContents(), ['AI', 'Telegram', '待辦', '系統']);
-      assert.deepEqual(await page.locator('#view-settings nav.side [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['ai-overview', 'models', 'agents', 'brain', 'chat', 'inbox', 'miniapp', 'todo-types', 'system', 'scheduler', 'logs', 'features', 'updates']);
-      assert.deepEqual(await page.locator('#view-settings nav.side [data-section]').allInnerTexts().then(texts => texts.map(text => text.split('\n')[0].replace(/\s*未套用\s*$/, ''))), ['AI 總覽', 'AI Provider', 'Agent', '助理', '聊天', '收件匣', '手機 Mini App', '待辦類型', '連線與連接埠', '排程器', '日誌', '實驗功能', '更新']);
+      assert.deepEqual(await page.locator('#view-settings nav.side [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['ai-overview', 'models', 'agents', 'brain', 'external-ai', 'chat', 'inbox', 'miniapp', 'todo-types', 'system', 'scheduler', 'logs', 'features', 'updates']);
+      assert.deepEqual(await page.locator('#view-settings nav.side [data-section]').allInnerTexts().then(texts => texts.map(text => text.split('\n')[0].replace(/\s*未套用\s*$/, ''))), ['AI 總覽', 'AI Provider', 'Agent', '助理', '外部 AI 連線', '聊天', '收件匣', '手機 Mini App', '待辦類型', '連線與連接埠', '排程器', '日誌', '實驗功能', '更新']);
       assert.match(await page.locator('[data-section="chat"] .settings-summary').textContent(), /主場 -456/);
       assert.match(await page.locator('[data-section="system"] .settings-summary').textContent(), /127\.0\.0\.1:8765/);
       assert.match(await page.locator('[data-section="scheduler"] .settings-summary').textContent(), /秒輪詢 · 台灣時間/);
@@ -3422,7 +3602,7 @@ async function check(name, body) {
       assert.deepEqual(await page.locator('#view-settings nav.side [data-section]:visible').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['agents']);
 
       await page.locator('#settings-search').fill('');
-      assert.equal(await page.locator('#view-settings nav.side [data-section]:visible').count(), 13);
+      assert.equal(await page.locator('#view-settings nav.side [data-section]:visible').count(), 14);
       await page.locator('[data-section="models"]').click();
       assert.equal(await page.locator('#settings-effect').textContent(), '重啟後生效');
       assert.equal(await page.locator('#settings-effect-note').textContent(), '模型勾選即時生效；啟動設定要儲存並套用');
@@ -7536,8 +7716,8 @@ async function check(name, body) {
       }
       await page.setViewportSize({ width: 1280, height: 800 });
       assert.deepEqual(await page.locator('nav.tools [data-tool]').evaluateAll(nodes => nodes.map(e => e.dataset.tool)), ['overview', 'calendar', 'inbox', 'schedule', 'data', 'settings']);
-      assert.deepEqual(await page.locator('#view-settings [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['ai-overview', 'models', 'agents', 'brain', 'chat', 'inbox', 'miniapp', 'todo-types', 'system', 'scheduler', 'logs', 'features', 'updates']);
-      for (const section of ['ai-overview', 'models', 'agents', 'brain', 'chat', 'inbox', 'miniapp', 'todo-types', 'system', 'scheduler', 'logs', 'features', 'updates']) {
+      assert.deepEqual(await page.locator('#view-settings [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['ai-overview', 'models', 'agents', 'brain', 'external-ai', 'chat', 'inbox', 'miniapp', 'todo-types', 'system', 'scheduler', 'logs', 'features', 'updates']);
+      for (const section of ['ai-overview', 'models', 'agents', 'brain', 'external-ai', 'chat', 'inbox', 'miniapp', 'todo-types', 'system', 'scheduler', 'logs', 'features', 'updates']) {
         await page.locator(`[data-section="${section}"]`).click();
         await page.waitForTimeout(100);
         const missing = await page.locator('input:visible,textarea:visible,select:visible').evaluateAll(nodes => nodes.filter(e => !e.labels?.length && !e.getAttribute('aria-label') && !e.getAttribute('aria-labelledby')).map(e => e.id));
@@ -10881,7 +11061,7 @@ async function check(name, body) {
       assert.equal(await page.locator('#settings-detail-title').innerText(), '手機 Mini App');
       assert.match(await page.locator('#miniapp-warning').innerText(), /開啟後可以從網路上存取待辦與收件匣；只有你的 Telegram 帳號能登入。/);
       assert.equal(await page.getByLabel('啟用手機 Mini App').isChecked(), true);
-      assert.equal(await page.getByLabel('本機連接埠').inputValue(), '8767');
+      assert.equal(await page.locator('[data-section-panel="miniapp"]').getByLabel('本機連接埠').inputValue(), '8767');
       assert.equal(await page.getByLabel('對外網址').inputValue(), 'https://tb.example.com');
       const steps = await page.locator('#miniapp-steps li').allInnerTexts();
       assert.equal(steps.length, 5);
@@ -10889,7 +11069,7 @@ async function check(name, body) {
       assert.deepEqual(commands, ['cloudflared tunnel login', 'cloudflared tunnel create telebrain', 'cloudflared tunnel route dns telebrain tb.example.com', 'service: http://127.0.0.1:8767', 'cloudflared service install']);
       assert.equal(await page.locator('#miniapp-steps button').count(), 5, 'every step has a copy button');
 
-      await page.getByLabel('本機連接埠').fill('8800');
+      await page.locator('[data-section-panel="miniapp"]').getByLabel('本機連接埠').fill('8800');
       await page.getByLabel('對外網址').fill('https://phone.example.org');
       assert.deepEqual((await page.locator('#miniapp-steps code').allInnerTexts()).slice(2, 4), ['cloudflared tunnel route dns telebrain phone.example.org', 'service: http://127.0.0.1:8800']);
       await page.getByLabel('對外網址').fill('');
@@ -10908,7 +11088,7 @@ async function check(name, body) {
       assert.equal(await page.locator('#miniapp-status').innerText(), '未啟用');
 
       await page.getByLabel('啟用手機 Mini App').uncheck();
-      await page.getByLabel('本機連接埠').fill('8801');
+      await page.locator('[data-section-panel="miniapp"]').getByLabel('本機連接埠').fill('8801');
       await page.getByLabel('對外網址').fill('https://tb.example.com');
       await page.locator('#save-only').click();
       await page.waitForFunction(() => document.getElementById('settings-state').textContent.includes('待套用'));

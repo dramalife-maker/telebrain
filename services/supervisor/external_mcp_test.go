@@ -2,6 +2,7 @@ package supervisor_test
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -131,6 +132,9 @@ func Test_Supervisor_ExternalMCP_ServesOnItsOwnPort(t *testing.T) {
 
 	instance, base := startWithGateway(t, config, customize)
 
+	if running := gatewayStatus(t, instance, base); !running.Enabled || !running.Running || running.Address != "127.0.0.1:"+strconv.Itoa(gatewayPort) || running.Error != "" {
+		t.Fatalf("gateway %+v", running)
+	}
 	listStatus, list := gatewayRequest(t, gatewayPort, "/mcp", gatewayHost, fixture.token)
 	wrongHost, _ := gatewayRequest(t, gatewayPort, "/mcp", "127.0.0.1", fixture.token)
 	console, _ := gatewayRequest(t, gatewayPort, "/api/status", gatewayHost, fixture.token)
@@ -156,12 +160,34 @@ func Test_Supervisor_ExternalMCP_ServesOnItsOwnPort(t *testing.T) {
 	waitForListening(t, gatewayPort, false)
 }
 
+// gatewayStatus is the mcp_gateway part of GET /api/status.
+func gatewayStatus(t *testing.T, instance *harness, base string) (status struct {
+	Enabled, Running bool
+	Address, Error   string
+}) {
+	t.Helper()
+	response, err := instance.httpClient.Get(base + "/api/status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body := struct {
+		Gateway any `json:"mcp_gateway"`
+	}{Gateway: &status}
+	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	return status
+}
+
 // Feature: 外部 MCP 入口的監聽
 //
-//	Scenario: 入口起不來只記錄，其他元件照常（external-mcp-gateway: Gateway listener is separate and off by default）
+//	Scenario: 入口起不來只記錄，其他元件照常，狀態帶原因（external-mcp-gateway: Gateway status is reported）
 //	  Given 入口的 port 已被佔用
 //	  When 啟動 running 模式
-//	  Then 啟動完成、控制台照常
+//	  Then 啟動完成、控制台照常；/api/status 的 mcp_gateway 是開啟、未執行、帶錯誤
+//
+// spectra-scenario: external-mcp-gateway / Listen failure is visible
 func Test_Supervisor_ExternalMCP_StartFailureDoesNotStopTheSystem(t *testing.T) {
 	taken, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -174,5 +200,8 @@ func Test_Supervisor_ExternalMCP_StartFailureDoesNotStopTheSystem(t *testing.T) 
 
 	if status := instance.waitMode(t, base, "running"); status.Mode != "running" {
 		t.Fatalf("status %+v", status)
+	}
+	if gateway := gatewayStatus(t, instance, base); !gateway.Enabled || gateway.Running || gateway.Address != "" || gateway.Error == "" {
+		t.Fatalf("gateway %+v", gateway)
 	}
 }

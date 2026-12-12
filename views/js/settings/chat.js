@@ -32,6 +32,7 @@ function showSection(name) {
   }
   if (name === 'ai-overview') openAiOverview();
   if (name === 'updates') refreshUpdate();
+  if (name === 'external-ai') openExternalAi();
   if (name === 'todo-types') {
     if (typeof refreshTodoTypes === 'function') refreshTodoTypes().catch(() => {});
   }

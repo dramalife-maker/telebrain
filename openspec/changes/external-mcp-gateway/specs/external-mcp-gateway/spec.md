@@ -150,7 +150,7 @@ Every `tools/call` through the gateway SHALL add one call record with the client
 
 ### Requirement: Clients are managed from the console
 
-The settings page SHALL offer an external AI connections section backed by same-origin console APIs under `/settings/api/mcp-clients` to list, create, edit (enabled, tools, tags), rotate the token of, and delete clients, working whether or not the bot is running. Creating a client or rotating its token SHALL return the full token in that response only and store only its SHA-256 and a 6-character hint; listing SHALL never return a token or a hash. Rotating SHALL make the previous token fail on the next request. A tool name outside `ExternalTools()`, a blank or duplicate name, a name over 40 characters, a tag over 30 characters, the tag `習慣` or more than 10 tags SHALL be refused with 400 naming the problem, writing nothing. Deleting SHALL remove the client's idempotency and call records and the client in one transaction, after a confirmation in the page.
+The settings page SHALL offer an "外部 AI 連線" page under the AI group, worded for non-engineers, backed by same-origin console APIs under `/settings/api/mcp-clients` to list, create, edit (enabled, tools, tags), rotate the token of, and delete clients, working whether or not the bot is running. Creating a client or rotating its token SHALL return the full token in that response only and store only its SHA-256 and a 6-character hint; listing SHALL never return a token or a hash. Rotating SHALL make the previous token fail on the next request. A tool name outside `ExternalTools()`, a blank or duplicate name, a name over 40 characters, a tag over 30 characters, the tag `習慣` or more than 10 tags SHALL be refused with 400 naming the problem, writing nothing. Deleting SHALL remove the client's idempotency and call records and the client in one transaction, after a confirmation in the page. The list response SHALL include the existing unexpired global memory tags other than `習慣`. Connecting an AI SHALL be a three-step dialog: choose the AI (Claude, Muse or another name), choose what it can see (memories with chosen tags, the todo list, adding todos; `datetime_now` always), then show the connection URL and the key, each with a copy button, with steps worded for the chosen AI. When `mcp_gateway.allowed_hosts` is empty the page SHALL show a three-step setup checklist whose last step takes the URL the owner pastes, saves its host to `mcp_gateway.allowed_hosts` and turns `mcp_gateway.enabled` on.
 
 #### Scenario: Token is shown once
 
@@ -167,7 +167,35 @@ The settings page SHALL offer an external AI connections section backed by same-
 - **WHEN** the owner rotates the token of `claude`
 - **THEN** a request with the old token gets 401 and one with the new token is served
 
+#### Scenario: Choices map to tools
+
+- **WHEN** the owner connects Muse choosing memories tagged `共享` and the todo list but not adding todos
+- **THEN** the created client has tools `memory_list`, `memory_get`, `memory_search`, `mytodo_list`, `mytodo_get`, `mytodo_completed` and `datetime_now`, and tag `共享`  
+
+#### Scenario: Setup checklist saves the host
+
+- **WHEN** `allowed_hosts` is empty and the owner pastes `https://box.tail1.ts.net/` in the last setup step
+- **THEN** `mcp_gateway.allowed_hosts` becomes `["box.tail1.ts.net"]` and `mcp_gateway.enabled` becomes true
+
 #### Scenario: Remove clears the client's records
 
 - **WHEN** a client with call and idempotency records is deleted
 - **THEN** the client, its tools, tags, call records and idempotency records are gone and other clients' records remain
+
+### Requirement: Inbox-derived todos are hidden from external clients
+
+The external todo tools SHALL NOT return a todo whose `source_type` is `inbox_advice` or `inbox_candidate` or that is linked to any inbox advice: `mytodo_list` and `mytodo_completed` SHALL leave it out and `mytodo_get` SHALL answer not found with `isError: true`. The main MCP endpoint and the console SHALL be unaffected.
+
+#### Scenario: Advice todo is invisible outside
+
+- **WHEN** todo T-5 was created from an inbox advice and an external client calls `mytodo_list` and `mytodo_get` with T-5
+- **THEN** the list does not contain T-5 and `mytodo_get` returns `isError: true`, while the brain's `mytodo_list` still shows T-5
+
+### Requirement: Gateway status is reported
+
+The supervisor SHALL record whether the gateway was asked for, its address when listening and its error when it failed to listen, and `GET /api/status` SHALL return it.
+
+#### Scenario: Listen failure is visible
+
+- **WHEN** the gateway is enabled and its port is already in use
+- **THEN** `GET /api/status` reports the gateway as enabled, not running, with the listen error

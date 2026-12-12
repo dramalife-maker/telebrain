@@ -17,6 +17,18 @@ type Snapshot struct {
 	StartupComplete bool
 	// MiniApp is the state of the listener of the Telegram Mini App.
 	MiniApp MiniAppStatus
+	// MCPGateway is the state of the listener of the external MCP gateway.
+	MCPGateway GatewayStatus
+}
+
+// GatewayStatus is whether the listener of the external MCP gateway was asked for and where it stands.
+type GatewayStatus struct {
+	// Enabled is true while the settings in effect switch the gateway on.
+	Enabled bool
+	// Address is where it listens, empty unless it does.
+	Address string
+	// Error is why it could not start, empty unless that happened.
+	Error string
 }
 
 // MiniAppStatus is whether the Mini App listener was asked for and where it stands.

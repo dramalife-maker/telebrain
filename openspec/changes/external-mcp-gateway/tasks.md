@@ -15,14 +15,17 @@
 ## 3. 外部待辦、控制台管理與文件
 
 - [x] 3.1 [after: 2.3] 落實 design「外部待辦是不可信資料」與需求「External todos are untrusted to the brain」：主 MCP 的 `mytodo_list`、`mytodo_completed` 加 `[外部:<名稱>]` 前綴並消毒標題，`mytodo_get` 內文包 `untrusted.Block("external_todo", …)`，client 已刪除顯示 `#<id>`。驗證：情境「Brain reads an external todo」，另測非外部待辦的輸出不變。
-- [ ] 3.2 [after: 1.1, 1.2] 落實 design「控制台發放與撤銷」與需求「Clients are managed from the console」：`/settings/api/mcp-clients` 的列出／建立／編輯／換 token／刪除 API 與設定頁「外部 AI 連線」區塊（圖示優先、token 只顯示一次並可複製、刪除與換 token 需確認、時間用本地時區）。驗證：controller 測試涵蓋情境「Token is shown once」「Unknown tool is refused」「Rotating revokes the old token」「Remove clears the client's records」與欄位驗證；`make test-views`（若有）通過；UI 由工人 content review，擁有者外觀驗收見 4.1。
-- [ ] 3.3 [after: 2.6, 3.1, 3.2] 文件：`AGENTS.md` 外部入口一節（工具上限、token、資料表、清理）；`README.md` 開啟步驟（Funnel 指令 `tailscale funnel --bg 8768`、`allowed_hosts`、在設定頁發 token、claude.ai 加連線、只公開 8768）；`CHANGELOG.md` Added 一句白話。驗證：工人 content review，文件不含任何人名或真實 tailnet 網址。
-- [ ] 3.4 [after: 3.3] 整體驗證：`make build`、`make test`、`make linter` 通過；契約測試（`GOWORK=off`）全綠；全部測試只用暫存資料庫。驗證：指令輸出摘要附在回報。
+- [x] 3.2 [after: 1.1, 1.2] 落實 design「控制台發放與撤銷」與需求「Clients are managed from the console」：`/settings/api/mcp-clients` 的列出／建立／編輯／換 token／刪除 API（設定頁 UI 在 3.9）。驗證：controller 測試涵蓋情境「Token is shown once」「Unknown tool is refused」「Rotating revokes the old token」「Remove clears the client's records」與欄位驗證；`make test-views`（若有）通過；UI 由工人 content review，擁有者外觀驗收見 4.1。
+- [x] 3.3 [after: 2.6, 3.1, 3.2] 文件：`AGENTS.md` 外部入口一節（工具上限、token、資料表、清理）；`README.md` 開啟步驟（Funnel 指令 `tailscale funnel --bg 8768`、`allowed_hosts`、在設定頁發 token、claude.ai 加連線、只公開 8768）；`CHANGELOG.md` Added 一句白話。驗證：工人 content review，文件不含任何人名或真實 tailnet 網址。
+- [x] 3.4 [after: 3.3, 3.9] 整體驗證：`make build`、`make test`、`make linter` 通過；契約測試（`GOWORK=off`）全綠；全部測試只用暫存資料庫。驗證：指令輸出摘要附在回報。
 
 - [x] 3.5 [after: 3.1, 2.6] 補 pm2 驗收提出的兩點：主 MCP 的待辦確認卡（`mytodo_add`／`update`／`start`／`complete`／`cancel`）對外部待辦加 `[外部:<名稱>]` 前綴並消毒標題；外部入口 listener 同時連線上限 256。驗證：情境「Brain completes an external todo」；listener 測試確認連線上限設定（以 `netutil.LimitListener` 或等效機制，第 257 條連線在前 256 條釋放前不被服務）。
 - [x] 3.6 [after: 3.5] 外部入口被拒絕的回應（404／421／401／429／413）帶 `Connection: close` 並在回應後關閉連線，listener 閒置逾時改 15 秒。驗證：情境「Refused request closes its connection」（測試確認回應標頭與連線已關閉），另測成功的 `initialize` 不帶 `Connection: close`。
+- [x] 3.7 [after: 2.1] 落實 design「收件匣來源的待辦不給外部」與需求「Inbox-derived todos are hidden from external clients」。驗證：情境「Advice todo is invisible outside」（含 `inbox_candidate` 來源與只有建議連結兩種）。
+- [x] 3.8 [after: 2.6] 落實 design「外部入口狀態」與需求「Gateway status is reported」：supervisor 記錄狀態、`/api/status` 回傳。驗證：情境「Listen failure is visible」與運作中、關閉兩種狀態的 controller 測試。
+- [x] 3.9 [after: 3.2, 3.7, 3.8] 依 design「控制台發放與撤銷」與 Design Source（v2 原型）做「外部 AI 連線」頁：AI 分類下新頁、狀態卡三種狀態與準備清單、AI 卡片與「⋯」選單、三步連接對話框（依 AI 的貼上步驟）、`available_tags`；移除 1.2 在實驗功能區的三個設定欄位。驗證：情境「Choices map to tools」「Setup checklist saves the host」的前端測試（`make test-views`）；工人對照 `.spectra/design-cache/external-mcp-gateway/` 截圖做 content review；擁有者外觀驗收見 4.1。
 
 ## 4. 擁有者驗收
 
-- [ ] 4.1 [after: 3.4] 擁有者在設定頁看到實驗功能區的三個外部入口設定與「外部 AI 連線」區塊，能新增、複製 token、停用、換 token、刪除，外觀可接受。驗證：擁有者確認。
+- [ ] 4.1 [after: 3.4] 擁有者在設定頁「外部 AI 連線」照準備清單設定、連接一個 AI、複製鑰匙、暫停、換鑰匙、移除，外觀與 v2 原型相符。驗證：擁有者確認。
 - [ ] 4.2 [after: 3.4] 擁有者設定 Funnel、發 claude 的 token、在 claude.ai 加連線；用手機行動網路開 `https://<host>/` 與 `/api/status` 皆 404；Claude（含 Duet）列得出白名單工具、列不出 `send_message`，讀得到標「共享」的記憶。驗證：擁有者確認，log 出現 `external mcp request` 與 client 名稱；有無 Origin header 的紀錄一併回報。

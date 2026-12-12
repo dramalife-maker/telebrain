@@ -6,6 +6,12 @@
 - 外部 AI 的請求從各家雲端發出（Claude 官方文件；Muse 自述），入口必須是公開 HTTPS。Claude 支援 API key（Send as Bearer）或固定 header；Muse 自述支援 Bearer header 與 OAuth、不跟 redirect、45 秒逾時不重試、寫入要冪等、錯誤要標 `isError`。
 - 擁有者決定：全部走 Tailscale Funnel 443；任務交接（claim_task／report_result）另開規格；資料表照 dev:dba 審過的定稿；冪等保留 30 天；刪 client 照 DBA 建議（平常停用，刪除時連同紀錄）。
 
+## Design Source
+
+- 來源：pm1 依擁有者要求做的 HTML 原型 v2，擁有者 2026-12-12 核可。
+- 快取：`.spectra/design-cache/external-mcp-gateway/`（`mcp-clients-v2.html`、`v2-page.png`、`v2-step1.png`、`v2-step2.png`、`v2-step3.png`；gitignored）。
+- 關鍵值：內容最大寬 760px；卡片圓角 14px、邊框 `#e3e7ec`、內距 16px 18px；狀態綠 `#15803d`（底 `#ecfdf3`）；頭像 40px 圓角 10px，Claude `#d97757`、Muse `#1877f2`、其他 `#64748b`；對話框寬 560px、圓角 16px；進度條高 4px；提醒底色 `#fff8e6`；複製區底色 `#f5f7fa`、圓角 10px。圖示：`#i-plus`、`#i-copy`、`#i-pencil`、`#i-refresh`、`#i-trash`、`#i-check`、`#i-chevron-left`、`#i-chevron-right`，「⋯」需新增 `#i-dots`。顏色優先用 `tokens.css` 既有變數，沒有對應時才用上列值。
+
 ## Goals / Non-Goals
 
 **Goals:**
@@ -123,6 +129,14 @@ CREATE INDEX idx_mcp_client_idempotency_created_at ON mcp_client_idempotency (cr
 
 清理：supervisor 啟動外部入口時與之後每 24 小時刪 `called_at` 早於 90 天的呼叫紀錄、`created_at` 早於 30 天的冪等紀錄（cutoff 用同一時間格式）。
 
+### 收件匣來源的待辦不給外部
+
+擁有者決定：`source_type` 為 `inbox_advice` 或 `inbox_candidate` 的待辦，以及連結到任何收件匣建議的待辦（`AdviceIDsOfTodo` 非空），外部的 `mytodo_list`、`mytodo_completed` 不列出，`mytodo_get` 回「找不到」（`isError`）。主 MCP 與控制台不受影響。
+
+### 外部入口狀態
+
+supervisor 比照 Mini App 記錄外部入口狀態（是否開啟、位址、起不來的錯誤），`GET /api/status` 回傳，供「外部 AI 連線」頁狀態卡使用。
+
 ### 外部待辦是不可信資料
 
 `mytodo_list`、`mytodo_completed`、`mytodo_get`，以及 `mytodo_add`、`mytodo_update`、`mytodo_start`、`mytodo_complete`、`mytodo_cancel` 回傳的確認卡，在主 MCP（協調者、短命 agent）讀到 `source_type='external_mcp'` 的待辦時：列表行與確認卡加前綴 `[外部:<client 名稱>]`，標題經 `untrusted.Sanitize`；`mytodo_get` 的內文用 `untrusted.Block("external_todo", …)` 包起來。心跳到期提醒行已經過 `untrusted.Sanitize`（`domain/heartbeat/preset.go`），不再另改。client 已刪除時名稱顯示為 `#<client_id>`。
@@ -133,7 +147,7 @@ CREATE INDEX idx_mcp_client_idempotency_created_at ON mcp_client_idempotency (cr
 
 | 方法與路徑 | 行為 |
 |---|---|
-| `GET /settings/api/mcp-clients` | 列出 client：`id`、`name`、`enabled`、`tools`、`tags`、`token_hint`、`created_at`、`last_used_at`；另回 `available_tools`（= `ExternalTools()`）。永不回 token 或雜湊 |
+| `GET /settings/api/mcp-clients` | 列出 client：`id`、`name`、`enabled`、`tools`、`tags`、`token_hint`、`created_at`、`last_used_at`；另回 `available_tools`（= `ExternalTools()`）與 `available_tags`（現有未過期全域記憶的標籤，排除「習慣」）。永不回 token 或雜湊 |
 | `POST /settings/api/mcp-clients` | body `{name, tools[], tags[]}`；建立 client，回應含完整 `token`（只此一次） |
 | `PATCH /settings/api/mcp-clients/:id` | body 可含 `enabled`、`tools`、`tags`；整組取代工具與標籤 |
 | `POST /settings/api/mcp-clients/:id/rotate` | 換新 token（舊的立即失效），回應含新 `token`（只此一次） |
@@ -141,12 +155,20 @@ CREATE INDEX idx_mcp_client_idempotency_created_at ON mcp_client_idempotency (cr
 
 驗證：`name` 1–40 字、去頭尾空白後唯一；`tools` 每個都必須在 `ExternalTools()` 內，否則 400 並指出名稱、不寫入；`tags` 每個 1–30 字、去頭尾空白、不得為 `習慣`、最多 10 個。錯誤訊息繁體中文。
 
-UI（圖示優先：`btn-icon`／`btn-icon-text` ＋ `#i-*`）：
+UI 照擁有者核可的 v2 原型（見「Design Source」）。設定頁「AI」分類下新增獨立一頁「外部 AI 連線」（不放在「實驗功能」），用字給非工程師看，不出現 token、MCP、port、host 等詞（「鑰匙」「連線網址」「進階設定」）。圖示優先：`btn-icon`／`btn-icon-text` ＋ `#i-*`。
 
-- 清單每列：名稱、啟用開關、工具與標籤、`token_hint`、最後使用時間（本地時區）；列尾編輯、換 token、刪除按鈕。
-- 新增：名稱、工具勾選（選項來自 `available_tools`）、標籤輸入。
-- 建立或換 token 成功後，對話框顯示完整 token 與複製按鈕，註明「關閉後無法再查看」；關閉即從頁面清掉。
-- 刪除與換 token 前要確認；刪除的確認文字說明會一併刪除該 AI 的呼叫紀錄。
+- **開頭說明**：一句話說明用途，並寫明「你的訊息、收件匣和付款資料永遠不會給它們」。
+- **狀態卡**，依狀態三選一：
+  - 未設定（`allowed_hosts` 為空）：「還沒設定好」與三步準備清單：① 安裝並登入 Tailscale（連到 https://tailscale.com/download）② 複製指令 `tailscale funnel --bg <port>`（帶目前 port、有複製鈕）在命令提示字元執行 ③ 把它顯示的網址貼進輸入框，按「完成設定」→ 解析出 host 寫入 `mcp_gateway.allowed_hosts`、開啟 `mcp_gateway.enabled`、儲存並套用設定。
+  - 已設定且運作中：綠燈「外部 AI 可以連進來」＋說明「只有你給了鑰匙的 AI 才連得進來」＋開關（`mcp_gateway.enabled`）＋「連線網址」`https://<第一個 host>/mcp` 與複製鈕。
+  - 已設定但關閉或起不來：灰燈「外部 AI 目前連不進來」，起不來時顯示錯誤原因（來自 `/api/status` 的外部入口狀態）。
+  - 「進階設定」折疊區：本機連接埠、網址主機。
+- **已連接的 AI**：標題列右側「連接一個 AI」按鈕。每個 AI 一張卡片：頭像（名稱為 claude／muse 時用固定顏色與字母，其他用名稱首字）、名稱、「使用中」／「已暫停」、用 ✓ 列出白話權限（「看得到標了「共享」「工作」的記憶」「看得到你的待辦清單」「可以幫你新增待辦」）、「N 分鐘前用過」／「還沒用過」（本地時區相對時間）；右側暫停開關與「⋯」選單：修改它能看什麼、換一把新鑰匙、移除這個 AI（紅字）。暫停的卡片變淡。沒有任何 AI 時顯示空狀態一句話與同一個按鈕。
+- **「連接一個 AI」三步對話框**，頂端三段進度條：
+  1. 「要連接哪個 AI？」：Claude、Muse、其他（選「其他」要填名稱）。名稱已存在時提示改名。
+  2. 「<名稱> 可以看到什麼？」三個選項：記憶（勾選後出現標籤 chips，來自現有全域記憶標籤，排除「習慣」，可「＋ 新標籤」）、待辦清單（只能看）、讓它幫你新增待辦（說明會標成「來自 <名稱>」）。對應工具：記憶 = `memory_list`／`memory_get`／`memory_search`；待辦清單 = `mytodo_list`／`mytodo_get`／`mytodo_completed`；新增待辦 = `mytodo_add`；`datetime_now` 一律給。按「產生鑰匙」建立。
+  3. 「把這兩樣貼到 <名稱>」：編號步驟，含連線網址與鑰匙各一個複製鈕，提示「這把鑰匙只會顯示這一次」。步驟文字依 AI：Claude —「打開 claude.ai → 設定 → Connectors → 新增自訂連線；網址貼上；登入方式選 API key，貼上鑰匙」；Muse —「在 Muse 對話裡請它新增自訂連線，網址貼上；它要鑰匙時，在它跳出的安全輸入框貼上，不要貼在對話裡」；其他 —「在該 AI 的自訂連線設定貼上網址；認證選 Bearer token，貼上鑰匙」。按「完成」關閉並清掉頁面上的鑰匙。
+- 「修改它能看什麼」開第 2 步同樣的畫面（不換鑰匙）；「換一把新鑰匙」確認後顯示第 3 步；「移除這個 AI」確認文字說明會一併刪除它的使用紀錄。
 ### 設定 key
 
 | key | 預設 | 規則 |
@@ -155,7 +177,7 @@ UI（圖示優先：`btn-icon`／`btn-icon-text` ＋ `#i-*`）：
 | `mcp_gateway.port` | 8768 | 1024–65535，不得等於 `mcp.port`、`miniapp.port` |
 | `mcp_gateway.allowed_hosts` | `[]` | JSON 字串陣列；每筆為 host（可帶 `:port`），小寫儲存，不得含 `/`、`@`、`?`、`#` |
 
-不預先寫入 app_settings 列，程式提供預設值。設定頁在實驗功能區顯示這三項。擁有者已被提醒新增 app_settings key。
+不預先寫入 app_settings 列，程式提供預設值。三項設定只出現在「外部 AI 連線」頁（狀態卡與進階設定），不放實驗功能區。擁有者已被提醒新增 app_settings key。
 
 ## Implementation Contract
 

@@ -22,6 +22,7 @@
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol>
+  <symbol id="i-dots" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></symbol>
   <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></symbol>
   <symbol id="i-chevron-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
   <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
@@ -337,11 +338,12 @@
       <label for="settings-search" class="visually-hidden">搜尋設定</label>
       <input id="settings-search" class="list-search" type="search" placeholder="搜尋設定" autocomplete="off">
     </div>
-    <div class="settings-group-heading" data-groups="ai-overview models agents brain">AI</div>
+    <div class="settings-group-heading" data-groups="ai-overview models agents brain external-ai">AI</div>
     <button type="button" data-section="ai-overview">AI 總覽</button>
     <button type="button" data-section="models">AI Provider</button>
     <button type="button" data-section="agents">Agent</button>
     <button type="button" data-section="brain">助理</button>
+    <button type="button" data-section="external-ai" data-advanced>外部 AI 連線</button>
     <div class="settings-group-heading" data-groups="chat inbox miniapp">Telegram</div>
     <button type="button" data-section="chat" class="active">聊天</button>
     <button type="button" data-section="inbox">收件匣</button>
@@ -746,6 +748,52 @@
           <div class="row"><span class="update-label">狀態</span><span id="miniapp-status" role="status"></span></div>
           <h3 class="provider-models-title">Cloudflare Tunnel 設定</h3>
           <div id="miniapp-steps"></div>
+        </section>
+        <section data-section-panel="external-ai" class="external-ai" data-advanced hidden>
+          <p class="external-lead">讓 Claude、Muse 這類 AI 讀到你願意分享的記憶和待辦，換哪個 AI 都不用重新教一次。你的訊息、收件匣和付款資料永遠不會給它們。</p>
+          <div class="external-card">
+            <div id="external-setup" hidden>
+              <h3>還沒設定好</h3>
+              <p class="external-sub">照著做三步，外部 AI 才連得到這台電腦。</p>
+              <ol class="external-steps">
+                <li>安裝並登入 Tailscale：<a href="https://tailscale.com/download" target="_blank" rel="noopener noreferrer">tailscale.com/download</a></li>
+                <li>打開「命令提示字元」，貼上這行後按 Enter：
+                  <div class="external-copy-row"><code id="external-command"></code><button type="button" class="btn-icon" data-copy="external-command" aria-label="複製指令" data-tip="複製指令"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg></button></div>
+                </li>
+                <li><label for="external-setup-url">把它顯示的網址貼在這裡：</label>
+                  <div class="external-setup-row"><input id="external-setup-url" type="text" inputmode="url" placeholder="https://" autocomplete="off"><button type="button" id="external-setup-done" class="btn-icon-text"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check"/></svg><span class="btn-label">完成設定</span></button></div>
+                  <p id="external-setup-error" class="external-error" role="alert" hidden></p>
+                </li>
+              </ol>
+            </div>
+            <div class="external-status">
+              <span class="external-dot" aria-hidden="true"></span>
+              <div class="external-status-text" role="status"><h3 id="external-state-title"></h3><p id="external-state-note" class="external-sub"></p></div>
+              <input id="f-mcp_gateway.enabled" class="external-switch" type="checkbox" role="switch" aria-label="允許外部 AI 連線">
+            </div>
+            <div id="external-url-row" class="external-copy-row"><span class="external-copy-label">連線網址</span><code id="external-url"></code><button type="button" class="btn-icon" data-copy="external-url" aria-label="複製網址" data-tip="複製網址" data-tip-align="end"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg></button></div>
+            <details class="external-advanced">
+              <summary>進階設定（連接埠、網址主機）</summary>
+              <div class="row">
+                <label for="f-mcp_gateway.port">本機連接埠</label>
+                <input id="f-mcp_gateway.port" type="number" min="1024" max="65535">
+              </div>
+              <div class="row">
+                <label for="f-mcp_gateway.allowed_hosts">網址主機</label>
+                <textarea id="f-mcp_gateway.allowed_hosts" rows="2" placeholder="box.example.ts.net" autocomplete="off"></textarea>
+              </div>
+            </details>
+          </div>
+          <div class="external-title">
+            <h3>已連接的 AI</h3>
+            <button type="button" class="btn-icon-text external-connect"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg><span class="btn-label">連接一個 AI</span></button>
+          </div>
+          <p id="external-error" class="external-error" role="alert" hidden></p>
+          <div id="external-list"></div>
+          <div id="external-empty" class="external-card external-empty" hidden>
+            <p>還沒有連接任何 AI。</p>
+            <button type="button" class="btn-icon-text external-connect"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg><span class="btn-label">連接一個 AI</span></button>
+          </div>
         </section>
         <section data-section-panel="features" data-advanced hidden>
           <div class="row">
@@ -1274,6 +1322,14 @@
   </div>
   <div id="schedule-create-toast" role="status" class="schedule-create-toast" hidden>已建立</div>
 <button type="button" id="runtime-info" aria-label="更新紀錄" hidden></button>
+<dialog id="external-dialog" class="external-dialog" aria-labelledby="external-dialog-title">
+  <div id="external-progress" class="external-progress" aria-hidden="true"><span></span><span></span><span></span></div>
+  <h2 id="external-dialog-title"></h2>
+  <p id="external-dialog-sub" class="external-sub"></p>
+  <div id="external-dialog-body"></div>
+  <p id="external-dialog-error" class="external-error" role="alert" hidden></p>
+  <div id="external-dialog-foot" class="external-foot"></div>
+</dialog>
 <dialog id="inbox-photo-dialog" class="inbox-photo-dialog" aria-label="圖片">
   <button type="button" id="inbox-photo-close" class="btn-icon" aria-label="關閉" data-tip="關閉" data-tip-align="end"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-x"/></svg></button>
 </dialog>
@@ -1344,6 +1400,7 @@
 <script src="/static/js/settings/brain-setup.js"></script>
 <script src="/static/js/settings/providers.js"></script>
 <script src="/static/js/settings/miniapp.js"></script>
+<script src="/static/js/settings/external-ai.js"></script>
 <script src="/static/js/settings/ai-overview.js"></script>
 <script src="/static/js/settings/updates.js"></script>
   <script src="/static/js/settings/setup.js"></script>

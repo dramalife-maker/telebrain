@@ -1,6 +1,6 @@
-const settingsGroupNames = { 'ai-overview': 'AI 總覽', models: 'AI Provider', agents: 'Agent', brain: '助理', chat: '聊天', inbox: '收件匣', miniapp: '手機 Mini App', whitelist: '收件匣白名單', 'todo-types': '待辦類型', system: '連線與連接埠', scheduler: '排程器', logs: '日誌', features: '實驗功能', heartbeat: '心跳', updates: '更新' };
+const settingsGroupNames = { 'ai-overview': 'AI 總覽', models: 'AI Provider', agents: 'Agent', brain: '助理', 'external-ai': '外部 AI 連線', chat: '聊天', inbox: '收件匣', miniapp: '手機 Mini App', whitelist: '收件匣白名單', 'todo-types': '待辦類型', system: '連線與連接埠', scheduler: '排程器', logs: '日誌', features: '實驗功能', heartbeat: '心跳', updates: '更新' };
 // 各區變更的生效時機：now 為立即生效，restart 為套用（重啟）後生效。
-const settingsEffects = { 'ai-overview': 'now', models: 'restart', agents: 'restart', brain: 'restart', chat: 'restart', inbox: 'restart', miniapp: 'restart', whitelist: 'restart', 'todo-types': 'now', system: 'restart', scheduler: 'restart', logs: 'now', features: 'now', updates: 'now' };
+const settingsEffects = { 'ai-overview': 'now', models: 'restart', agents: 'restart', brain: 'restart', chat: 'restart', inbox: 'restart', miniapp: 'restart', whitelist: 'restart', 'todo-types': 'now', system: 'restart', scheduler: 'restart', logs: 'now', features: 'now', updates: 'now', 'external-ai': 'now' };
 const settingsEffectNotes = { models: '模型勾選即時生效；啟動設定要儲存並套用', agents: '套用後，下次開啟工作階段才用新設定' };
 const SETTINGS_EFFECT_TEXT = { now: '立即生效', restart: '重啟後生效' };
 let settingsSecretHints = {};
@@ -177,6 +177,7 @@ function settingsGroupForPath(path) {
   if (path.startsWith('heartbeat.')) return 'heartbeat';
   if (path.startsWith('brain.')) return 'brain';
   if (path.startsWith('mcp.')) return 'system';
+  if (path.startsWith('mcp_gateway.')) return 'external-ai';
   if (path.startsWith('scheduler.')) return 'scheduler';
   if (path.startsWith('inbox.')) return 'inbox';
   if (path.startsWith('chat.')) return 'chat';
@@ -203,6 +204,7 @@ function renderSettingsGroups() {
     logs: '每 3 秒更新',
     features: Object.values(config.features || {}).filter(Boolean).length ? `已開啟 ${Object.values(config.features).filter(Boolean).length} 項` : '全部關閉',
     updates: '新版檢查與套用',
+    'external-ai': config.mcp_gateway?.enabled ? '已開啟' : '未開啟',
   } : {};
   for (const name of Object.keys(settingsGroupNames)) {
     if (document.getElementById('settings-summary-' + name)) setText('settings-summary-' + name, summaries[name] || '');
@@ -213,6 +215,9 @@ function renderSettingsGroups() {
   if (settingsSection === 'inbox') effect = typeof currentInboxTab !== 'undefined' && currentInboxTab === 'digest' ? 'restart' : 'now';
   setText('settings-effect', SETTINGS_EFFECT_TEXT[effect]);
   el('settings-effect').dataset.effect = effect;
+  // 外部 AI 連線：管理 AI 立即生效、入口開關要套用，頁首不標單一時機
+  el('settings-effect').hidden = settingsSection === 'external-ai';
+  if (typeof renderExternalGateway === 'function') renderExternalGateway();
   el('inbox-heading-account').hidden = settingsSection !== 'inbox' || !el('inbox-heading-account').textContent;
   if (settingsSection === 'ai-overview' && typeof renderAiOverview === 'function') renderAiOverview();
   const note = settingsEffectNotes[settingsSection] || '';
@@ -382,7 +387,8 @@ function closeConfirmDialog() {
   }
 }
 
-function openSettingsApplyDialog() {
+// onCancel 在使用者不套用時呼叫。
+function openSettingsApplyDialog({ onCancel } = {}) {
   const groups = [...new Set([...settingsPendingGroups, ...settingsChanges().map(settingsGroupForPath)])];
   openConfirmDialog({
     title: '套用並重啟 bot？',
@@ -390,6 +396,7 @@ function openSettingsApplyDialog() {
     confirmLabel: APPLY_CONFIRM_LABEL,
     cancelLabel: '先不要',
     onConfirm: () => runSettingsAction(true),
+    onCancel,
   });
   if (groups.length > 0) {
     setText('settings-apply-groups', '會套用：' + groups.map(name => settingsGroupNames[name]).join('、'));

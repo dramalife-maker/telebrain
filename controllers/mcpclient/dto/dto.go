@@ -21,6 +21,8 @@ type ListResponse struct {
 	OK             bool     `json:"ok"`
 	Clients        []Client `json:"clients"`
 	AvailableTools []string `json:"available_tools"`
+	// AvailableTags are the memory tags a client can be given.
+	AvailableTags []string `json:"available_tags"`
 }
 
 // CreateRequest is the body of POST /settings/api/mcp-clients.

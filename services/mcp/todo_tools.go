@@ -110,13 +110,19 @@ func (tools *TodoTools) List(ctx context.Context, arguments ListArguments) strin
 	if err != nil {
 		return "錯誤：" + err.Error()
 	}
-	if len(rows) == 0 {
-		return "沒有符合的待辦。"
-	}
 	lineOf := tools.lineWriter(ctx)
 	lines := make([]string, 0, len(rows))
 	for _, row := range rows {
-		lines = append(lines, lineOf(row))
+		hidden, err := tools.hiddenOutside(ctx, row)
+		if err != nil {
+			return "錯誤：" + err.Error()
+		}
+		if !hidden {
+			lines = append(lines, lineOf(row))
+		}
+	}
+	if len(lines) == 0 {
+		return "沒有符合的待辦。"
 	}
 	return strings.Join(lines, "\n")
 }
@@ -130,6 +136,13 @@ func (tools *TodoTools) Get(ctx context.Context, arguments IDArguments) string {
 	}
 	if err != nil {
 		return "錯誤：" + err.Error()
+	}
+	hidden, err := tools.hiddenOutside(ctx, row)
+	if err != nil {
+		return "錯誤：" + err.Error()
+	}
+	if hidden {
+		return notFoundMessage(arguments.TodoID)
 	}
 	advice, err := tools.advice.OfTodo(ctx, row.ID)
 	if err != nil {
@@ -181,13 +194,20 @@ func (tools *TodoTools) Completed(ctx context.Context, arguments CompletedArgume
 		return "錯誤：" + invalidRange.Message
 	case err != nil:
 		return "錯誤：" + err.Error()
-	case len(rows) == 0:
-		return "這段期間沒有完成的待辦。"
 	}
 	lineOf := tools.lineWriter(ctx)
 	lines := make([]string, 0, len(rows))
 	for _, row := range rows {
-		lines = append(lines, lineOf(row.Todo))
+		hidden, err := tools.hiddenOutside(ctx, row.Todo)
+		if err != nil {
+			return "錯誤：" + err.Error()
+		}
+		if !hidden {
+			lines = append(lines, lineOf(row.Todo))
+		}
+	}
+	if len(lines) == 0 {
+		return "這段期間沒有完成的待辦。"
 	}
 	return strings.Join(lines, "\n")
 }
@@ -312,6 +332,9 @@ func (tools *TodoTools) changeStatus(ctx context.Context, id int64, status strin
 func (tools *TodoTools) card(ctx context.Context, action cardAction, id int64, fallback string) string {
 	row, err := tools.getTodo.Handle(ctx, id)
 	if err != nil {
+		return fallback
+	}
+	if hidden, err := tools.hiddenOutside(ctx, row); hidden || err != nil {
 		return fallback
 	}
 	var connector *todo.Connector
