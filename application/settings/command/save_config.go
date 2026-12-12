@@ -101,6 +101,9 @@ func (command *SaveConfig) prepare(ctx context.Context, input dto.SaveConfigInpu
 		if !input.HasMiniApp {
 			config.MiniApp = original.MiniApp
 		}
+		if !input.HasMCPGateway {
+			config.MCPGateway = original.MCPGateway
+		}
 		if !input.HasDisplayName {
 			config.Brain.DisplayName = original.Brain.DisplayName
 		}
@@ -131,7 +134,9 @@ func (command *SaveConfig) prepare(ctx context.Context, input dto.SaveConfigInpu
 
 	// 2. 首次啟動時 MCP port 綁不到就改用範圍內第一個可用的
 	if stored.State != settingsdomain.LoadStateLoaded && config.MCP.Port != 0 && !command.runtime.IsPortAvailable(config.MCP.Port) {
-		port, found := settingsdomain.FirstFreePort(func(port uint16) bool { return port != config.MiniApp.Port && command.runtime.IsPortAvailable(port) })
+		port, found := settingsdomain.FirstFreePort(func(port uint16) bool {
+			return !config.IsOtherListenerPort(port) && command.runtime.IsPortAvailable(port)
+		})
 		if !found {
 			return pendingSave{}, &dto.ValidationError{Fields: []settingsdomain.FieldError{{Field: "mcp.port", Message: settingsdomain.NoFreePortMessage()}}}
 		}

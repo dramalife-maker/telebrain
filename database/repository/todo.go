@@ -79,6 +79,19 @@ func NewTodoRepository(db *gorm.DB) *TodoRepository {
 
 // Create implements todo.Repository: the todo and the link of its advice are one transaction.
 func (repository *TodoRepository) Create(ctx context.Context, draft todo.Draft) (int64, error) {
+	var id int64
+	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) (err error) {
+		id, err = insertTodo(tx, draft)
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	return id, nil
+}
+
+// insertTodo inserts the todo of draft inside tx, links its advice and returns the id.
+func insertTodo(tx *gorm.DB, draft todo.Draft) (int64, error) {
 	status := draft.Status
 	if status == "" {
 		status = todo.StatusOpen
@@ -89,18 +102,13 @@ func (repository *TodoRepository) Create(ctx context.Context, draft todo.Draft) 
 		SourceType: draft.SourceType, Source: draft.Source, Params: draft.Params,
 		CreatedAt: models.Time{Time: draft.At}, UpdatedAt: models.Time{Time: draft.At},
 	}
-	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(&row).Error; err != nil {
-			return fmt.Errorf("insert todo: %w", translateForeignKey(err, todo.ErrTypeNotFound))
+	if err := tx.Create(&row).Error; err != nil {
+		return 0, fmt.Errorf("insert todo: %w", translateForeignKey(err, todo.ErrTypeNotFound))
+	}
+	if draft.AdviceID != nil {
+		if _, err := linkAdviceTodo(tx, *draft.AdviceID, row.ID, false, draft.At); err != nil {
+			return 0, err
 		}
-		if draft.AdviceID == nil {
-			return nil
-		}
-		_, err := linkAdviceTodo(tx, *draft.AdviceID, row.ID, false, draft.At)
-		return err
-	})
-	if err != nil {
-		return 0, err
 	}
 	return row.ID, nil
 }

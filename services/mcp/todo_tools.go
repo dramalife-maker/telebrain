@@ -18,6 +18,7 @@ import (
 	"telebrain/domain/entityref"
 	"telebrain/domain/todo"
 	"telebrain/domain/todosync"
+	"telebrain/domain/untrusted"
 
 	"pkg/taipei"
 )
@@ -46,6 +47,8 @@ type TodoTools struct {
 	// syncSwitch decides whether the answers carry connector information.
 	syncSwitch todosync.FeatureSwitch
 	advice     LinkedAdvice
+	// clients names the outside clients that added todos; nil names them by id.
+	clients ExternalClients
 }
 
 // NewTodoTools creates the tools.
@@ -59,12 +62,14 @@ func NewTodoTools(
 	typeCatalog *typequery.GetTypeCatalog,
 	syncSwitch todosync.FeatureSwitch,
 	advice LinkedAdvice,
+	clients ExternalClients,
 ) *TodoTools {
 	return &TodoTools{
 		createTodo: createTodo, updateTodo: updateTodo, setStatus: setStatus,
 		getTodo: getTodo, listTodos: listTodos, listDone: listDone, typeCatalog: typeCatalog,
 		syncSwitch: syncSwitch,
 		advice:     advice,
+		clients:    clients,
 	}
 }
 
@@ -108,9 +113,10 @@ func (tools *TodoTools) List(ctx context.Context, arguments ListArguments) strin
 	if len(rows) == 0 {
 		return "沒有符合的待辦。"
 	}
+	lineOf := tools.lineWriter(ctx)
 	lines := make([]string, 0, len(rows))
 	for _, row := range rows {
-		lines = append(lines, formatTodoLine(row))
+		lines = append(lines, lineOf(row))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -133,9 +139,13 @@ func (tools *TodoTools) Get(ctx context.Context, arguments IDArguments) string {
 	if row.Params != nil && json.Unmarshal([]byte(*row.Params), &params) == nil {
 		row.Params = nil
 	}
-	lines := []string{formatTodoLine(row)}
+	lines := []string{tools.lineWriter(ctx)(row)}
 	if strings.TrimSpace(row.Content) != "" {
-		lines = append(lines, "內容：", row.Content)
+		content := row.Content
+		if isUntrusted(ctx, row) {
+			content = untrusted.Block("external_todo", content)
+		}
+		lines = append(lines, "內容：", content)
 	}
 	if len(params) > 0 {
 		lines = append(lines, "參數：")
@@ -174,9 +184,10 @@ func (tools *TodoTools) Completed(ctx context.Context, arguments CompletedArgume
 	case len(rows) == 0:
 		return "這段期間沒有完成的待辦。"
 	}
+	lineOf := tools.lineWriter(ctx)
 	lines := make([]string, 0, len(rows))
 	for _, row := range rows {
-		lines = append(lines, formatTodoLine(row.Todo))
+		lines = append(lines, lineOf(row.Todo))
 	}
 	return strings.Join(lines, "\n")
 }

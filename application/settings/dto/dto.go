@@ -41,6 +41,7 @@ type SaveConfigInput struct {
 	HasCoworkerBot   bool
 	HasOwnerAliases  bool
 	HasMiniApp       bool
+	HasMCPGateway    bool
 	HasDisplayName   bool
 }
 

@@ -28,18 +28,28 @@ func NewCreateTodo(repository todo.Repository, publisher event.Publisher, now fu
 
 // Handle returns the id of the new todo. Validation failures are the errors of package todo.
 func (command *CreateTodo) Handle(ctx context.Context, input dto.CreateTodoInput) (int64, error) {
+	id, _, err := command.HandleWith(ctx, input, func(ctx context.Context, draft todo.Draft) (int64, bool, error) {
+		id, err := command.repository.Create(ctx, draft)
+		return id, true, err
+	})
+	return id, err
+}
+
+// HandleWith validates input like Handle and stores the todo with insert, which reports whether it stored a new one;
+// only then is the write published.
+func (command *CreateTodo) HandleWith(ctx context.Context, input dto.CreateTodoInput, insert func(context.Context, todo.Draft) (int64, bool, error)) (int64, bool, error) {
 	// 1. 驗證標題與參數
 	title, err := todo.CleanTitle(input.Title)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	params, err := todo.MergeParams(nil, input.Params)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	encodedParams, err := todo.EncodeParams(params)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 
 	status := todo.StatusOpen
@@ -47,31 +57,31 @@ func (command *CreateTodo) Handle(ctx context.Context, input dto.CreateTodoInput
 		status = *input.Status
 	}
 	if status != todo.StatusOpen && status != todo.StatusDoing {
-		return 0, todo.ErrInvalidStatus
+		return 0, false, todo.ErrInvalidStatus
 	}
 
 	// 2. 驗證時間與類型
 	startAt, err := todo.NormalizeWhen(input.StartAt)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	dueAt, err := todo.NormalizeWhen(input.DueAt)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if startAt != nil && dueAt != nil && startAt.After(*dueAt) {
-		return 0, todo.ErrStartAfterDue
+		return 0, false, todo.ErrStartAfterDue
 	}
 	if input.TypeID != nil {
 		if err := requireType(ctx, command.repository, *input.TypeID); err != nil {
-			return 0, err
+			return 0, false, err
 		}
 	}
 
 	// 3. 決定來源
 	sourceType, source, err := resolveSource(ctx, command.repository, input.Source)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 
 	// 4. 寫入並發布
@@ -84,12 +94,14 @@ func (command *CreateTodo) Handle(ctx context.Context, input dto.CreateTodoInput
 	if sourceType != nil && *sourceType == dto.SourceInboxAdvice {
 		draft.AdviceID = input.Source.AdviceID
 	}
-	id, err := command.repository.Create(ctx, draft)
+	id, created, err := insert(ctx, draft)
 	if err != nil {
-		return 0, fmt.Errorf("create todo: %w", err)
+		return 0, false, fmt.Errorf("create todo: %w", err)
 	}
-	command.publisher.Publish(event.TopicTodos)
-	return id, nil
+	if created {
+		command.publisher.Publish(event.TopicTodos)
+	}
+	return id, created, nil
 }
 
 func requireType(ctx context.Context, repository todo.Repository, typeID int64) error {
@@ -124,6 +136,15 @@ func resolveSource(ctx context.Context, repository todo.Repository, source dto.S
 			return nil, nil, fmt.Errorf("encode advice source: %w", err)
 		}
 		return textPointer(dto.SourceInboxAdvice), textPointer(string(detail)), nil
+	}
+	if source.ExternalClientID != nil {
+		detail, err := json.Marshal(struct {
+			ClientID int64 `json:"client_id"`
+		}{*source.ExternalClientID})
+		if err != nil {
+			return nil, nil, fmt.Errorf("encode external client source: %w", err)
+		}
+		return textPointer(dto.SourceExternalMCP), textPointer(string(detail)), nil
 	}
 	if source.InboxCandidate != nil {
 		detail, err := json.Marshal(struct {

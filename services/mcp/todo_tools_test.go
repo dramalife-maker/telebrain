@@ -77,6 +77,7 @@ func newToolsFixture(t *testing.T, connectors todo.ConnectorCatalog) toolsFixtur
 		typequery.NewGetTypeCatalog(types, fake.Connectors(connectors)),
 		feature,
 		advice,
+		nil,
 	)
 	return toolsFixture{tools: tools, todos: todos, types: types, publisher: publisher, feature: feature, advice: advice}
 }

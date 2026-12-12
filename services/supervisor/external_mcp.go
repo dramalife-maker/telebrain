@@ -1,0 +1,76 @@
+package supervisor
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"strconv"
+	"time"
+
+	settingsdomain "telebrain/domain/settings"
+)
+
+const (
+	gatewayReadTimeout     = 10 * time.Second
+	gatewayWriteTimeout    = 60 * time.Second
+	gatewayIdleTimeout     = 60 * time.Second
+	gatewayHeaderBytes     = 16 << 10
+	gatewayShutdownTimeout = 2 * time.Second
+)
+
+// ExternalGateway is what the listener of the external MCP gateway serves.
+type ExternalGateway interface {
+	// Handler answers the requests whose Host is among allowedHosts.
+	Handler(allowedHosts []string) http.Handler
+	// KeepPurging deletes the old records of the gateway until ctx is done.
+	KeepPurging(ctx context.Context)
+}
+
+// startExternalMCP runs the listener of the external MCP gateway when the settings switch it on and returns the function
+// that stops it. The listener is its own net/http server bound to 127.0.0.1 only; a failure to start is logged and
+// nothing else stops.
+func (supervisor *Supervisor) startExternalMCP(ctx context.Context, config settingsdomain.Config) (stop func()) {
+	gatewayConfig := config.MCPGateway
+	if !gatewayConfig.Enabled || supervisor.ExternalMCP == nil {
+		return func() {}
+	}
+	address := net.JoinHostPort(loopbackHost, strconv.Itoa(int(gatewayConfig.Port)))
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", address)
+	if err != nil {
+		slog.ErrorContext(ctx, "external mcp listener did not start", "address", address, "error", err)
+		return func() {}
+	}
+	server := &http.Server{
+		Handler:        supervisor.ExternalMCP.Handler(gatewayConfig.AllowedHosts),
+		ReadTimeout:    gatewayReadTimeout,
+		WriteTimeout:   gatewayWriteTimeout,
+		IdleTimeout:    gatewayIdleTimeout,
+		MaxHeaderBytes: gatewayHeaderBytes,
+	}
+	serveDone := make(chan struct{})
+	go func() {
+		defer close(serveDone)
+		if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("external mcp listener stopped", "error", err)
+		}
+	}()
+	purging, stopPurging := context.WithCancel(ctx)
+	purgeDone := make(chan struct{})
+	go func() {
+		defer close(purgeDone)
+		supervisor.ExternalMCP.KeepPurging(purging)
+	}()
+	slog.InfoContext(ctx, "external mcp listener ready", "address", address, "allowed_hosts", gatewayConfig.AllowedHosts)
+	return func() {
+		stopPurging()
+		closing, cancel := context.WithTimeout(context.Background(), gatewayShutdownTimeout)
+		defer cancel()
+		if err := server.Shutdown(closing); err != nil {
+			_ = server.Close()
+		}
+		<-serveDone
+		<-purgeDone
+	}
+}

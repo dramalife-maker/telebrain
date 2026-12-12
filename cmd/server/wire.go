@@ -8,7 +8,9 @@ import (
 	"context"
 	agenthomecommand "telebrain/application/agenthome/command"
 	agenthomequery "telebrain/application/agenthome/query"
+	mcpclientquery "telebrain/application/mcpclient/query"
 	agenthomectrl "telebrain/controllers/agenthome"
+	mcpclientctrl "telebrain/controllers/mcpclient"
 	selfupdatectrl "telebrain/controllers/selfupdate"
 	agenthomedomain "telebrain/domain/agenthome"
 	agenthomeservice "telebrain/services/agenthome"
@@ -74,6 +76,7 @@ import (
 	followupdomain "telebrain/domain/followup"
 	heartbeatdomain "telebrain/domain/heartbeat"
 	inboxdomain "telebrain/domain/inbox"
+	"telebrain/domain/mcpclient"
 	memorydomain "telebrain/domain/memory"
 	modelcatalogdomain "telebrain/domain/modelcatalog"
 	onboardingdomain "telebrain/domain/onboarding"
@@ -113,6 +116,9 @@ var (
 		repository.NewSettingsRepository,
 		wire.Bind(new(settingsdomain.Repository), new(*repository.SettingsRepository)),
 		wire.Bind(new(settingsdomain.UserClientStore), new(*repository.SettingsRepository)),
+		repository.NewMCPClientRepository,
+		wire.Bind(new(mcpclient.Repository), new(*repository.MCPClientRepository)),
+		wire.Bind(new(mcp.ExternalClients), new(*repository.MCPClientRepository)),
 		repository.NewTodoRepository,
 		wire.Bind(new(tododomain.Repository), new(*repository.TodoRepository)),
 		wire.Bind(new(inboxdomain.TodoFinder), new(*repository.TodoRepository)),
@@ -367,6 +373,7 @@ var (
 		provideGeneralTools,
 		mcp.NewHandler,
 		mcpctrl.NewController,
+		provideExternalGateway,
 	)
 
 	// SettingsSet provides the settings use cases and their controller.
@@ -519,6 +526,9 @@ var (
 		onboardingcommand.NewDismissChecklist,
 		onboardingctrl.NewController,
 		setupctrl.NewController,
+		mcpclientquery.NewListClients,
+		provideManageMCPClients,
+		mcpclientctrl.NewController,
 		provideConsoleExtras,
 	)
 

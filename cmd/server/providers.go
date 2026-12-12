@@ -6,7 +6,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	mcpclientcommand "telebrain/application/mcpclient/command"
 	agenthomectrl "telebrain/controllers/agenthome"
+	mcpclientctrl "telebrain/controllers/mcpclient"
 	agenthomedomain "telebrain/domain/agenthome"
 	"time"
 
@@ -54,6 +56,7 @@ import (
 	"telebrain/domain/event"
 	heartbeatdomain "telebrain/domain/heartbeat"
 	inboxdomain "telebrain/domain/inbox"
+	"telebrain/domain/mcpclient"
 	"telebrain/domain/relay"
 	runtimedomain "telebrain/domain/runtime"
 	scheduledomain "telebrain/domain/schedule"
@@ -71,6 +74,7 @@ import (
 	"telebrain/services/heartbeat"
 	inboxservice "telebrain/services/inbox"
 	"telebrain/services/mcp"
+	"telebrain/services/mcpgateway"
 	scheduledraftservice "telebrain/services/scheduledraft"
 	"telebrain/services/scheduler"
 	"telebrain/services/supervisor"
@@ -104,6 +108,7 @@ func provideSupervisorDependencies(
 	gate *supervisor.ApplyGate,
 	console *routers.Console,
 	miniApp *routers.MiniApp,
+	externalMCP *mcpgateway.Service,
 	conversationService supervisor.Conversation,
 	sync supervisor.SyncStarter,
 	userClient supervisor.UserClientStarter,
@@ -119,6 +124,7 @@ func provideSupervisorDependencies(
 		Gate:            gate,
 		Console:         console,
 		MiniApp:         miniApp,
+		ExternalMCP:     externalMCP,
 		Conversation:    conversationService,
 		Sync:            sync,
 		UserClient:      userClient,
@@ -214,8 +220,8 @@ func provideChangelogController() *changelogctrl.Controller {
 }
 
 // provideConsoleExtras gathers the controllers of the console routes that stand alone.
-func provideConsoleExtras(followups *followupctrl.Controller, calendar *calendarctrl.Controller, heartbeat *heartbeatctrl.Controller, changelog *changelogctrl.Controller, models *modelsctrl.Controller, brain *brainctrl.Controller, ports *portcheckctrl.Controller, draft *scheduledraftctrl.Controller, setup *setupctrl.Controller, onboarding *onboardingctrl.Controller, feature todosyncdomain.FeatureSwitch, topics *hometopicsctrl.Controller, agents *agenthomectrl.Controller, updates *selfupdatectrl.Controller, sendToken SendToken) routers.Extras {
-	return routers.Extras{SendToken: string(sendToken), Followups: followups, Calendar: calendar, Heartbeat: heartbeat, Changelog: changelog, Models: models, Brain: brain, PortCheck: ports, ScheduleDraft: draft, Setup: setup, Onboarding: onboarding, SyncSwitch: feature, HomeTopics: topics, Agents: agents, Updates: updates}
+func provideConsoleExtras(followups *followupctrl.Controller, calendar *calendarctrl.Controller, heartbeat *heartbeatctrl.Controller, changelog *changelogctrl.Controller, models *modelsctrl.Controller, brain *brainctrl.Controller, ports *portcheckctrl.Controller, draft *scheduledraftctrl.Controller, setup *setupctrl.Controller, onboarding *onboardingctrl.Controller, feature todosyncdomain.FeatureSwitch, topics *hometopicsctrl.Controller, agents *agenthomectrl.Controller, updates *selfupdatectrl.Controller, mcpClients *mcpclientctrl.Controller, sendToken SendToken) routers.Extras {
+	return routers.Extras{SendToken: string(sendToken), Followups: followups, Calendar: calendar, Heartbeat: heartbeat, Changelog: changelog, Models: models, Brain: brain, PortCheck: ports, ScheduleDraft: draft, Setup: setup, Onboarding: onboarding, SyncSwitch: feature, HomeTopics: topics, Agents: agents, Updates: updates, MCPClients: mcpClients}
 }
 
 // provideUpdates is the update of this build, disabled until the tray enables it; running work holds a restart back.
@@ -302,6 +308,16 @@ func provideHeartbeatSetup(settings settingsdomain.Repository, handle *heartbeat
 // brain working directory.
 func provideGeneralTools(settings settingsdomain.Repository, projects mcp.ProjectLister, propose mcp.ProjectProposer, files mcp.FileQueue, now func() time.Time, workdir conversation.Workdir) *mcp.GeneralTools {
 	return mcp.NewGeneralTools(projects, propose, files, now).WithHeartbeat(string(workdir)).Refusing(scheduling.NewSettingsReader(settings))
+}
+
+// provideExternalGateway serves the outside AI clients with the tools of the external handler.
+func provideExternalGateway(todos *mcp.TodoTools, memories *mcp.MemoryTools, general *mcp.GeneralTools, clients mcpclient.Repository) *mcpgateway.Service {
+	return mcpgateway.NewService(clients, mcp.NewExternalHandler(todos, memories, general, clients, time.Now))
+}
+
+// provideManageMCPClients changes the outside AI clients, which may be given the external tools only.
+func provideManageMCPClients(clients mcpclient.Repository) *mcpclientcommand.ManageClients {
+	return mcpclientcommand.NewManageClients(clients, mcp.ExternalTools(), time.Now)
 }
 
 // provideMessageTools serves send_message, which refuses coworker groups.

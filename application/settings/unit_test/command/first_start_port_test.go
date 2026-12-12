@@ -35,7 +35,7 @@ func Test_SaveConfig_Handle_PicksAFreePort_FirstStart(t *testing.T) {
 	}{
 		{name: "default free", state: settingsdomain.LoadStateEmpty, requested: 8765, want: 8765},
 		{name: "default taken", state: settingsdomain.LoadStateEmpty, requested: 8765, busy: map[uint16]bool{8765: true}, want: 8766},
-		{name: "two taken, 8767 is the Mini App port", state: settingsdomain.LoadStateEmpty, requested: 8765, busy: map[uint16]bool{8765: true, 8766: true}, want: 8768},
+		{name: "two taken, 8767 and 8768 belong to other listeners", state: settingsdomain.LoadStateEmpty, requested: 8765, busy: map[uint16]bool{8765: true, 8766: true}, want: 8769},
 		{name: "invalid stored settings", state: settingsdomain.LoadStateInvalid, requested: 8765, busy: map[uint16]bool{8765: true}, want: 8766},
 		{name: "another port taken", state: settingsdomain.LoadStateEmpty, requested: 9100, busy: map[uint16]bool{9100: true}, want: 8765},
 		{name: "another port free", state: settingsdomain.LoadStateEmpty, requested: 9100, want: 9100},
@@ -128,6 +128,23 @@ func Test_UseFreePort_Handle_StoresAndApplies(t *testing.T) {
 	}
 	if saved := repository.saved; saved == nil || saved.MCP.Port != 8766 || saved.Chat.Token != "123456:ABCDEFGH" || saved.MCP.Token != "mcp-token" {
 		t.Fatalf("saved = %+v", saved)
+	}
+}
+
+// Feature: 設定模式的一鍵換 port
+//
+//	Scenario: 換 port 時跳過 Mini App 與外部 MCP 入口的 port（external-mcp-gateway: Gateway listener is separate and off by default）
+//	  Given 8765 與 8766 被占用、8767 是 Mini App、8768 是外部入口
+//	  When 換用空的 port
+//	  Then 寫入 8769
+func Test_UseFreePort_Handle_SkipsThePortsOfTheOtherListeners(t *testing.T) {
+	repository := &memoryRepository{result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: portConfig(8765)}}
+	runtime := &fakeRuntime{isPortFree: true, busy: map[uint16]bool{8765: true, 8766: true}}
+
+	port, err := command.NewUseFreePort(repository, runtime, conflictOn(8765), &applierFake{}).Handle(context.Background())
+
+	if err != nil || port != 8769 {
+		t.Fatalf("port %d, err %v", port, err)
 	}
 }
 

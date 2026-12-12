@@ -71,6 +71,8 @@ type Dependencies struct {
 	Console    *routers.Console
 	// MiniApp, when set, is the route set of the Mini App listener that running mode starts while the settings switch it on.
 	MiniApp *routers.MiniApp
+	// ExternalMCP, when set, is served on its own listener while the settings switch the external gateway on.
+	ExternalMCP ExternalGateway
 	// Conversation connects the allowed Telegram messages to the brain in running mode.
 	Conversation Conversation
 	// Sync, when set, runs next to the conversation for as long as running mode lasts, whether or not Telegram connects.
@@ -205,6 +207,7 @@ func (supervisor *Supervisor) runRunning(ctx context.Context, config settingsdom
 	slog.InfoContext(ctx, "running mode ready", "address", address, "brain_agent", config.Brain.Agent)
 
 	defer supervisor.startMiniApp(ctx, config)()
+	defer supervisor.startExternalMCP(ctx, config)()
 
 	// 2. 待辦同步與 Telegram 無關，running 模式一開始就啟動
 	if supervisor.Sync != nil {

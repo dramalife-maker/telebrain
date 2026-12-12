@@ -448,3 +448,25 @@ func Test_SaveConfig_Handle_CoworkerGroups(t *testing.T) {
 		t.Fatalf("kept %+v %v, trusted %+v %v", kept, keptErr, trusted, trustedErr)
 	}
 }
+
+// Feature: 外部 MCP 入口的設定儲存
+//
+//	Scenario: 舊頁面儲存時沒帶 mcp_gateway，沿用儲存值（external-mcp-gateway: Gateway listener is separate and off by default）
+//	  Given 已開啟外部入口的設定
+//	  When 儲存一份沒帶與一份帶關閉的 mcp_gateway
+//	  Then 前者保留，後者關閉
+func Test_SaveConfig_Handle_KeepsTheMCPGatewayBlock_WhenOmitted(t *testing.T) {
+	stored := buildValidConfig()
+	stored.MCPGateway = settingsdomain.MCPGatewayConfig{Enabled: true, Port: 9000, AllowedHosts: []string{"a.ts.net"}}
+	repository := &memoryRepository{result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: stored}}
+	handler := command.NewSaveConfig(repository, &fakeRuntime{isPortFree: true})
+
+	omittedErr := handler.Handle(context.Background(), dto.SaveConfigInput{Config: buildValidConfig()})
+	omitted := repository.saved.MCPGateway
+	givenErr := handler.Handle(context.Background(), dto.SaveConfigInput{Config: buildValidConfig(), HasMCPGateway: true})
+	given := repository.saved.MCPGateway
+
+	if omittedErr != nil || givenErr != nil || !omitted.Enabled || omitted.Port != 9000 || len(omitted.AllowedHosts) != 1 || given.Enabled || given.Port != 8768 {
+		t.Fatalf("omitted %+v, given %+v (errors %v %v)", omitted, given, omittedErr, givenErr)
+	}
+}

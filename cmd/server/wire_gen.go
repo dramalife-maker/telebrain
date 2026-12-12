@@ -21,6 +21,7 @@ import (
 	query6 "telebrain/application/followup/query"
 	command10 "telebrain/application/inbox/command"
 	query12 "telebrain/application/inbox/query"
+	query18 "telebrain/application/mcpclient/query"
 	command3 "telebrain/application/memory/command"
 	query3 "telebrain/application/memory/query"
 	"telebrain/application/modelcatalog"
@@ -50,6 +51,7 @@ import (
 	"telebrain/controllers/followup"
 	"telebrain/controllers/hometopics"
 	mcp2 "telebrain/controllers/mcp"
+	"telebrain/controllers/mcpclient"
 	"telebrain/controllers/memory"
 	"telebrain/controllers/models"
 	"telebrain/controllers/onboarding"
@@ -74,6 +76,7 @@ import (
 	followup2 "telebrain/domain/followup"
 	heartbeat2 "telebrain/domain/heartbeat"
 	inbox2 "telebrain/domain/inbox"
+	mcpclient2 "telebrain/domain/mcpclient"
 	memory2 "telebrain/domain/memory"
 	modelcatalog2 "telebrain/domain/modelcatalog"
 	onboarding3 "telebrain/domain/onboarding"
@@ -283,7 +286,8 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	getTypeCatalog := query9.NewGetTypeCatalog(todoTypeRepository, connectorRepository)
 	featureSwitch := query10.NewFeatureSwitch(settingsRepository)
 	readAdvice := query12.NewReadAdvice(awaitingAdvice, inboxAdviceRepository)
-	todoTools := mcp.NewTodoTools(createTodo, updateTodo, setTodoStatus, getTodo, listTodosByStatus, listCompletedTodos, getTypeCatalog, featureSwitch, readAdvice)
+	mcpClientRepository := repository.NewMCPClientRepository(db)
+	todoTools := mcp.NewTodoTools(createTodo, updateTodo, setTodoStatus, getTodo, listTodosByStatus, listCompletedTodos, getTypeCatalog, featureSwitch, readAdvice, mcpClientRepository)
 	messageTools := provideMessageTools(relayRelay, settingsReader)
 	memoryTools := mcp.NewMemoryTools(addMemory, updateMemory, removeMemory, listVisibleMemories, listActiveMemories, memoryNotifier, v)
 	editSchedule := command6.NewEditSchedule(scheduleRepository, settingsReader, hub, v)
@@ -380,15 +384,19 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	manageSkills := command15.NewManageSkills(agents, files)
 	agenthomeController := agenthome2.NewController(agents, saveMemory, manageSkills)
 	selfupdateController := selfupdate.NewController(manager)
+	listClients := query18.NewListClients(mcpClientRepository)
+	manageClients := provideManageMCPClients(mcpClientRepository)
+	mcpclientController := mcpclient.NewController(listClients, manageClients)
 	sendToken, err := provideSendToken()
 	if err != nil {
 		cleanup2()
 		cleanup()
 		return nil, nil, err
 	}
-	extras := provideConsoleExtras(followupController, calendarController, heartbeatController, changelogController, modelsController, brainController, portcheckController, scheduledraftController, setupController, onboardingController, featureSwitch, hometopicsController, agenthomeController, selfupdateController, sendToken)
+	extras := provideConsoleExtras(followupController, calendarController, heartbeatController, changelogController, modelsController, brainController, portcheckController, scheduledraftController, setupController, onboardingController, featureSwitch, hometopicsController, agenthomeController, selfupdateController, mcpclientController, sendToken)
 	console := routers.NewConsole(controller, statusController, eventsController, todoController, todotypeController, todosyncController, memoryController, projectController, scheduleController, sessionController, mcpController, viewsController, logsController, userclientController, inboxController, testticksController, extras, state)
 	miniApp := provideMiniApp(console)
+	mcpgatewayService := provideExternalGateway(todoTools, memoryTools, generalTools, mcpClientRepository)
 	coworkerQuestionRepository := repository.NewCoworkerQuestionRepository(db)
 	coworkerSetup := provideCoworkerSetup(coworkerQuestionRepository, runRegistry, deleteSession, addMemory)
 	supervisorConversation := provideConversation(conversationService, turnLog, topicRecord, coworkerSetup)
@@ -401,7 +409,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	interestFeedFlagRepository := repository.NewInterestFeedFlagRepository(db)
 	seedInterestFeed := command6.NewSeedInterestFeed(interestFeedFlagRepository, createSchedule)
 	writer := provideOutput()
-	supervisorDependencies := provideSupervisorDependencies(settingsRepository, state, applyGate, console, miniApp, supervisorConversation, todosyncService, userclientService, inboxService, seedInterestFeed, getBrainInfo, telegramBaseURL, writer)
+	supervisorDependencies := provideSupervisorDependencies(settingsRepository, state, applyGate, console, miniApp, mcpgatewayService, supervisorConversation, todosyncService, userclientService, inboxService, seedInterestFeed, getBrainInfo, telegramBaseURL, writer)
 	supervisorSupervisor := provideSupervisor(supervisorDependencies)
 	watcher := provideEventWatcher(hub, state, brainController, onboardingController, manager, options)
 	app := NewApp(supervisorSupervisor, state, watcher, manager)
@@ -416,7 +424,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 var (
 	// DatabaseSet provides the SQLite connection and the repositories on it.
 	DatabaseSet = wire.NewSet(
-		provideDatabase, repository.NewSettingsRepository, wire.Bind(new(settings2.Repository), new(*repository.SettingsRepository)), wire.Bind(new(settings2.UserClientStore), new(*repository.SettingsRepository)), repository.NewTodoRepository, wire.Bind(new(todo2.Repository), new(*repository.TodoRepository)), wire.Bind(new(inbox2.TodoFinder), new(*repository.TodoRepository)), repository.NewTodoTypeRepository, wire.Bind(new(todo2.TypeRepository), new(*repository.TodoTypeRepository)), repository.NewConnectorRepository, wire.Bind(new(todo2.ConnectorReader), new(*repository.ConnectorRepository)), repository.NewMemoryRepository, wire.Bind(new(query12.SavedMemories), new(*repository.MemoryRepository)), wire.Bind(new(query12.AllMemories), new(*repository.MemoryRepository)), wire.Bind(new(memory2.Repository), new(*repository.MemoryRepository)), repository.NewScheduleRepository, wire.Bind(new(schedule2.Repository), new(*repository.ScheduleRepository)), repository.NewInterestFeedFlagRepository, wire.Bind(new(schedule2.SeedFlag), new(*repository.InterestFeedFlagRepository)), repository.NewFollowupRepository, repository.NewHeartbeatNoticeRepository, wire.Bind(new(heartbeat2.NoticeStore), new(*repository.HeartbeatNoticeRepository)), repository.NewHeartbeatSource, wire.Bind(new(heartbeat2.Source), new(*repository.HeartbeatSource)), repository.NewModelCatalogRepository, wire.Bind(new(modelcatalog2.Repository), new(*repository.ModelCatalogRepository)), wire.Bind(new(followup2.Repository), new(*repository.FollowupRepository)), repository.NewSyncRepository, wire.Bind(new(todosync3.ConnectorStore), new(*repository.SyncRepository)), wire.Bind(new(todosync3.SettingsStore), new(*repository.SyncRepository)), wire.Bind(new(todosync3.LinkStore), new(*repository.SyncRepository)), wire.Bind(new(todosync3.OptionStore), new(*repository.SyncRepository)), repository.NewDownloadRepository, wire.Bind(new(attachment.Repository), new(*repository.DownloadRepository)), repository.NewAuditRepository, wire.Bind(new(audit.Repository), new(*repository.AuditRepository)), repository.NewProjectRepository, wire.Bind(new(project2.Repository), new(*repository.ProjectRepository)), repository.NewSessionRepository, wire.Bind(new(session2.Repository), new(*repository.SessionRepository)),
+		provideDatabase, repository.NewSettingsRepository, wire.Bind(new(settings2.Repository), new(*repository.SettingsRepository)), wire.Bind(new(settings2.UserClientStore), new(*repository.SettingsRepository)), repository.NewMCPClientRepository, wire.Bind(new(mcpclient2.Repository), new(*repository.MCPClientRepository)), wire.Bind(new(mcp.ExternalClients), new(*repository.MCPClientRepository)), repository.NewTodoRepository, wire.Bind(new(todo2.Repository), new(*repository.TodoRepository)), wire.Bind(new(inbox2.TodoFinder), new(*repository.TodoRepository)), repository.NewTodoTypeRepository, wire.Bind(new(todo2.TypeRepository), new(*repository.TodoTypeRepository)), repository.NewConnectorRepository, wire.Bind(new(todo2.ConnectorReader), new(*repository.ConnectorRepository)), repository.NewMemoryRepository, wire.Bind(new(query12.SavedMemories), new(*repository.MemoryRepository)), wire.Bind(new(query12.AllMemories), new(*repository.MemoryRepository)), wire.Bind(new(memory2.Repository), new(*repository.MemoryRepository)), repository.NewScheduleRepository, wire.Bind(new(schedule2.Repository), new(*repository.ScheduleRepository)), repository.NewInterestFeedFlagRepository, wire.Bind(new(schedule2.SeedFlag), new(*repository.InterestFeedFlagRepository)), repository.NewFollowupRepository, repository.NewHeartbeatNoticeRepository, wire.Bind(new(heartbeat2.NoticeStore), new(*repository.HeartbeatNoticeRepository)), repository.NewHeartbeatSource, wire.Bind(new(heartbeat2.Source), new(*repository.HeartbeatSource)), repository.NewModelCatalogRepository, wire.Bind(new(modelcatalog2.Repository), new(*repository.ModelCatalogRepository)), wire.Bind(new(followup2.Repository), new(*repository.FollowupRepository)), repository.NewSyncRepository, wire.Bind(new(todosync3.ConnectorStore), new(*repository.SyncRepository)), wire.Bind(new(todosync3.SettingsStore), new(*repository.SyncRepository)), wire.Bind(new(todosync3.LinkStore), new(*repository.SyncRepository)), wire.Bind(new(todosync3.OptionStore), new(*repository.SyncRepository)), repository.NewDownloadRepository, wire.Bind(new(attachment.Repository), new(*repository.DownloadRepository)), repository.NewAuditRepository, wire.Bind(new(audit.Repository), new(*repository.AuditRepository)), repository.NewProjectRepository, wire.Bind(new(project2.Repository), new(*repository.ProjectRepository)), repository.NewSessionRepository, wire.Bind(new(session2.Repository), new(*repository.SessionRepository)),
 	)
 
 	// MemorySet provides the long-term memory use cases and their controller.
@@ -454,7 +462,7 @@ var (
 	)
 
 	// MCPSet provides the MCP todo tools and the guarded endpoint.
-	MCPSet = wire.NewSet(mcp.NewTodoTools, provideMessageTools, mcp.NewMemoryTools, mcp.NewScheduleTools, mcp.NewRunRegistry, wire.Bind(new(mcp2.RunTokens), new(*mcp.RunRegistry)), wire.Bind(new(scheduler.RunTokens), new(*mcp.RunRegistry)), provideGeneralTools, mcp.NewHandler, mcp2.NewController)
+	MCPSet = wire.NewSet(mcp.NewTodoTools, provideMessageTools, mcp.NewMemoryTools, mcp.NewScheduleTools, mcp.NewRunRegistry, wire.Bind(new(mcp2.RunTokens), new(*mcp.RunRegistry)), wire.Bind(new(scheduler.RunTokens), new(*mcp.RunRegistry)), provideGeneralTools, mcp.NewHandler, mcp2.NewController, provideExternalGateway)
 
 	// SettingsSet provides the settings use cases and their controller.
 	SettingsSet = wire.NewSet(query.NewGetConfig, provideSaveConfig, command.NewApplyConfig, command.NewStartSetup, settings.NewController)
@@ -490,7 +498,7 @@ var (
 	ConsoleSet = wire.NewSet(
 		provideScheduleDrafter, scheduledraft.NewDraftSchedule, scheduledraft2.NewController, query14.NewGetCalendar, calendar.NewController, provideHeartbeatController,
 		provideChangelogController,
-		provideModelLister, wire.Bind(new(modelcatalog2.CLIReader), new(*agent.ModelLister)), modelcatalog.NewListModels, modelcatalog.NewToggleModel, models.NewController, query15.NewGetBrainInfo, brain.NewController, portcheck.NewController, provideBrainProber, wire.Bind(new(settings2.BrainProbe), new(*agent.Prober)), query.NewListBrainProfiles, query.NewGetBrainHandshake, provideChatDetector, wire.Bind(new(settings2.ChatDetector), new(*telegram.ChatDetector)), query.NewListSetupChats, query.NewGetAssistantName, command.NewUseFreePort, command.NewSaveInboxWatch, provideAutoStartReader, query16.NewGetChecklist, repository.NewDismissalRepository, wire.Bind(new(onboarding3.DismissalRepository), new(*repository.DismissalRepository)), query16.NewGetDismissal, command14.NewDismissChecklist, onboarding.NewController, setup.NewController, provideConsoleExtras,
+		provideModelLister, wire.Bind(new(modelcatalog2.CLIReader), new(*agent.ModelLister)), modelcatalog.NewListModels, modelcatalog.NewToggleModel, models.NewController, query15.NewGetBrainInfo, brain.NewController, portcheck.NewController, provideBrainProber, wire.Bind(new(settings2.BrainProbe), new(*agent.Prober)), query.NewListBrainProfiles, query.NewGetBrainHandshake, provideChatDetector, wire.Bind(new(settings2.ChatDetector), new(*telegram.ChatDetector)), query.NewListSetupChats, query.NewGetAssistantName, command.NewUseFreePort, command.NewSaveInboxWatch, provideAutoStartReader, query16.NewGetChecklist, repository.NewDismissalRepository, wire.Bind(new(onboarding3.DismissalRepository), new(*repository.DismissalRepository)), query16.NewGetDismissal, command14.NewDismissChecklist, onboarding.NewController, setup.NewController, query18.NewListClients, provideManageMCPClients, mcpclient.NewController, provideConsoleExtras,
 	)
 
 	// UpdateSet provides the update of the tray build and its API.

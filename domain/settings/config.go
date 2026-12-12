@@ -44,16 +44,18 @@ func (profile *ProfileName) UnmarshalJSON(data []byte) error {
 
 // Config is the full runtime configuration; its JSON form is the settings API contract.
 type Config struct {
-	Chat      ChatConfig             `json:"chat"`
-	MCP       MCPConfig              `json:"mcp"`
-	Brain     BrainConfig            `json:"brain"`
-	Scheduler SchedulerConfig        `json:"scheduler"`
-	Inbox     InboxConfig            `json:"inbox"`
-	Heartbeat HeartbeatConfig        `json:"heartbeat"`
-	Features  FeaturesConfig         `json:"features"`
-	MiniApp   MiniAppConfig          `json:"miniapp"`
-	Providers []ProviderConfig       `json:"providers"`
-	Agents    map[string]AgentConfig `json:"agents"`
+	Chat      ChatConfig      `json:"chat"`
+	MCP       MCPConfig       `json:"mcp"`
+	Brain     BrainConfig     `json:"brain"`
+	Scheduler SchedulerConfig `json:"scheduler"`
+	Inbox     InboxConfig     `json:"inbox"`
+	Heartbeat HeartbeatConfig `json:"heartbeat"`
+	Features  FeaturesConfig  `json:"features"`
+	MiniApp   MiniAppConfig   `json:"miniapp"`
+	// MCPGateway is the listener for outside AI agents.
+	MCPGateway MCPGatewayConfig       `json:"mcp_gateway"`
+	Providers  []ProviderConfig       `json:"providers"`
+	Agents     map[string]AgentConfig `json:"agents"`
 }
 
 // ChatConfig describes the Telegram bot and who may talk to it.
@@ -261,6 +263,38 @@ type MiniAppConfig struct {
 	PublicURL string `json:"public_url"`
 }
 
+// MCPGatewayConfig describes the listener for outside AI agents: a HTTP server on 127.0.0.1:Port that a tunnel
+// publishes under one of AllowedHosts.
+type MCPGatewayConfig struct {
+	Enabled bool   `json:"enabled"`
+	Port    uint16 `json:"port"`
+	// AllowedHosts are the values a request may carry in its Host header, lower case, each with an optional port.
+	AllowedHosts []string `json:"allowed_hosts"`
+}
+
+// DefaultMCPGatewayPort is the port of the external MCP gateway until the operator changes it.
+const DefaultMCPGatewayPort uint16 = 8768
+
+func newDefaultMCPGateway() MCPGatewayConfig {
+	return MCPGatewayConfig{Port: DefaultMCPGatewayPort, AllowedHosts: []string{}}
+}
+
+// IsOtherListenerPort reports whether a listener besides the main one is set to port.
+func (config Config) IsOtherListenerPort(port uint16) bool {
+	return port == config.MiniApp.Port || port == config.MCPGateway.Port
+}
+
+// NormalizeAllowedHosts is the hosts trimmed and lower cased, without blanks and repeats, in their order.
+func NormalizeAllowedHosts(hosts []string) []string {
+	cleaned := []string{}
+	for _, host := range hosts {
+		if host = strings.ToLower(strings.TrimSpace(host)); host != "" && !slices.Contains(cleaned, host) {
+			cleaned = append(cleaned, host)
+		}
+	}
+	return cleaned
+}
+
 // DefaultMiniAppPort is the port of the Mini App listener until the operator changes it.
 const DefaultMiniAppPort uint16 = 8767
 
@@ -269,14 +303,15 @@ var defaultDigestTimes = []string{"12:30", "20:00"}
 // NewFirstRunConfig returns the template shown before any settings exist.
 func NewFirstRunConfig() Config {
 	return Config{
-		Chat:      newDefaultChat(),
-		MCP:       newDefaultMCP(),
-		Brain:     newDefaultBrain(),
-		Scheduler: newDefaultScheduler(),
-		Inbox:     newDefaultInbox(),
-		Heartbeat: newFirstRunHeartbeat(),
-		MiniApp:   newDefaultMiniApp(),
-		Providers: DefaultProviders(),
+		Chat:       newDefaultChat(),
+		MCP:        newDefaultMCP(),
+		Brain:      newDefaultBrain(),
+		Scheduler:  newDefaultScheduler(),
+		Inbox:      newDefaultInbox(),
+		Heartbeat:  newFirstRunHeartbeat(),
+		MiniApp:    newDefaultMiniApp(),
+		MCPGateway: newDefaultMCPGateway(),
+		Providers:  DefaultProviders(),
 		Agents: map[string]AgentConfig{
 			"claude-code": {ProviderID: 1, Enabled: true},
 		},
@@ -427,7 +462,7 @@ func (config *Config) UnmarshalJSON(data []byte) error {
 	type plain Config
 	decoded := plain{
 		Chat: newDefaultChat(), MCP: newDefaultMCP(), Brain: newDefaultBrain(),
-		Scheduler: newDefaultScheduler(), Inbox: newDefaultInbox(), Heartbeat: newDefaultHeartbeat(), MiniApp: newDefaultMiniApp(),
+		Scheduler: newDefaultScheduler(), Inbox: newDefaultInbox(), Heartbeat: newDefaultHeartbeat(), MiniApp: newDefaultMiniApp(), MCPGateway: newDefaultMCPGateway(),
 	}
 	if err := decodeStrict(data, &decoded); err != nil {
 		return err
@@ -508,6 +543,17 @@ func (heartbeat *HeartbeatConfig) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*heartbeat = HeartbeatConfig(decoded)
+	return nil
+}
+
+// UnmarshalJSON decodes strictly, taking defaults for omitted fields.
+func (gateway *MCPGatewayConfig) UnmarshalJSON(data []byte) error {
+	type plain MCPGatewayConfig
+	decoded := plain(newDefaultMCPGateway())
+	if err := decodeStrict(data, &decoded); err != nil {
+		return err
+	}
+	*gateway = MCPGatewayConfig(decoded)
 	return nil
 }
 

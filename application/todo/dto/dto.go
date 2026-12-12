@@ -12,6 +12,8 @@ const (
 	SourceInboxAdvice = "inbox_advice"
 	// SourceInboxCandidate is a todo made from a message of the inbox digest.
 	SourceInboxCandidate = "inbox_candidate"
+	// SourceExternalMCP is a todo added by an outside AI client; its content is untrusted.
+	SourceExternalMCP = "external_mcp"
 )
 
 // ManualSourceDetail is the source text stored for console-created todos.
@@ -25,7 +27,7 @@ type InboxCandidateSource struct {
 	MessageID int64
 }
 
-// Source says where a new todo came from. At most one kind applies, in this order: Manual, AdviceID, InboxCandidate, ChatID.
+// Source says where a new todo came from. At most one kind applies, in this order: Manual, AdviceID, InboxCandidate, ExternalClientID, ChatID.
 type Source struct {
 	// Manual marks a todo written from the console.
 	Manual bool
@@ -33,6 +35,8 @@ type Source struct {
 	AdviceID *int64
 	// InboxCandidate is the digest candidate the todo was added from.
 	InboxCandidate *InboxCandidateSource
+	// ExternalClientID is the external MCP client that added the todo.
+	ExternalClientID *int64
 	// ChatID and ThreadID identify the chat a todo was created in; both are trimmed, blank counts as absent.
 	ChatID   string
 	ThreadID string

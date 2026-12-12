@@ -63,6 +63,11 @@
     "port": 8767,
     "public_url": ""
   },
+  "mcp_gateway": {
+    "enabled": false,
+    "port": 8768,
+    "allowed_hosts": []
+  },
   "providers": [
     { "id": 1, "kind": "claude-code", "name": "Claude Code", "command": "", "args": null, "env": {} },
     { "id": 2, "kind": "cursor", "name": "Cursor", "command": "", "args": null, "env": {} },

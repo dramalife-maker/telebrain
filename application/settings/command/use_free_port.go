@@ -45,7 +45,9 @@ func (command *UseFreePort) Handle(ctx context.Context) (uint16, error) {
 		return 0, ErrNoPortConflict
 	}
 	config := stored.Config
-	port, found := settingsdomain.FirstFreePort(func(port uint16) bool { return port != config.MiniApp.Port && command.runtime.IsPortAvailable(port) })
+	port, found := settingsdomain.FirstFreePort(func(port uint16) bool {
+		return !config.IsOtherListenerPort(port) && command.runtime.IsPortAvailable(port)
+	})
 	if !found {
 		return 0, ErrNoFreePort
 	}

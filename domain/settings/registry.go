@@ -452,6 +452,25 @@ var ownerAliases = Setting{
 	},
 }
 
+const allowedHostsKey = "mcp_gateway.allowed_hosts"
+
+// allowedHosts is the list of hosts of the external MCP gateway; an empty list has no row.
+var allowedHosts = Setting{
+	Key: allowedHostsKey, Default: `[]`,
+	apply: func(config *Config, value json.RawMessage) error {
+		var hosts []string
+		if err := json.Unmarshal(value, &hosts); err != nil || hosts == nil {
+			return &SettingError{Key: allowedHostsKey, Reason: "儲存值不是文字清單"}
+		}
+		config.MCPGateway.AllowedHosts = NormalizeAllowedHosts(hosts)
+		return nil
+	},
+	encode: func(config Config) (string, bool, error) {
+		hosts := NormalizeAllowedHosts(config.MCPGateway.AllowedHosts)
+		return marshal(hosts), len(hosts) > 0, nil
+	},
+}
+
 var registry = []Setting{
 	stringSetting("chat.token", "", true, func(config *Config) *string { return &config.Chat.Token }),
 	integerSetting("chat.group_id", int64(0), math.MinInt64, math.MaxInt64, func(config *Config) *int64 { return &config.Chat.GroupID }),
@@ -493,6 +512,9 @@ var registry = []Setting{
 	boolSetting("miniapp.enabled", false, func(config *Config) *bool { return &config.MiniApp.Enabled }),
 	integerSetting("miniapp.port", DefaultMiniAppPort, 1, math.MaxUint16, func(config *Config) *uint16 { return &config.MiniApp.Port }),
 	stringSetting("miniapp.public_url", "", false, func(config *Config) *string { return &config.MiniApp.PublicURL }),
+	boolSetting("mcp_gateway.enabled", false, func(config *Config) *bool { return &config.MCPGateway.Enabled }),
+	integerSetting("mcp_gateway.port", DefaultMCPGatewayPort, 1, math.MaxUint16, func(config *Config) *uint16 { return &config.MCPGateway.Port }),
+	allowedHosts,
 	boolSetting(KeyUserClientConfigured, true, func(config *Config) *bool { return &config.Inbox.UserClientConfigured }),
 	flagOutsideConfig(KeyOnboardingDismissed),
 	flagOutsideConfig(KeyInterestFeedSeeded),

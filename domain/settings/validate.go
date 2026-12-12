@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"telebrain/domain/agent"
+	"telebrain/domain/mcpclient"
 	"telebrain/domain/memory"
 )
 
@@ -63,7 +64,9 @@ func (config Config) ValidateForSave(options SaveOptions) []FieldError {
 	check("mcp.token", strings.TrimSpace(config.MCP.Token) == "", "MCP token 不得為空")
 	check("mcp.token", strings.HasPrefix(strings.TrimSpace(config.MCP.Token), ReservedTokenPrefix), "MCP token 不得以 "+ReservedTokenPrefix+" 開頭（保留給短命 agent 的執行 token）")
 	check("mcp.port", config.MCP.Port == 0, "port 不得為 0（0 表示由 OS 指派，不適用於固定服務）")
+	check("mcp.token", strings.HasPrefix(strings.TrimSpace(config.MCP.Token), mcpclient.TokenPrefix), "MCP token 不得以 "+mcpclient.TokenPrefix+" 開頭（保留給外部 AI 的 token）")
 	errors = append(errors, config.checkMiniApp()...)
+	errors = append(errors, config.checkMCPGateway()...)
 	check("scheduler.poll_interval_seconds", config.Scheduler.PollIntervalSeconds == 0, "poll_interval_seconds 不得為 0")
 	check("scheduler.max_lateness_minutes", config.Scheduler.MaxLatenessMinutes == 0, "max_lateness_minutes 不得為 0")
 	check("brain.session_reset_after_hours", config.Brain.SessionResetAfterHours == 0, "session_reset_after_hours 不得為 0")
@@ -111,6 +114,30 @@ func (config Config) checkMiniApp() []FieldError {
 	isBotSet := strings.TrimSpace(config.Chat.Token) != "" && config.Chat.AdminID != 0
 	if miniApp.Enabled && (strings.TrimSpace(miniApp.PublicURL) == "" || !isBotSet) {
 		fieldErrors = append(fieldErrors, FieldError{Field: "miniapp.enabled", Message: MiniAppEnableMessage})
+	}
+	return fieldErrors
+}
+
+// checkMCPGateway checks the mcp_gateway block: the port, the form of each host and, while enabled, that there is one.
+func (config Config) checkMCPGateway() []FieldError {
+	var fieldErrors []FieldError
+	refuse := func(field, message string) {
+		fieldErrors = append(fieldErrors, FieldError{Field: field, Message: message})
+	}
+	gateway := config.MCPGateway
+	switch {
+	case gateway.Port < minMiniAppPort:
+		refuse("mcp_gateway.port", fmt.Sprintf("port 必須在 %d 到 65535 之間", minMiniAppPort))
+	case gateway.Port == config.MCP.Port:
+		refuse("mcp_gateway.port", "port 不得與 mcp.port 相同")
+	case gateway.Port == config.MiniApp.Port:
+		refuse("mcp_gateway.port", "port 不得與 miniapp.port 相同")
+	}
+	hosts := NormalizeAllowedHosts(gateway.AllowedHosts)
+	if index := slices.IndexFunc(hosts, func(host string) bool { return strings.ContainsAny(host, "/@?# \t") }); index >= 0 {
+		refuse(allowedHostsKey, fmt.Sprintf("「%s」不是主機名稱：只填主機，可帶 :port", hosts[index]))
+	} else if gateway.Enabled && len(hosts) == 0 {
+		refuse(allowedHostsKey, "啟用外部 MCP 入口需要至少一個對外主機名稱")
 	}
 	return fieldErrors
 }

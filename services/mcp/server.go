@@ -72,7 +72,12 @@ func NewHandler(todos *TodoTools, messages *MessageTools, memories *MemoryTools,
 type toolServer struct {
 	server *sdkmcp.Server
 	allow  func(name string) bool
+	// markFailures sets isError on an answer that starts with failurePrefix.
+	markFailures bool
 }
+
+// failurePrefix starts the answer of a tool that did not do what it was asked.
+const failurePrefix = "錯誤："
 
 func allowOnly(names []string) func(string) bool {
 	return func(name string) bool { return slices.Contains(names, name) }
@@ -442,7 +447,8 @@ func register[Arguments any](
 					return textResult(fmt.Sprintf("錯誤：參數格式不正確：%v", err), true), nil
 				}
 			}
-			return textResult(run(ctx, arguments), false), nil
+			answer := run(ctx, arguments)
+			return textResult(answer, server.markFailures && strings.HasPrefix(answer, failurePrefix)), nil
 		},
 	)
 }

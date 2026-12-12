@@ -14,6 +14,7 @@ import (
 	inboxctrl "telebrain/controllers/inbox"
 	logsctrl "telebrain/controllers/logs"
 	mcpctrl "telebrain/controllers/mcp"
+	mcpclientctrl "telebrain/controllers/mcpclient"
 	memoryctrl "telebrain/controllers/memory"
 	"telebrain/controllers/middleware"
 	modelsctrl "telebrain/controllers/models"
@@ -74,6 +75,7 @@ type Extras struct {
 	HomeTopics    *hometopicsctrl.Controller
 	Agents        *agenthomectrl.Controller
 	Updates       *selfupdatectrl.Controller
+	MCPClients    *mcpclientctrl.Controller
 }
 
 // Console registers the console, settings and MCP routes.
@@ -306,6 +308,14 @@ func (console *Console) Register(app *fiber.App) {
 		settings.Post("/setup/detect", handler.BodyHandler(console.extras.Setup.Detect, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 		settings.Post("/setup/use-free-port", handler.EmptyHandler(console.extras.Setup.UseFreePort))
 		settings.Put("/setup/inbox", handler.BodyHandler(console.extras.Setup.SaveInbox, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+
+		if clients := console.extras.MCPClients; clients != nil {
+			settings.Get("/mcp-clients", handler.ResponseHandler(clients.List))
+			settings.Post("/mcp-clients", handler.BodyHandler(clients.Create, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+			settings.Patch("/mcp-clients/:id", handler.BodyHandler(clients.Update, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+			settings.Post("/mcp-clients/:id/rotate", handler.ResponseHandler(clients.Rotate))
+			settings.Delete("/mcp-clients/:id", handler.ResponseHandler(clients.Delete))
+		}
 
 		if updates := console.extras.Updates; updates != nil {
 			settings.Get("/update", handler.ResponseHandler(updates.Get))
