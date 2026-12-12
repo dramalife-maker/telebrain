@@ -20,8 +20,8 @@ const (
 	// NewFileHeading is the first line of a checklist file the add tool creates.
 	NewFileHeading = "# Heartbeat"
 
-	promptPreamble = "[heartbeat] 這是定時心跳，不是使用者訊息。嚴格依照下列 HEARTBEAT.md 清單逐項檢查並處理；" +
-		"不要推測或重做先前對話中的舊任務。若沒有任何事項需要回報或處理，只回覆 HEARTBEAT_OK。"
+	// promptPreamble starts the prompt of a checklist turn; what the run is and its silent exit open the run before it.
+	promptPreamble = "[heartbeat] 嚴格依照下列 HEARTBEAT.md 清單逐項檢查並處理。"
 )
 
 // IsEmptyChecklist reports whether a checklist file has nothing to check: it is empty or blank, or every line is a

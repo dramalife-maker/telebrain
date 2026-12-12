@@ -96,14 +96,17 @@ func Test_ChecklistAddListRemove(t *testing.T) {
 
 // Feature: 心跳提示
 //
-//	Scenario: 心跳 prompt 以 [heartbeat] 開頭，後接清單原文（go-heartbeat-followups: Heartbeat parity）
+//	Scenario: 心跳 prompt 以 [heartbeat] 開頭，要求照清單逐項處理，後接清單原文；HEARTBEAT_OK 的出口由 run 的開場說，這裡不再說（go-heartbeat-followups: Heartbeat parity）
 //	  Given 一份清單
 //	  When 組出 prompt
-//	  Then 以「[heartbeat] 」開頭、要求沒有事項時只回覆 HEARTBEAT_OK、結尾為清單
+//	  Then 以「[heartbeat] 」開頭、要求嚴格照清單逐項處理、不含 HEARTBEAT_OK、結尾為清單
+//
+// spectra-scenario: heartbeat / File with content is embedded in the prompt
 func Test_BuildPrompt(t *testing.T) {
 	prompt := heartbeat.BuildPrompt("- check mail\n")
 
-	if !strings.HasPrefix(prompt, "[heartbeat] ") || !strings.Contains(prompt, "只回覆 HEARTBEAT_OK") || !strings.HasSuffix(prompt, "\n\n- check mail\n") {
+	if !strings.HasPrefix(prompt, "[heartbeat] ") || !strings.Contains(prompt, "嚴格依照下列 HEARTBEAT.md 清單逐項檢查並處理") ||
+		strings.Contains(prompt, heartbeat.Token) || !strings.HasSuffix(prompt, "\n\n- check mail\n") {
 		t.Fatalf("prompt = %q", prompt)
 	}
 }
