@@ -260,7 +260,7 @@ tests:
 ---
 ### Requirement: Each client sees only its whitelisted tools
 
-The system SHALL define `ExternalTools()` as `memory_list`, `memory_get`, `memory_search`, `mytodo_list`, `mytodo_get`, `mytodo_completed`, `mytodo_add` and `datetime_now`. The tools offered to a client SHALL be the intersection of its stored tool names and `ExternalTools()`; a client with no stored tools SHALL be offered none. The memory tools SHALL return only unexpired global memories whose tag is one of the client's stored memory tags, never a habit memory and never a chat-scoped memory; a client with no stored tags SHALL read no memories. Calling a tool the client is not offered SHALL be recorded with outcome `denied`.
+The system SHALL define `ExternalTools()` as `memory_list`, `memory_get`, `memory_search`, `mytodo_list`, `mytodo_get`, `mytodo_completed`, `mytodo_add` and `datetime_now`. The tools offered to a client SHALL be the intersection of its stored tool names and `ExternalTools()`; a client with no stored tools SHALL be offered none. The memory tools SHALL return every unexpired global memory whatever its tag, never a habit memory and never a chat-scoped memory. Calling a tool the client is not offered SHALL be recorded with outcome `denied`.
 
 #### Scenario: Stored names outside the cap are not offered
 
@@ -269,100 +269,39 @@ The system SHALL define `ExternalTools()` as `memory_list`, `memory_get`, `memor
 
 #### Scenario: Memory scope of a client
 
-- **WHEN** a client with tag `共享` lists, searches and gets memories
-- **THEN** only global unexpired memories tagged `共享` appear, and a chat-scoped memory, a global memory with another tag and a habit memory do not
-
-#### Scenario: No tags reads nothing
-
-- **WHEN** a client with no stored tags calls `memory_list`
-- **THEN** the result says there are no memories
+- **WHEN** a client offered the memory tools lists, searches and gets memories
+- **THEN** global unexpired memories of every tag appear, and a chat-scoped memory and a habit memory do not
 
 
 <!-- @trace
-source: external-mcp-gateway
+source: external-todo-include-inbox
 updated: 2026-12-13
 code:
   - AGENTS.md
   - CHANGELOG.md
   - README.md
+  - application/mcpclient/command/manage_clients.go
   - application/mcpclient/query/list_shareable_tags.go
-  - application/settings/command/save_config.go
-  - application/settings/command/use_free_port.go
-  - application/settings/dto/dto.go
-  - application/todo/command/create_todo.go
-  - application/todo/dto/dto.go
-  - cmd/rdbms/migrate/files/1797300000_create_mcp_gateway_tables.go
-  - cmd/rdbms/migrate/files/schema.sql
-  - cmd/rdbms/migrate/version.go
-  - cmd/server/providers.go
   - cmd/server/wire.go
   - cmd/server/wire_gen.go
   - controllers/mcpclient/controller.go
   - controllers/mcpclient/dto/dto.go
-  - controllers/miniapp/controller.go
-  - controllers/settings/controller.go
-  - controllers/settings/dto/dto.go
-  - controllers/status/controller.go
   - database/repository/mcp_client.go
-  - database/repository/todo.go
-  - docs/design/frontend.md
   - domain/mcpclient/client.go
-  - domain/runtime/runtime.go
-  - domain/settings/config.go
-  - domain/settings/registry.go
-  - domain/settings/testdata/first_run_config.json
-  - domain/settings/validate.go
-  - go.mod
+  - domain/mcpclient/rules.go
   - scripts/test-views.cjs
-  - services/mcp/card.go
+  - services/mcp/coworker.go
   - services/mcp/external.go
-  - services/mcp/external_audit.go
-  - services/mcp/external_todo.go
-  - services/mcp/server.go
   - services/mcp/todo_external.go
   - services/mcp/todo_tools.go
-  - services/mcpgateway/gateway.go
-  - services/mcpgateway/purge.go
-  - services/mcpgateway/service.go
-  - services/supervisor/external_mcp.go
-  - services/supervisor/state.go
-  - services/supervisor/supervisor.go
   - views/css/pages.css
-  - views/index.html
-  - views/js/settings/chat.js
   - views/js/settings/external-ai.js
-  - views/js/settings/form.js
-  - views/js/settings/readfirst.js
-  - views/js/shell/status.js
-  - views/js/shell/url.js
-  - views/mini/app.js
-  - views/mini/sheet.js
 tests:
-  - application/settings/unit_test/command/first_start_port_test.go
-  - application/settings/unit_test/command/save_config_test.go
-  - cmd/rdbms/migrate/mcp_gateway_tables_test.go
   - controllers/mcpclient/controller_test.go
-  - controllers/miniapp/limiter_keys_test.go
-  - controllers/settings/dto/dto_test.go
-  - controllers/status/gateway_test.go
   - database/repository/mcp_client_test.go
-  - domain/mcpclient/token_test.go
-  - domain/settings/config_test.go
-  - domain/settings/mcp_gateway_test.go
-  - domain/settings/registry_test.go
-  - services/mcp/card_test.go
-  - services/mcp/external_audit_test.go
+  - services/conversation/commands_lockdown_test.go
   - services/mcp/external_inbox_test.go
-  - services/mcp/external_instructions_test.go
   - services/mcp/external_test.go
-  - services/mcp/todo_external_test.go
-  - services/mcp/todo_tools_test.go
-  - services/mcpgateway/gateway_test.go
-  - services/mcpgateway/purge_test.go
-  - services/mcpgateway/refusal_log_test.go
-  - services/mcpgateway/refuse_test.go
-  - services/supervisor/external_mcp_limit_test.go
-  - services/supervisor/external_mcp_test.go
 -->
 
 ---
@@ -780,7 +719,7 @@ tests:
 ---
 ### Requirement: Clients are managed from the console
 
-The settings page SHALL offer an "外部 AI 連線" page under the AI group, worded for non-engineers, backed by same-origin console APIs under `/settings/api/mcp-clients` to list, create, edit (enabled, tools, tags), rotate the token of, and delete clients, working whether or not the bot is running. Creating a client or rotating its token SHALL return the full token in that response only and store only its SHA-256 and a 6-character hint; listing SHALL never return a token or a hash. Rotating SHALL make the previous token fail on the next request. A tool name outside `ExternalTools()`, a blank or duplicate name, a name over 40 characters, a tag over 30 characters, the tag `習慣` or more than 10 tags SHALL be refused with 400 naming the problem, writing nothing. Deleting SHALL remove the client's idempotency and call records and the client in one transaction, after a confirmation in the page. The list response SHALL include the existing unexpired global memory tags other than `習慣`. Connecting an AI SHALL be a three-step dialog: choose the AI (Claude, Muse or another name), choose what it can see (memories with chosen tags, the todo list, adding todos; `datetime_now` always), then show the connection URL and the key, each with a copy button, with steps worded for the chosen AI. When `mcp_gateway.allowed_hosts` is empty the page SHALL show a three-step setup checklist whose last step takes the URL the owner pastes, saves its host to `mcp_gateway.allowed_hosts` and turns `mcp_gateway.enabled` on.
+The settings page SHALL offer an "外部 AI 連線" page under the AI group, worded for non-engineers, backed by same-origin console APIs under `/settings/api/mcp-clients` to list, create, edit (enabled, tools), rotate the token of, and delete clients, working whether or not the bot is running. Creating a client or rotating its token SHALL return the full token in that response only and store only its SHA-256 and a 6-character hint; listing SHALL never return a token or a hash. Rotating SHALL make the previous token fail on the next request. A tool name outside `ExternalTools()`, a blank or duplicate name, or a name over 40 characters SHALL be refused with 400 naming the problem, writing nothing. Deleting SHALL remove the client's idempotency and call records and the client in one transaction, after a confirmation in the page. Connecting an AI SHALL be a three-step dialog: choose the AI (Claude, Muse or another name), choose what it can see (memories, the todo list, adding todos; `datetime_now` always), then show the connection URL and the key, each with a copy button, with steps worded for the chosen AI. When `mcp_gateway.allowed_hosts` is empty the page SHALL show a three-step setup checklist whose last step takes the URL the owner pastes, saves its host to `mcp_gateway.allowed_hosts` and turns `mcp_gateway.enabled` on.
 
 #### Scenario: Token is shown once
 
@@ -799,8 +738,8 @@ The settings page SHALL offer an "外部 AI 連線" page under the AI group, wor
 
 #### Scenario: Choices map to tools
 
-- **WHEN** the owner connects Muse choosing memories tagged `共享` and the todo list but not adding todos
-- **THEN** the created client has tools `memory_list`, `memory_get`, `memory_search`, `mytodo_list`, `mytodo_get`, `mytodo_completed` and `datetime_now`, and tag `共享`  
+- **WHEN** the owner connects Muse choosing memories and the todo list but not adding todos
+- **THEN** the created client has tools `memory_list`, `memory_get`, `memory_search`, `mytodo_list`, `mytodo_get`, `mytodo_completed` and `datetime_now`
 
 #### Scenario: Setup checklist saves the host
 
@@ -810,192 +749,38 @@ The settings page SHALL offer an "外部 AI 連線" page under the AI group, wor
 #### Scenario: Remove clears the client's records
 
 - **WHEN** a client with call and idempotency records is deleted
-- **THEN** the client, its tools, tags, call records and idempotency records are gone and other clients' records remain
+- **THEN** the client, its tools, call records and idempotency records are gone and other clients' records remain
 
 
 <!-- @trace
-source: external-mcp-gateway
+source: external-todo-include-inbox
 updated: 2026-12-13
 code:
   - AGENTS.md
   - CHANGELOG.md
   - README.md
+  - application/mcpclient/command/manage_clients.go
   - application/mcpclient/query/list_shareable_tags.go
-  - application/settings/command/save_config.go
-  - application/settings/command/use_free_port.go
-  - application/settings/dto/dto.go
-  - application/todo/command/create_todo.go
-  - application/todo/dto/dto.go
-  - cmd/rdbms/migrate/files/1797300000_create_mcp_gateway_tables.go
-  - cmd/rdbms/migrate/files/schema.sql
-  - cmd/rdbms/migrate/version.go
-  - cmd/server/providers.go
   - cmd/server/wire.go
   - cmd/server/wire_gen.go
   - controllers/mcpclient/controller.go
   - controllers/mcpclient/dto/dto.go
-  - controllers/miniapp/controller.go
-  - controllers/settings/controller.go
-  - controllers/settings/dto/dto.go
-  - controllers/status/controller.go
   - database/repository/mcp_client.go
-  - database/repository/todo.go
-  - docs/design/frontend.md
   - domain/mcpclient/client.go
-  - domain/runtime/runtime.go
-  - domain/settings/config.go
-  - domain/settings/registry.go
-  - domain/settings/testdata/first_run_config.json
-  - domain/settings/validate.go
-  - go.mod
+  - domain/mcpclient/rules.go
   - scripts/test-views.cjs
-  - services/mcp/card.go
+  - services/mcp/coworker.go
   - services/mcp/external.go
-  - services/mcp/external_audit.go
-  - services/mcp/external_todo.go
-  - services/mcp/server.go
   - services/mcp/todo_external.go
   - services/mcp/todo_tools.go
-  - services/mcpgateway/gateway.go
-  - services/mcpgateway/purge.go
-  - services/mcpgateway/service.go
-  - services/supervisor/external_mcp.go
-  - services/supervisor/state.go
-  - services/supervisor/supervisor.go
   - views/css/pages.css
-  - views/index.html
-  - views/js/settings/chat.js
   - views/js/settings/external-ai.js
-  - views/js/settings/form.js
-  - views/js/settings/readfirst.js
-  - views/js/shell/status.js
-  - views/js/shell/url.js
-  - views/mini/app.js
-  - views/mini/sheet.js
 tests:
-  - application/settings/unit_test/command/first_start_port_test.go
-  - application/settings/unit_test/command/save_config_test.go
-  - cmd/rdbms/migrate/mcp_gateway_tables_test.go
   - controllers/mcpclient/controller_test.go
-  - controllers/miniapp/limiter_keys_test.go
-  - controllers/settings/dto/dto_test.go
-  - controllers/status/gateway_test.go
   - database/repository/mcp_client_test.go
-  - domain/mcpclient/token_test.go
-  - domain/settings/config_test.go
-  - domain/settings/mcp_gateway_test.go
-  - domain/settings/registry_test.go
-  - services/mcp/card_test.go
-  - services/mcp/external_audit_test.go
+  - services/conversation/commands_lockdown_test.go
   - services/mcp/external_inbox_test.go
-  - services/mcp/external_instructions_test.go
   - services/mcp/external_test.go
-  - services/mcp/todo_external_test.go
-  - services/mcp/todo_tools_test.go
-  - services/mcpgateway/gateway_test.go
-  - services/mcpgateway/purge_test.go
-  - services/mcpgateway/refusal_log_test.go
-  - services/mcpgateway/refuse_test.go
-  - services/supervisor/external_mcp_limit_test.go
-  - services/supervisor/external_mcp_test.go
--->
-
----
-### Requirement: Inbox-derived todos are hidden from external clients
-
-The external todo tools SHALL NOT return a todo whose `source_type` is `inbox_advice` or `inbox_candidate` or that is linked to any inbox advice: `mytodo_list` and `mytodo_completed` SHALL leave it out and `mytodo_get` SHALL answer not found with `isError: true`. The main MCP endpoint and the console SHALL be unaffected.
-
-#### Scenario: Advice todo is invisible outside
-
-- **WHEN** todo T-5 was created from an inbox advice and an external client calls `mytodo_list` and `mytodo_get` with T-5
-- **THEN** the list does not contain T-5 and `mytodo_get` returns `isError: true`, while the brain's `mytodo_list` still shows T-5
-
-
-<!-- @trace
-source: external-mcp-gateway
-updated: 2026-12-13
-code:
-  - AGENTS.md
-  - CHANGELOG.md
-  - README.md
-  - application/mcpclient/query/list_shareable_tags.go
-  - application/settings/command/save_config.go
-  - application/settings/command/use_free_port.go
-  - application/settings/dto/dto.go
-  - application/todo/command/create_todo.go
-  - application/todo/dto/dto.go
-  - cmd/rdbms/migrate/files/1797300000_create_mcp_gateway_tables.go
-  - cmd/rdbms/migrate/files/schema.sql
-  - cmd/rdbms/migrate/version.go
-  - cmd/server/providers.go
-  - cmd/server/wire.go
-  - cmd/server/wire_gen.go
-  - controllers/mcpclient/controller.go
-  - controllers/mcpclient/dto/dto.go
-  - controllers/miniapp/controller.go
-  - controllers/settings/controller.go
-  - controllers/settings/dto/dto.go
-  - controllers/status/controller.go
-  - database/repository/mcp_client.go
-  - database/repository/todo.go
-  - docs/design/frontend.md
-  - domain/mcpclient/client.go
-  - domain/runtime/runtime.go
-  - domain/settings/config.go
-  - domain/settings/registry.go
-  - domain/settings/testdata/first_run_config.json
-  - domain/settings/validate.go
-  - go.mod
-  - scripts/test-views.cjs
-  - services/mcp/card.go
-  - services/mcp/external.go
-  - services/mcp/external_audit.go
-  - services/mcp/external_todo.go
-  - services/mcp/server.go
-  - services/mcp/todo_external.go
-  - services/mcp/todo_tools.go
-  - services/mcpgateway/gateway.go
-  - services/mcpgateway/purge.go
-  - services/mcpgateway/service.go
-  - services/supervisor/external_mcp.go
-  - services/supervisor/state.go
-  - services/supervisor/supervisor.go
-  - views/css/pages.css
-  - views/index.html
-  - views/js/settings/chat.js
-  - views/js/settings/external-ai.js
-  - views/js/settings/form.js
-  - views/js/settings/readfirst.js
-  - views/js/shell/status.js
-  - views/js/shell/url.js
-  - views/mini/app.js
-  - views/mini/sheet.js
-tests:
-  - application/settings/unit_test/command/first_start_port_test.go
-  - application/settings/unit_test/command/save_config_test.go
-  - cmd/rdbms/migrate/mcp_gateway_tables_test.go
-  - controllers/mcpclient/controller_test.go
-  - controllers/miniapp/limiter_keys_test.go
-  - controllers/settings/dto/dto_test.go
-  - controllers/status/gateway_test.go
-  - database/repository/mcp_client_test.go
-  - domain/mcpclient/token_test.go
-  - domain/settings/config_test.go
-  - domain/settings/mcp_gateway_test.go
-  - domain/settings/registry_test.go
-  - services/mcp/card_test.go
-  - services/mcp/external_audit_test.go
-  - services/mcp/external_inbox_test.go
-  - services/mcp/external_instructions_test.go
-  - services/mcp/external_test.go
-  - services/mcp/todo_external_test.go
-  - services/mcp/todo_tools_test.go
-  - services/mcpgateway/gateway_test.go
-  - services/mcpgateway/purge_test.go
-  - services/mcpgateway/refusal_log_test.go
-  - services/mcpgateway/refuse_test.go
-  - services/supervisor/external_mcp_limit_test.go
-  - services/supervisor/external_mcp_test.go
 -->
 
 ---
