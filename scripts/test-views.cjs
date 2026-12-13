@@ -6490,6 +6490,11 @@ async function check(name, body) {
     // spectra-scenario: daily-planning / Form submits all fields
     await check('quick add form: layout, defaults and every field is posted', async () => {
       const { context, page, posts, errors } = await openQuickForm();
+      // the card closes before the new todo is read back and the toast shows after that: a late answer keeps them apart
+      await context.route('**/api/todos/301', async route => {
+        await new Promise(resolve => setTimeout(resolve, 500));
+        await route.fallback();
+      });
       assert.deepEqual(await page.locator('#quick-add-card input, #quick-add-card select, #quick-add-card textarea, #qa-status button').evaluateAll(nodes => nodes.map(node => node.id || node.textContent)),
         ['qa-title', '未開始', '進行中', 'qa-type', 'qa-start', 'qa-due', 'qa-content']);
       assert.equal(await page.locator('#qa-title').evaluate(node => node === document.activeElement), true);
@@ -6506,6 +6511,7 @@ async function check(name, body) {
       await page.locator('#qa-content').press('Control+Enter');
       await page.waitForFunction(() => document.getElementById('quick-add-card').hidden);
       assert.deepEqual(posts, [{ title: '報價單', content: '記得附上運費', status: 'doing', type_id: 2, start_at: '2026-11-05 09:30', due_at: '2026-11-06' }]);
+      await page.waitForFunction(() => document.getElementById('todo-toast-text').textContent !== '');
       assert.equal(await page.locator('#todo-toast-text').textContent(), '已新增「報價單」');
       assert.equal(await page.locator('#todo-editor-overlay').isVisible(), false, 'a type without params opens no editor');
 
