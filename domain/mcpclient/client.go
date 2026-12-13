@@ -1,5 +1,5 @@
 // Package mcpclient holds the clients of the external MCP gateway: outside AI agents, each with its own token, tool
-// whitelist and readable memory tags.
+// whitelist.
 package mcpclient
 
 import (
@@ -36,7 +36,7 @@ var (
 	ErrKeyReused = errors.New("idempotency key used for different content")
 )
 
-// Client is a stored client. Tools and Tags are sorted.
+// Client is a stored client. Tools are sorted.
 type Client struct {
 	ID         int64
 	Name       string
@@ -45,20 +45,18 @@ type Client struct {
 	TokenHint  string
 	Enabled    bool
 	Tools      []string
-	Tags       []string
 	CreatedAt  time.Time
 	LastUsedAt *time.Time
 	// LockdownAt is when a lockdown paused the client; nil unless it is paused by one.
 	LockdownAt *time.Time
 }
 
-// NewClient is a client to store: an enabled bearer client. Repeated tools and tags are stored once.
+// NewClient is a client to store: an enabled bearer client. Repeated tools are stored once.
 type NewClient struct {
 	Name        string
 	TokenSHA256 string
 	TokenHint   string
 	Tools       []string
-	Tags        []string
 	CreatedAt   time.Time
 }
 
@@ -126,12 +124,11 @@ const (
 type Change struct {
 	Enabled *bool
 	Tools   *[]string
-	Tags    *[]string
 }
 
 // Repository stores the clients and what is recorded about them.
 type Repository interface {
-	// Add stores a client with its tools and tags; ErrNameTaken when the name exists.
+	// Add stores a client with its tools; ErrNameTaken when the name exists.
 	Add(ctx context.Context, client NewClient) (int64, error)
 	// List returns the clients by name.
 	List(ctx context.Context) ([]Client, error)
@@ -139,7 +136,7 @@ type Repository interface {
 	FindByTokenHash(ctx context.Context, hash string) (client Client, found bool, err error)
 	// Touch records that the client used its token at the time given.
 	Touch(ctx context.Context, id int64, at time.Time) error
-	// Update replaces what change gives, tools and tags as a whole, in one transaction; enabling clears the lockdown
+	// Update replaces what change gives, the tools as a whole, in one transaction; enabling clears the lockdown
 	// mark. ErrNotFound when there is no client of the id.
 	Update(ctx context.Context, id int64, change Change) error
 	// Lockdown pauses every enabled client, marks each with the time given and returns how many it paused.
@@ -150,7 +147,7 @@ type Repository interface {
 	DismissLockdown(ctx context.Context) error
 	// Rotate replaces the token of a client, so the previous one is unknown at once; ErrNotFound when there is none.
 	Rotate(ctx context.Context, id int64, tokenSHA256, tokenHint string) error
-	// Remove deletes a client with its tools, tags, call records and idempotency records in one transaction;
+	// Remove deletes a client with its tools, call records and idempotency records in one transaction;
 	// ErrNotFound when there is none.
 	Remove(ctx context.Context, id int64) error
 	// RecordCall stores one call record.

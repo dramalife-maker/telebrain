@@ -41,10 +41,7 @@ func (repository *MCPClientRepository) Add(ctx context.Context, client mcpclient
 		if err != nil {
 			return err
 		}
-		if err := insertEach(tx, insertClientTool, id, client.Tools); err != nil {
-			return err
-		}
-		return insertEach(tx, insertClientTag, id, client.Tags)
+		return insertEach(tx, insertClientTool, id, client.Tools)
 	})
 	if errors.Is(err, mcpclient.ErrNameTaken) {
 		return 0, err
@@ -57,7 +54,6 @@ func (repository *MCPClientRepository) Add(ctx context.Context, client mcpclient
 
 const (
 	insertClientTool = `INSERT INTO mcp_client_tools (client_id, tool_name) VALUES (?, ?)`
-	insertClientTag  = `INSERT INTO mcp_client_memory_tags (client_id, tag) VALUES (?, ?)`
 )
 
 // insertEach runs statement for the client and each distinct value.
@@ -114,7 +110,7 @@ func (repository *MCPClientRepository) List(ctx context.Context) ([]mcpclient.Cl
 	return clients, nil
 }
 
-// clientOf is the client of a row with its tools and tags.
+// clientOf is the client of a row with its tools.
 func clientOf(db *gorm.DB, row mcpClientRow) (mcpclient.Client, error) {
 	client := mcpclient.Client{ID: row.ID, Name: row.Name, AuthMethod: row.AuthMethod, Enabled: row.Enabled, CreatedAt: row.CreatedAt.Time}
 	if row.TokenHint != nil {
@@ -131,9 +127,7 @@ func clientOf(db *gorm.DB, row mcpClientRow) (mcpclient.Client, error) {
 	if err := db.Raw(`SELECT tool_name FROM mcp_client_tools WHERE client_id = ? ORDER BY tool_name`, row.ID).Scan(&client.Tools).Error; err != nil {
 		return mcpclient.Client{}, fmt.Errorf("read the tools of mcp client %d: %w", row.ID, err)
 	}
-	if err := db.Raw(`SELECT tag FROM mcp_client_memory_tags WHERE client_id = ? ORDER BY tag`, row.ID).Scan(&client.Tags).Error; err != nil {
-		return mcpclient.Client{}, fmt.Errorf("read the tags of mcp client %d: %w", row.ID, err)
-	}
+
 	return client, nil
 }
 
@@ -249,12 +243,6 @@ func (repository *MCPClientRepository) Update(ctx context.Context, id int64, cha
 				return err
 			}
 		}
-		if change.Tags != nil {
-			if err := tx.Exec(`DELETE FROM mcp_client_memory_tags WHERE client_id = ?`, id).Error; err != nil {
-				return err
-			}
-			return insertEach(tx, insertClientTag, id, *change.Tags)
-		}
 		return nil
 	})
 	return wrapWrite("update the mcp client", err)
@@ -292,7 +280,7 @@ func (repository *MCPClientRepository) Remove(ctx context.Context, id int64) err
 		if err := mustExist(tx, id); err != nil {
 			return err
 		}
-		// the records restrict the delete of their client; tools and tags cascade
+		// the records restrict the delete of their client; tools and the rows of mcp_client_memory_tags cascade
 		for _, statement := range []string{
 			`DELETE FROM mcp_client_idempotency WHERE client_id = ?`,
 			`DELETE FROM mcp_client_calls WHERE client_id = ?`,

@@ -49,6 +49,7 @@ func newExternalFixture(t *testing.T) (http.Handler, *todoFixtureTools) {
 		{Title: "habit", Content: "habit 內容", Tag: memory.TagHabit},
 		{Title: "expired", Content: "expired 內容", Tag: "共享", ExpiresAt: "2020-01-01"},
 		{Title: "chat-scoped", Content: "chat-scoped 內容", Tag: "共享", Scope: memoryScope("-300", "")},
+		{Title: "untagged", Content: "untagged 內容"},
 	} {
 		if _, err := repository.Insert(context.Background(), stored, time.Now()); err != nil {
 			t.Fatal(err)
@@ -92,30 +93,31 @@ func Test_External_OffersTheStoredToolsWithinTheCap(t *testing.T) {
 
 // Feature: 外部 client 的記憶範圍
 //
-//	Scenario: 只讀得到 client 標籤的全域、未過期、非習慣記憶；沒有標籤就讀不到（external-mcp-gateway: Each client sees only its whitelisted tools）
-//	  Given 標籤各異、有範圍與過期的記憶
-//	  When 有「共享」標籤（另含「習慣」）與沒有標籤的 client 列出、搜尋、讀取
-//	  Then 前者只看到全域的共享記憶；後者回沒有記憶
+//	Scenario: 讀得到任何標籤與沒標籤的全域未過期記憶，習慣、過期、聊天記憶讀不到（external-mcp-gateway: Each client sees only its whitelisted tools）
+//	  Given 標籤各異、沒有標籤、習慣、有範圍與過期的記憶
+//	  When 外部 client 列出、搜尋、讀取
+//	  Then 只看到全域、未過期、非習慣的記憶
 //
 // spectra-scenario: external-mcp-gateway / Memory scope of a client
-// spectra-scenario: external-mcp-gateway / No tags reads nothing
-func Test_External_ReadsOnlyTheMemoriesOfTheClientTags(t *testing.T) {
+func Test_External_ReadsEveryGlobalMemory(t *testing.T) {
 	handler, _ := newExternalFixture(t)
-	tools := []string{"memory_list", "memory_get", "memory_search"}
-	client := mcpclient.Client{ID: 1, Tools: tools, Tags: []string{"共享", memory.TagHabit}}
+	client := mcpclient.Client{ID: 1, Tools: []string{"memory_list", "memory_get", "memory_search"}}
 
 	listed := postExternal(t, handler, client, callRequest("memory_list", `{"chat_id":"-300"}`))
 	found := postExternal(t, handler, client, callRequest("memory_search", `{"keyword":"內容","chat_id":"-300"}`))
-	read := postExternal(t, handler, client, callRequest("memory_get", `{"ids":[1,2,3,4,5]}`))
-	untagged := postExternal(t, handler, mcpclient.Client{ID: 2, Tools: tools}, callRequest("memory_list", `{}`))
+	read := postExternal(t, handler, client, callRequest("memory_get", `{"ids":[1,2,3,4,5,6]}`))
 
-	for _, hidden := range []string{"other-tag", "habit", "expired", "chat-scoped"} {
+	for _, hidden := range []string{"habit", "expired", "chat-scoped"} {
 		if strings.Contains(listed+found+read, hidden) {
 			t.Fatalf("%s is visible: %s %s %s", hidden, listed, found, read)
 		}
 	}
-	if !strings.Contains(listed, "shared") || !strings.Contains(found, "shared") || !strings.Contains(read, "shared 內容") || !strings.Contains(untagged, "目前沒有長期記憶") {
-		t.Fatalf("listed %s found %s read %s untagged %s", listed, found, read, untagged)
+	for _, shown := range []string{"shared", "other-tag", "untagged"} {
+		for name, answer := range map[string]string{"list": listed, "search": found, "get": read} {
+			if !strings.Contains(answer, shown) {
+				t.Errorf("%s is missing from %s: %s", shown, name, answer)
+			}
+		}
 	}
 }
 

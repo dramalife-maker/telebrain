@@ -27,7 +27,7 @@ func (command *ManageClients) AvailableTools() []string { return command.tools }
 
 // Create stores an enabled client and returns its id and token. A rule broken is *mcpclient.InvalidError, a name in use
 // mcpclient.ErrNameTaken; nothing is written then.
-func (command *ManageClients) Create(ctx context.Context, name string, tools, tags []string) (int64, string, error) {
+func (command *ManageClients) Create(ctx context.Context, name string, tools []string) (int64, string, error) {
 	name, err := mcpclient.CleanName(name)
 	if err != nil {
 		return 0, "", err
@@ -35,15 +35,13 @@ func (command *ManageClients) Create(ctx context.Context, name string, tools, ta
 	if tools, err = mcpclient.CleanTools(tools, command.tools); err != nil {
 		return 0, "", err
 	}
-	if tags, err = mcpclient.CleanTags(tags); err != nil {
-		return 0, "", err
-	}
+
 	token, err := mcpclient.NewToken()
 	if err != nil {
 		return 0, "", err
 	}
 	id, err := command.clients.Add(ctx, mcpclient.NewClient{
-		Name: name, TokenSHA256: mcpclient.HashOf(token), TokenHint: mcpclient.HintOf(token), Tools: tools, Tags: tags, CreatedAt: command.now(),
+		Name: name, TokenSHA256: mcpclient.HashOf(token), TokenHint: mcpclient.HintOf(token), Tools: tools, CreatedAt: command.now(),
 	})
 	if err != nil {
 		return 0, "", err
@@ -59,13 +57,6 @@ func (command *ManageClients) Update(ctx context.Context, id int64, change mcpcl
 			return err
 		}
 		change.Tools = &tools
-	}
-	if change.Tags != nil {
-		tags, err := mcpclient.CleanTags(*change.Tags)
-		if err != nil {
-			return err
-		}
-		change.Tags = &tags
 	}
 	return command.clients.Update(ctx, id, change)
 }

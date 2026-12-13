@@ -62,7 +62,7 @@ func externalServer(version, instructions string, todos *TodoTools, memories *Me
 	}
 	server := &toolServer{server: sdkmcp.NewServer(&sdkmcp.Implementation{Name: ServerName, Version: version}, &sdkmcp.ServerOptions{Instructions: instructions}), allow: allowed, markFailures: true}
 	registerExternalTodoTools(server, todos, clients, client.ID)
-	registerExternalMemoryTools(server, memories, client.Tags)
+	registerExternalMemoryTools(server, memories)
 	registerDatetimeTools(server, general)
 	if clients != nil && client.ID != 0 {
 		server.server.AddReceivingMiddleware(auditCalls(clients, client, allowed, now))
@@ -97,17 +97,17 @@ func registerExternalTodoTools(server *toolServer, tools *TodoTools, clients mcp
 		tools.Completed)
 }
 
-// registerExternalMemoryTools adds the read-only memory tools over the global memories tagged with one of tags; they take
-// no chat or topic.
-func registerExternalMemoryTools(server *toolServer, tools *MemoryTools, tags []string) {
+// registerExternalMemoryTools adds the read-only memory tools over every unexpired global memory but the habits; they
+// take no chat or topic.
+func registerExternalMemoryTools(server *toolServer, tools *MemoryTools) {
 	if tools == nil {
 		return
 	}
-	shared := coworkerMemories{tools: tools, tags: tags}
-	register(server, "memory_list", "列出分享給你的長期記憶（編號、標籤、標題）。內容用 memory_get 讀。", objectSchema(nil),
+	shared := coworkerMemories{tools: tools, anyTag: true}
+	register(server, "memory_list", "列出長期記憶（編號、標籤、標題）。內容用 memory_get 讀。", objectSchema(nil),
 		func(ctx context.Context, _ struct{}) string { return shared.list(ctx) })
 	register(server, "memory_get", "依編號讀長期記憶全文，一次最多 10 筆。",
 		objectSchema([]string{"ids"}, property{"ids", entityIDsSchema(entityref.Memory, "記憶編號（例如 M-9）。")}), shared.get)
-	register(server, "memory_search", "以關鍵字搜尋分享給你的長期記憶。",
+	register(server, "memory_search", "以關鍵字搜尋長期記憶。",
 		objectSchema([]string{"keyword"}, property{"keyword", stringSchema("標題或內容要包含的字。")}), shared.search)
 }

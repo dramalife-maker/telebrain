@@ -3761,11 +3761,6 @@ button[data-tip-align="start"]:hover::after, button[data-tip-align="start"]:focu
   .external-option > input { width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--accent); }
   .external-option-text { min-width: 0; }
   .external-option-title { font-weight: 500; }
-  .external-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-  .external-chips[hidden] { display: none; }
-  button.external-chip { margin: 0; min-height: 0; padding: 3px 12px; border: 1px solid var(--border); border-radius: var(--radius-pill); background: transparent; color: var(--text); font-size: var(--font-small); }
-  button.external-chip[aria-pressed="true"] { background: var(--primary); border-color: var(--primary); color: #fff; }
-  .external-setup-row input, .external-name input, input.external-new-tag { box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--input-border); border-radius: var(--radius-input); background: var(--input); color: var(--text); font: inherit; }
-  input.external-new-tag { width: 180px; font-size: var(--font-small); padding: 3px 12px; }
+  .external-setup-row input, .external-name input { box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--input-border); border-radius: var(--radius-input); background: var(--input); color: var(--text); font: inherit; }
   .external-note[hidden] { display: none; }
   .external-note { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--pending-bg); color: var(--pending-text); font-size: var(--font-secondary); }

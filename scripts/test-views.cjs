@@ -1203,7 +1203,7 @@ async function check(name, body) {
     });
 
     // externalPage opens the external AI connections page over fake client APIs; gateway is the stored settings block.
-    const externalPage = async ({ gateway, clients = [], tags = ['共享', '工作'], status = () => ({}) }) => {
+    const externalPage = async ({ gateway, clients = [], status = () => ({}) }) => {
       const state = { clients };
       const stored = { ...config, mcp_gateway: gateway };
       const fx = await fixture(browser, {
@@ -1219,7 +1219,7 @@ async function check(name, body) {
       });
       // the test origin is not a secure context, which the console on 127.0.0.1 is: the clipboard is stood in for
       await fx.context.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.__copied = text; } } }));      await fx.context.route('http://telebrain.test/settings/api/mcp-clients**', route => route.request().method() === 'GET'
-        ? route.fulfill({ json: { ok: true, clients: state.clients, available_tools: [], available_tags: tags, lockdown_at: state.lockdownAt || null } })
+        ? route.fulfill({ json: { ok: true, clients: state.clients, available_tools: [], lockdown_at: state.lockdownAt || null } })
         : route.fallback());
       await fx.page.goto('http://telebrain.test/?view=settings&section=external-ai');
       await fx.page.waitForFunction(() => savedBaseline !== null);
@@ -1269,22 +1269,17 @@ async function check(name, body) {
       await page.locator('.external-tile', { hasText: 'Muse' }).click();
       await page.getByRole('button', { name: '下一步' }).click();
       assert.equal(await page.locator('#external-dialog-title').innerText(), 'Muse 可以看到什麼？');
-      assert.deepEqual(await page.locator('.external-chip[aria-pressed="true"]').allInnerTexts(), ['共享']);
       assert.equal(await page.locator('#external-can-memory').isChecked(), true);
       assert.equal(await page.locator('#external-can-todos').isChecked(), true);
       assert.equal(await page.locator('#external-can-add').isChecked(), false);
       assert.match(await page.locator('#external-dialog').innerText(), /只能看，不能改或刪；從收件匣轉來的待辦，內文也會一起給。/);
-      await page.screenshot({ path: path.join(output, 'external-ai-step2.png') });
+      assert.doesNotMatch(await page.locator('#external-dialog').innerText(), /標籤/);      await page.screenshot({ path: path.join(output, 'external-ai-step2.png') });
 
-      await page.locator('.external-chip', { hasText: '共享' }).click();
-      await page.getByRole('button', { name: '產生鑰匙' }).click();
-      assert.match(await page.locator('#external-dialog-error').innerText(), /選至少一個標籤/);
-      await page.locator('.external-chip', { hasText: '共享' }).click();
       await page.getByRole('button', { name: '產生鑰匙' }).click();
 
       await page.locator('#external-key').waitFor();
       const [method, target, body] = clientCalls(calls)[0];
-      assert.deepEqual([method, target, body.name, body.tags], ['POST', '/settings/api/mcp-clients', 'Muse', ['共享']]);
+      assert.deepEqual([method, target, body.name, Object.keys(body).sort()], ['POST', '/settings/api/mcp-clients', 'Muse', ['name', 'tools']]);
       assert.deepEqual([...body.tools].sort(), allTools.filter(tool => tool !== 'mytodo_add'));
       const key = 'telebrain-ext-' + 'f1'.repeat(32);
       assert.equal(await page.locator('#external-key').innerText(), key);
@@ -1307,15 +1302,15 @@ async function check(name, body) {
     await check('external AI page: cards tell what each AI can see, and pause, edit, rotate and remove it', async () => {
       const used = new Date(Date.now() - 10 * 60000).toISOString();
       const clients = [
-        { id: 1, name: 'Claude', enabled: true, tools: allTools, tags: ['共享', '工作'], token_hint: 'a1b2c3', created_at: used, last_used_at: used },
-        { id: 2, name: '家裡的助手', enabled: false, tools: ['datetime_now', 'memory_list'], tags: ['共享'], token_hint: 'd4e5f6', created_at: used, last_used_at: null },
+        { id: 1, name: 'Claude', enabled: true, tools: allTools, token_hint: 'a1b2c3', created_at: used, last_used_at: used },
+        { id: 2, name: '家裡的助手', enabled: false, tools: ['datetime_now', 'memory_list'], token_hint: 'd4e5f6', created_at: used, last_used_at: null },
       ];
       let gatewayState = { enabled: true, running: true, address: '127.0.0.1:8768', error: '' };
       const { context, page, calls, errors } = await externalPage({ gateway: gatewayReady, clients, status: () => gatewayState });
       await page.waitForFunction(() => document.getElementById('external-state-title').textContent === '外部 AI 可以連進來');
       const cards = page.locator('.external-ai-card');
       assert.equal(await cards.count(), 2);
-      assert.deepEqual(await cards.nth(0).locator('.external-can li').allInnerTexts(), ['看得到標了「共享」「工作」的記憶', '看得到你的待辦清單', '可以幫你新增待辦']);
+      assert.deepEqual(await cards.nth(0).locator('.external-can li').allInnerTexts(), ['看得到你的記憶', '看得到你的待辦清單', '可以幫你新增待辦']);
       assert.equal(await cards.nth(0).locator('.external-when').innerText(), '10 分鐘前用過');
       assert.equal(await cards.nth(1).locator('.external-when').innerText(), '還沒用過');
       assert.equal(await cards.nth(1).locator('.external-pill').innerText(), '已暫停');
@@ -1333,13 +1328,11 @@ async function check(name, body) {
       await page.getByRole('button', { name: '修改它能看什麼' }).click();
       assert.equal(await page.locator('#external-progress').isVisible(), false);
       await page.locator('#external-can-add').uncheck();
-      await page.getByRole('button', { name: '＋ 新標籤' }).click();
-      await page.getByLabel('新標籤名稱，按 Enter 加入').fill('家人');
-      await page.keyboard.press('Enter');
+
       await page.getByRole('button', { name: '儲存', exact: true }).last().click();
       await page.waitForFunction(() => !document.getElementById('external-dialog').open);
       const [method, target, body] = clientCalls(calls).at(-1);
-      assert.deepEqual([method, target, body.tags], ['PATCH', '/settings/api/mcp-clients/1', ['共享', '工作', '家人']]);
+      assert.deepEqual([method, target, Object.keys(body)], ['PATCH', '/settings/api/mcp-clients/1', ['tools']]);
       assert.deepEqual([...body.tools].sort(), allTools.filter(tool => tool !== 'mytodo_add'));
 
       await more().click();
@@ -1380,7 +1373,7 @@ async function check(name, body) {
     });
     // spectra-scenario: external-mcp-gateway / Rotating Muse's key
     await check('external AI page: rotating a key gives the steps of that AI, and a new host is warned', async () => {
-      const client = (id, name) => ({ id, name, enabled: true, tools: ['datetime_now'], tags: [], token_hint: 'a1b2c3', created_at: new Date().toISOString(), last_used_at: null });
+      const client = (id, name) => ({ id, name, enabled: true, tools: ['datetime_now'], token_hint: 'a1b2c3', created_at: new Date().toISOString(), last_used_at: null });
       const { context, page, errors } = await externalPage({ gateway: gatewayReady, clients: [client(1, 'muse'), client(2, 'Claude'), client(3, '家裡的助手')] });
       const rotate = async index => {
         await page.locator('.external-ai-card').nth(index).getByRole('button', { name: '更多' }).click();
@@ -1422,8 +1415,8 @@ async function check(name, body) {
     await check('external AI page: the lockdown banner restores or dismisses, and the command is explained', async () => {
       const paused = '2026-12-13T02:05:00Z';
       const locked = [
-        { id: 1, name: 'Claude', enabled: false, tools: ['datetime_now'], tags: [], token_hint: 'a1b2c3', created_at: paused, last_used_at: null, lockdown_at: paused },
-        { id: 2, name: 'muse', enabled: false, tools: ['datetime_now'], tags: [], token_hint: 'd4e5f6', created_at: paused, last_used_at: null, lockdown_at: null },
+        { id: 1, name: 'Claude', enabled: false, tools: ['datetime_now'], token_hint: 'a1b2c3', created_at: paused, last_used_at: null, lockdown_at: paused },
+        { id: 2, name: 'muse', enabled: false, tools: ['datetime_now'], token_hint: 'd4e5f6', created_at: paused, last_used_at: null, lockdown_at: null },
       ];
       const { context, page, calls, state, errors } = await externalPage({ gateway: gatewayReady });
       const banner = page.locator('#external-lockdown');

@@ -15,7 +15,6 @@ import (
 
 	"telebrain/application/mcpclient/command"
 	"telebrain/application/mcpclient/query"
-	memoryquery "telebrain/application/memory/query"
 	"telebrain/cmd/rdbms/migrate"
 	mcpclientctrl "telebrain/controllers/mcpclient"
 	"telebrain/controllers/mcpclient/dto"
@@ -52,8 +51,7 @@ func newFixture(t *testing.T) fixture {
 		t.Fatal(err)
 	}
 	clients := repository.NewMCPClientRepository(db)
-	controller := mcpclientctrl.NewController(query.NewListClients(clients), command.NewManageClients(clients, mcp.ExternalTools(), time.Now),
-		query.NewListShareableTags(memoryquery.NewListActiveMemories(repository.NewMemoryRepository(db), time.Now)))
+	controller := mcpclientctrl.NewController(query.NewListClients(clients), command.NewManageClients(clients, mcp.ExternalTools(), time.Now))
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 	routers.NewConsole(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, routers.Extras{MCPClients: controller}, nil).Register(app)
 	return fixture{app: app, db: db, clients: clients}
@@ -105,7 +103,7 @@ func (f fixture) list(t *testing.T) (dto.ListResponse, string) {
 func Test_Controller_ShowsTheTokenOnce(t *testing.T) {
 	f := newFixture(t)
 
-	created := f.create(t, `{"name":" claude ","tools":["memory_list","datetime_now"],"tags":[" 共享 ","共享"]}`)
+	created := f.create(t, `{"name":" claude ","tools":["memory_list","datetime_now"]}`)
 	listed, content := f.list(t)
 
 	secret := strings.TrimPrefix(created.Token, "telebrain-ext-")
@@ -114,30 +112,8 @@ func Test_Controller_ShowsTheTokenOnce(t *testing.T) {
 	}
 	client := listed.Clients[0]
 	if client.ID != created.ID || client.Name != "claude" || !client.Enabled || client.TokenHint != secret[:6] || client.LastUsedAt != nil || client.CreatedAt.IsZero() ||
-		!slices.Equal(client.Tools, []string{"datetime_now", "memory_list"}) || !slices.Equal(client.Tags, []string{"共享"}) || !slices.Equal(listed.AvailableTools, mcp.ExternalTools()) {
+		!slices.Equal(client.Tools, []string{"datetime_now", "memory_list"}) || !slices.Equal(listed.AvailableTools, mcp.ExternalTools()) {
 		t.Fatalf("client %+v, available %v", client, listed.AvailableTools)
-	}
-}
-
-// Feature: 外部 AI 連線的管理
-//
-//	Scenario: 清單附現有可分享的記憶標籤（external-mcp-gateway: Clients are managed from the console）
-//	  Given 全域記憶帶標籤 共享（兩筆）、工作、習慣、已過期的 舊，一筆沒標籤，一筆聊天記憶帶標籤 聊天
-//	  When 讀清單
-//	  Then available_tags 只有 共享、工作
-func Test_Controller_ListsTheShareableMemoryTags(t *testing.T) {
-	f := newFixture(t)
-	empty, _ := f.list(t)
-	for _, row := range []string{`'共享', NULL, NULL`, `'共享', NULL, NULL`, `'工作', NULL, '2999-01-01'`, `'習慣', NULL, NULL`, `'舊', NULL, '2000-01-01'`, `NULL, NULL, NULL`, `'聊天', 42, NULL`} {
-		if err := f.db.Exec(`INSERT INTO memories (content, tag, chat_id, expires_at, created_at, updated_at) VALUES ('x', ` + row + `, '2026-12-12 10:00:00+08:00', '2026-12-12 10:00:00+08:00')`).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	listed, content := f.list(t)
-
-	if empty.AvailableTags == nil || len(empty.AvailableTags) != 0 || !slices.Equal(listed.AvailableTags, []string{"共享", "工作"}) {
-		t.Fatalf("empty %v, listed %s", empty.AvailableTags, content)
 	}
 }
 
@@ -152,22 +128,11 @@ func Test_Controller_ListsTheShareableMemoryTags(t *testing.T) {
 func Test_Controller_RefusesInvalidClients_Table(t *testing.T) {
 	f := newFixture(t)
 	f.create(t, `{"name":"muse"}`)
-	tags := func(count int) string {
-		values := make([]string, count)
-		for index := range values {
-			values[index] = `"t` + strconv.Itoa(index) + `"`
-		}
-		return strings.Join(values, ",")
-	}
 	tests := []struct{ name, body, problem string }{
 		{"unknown tool", `{"name":"claude","tools":["memory_list","send_message"]}`, "send_message"},
 		{"blank name", `{"name":"  "}`, "名稱"},
 		{"long name", `{"name":"` + strings.Repeat("長", 41) + `"}`, "40"},
 		{"duplicate name", `{"name":" muse "}`, "同名"},
-		{"blank tag", `{"name":"claude","tags":[" "]}`, "標籤"},
-		{"long tag", `{"name":"claude","tags":["` + strings.Repeat("長", 31) + `"]}`, "30"},
-		{"habit tag", `{"name":"claude","tags":["習慣"]}`, "習慣"},
-		{"too many tags", `{"name":"claude","tags":[` + tags(11) + `]}`, "10"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -179,23 +144,23 @@ func Test_Controller_RefusesInvalidClients_Table(t *testing.T) {
 			}
 		})
 	}
-	f.create(t, `{"name":"`+strings.Repeat("長", 40)+`","tags":[`+tags(10)+`]}`)
+	f.create(t, `{"name":"`+strings.Repeat("長", 40)+`"}`)
 }
 
 // Feature: 外部 AI 連線的管理
 //
-//	Scenario: 編輯整組取代工具與標籤，沒給的欄位不動（external-mcp-gateway: Clients are managed from the console）
+//	Scenario: 編輯整組取代工具，沒給的欄位不動（external-mcp-gateway: Clients are managed from the console）
 //	  Given client claude
-//	  When 停用、換工具、清空標籤、給不在清單的工具、改不存在的編號
+//	  When 停用、換工具、給不在清單的工具、改不存在的編號
 //	  Then 依序只改該欄位；不合規則回 400 且不動；不存在回 404
 func Test_Controller_UpdatesOnlyWhatIsGiven(t *testing.T) {
 	f := newFixture(t)
-	created := f.create(t, `{"name":"claude","tools":["memory_list"],"tags":["共享"]}`)
+	created := f.create(t, `{"name":"claude","tools":["memory_list"]}`)
 	url := base + "/" + strconv.FormatInt(created.ID, 10)
 
 	disabled, _ := f.call(t, http.MethodPatch, url, `{"enabled":false}`)
 	afterDisable, _ := f.list(t)
-	replaced, _ := f.call(t, http.MethodPatch, url, `{"tools":["mytodo_list","datetime_now"],"tags":[]}`)
+	replaced, _ := f.call(t, http.MethodPatch, url, `{"tools":["mytodo_list","datetime_now"]}`)
 	refused, _ := f.call(t, http.MethodPatch, url, `{"enabled":true,"tools":["send_message"]}`)
 	missing, _ := f.call(t, http.MethodPatch, base+"/999", `{"enabled":true}`)
 	listed, _ := f.list(t)
@@ -203,10 +168,10 @@ func Test_Controller_UpdatesOnlyWhatIsGiven(t *testing.T) {
 	if disabled != http.StatusOK || replaced != http.StatusOK || refused != http.StatusBadRequest || missing != http.StatusNotFound {
 		t.Fatalf("statuses %d %d %d %d", disabled, replaced, refused, missing)
 	}
-	if first := afterDisable.Clients[0]; first.Enabled || !slices.Equal(first.Tools, []string{"memory_list"}) || !slices.Equal(first.Tags, []string{"共享"}) {
+	if first := afterDisable.Clients[0]; first.Enabled || !slices.Equal(first.Tools, []string{"memory_list"}) {
 		t.Fatalf("after disabling %+v", first)
 	}
-	if last := listed.Clients[0]; last.Enabled || !slices.Equal(last.Tools, []string{"datetime_now", "mytodo_list"}) || len(last.Tags) != 0 {
+	if last := listed.Clients[0]; last.Enabled || !slices.Equal(last.Tools, []string{"datetime_now", "mytodo_list"}) {
 		t.Fatalf("after replacing %+v", last)
 	}
 }
@@ -255,9 +220,10 @@ func Test_Controller_RotatingRevokesTheOldToken(t *testing.T) {
 // spectra-scenario: external-mcp-gateway / Remove clears the client's records
 func Test_Controller_DeleteTakesTheRecordsOfThatClient(t *testing.T) {
 	f := newFixture(t)
-	claude, muse := f.create(t, `{"name":"claude","tools":["memory_list"],"tags":["共享"]}`), f.create(t, `{"name":"muse","tools":["memory_list"],"tags":["共享"]}`)
+	claude, muse := f.create(t, `{"name":"claude","tools":["memory_list"]}`), f.create(t, `{"name":"muse","tools":["memory_list"]}`)
 	for _, id := range []int64{claude.ID, muse.ID} {
 		for _, statement := range []string{
+			`INSERT INTO mcp_client_memory_tags (client_id, tag) VALUES (?, '舊')`,
 			`INSERT INTO mcp_client_calls (client_id, tool_name, outcome, duration_ms, called_at) VALUES (?, 'memory_list', 'ok', 1, '2026-12-12 10:00:00+08:00')`,
 			`INSERT INTO mcp_client_idempotency (client_id, idempotency_key, request_sha256, todo_id, created_at) VALUES (?, 'k1', 'h', 1, '2026-12-12 10:00:00+08:00')`,
 		} {

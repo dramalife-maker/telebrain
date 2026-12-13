@@ -86,11 +86,11 @@ func Test_Commands_Lockdown_PausesTheClientsOfTheGateway(t *testing.T) {
 	}
 	clients := repository.NewMCPClientRepository(db)
 	manage := mcpclientcommand.NewManageClients(clients, nil, time.Now)
-	_, token, err := manage.Create(ctx, "claude", nil, nil)
+	_, token, err := manage.Create(ctx, "claude", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	muse, _, err := manage.Create(ctx, "muse", nil, nil)
+	muse, _, err := manage.Create(ctx, "muse", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

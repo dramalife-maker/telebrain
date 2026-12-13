@@ -14,7 +14,6 @@ const EXTERNAL_KINDS = [
 ];
 
 let externalClients = [];
-let externalTags = [];
 // externalLockdownAt 是最近一次緊急暫停的時間；沒有被暫停標記的 AI 時是 null。
 let externalLockdownAt = null;
 let externalStatus = null;
@@ -112,7 +111,6 @@ async function loadExternalClients() {
   showExternalError(error);
   if (error) return;
   externalClients = json.clients || [];
-  externalTags = json.available_tags || [];
   externalLockdownAt = json.lockdown_at || null;
   renderExternalClients();
 }
@@ -141,7 +139,7 @@ function externalAvatar(kind, letter) {
 function externalPermissions(client) {
   const has = tools => client.tools.some(tool => tools.includes(tool));
   const lines = [];
-  if (has(EXTERNAL_MEMORY_TOOLS) && client.tags.length) lines.push('看得到標了' + client.tags.map(tag => '「' + tag + '」').join('') + '的記憶');
+  if (has(EXTERNAL_MEMORY_TOOLS)) lines.push('看得到你的記憶');
   if (has(EXTERNAL_TODO_TOOLS)) lines.push('看得到你的待辦清單');
   if (client.tools.includes(EXTERNAL_ADD_TOOL)) lines.push('可以幫你新增待辦');
   return lines;
@@ -316,7 +314,7 @@ function closeExternalDialog() {
 }
 
 function openExternalWizard() {
-  externalWizard = { choice: 'claude', memory: true, todos: true, add: false, tags: new Set(externalTags.includes('共享') ? ['共享'] : []) };
+  externalWizard = { choice: 'claude', memory: true, todos: true, add: false };
   showExternalChoice();
 }
 
@@ -389,7 +387,6 @@ function openExternalEdit(client) {
     memory: client.tools.some(tool => EXTERNAL_MEMORY_TOOLS.includes(tool)),
     todos: client.tools.some(tool => EXTERNAL_TODO_TOOLS.includes(tool)),
     add: client.tools.includes(EXTERNAL_ADD_TOOL),
-    tags: new Set(client.tags),
   };
   showExternalAccess();
 }
@@ -409,48 +406,6 @@ function externalOption(id, title, detail, checked, onChange) {
   return option;
 }
 
-function externalTagPicker(wizard) {
-  const picker = ctxEl('div', 'external-chips');
-  const render = () => {
-    const names = [...new Set([...externalTags, ...wizard.tags])];
-    picker.replaceChildren(...names.map(name => {
-      const chip = ctxEl('button', 'external-chip', name);
-      chip.type = 'button';
-      chip.setAttribute('aria-pressed', String(wizard.tags.has(name)));
-      chip.onclick = () => {
-        if (!wizard.tags.delete(name)) wizard.tags.add(name);
-        chip.setAttribute('aria-pressed', String(wizard.tags.has(name)));
-      };
-      return chip;
-    }));
-    const add = ctxEl('button', 'external-chip', '＋ 新標籤');
-    add.type = 'button';
-    add.onclick = () => {
-      const input = ctxEl('input', 'external-new-tag');
-      input.type = 'text';
-      input.maxLength = 30;
-      input.setAttribute('aria-label', '新標籤名稱，按 Enter 加入');
-      input.placeholder = '標籤名稱，按 Enter';
-      const commit = () => {
-        const name = input.value.trim();
-        if (name) wizard.tags.add(name);
-        render();
-      };
-      input.onkeydown = event => {
-        if (event.key !== 'Enter') return;
-        event.preventDefault();
-        commit();
-      };
-      input.onblur = () => { if (input.isConnected) commit(); };
-      add.replaceWith(input);
-      input.focus();
-    };
-    picker.append(add);
-  };
-  render();
-  return picker;
-}
-
 function externalChosenTools(wizard) {
   return [
     ...(wizard.memory ? EXTERNAL_MEMORY_TOOLS : []),
@@ -463,23 +418,15 @@ function externalChosenTools(wizard) {
 function showExternalAccess() {
   const wizard = externalWizard;
   const editing = wizard.id !== undefined;
-  const picker = externalTagPicker(wizard);
-  picker.hidden = !wizard.memory;
-  const memory = externalOption('external-can-memory', '記憶', '只會看到標了下面這些標籤的記憶。聊天裡的記憶和「習慣」不會給。', wizard.memory, checked => {
-    wizard.memory = checked;
-    picker.hidden = !checked;
-  });
-  memory.querySelector('.external-option-text').append(picker);
+  const memory = externalOption('external-can-memory', '記憶', '看得到你所有的長期記憶。聊天裡的記憶和「習慣」不會給。', wizard.memory, checked => { wizard.memory = checked; });
 
   const submit = externalButton(editing ? '儲存' : '產生鑰匙', {
     icon: editing ? 'check' : 'chevron-right', after: !editing, onClick: async () => {
-      const tags = wizard.memory ? [...wizard.tags] : [];
-      if (wizard.memory && !tags.length) return showExternalDialogError('請選至少一個標籤，或取消勾選「記憶」。');
       const tools = externalChosenTools(wizard);
       submit.disabled = true;
       const { json, error } = editing
-        ? await externalSend('/' + wizard.id, 'PATCH', { tools, tags })
-        : await externalSend('', 'POST', { name: wizard.name, tools, tags });
+        ? await externalSend('/' + wizard.id, 'PATCH', { tools })
+        : await externalSend('', 'POST', { name: wizard.name, tools });
       submit.disabled = false;
       if (error) return showExternalDialogError(error);
       if (editing) closeExternalDialog();

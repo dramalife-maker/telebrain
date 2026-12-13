@@ -14,8 +14,8 @@ import (
 
 // Feature: 外部 client 的刪除
 //
-//	Scenario: 刪除一個 client 連同它的工具、標籤、呼叫與冪等紀錄，其他 client 的紀錄留著（external-mcp-gateway: Clients are managed from the console）
-//	  Given 兩個各有工具、標籤、呼叫與冪等紀錄的 client
+//	Scenario: 刪除一個 client 連同它的工具、舊標籤列、呼叫與冪等紀錄，其他 client 的紀錄留著（external-mcp-gateway: Clients are managed from the console）
+//	  Given 兩個各有工具、舊標籤列、呼叫與冪等紀錄的 client
 //	  When 刪除第一個
 //	  Then 第一個的列全部不在，第二個的都在；再刪一次回找不到
 //
@@ -27,12 +27,13 @@ func Test_MCPClientRepository_RemoveTakesTheRecordsOfThatClientOnly(t *testing.T
 	var ids []int64
 	for index, name := range []string{"claude", "muse"} {
 		id, err := clients.Add(ctx, mcpclient.NewClient{Name: name, TokenSHA256: strings.Repeat(string(rune('a'+index)), 64), TokenHint: "abc123",
-			Tools: []string{"memory_list", "datetime_now", "memory_list"}, Tags: []string{"共享", "共享"}, CreatedAt: at})
+			Tools: []string{"memory_list", "datetime_now", "memory_list"}, CreatedAt: at})
 		if err != nil {
 			t.Fatal(err)
 		}
 		ids = append(ids, id)
 		for _, statement := range []string{
+			`INSERT INTO mcp_client_memory_tags (client_id, tag) VALUES (?, '舊')`,
 			`INSERT INTO mcp_client_calls (client_id, tool_name, outcome, duration_ms, called_at) VALUES (?, 'memory_list', 'ok', 1, '2026-12-12 10:00:00+08:00')`,
 			`INSERT INTO mcp_client_idempotency (client_id, idempotency_key, request_sha256, todo_id, created_at) VALUES (?, 'k1', 'h', 1, '2026-12-12 10:00:00+08:00')`,
 		} {
@@ -60,7 +61,7 @@ func Test_MCPClientRepository_RemoveTakesTheRecordsOfThatClientOnly(t *testing.T
 	}
 	listed, err := clients.List(ctx)
 	if err != nil || len(listed) != 1 || listed[0].Name != "muse" || !listed[0].Enabled || listed[0].AuthMethod != mcpclient.AuthBearer || listed[0].TokenHint != "abc123" ||
-		!slices.Equal(listed[0].Tools, []string{"datetime_now", "memory_list"}) || !slices.Equal(listed[0].Tags, []string{"共享"}) || !listed[0].CreatedAt.Equal(at) || listed[0].LastUsedAt != nil {
+		!slices.Equal(listed[0].Tools, []string{"datetime_now", "memory_list"}) || !listed[0].CreatedAt.Equal(at) || listed[0].LastUsedAt != nil {
 		t.Fatalf("listed %+v, err %v", listed, err)
 	}
 }

@@ -20,29 +20,25 @@ import (
 type Controller struct {
 	list   *query.ListClients
 	manage *command.ManageClients
-	tags   *query.ListShareableTags
 }
 
 // NewController creates the controller.
-func NewController(list *query.ListClients, manage *command.ManageClients, tags *query.ListShareableTags) *Controller {
-	return &Controller{list: list, manage: manage, tags: tags}
+func NewController(list *query.ListClients, manage *command.ManageClients) *Controller {
+	return &Controller{list: list, manage: manage}
 }
 
-// List returns the clients, and the tools and memory tags one may be given.
+// List returns the clients and the tools one may be given.
 func (controller *Controller) List(req *handler.EmptyRequest) (dto.ListResponse, error) {
 	clients, err := controller.list.Handle(req.Ctx.Context())
 	if err != nil {
 		return dto.ListResponse{}, describe(err, "讀取外部 AI 清單失敗")
 	}
-	tags, err := controller.tags.Handle(req.Ctx.Context())
-	if err != nil {
-		return dto.ListResponse{}, describe(err, "讀取記憶標籤失敗")
-	}
-	response := dto.ListResponse{OK: true, Clients: make([]dto.Client, 0, len(clients)), AvailableTools: controller.manage.AvailableTools(), AvailableTags: tags}
+
+	response := dto.ListResponse{OK: true, Clients: make([]dto.Client, 0, len(clients)), AvailableTools: controller.manage.AvailableTools()}
 	for _, client := range clients {
 		response.Clients = append(response.Clients, dto.Client{
 			ID: client.ID, Name: client.Name, Enabled: client.Enabled,
-			Tools: append([]string{}, client.Tools...), Tags: append([]string{}, client.Tags...),
+			Tools:     append([]string{}, client.Tools...),
 			TokenHint: client.TokenHint, CreatedAt: client.CreatedAt, LastUsedAt: client.LastUsedAt, LockdownAt: client.LockdownAt,
 		})
 		if locked := client.LockdownAt; locked != nil && (response.LockdownAt == nil || locked.After(*response.LockdownAt)) {
@@ -54,7 +50,7 @@ func (controller *Controller) List(req *handler.EmptyRequest) (dto.ListResponse,
 
 // Create adds a client and answers with its token.
 func (controller *Controller) Create(req *handler.BodyRequest[dto.CreateRequest]) error {
-	id, token, err := controller.manage.Create(req.Ctx.Context(), req.Body.Name, req.Body.Tools, req.Body.Tags)
+	id, token, err := controller.manage.Create(req.Ctx.Context(), req.Body.Name, req.Body.Tools)
 	if err != nil {
 		return describe(err, "新增外部 AI 失敗")
 	}

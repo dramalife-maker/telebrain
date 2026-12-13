@@ -57,16 +57,19 @@ func coworkerServer(version string, memories *MemoryTools, general *GeneralTools
 	return server.server
 }
 
-// coworkerMemories reads the unexpired global memories whose tag is one of tags, never a habit.
+// coworkerMemories reads the unexpired global memories whose tag is one of tags, or of any tag and none with anyTag;
+// never a habit.
 type coworkerMemories struct {
 	tools *MemoryTools
 	tags  []string
+	// anyTag ignores tags.
+	anyTag bool
 }
 
 func (shared coworkerMemories) readable(ctx context.Context) ([]memory.Memory, error) {
 	memories, err := shared.tools.listActive.HandleWithoutHabits(ctx, memory.Scope{})
 	return slices.DeleteFunc(memories, func(stored memory.Memory) bool {
-		return !stored.IsGlobal() || !slices.Contains(shared.tags, stored.Tag)
+		return !stored.IsGlobal() || (!shared.anyTag && !slices.Contains(shared.tags, stored.Tag))
 	}), err
 }
 

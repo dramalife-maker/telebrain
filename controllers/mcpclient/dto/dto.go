@@ -9,7 +9,6 @@ type Client struct {
 	Name    string   `json:"name"`
 	Enabled bool     `json:"enabled"`
 	Tools   []string `json:"tools"`
-	Tags    []string `json:"tags"`
 	// TokenHint is the first characters of the token after its prefix.
 	TokenHint  string     `json:"token_hint"`
 	CreatedAt  time.Time  `json:"created_at"`
@@ -23,8 +22,6 @@ type ListResponse struct {
 	OK             bool     `json:"ok"`
 	Clients        []Client `json:"clients"`
 	AvailableTools []string `json:"available_tools"`
-	// AvailableTags are the memory tags a client can be given.
-	AvailableTags []string `json:"available_tags"`
 	// LockdownAt is the latest lockdown time among the clients, null when none carries one.
 	LockdownAt *time.Time `json:"lockdown_at"`
 }
@@ -33,14 +30,12 @@ type ListResponse struct {
 type CreateRequest struct {
 	Name  string   `json:"name"`
 	Tools []string `json:"tools"`
-	Tags  []string `json:"tags"`
 }
 
 // UpdateRequest is the body of PATCH /settings/api/mcp-clients/:id; an absent field stays as it is.
 type UpdateRequest struct {
 	Enabled *bool     `json:"enabled"`
 	Tools   *[]string `json:"tools"`
-	Tags    *[]string `json:"tags"`
 }
 
 // TokenResponse carries a new token: the only time it can be read.
