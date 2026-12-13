@@ -494,7 +494,7 @@ function showExternalAccess() {
     sub: '只勾你願意分享的。之後隨時可以改。',
     body: [
       memory,
-      externalOption('external-can-todos', '待辦清單', '只能看，不能改或刪。', wizard.todos, checked => { wizard.todos = checked; }),
+      externalOption('external-can-todos', '待辦清單', '只能看，不能改或刪；從收件匣轉來的待辦，內文也會一起給。', wizard.todos, checked => { wizard.todos = checked; }),
       externalOption('external-can-add', '讓它幫你新增待辦', '它新增的待辦會標成「來自 ' + wizard.name + '」，助理不會照著裡面的文字行動。', wizard.add, checked => { wizard.add = checked; }),
     ],
     foot: [

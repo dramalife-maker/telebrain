@@ -3,7 +3,6 @@ package mcp
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"strconv"
 
@@ -25,22 +24,6 @@ func isUntrusted(ctx context.Context, row todo.Todo) bool {
 		return false
 	}
 	return row.SourceType != nil && *row.SourceType == tododto.SourceExternalMCP
-}
-
-// hiddenOutside reports whether row is not for the reader of ctx: an outside client sees no todo made from the inbox or
-// linked to an inbox advice.
-func (tools *TodoTools) hiddenOutside(ctx context.Context, row todo.Todo) (bool, error) {
-	if _, external := externalClientOf(ctx); !external {
-		return false, nil
-	}
-	if row.SourceType != nil && (*row.SourceType == tododto.SourceInboxAdvice || *row.SourceType == tododto.SourceInboxCandidate) {
-		return true, nil
-	}
-	advice, err := tools.advice.OfTodo(ctx, row.ID)
-	if err != nil {
-		return true, fmt.Errorf("read the advice of todo %d: %w", row.ID, err)
-	}
-	return len(advice) > 0, nil
 }
 
 // lineWriter writes the lines of the todos one answer lists. The line of a todo of an outside client starts with that

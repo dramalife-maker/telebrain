@@ -1273,6 +1273,7 @@ async function check(name, body) {
       assert.equal(await page.locator('#external-can-memory').isChecked(), true);
       assert.equal(await page.locator('#external-can-todos').isChecked(), true);
       assert.equal(await page.locator('#external-can-add').isChecked(), false);
+      assert.match(await page.locator('#external-dialog').innerText(), /只能看，不能改或刪；從收件匣轉來的待辦，內文也會一起給。/);
       await page.screenshot({ path: path.join(output, 'external-ai-step2.png') });
 
       await page.locator('.external-chip', { hasText: '共享' }).click();
