@@ -27,8 +27,9 @@ const (
 
 // ExternalGateway is what the listener of the external MCP gateway serves.
 type ExternalGateway interface {
-	// Handler answers the requests whose Host is among allowedHosts.
-	Handler(allowedHosts []string) http.Handler
+	// Handler answers the requests whose Host is among allowedHosts; salutation is how the owner is addressed, blank when
+	// no salutation is set.
+	Handler(allowedHosts []string, salutation string) http.Handler
 	// KeepPurging deletes the old records of the gateway until ctx is done.
 	KeepPurging(ctx context.Context)
 }
@@ -50,8 +51,12 @@ func (supervisor *Supervisor) startExternalMCP(ctx context.Context, config setti
 		supervisor.State.setGateway(runtimedomain.GatewayStatus{Enabled: true, Error: err.Error()})
 		return cleared
 	}
+	salutation := ""
+	if stored := config.Brain.OperatorSalutation; stored != nil {
+		salutation = *stored
+	}
 	server := &http.Server{
-		Handler:        supervisor.ExternalMCP.Handler(gatewayConfig.AllowedHosts),
+		Handler:        supervisor.ExternalMCP.Handler(gatewayConfig.AllowedHosts, salutation),
 		ReadTimeout:    gatewayReadTimeout,
 		WriteTimeout:   gatewayWriteTimeout,
 		IdleTimeout:    gatewayIdleTimeout,

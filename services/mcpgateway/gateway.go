@@ -3,6 +3,7 @@ package mcpgateway
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"log/slog"
 	"net/http"
@@ -21,6 +22,9 @@ const (
 	RateWindow = time.Minute
 	// MaxBodyBytes is the longest request body.
 	MaxBodyBytes = 64 << 10
+	// refusalLines is how many refused requests (421 and 401) are logged within refusalWindow.
+	refusalLines  = 20
+	refusalWindow = time.Minute
 )
 
 // Gateway checks the path, host, token, rate and size of a request and hands it to the tools with its client on the
@@ -34,6 +38,9 @@ type Gateway struct {
 	mutex sync.Mutex
 	// recent are the times of the requests of each client within the last RateWindow.
 	recent map[int64][]time.Time
+	// refusalsFrom starts the window that refusalsLogged and refusalsSkipped count.
+	refusalsFrom                    time.Time
+	refusalsLogged, refusalsSkipped int
 }
 
 // NewGateway creates the gateway in front of next; allowedHosts are the Host headers it answers, and now is time.Now in
@@ -54,18 +61,15 @@ func (gateway *Gateway) ServeHTTP(response http.ResponseWriter, request *http.Re
 		return
 	}
 	if !gateway.hosts[strings.ToLower(request.Host)] {
-		slog.WarnContext(ctx, "external mcp request for a host that is not allowed", "host", request.Host)
+		gateway.warnRefused(ctx, "external mcp request for a host that is not allowed", "host", request.Host, "has_origin", request.Header.Get("Origin") != "")
 		refuse(response, http.StatusMisdirectedRequest)
 		return
-	}
-	if origin := request.Header.Get("Origin"); origin != "" {
-		slog.WarnContext(ctx, "external mcp request carries an Origin header", "origin", origin)
 	}
 
 	client, status := gateway.authenticate(request)
 	if status != http.StatusOK {
 		if status == http.StatusUnauthorized {
-			slog.WarnContext(ctx, "external mcp request with no valid token")
+			gateway.warnRefused(ctx, "external mcp request with no valid token", "has_origin", request.Header.Get("Origin") != "")
 			response.Header().Set("WWW-Authenticate", "Bearer")
 		}
 		refuse(response, status)
@@ -87,11 +91,40 @@ func (gateway *Gateway) ServeHTTP(response http.ResponseWriter, request *http.Re
 	}
 	request.Body = io.NopCloser(bytes.NewReader(body))
 
+	// only a served request names its Origin: a refused one is counted by the cap on refusal lines
+	if origin := request.Header.Get("Origin"); origin != "" {
+		slog.WarnContext(ctx, "external mcp request carries an Origin header", "origin", origin)
+	}
 	slog.InfoContext(ctx, "external mcp request", "client", client.Name)
 	gateway.next.ServeHTTP(response, request.WithContext(mcp.WithExternalClient(ctx, client)))
 }
 
 // refuse answers a request that is not served and closes its connection.
+// warnRefused writes the warn line of a refused request: at most refusalLines within refusalWindow. The ones beyond that
+// are counted, and the first refusal of a later window is preceded by one line with that count.
+func (gateway *Gateway) warnRefused(ctx context.Context, message string, attributes ...any) {
+	gateway.mutex.Lock()
+	now, skipped := gateway.now(), 0
+	if now.Sub(gateway.refusalsFrom) >= refusalWindow {
+		skipped = gateway.refusalsSkipped
+		gateway.refusalsFrom, gateway.refusalsLogged, gateway.refusalsSkipped = now, 0, 0
+	}
+	logged := gateway.refusalsLogged < refusalLines
+	if logged {
+		gateway.refusalsLogged++
+	} else {
+		gateway.refusalsSkipped++
+	}
+	gateway.mutex.Unlock()
+
+	if skipped > 0 {
+		slog.WarnContext(ctx, "external mcp refusals that were not logged", "skipped", skipped)
+	}
+	if logged {
+		slog.WarnContext(ctx, message, attributes...)
+	}
+}
+
 func refuse(response http.ResponseWriter, status int) {
 	response.Header().Set("Connection", "close")
 	http.Error(response, http.StatusText(status), status)

@@ -55,7 +55,7 @@ func newExternalFixture(t *testing.T) (http.Handler, *todoFixtureTools) {
 		}
 	}
 	todos := newToolsFixture(t, todo.ConnectorCatalog{})
-	return NewExternalHandler(todos.tools, memories, NewGeneralTools(nil, nil, nil, time.Now), nil, time.Now), &todoFixtureTools{todos.tools}
+	return NewExternalHandler(todos.tools, memories, NewGeneralTools(nil, nil, nil, time.Now), nil, "", time.Now), &todoFixtureTools{todos.tools}
 }
 
 type todoFixtureTools struct{ tools *TodoTools }
@@ -223,5 +223,5 @@ func newExternalStack(t *testing.T) (http.Handler, *repository.TodoRepository, m
 		todoquery.NewListTodosByStatus(todos), todoquery.NewListCompletedTodos(todos), nil, &syncFeature{}, &linkedAdvice{of: map[int64][]int64{}}, clients)
 	memories := repository.NewMemoryRepository(db)
 	memoryTools := NewMemoryTools(nil, nil, nil, memoryquery.NewListVisibleMemories(memories), memoryquery.NewListActiveMemories(memories, clock), nil, clock)
-	return NewExternalHandler(tools, memoryTools, nil, clients, clock), todos, mcpclient.Client{ID: id, Name: "claude", Tools: []string{"mytodo_add", "mytodo_get", "mytodo_list"}}, db
+	return NewExternalHandler(tools, memoryTools, nil, clients, "", clock), todos, mcpclient.Client{ID: id, Name: "claude", Tools: []string{"mytodo_add", "mytodo_get", "mytodo_list"}}, db
 }

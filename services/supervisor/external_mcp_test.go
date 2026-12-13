@@ -56,7 +56,9 @@ func newExternalGatewayFixture(t *testing.T) (*externalFixture, func(*supervisor
 	if err := clients.RecordCall(ctx, mcpclient.Call{ClientID: id, Tool: "old", Outcome: mcpclient.OutcomeOK, At: time.Now().Add(-mcpclient.CallRetention - time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
-	tools := mcp.NewExternalHandler(nil, nil, mcp.NewGeneralTools(nil, nil, nil, time.Now), clients, time.Now)
+	tools := func(salutation string) http.Handler {
+		return mcp.NewExternalHandler(nil, nil, mcp.NewGeneralTools(nil, nil, nil, time.Now), clients, salutation, time.Now)
+	}
 	return &externalFixture{db: db, token: token}, func(dependencies *supervisor.Dependencies) {
 		dependencies.ExternalMCP = mcpgateway.NewService(clients, tools)
 	}
@@ -82,7 +84,13 @@ func startWithGateway(t *testing.T, config settingsdomain.Config, customize func
 // gatewayRequest sends tools/list to the gateway port with the host header given.
 func gatewayRequest(t *testing.T, port int, path, host, token string) (int, string) {
 	t.Helper()
-	request, _ := http.NewRequest(http.MethodPost, "http://127.0.0.1:"+strconv.Itoa(port)+path, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`))
+	return gatewayPost(t, port, path, host, token, `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`)
+}
+
+// gatewayPost sends body to the gateway port with the host header given.
+func gatewayPost(t *testing.T, port int, path, host, token, body string) (int, string) {
+	t.Helper()
+	request, _ := http.NewRequest(http.MethodPost, "http://127.0.0.1:"+strconv.Itoa(port)+path, strings.NewReader(body))
 	request.Host = host
 	request.Header.Set("Authorization", "Bearer "+token)
 	request.Header.Set("Content-Type", "application/json")
@@ -92,8 +100,8 @@ func gatewayRequest(t *testing.T, port int, path, host, token string) (int, stri
 		t.Fatal(err)
 	}
 	defer response.Body.Close()
-	body, _ := io.ReadAll(response.Body)
-	return response.StatusCode, string(body)
+	answer, _ := io.ReadAll(response.Body)
+	return response.StatusCode, string(answer)
 }
 
 // Feature: 外部 MCP 入口的監聽
@@ -129,8 +137,14 @@ func Test_Supervisor_ExternalMCP_ServesOnItsOwnPort(t *testing.T) {
 	gatewayPort := reservePort(t)
 	fixture, customize := newExternalGatewayFixture(t)
 	config := gatewayConfig(reservePort(t), gatewayPort, true)
+	salutation := "阿明"
+	config.Brain.OperatorSalutation = &salutation
 
 	instance, base := startWithGateway(t, config, customize)
+
+	if status, answer := gatewayPost(t, gatewayPort, "/mcp", gatewayHost, fixture.token, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`); status != http.StatusOK || !strings.Contains(answer, "這是 阿明 的個人助理 telebrain") {
+		t.Fatalf("initialize %d %s", status, answer)
+	}
 
 	if running := gatewayStatus(t, instance, base); !running.Enabled || !running.Running || running.Address != "127.0.0.1:"+strconv.Itoa(gatewayPort) || running.Error != "" {
 		t.Fatalf("gateway %+v", running)

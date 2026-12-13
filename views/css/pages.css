@@ -3762,4 +3762,5 @@ button[data-tip-align="start"]:hover::after, button[data-tip-align="start"]:focu
   button.external-chip[aria-pressed="true"] { background: var(--primary); border-color: var(--primary); color: #fff; }
   .external-setup-row input, .external-name input, input.external-new-tag { box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--input-border); border-radius: var(--radius-input); background: var(--input); color: var(--text); font: inherit; }
   input.external-new-tag { width: 180px; font-size: var(--font-small); padding: 3px 12px; }
+  .external-note[hidden] { display: none; }
   .external-note { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--pending-bg); color: var(--pending-text); font-size: var(--font-secondary); }

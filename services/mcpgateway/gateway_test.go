@@ -46,7 +46,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f := &fixture{clients: repository.NewMCPClientRepository(db), db: db, now: time.Date(2026, 12, 12, 10, 0, 0, 0, time.FixedZone("+08", 8*3600))}
-	tools := mcp.NewExternalHandler(nil, nil, nil, f.clients, func() time.Time { return f.now })
+	tools := mcp.NewExternalHandler(nil, nil, nil, f.clients, "", func() time.Time { return f.now })
 	gateway := mcpgateway.NewGateway(f.clients, []string{allowedHost}, tools, func() time.Time { return f.now })
 	f.server = httptest.NewServer(gateway)
 	t.Cleanup(f.server.Close)

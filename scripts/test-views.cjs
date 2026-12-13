@@ -1377,6 +1377,46 @@ async function check(name, body) {
       assert.deepEqual(errors, []);
       await context.close();
     });
+    // spectra-scenario: external-mcp-gateway / Rotating Muse's key
+    await check('external AI page: rotating a key gives the steps of that AI, and a new host is warned', async () => {
+      const client = (id, name) => ({ id, name, enabled: true, tools: ['datetime_now'], tags: [], token_hint: 'a1b2c3', created_at: new Date().toISOString(), last_used_at: null });
+      const { context, page, errors } = await externalPage({ gateway: gatewayReady, clients: [client(1, 'muse'), client(2, 'Claude'), client(3, '家裡的助手')] });
+      const rotate = async index => {
+        await page.locator('.external-ai-card').nth(index).getByRole('button', { name: '更多' }).click();
+        await page.getByRole('button', { name: '換一把新鑰匙' }).click();
+        await page.locator('#confirm-settings-apply').click();
+        await page.locator('#external-key').waitFor();
+        const text = await page.locator('#external-dialog').innerText();
+        const shown = { text, key: await page.locator('#external-key').innerText(), address: await page.locator('#external-key-url').count() };
+        await page.getByRole('button', { name: '完成' }).click();
+        return shown;
+      };
+
+      const muse = await rotate(0);
+      assert.match(muse.text, /找到原本這條連線，選「重新連接」/);
+      assert.match(muse.text, /網址不用改/);
+      assert.deepEqual([muse.key, muse.address], ['telebrain-ext-' + 'f1'.repeat(32), 0]);
+      const claude = await rotate(1);
+      assert.match(claude.text, /刪掉這條連線/);
+      assert.match(claude.text, /網址不變/);
+      assert.equal(claude.address, 1);
+      const other = await rotate(2);
+      assert.match(other.text, /連線設定把鑰匙換成新的/);
+      assert.equal(other.address, 0);
+
+      await page.locator('.external-advanced summary').click();
+      const warning = page.locator('#external-host-warning');
+      assert.equal(await warning.isVisible(), false);
+      await page.getByLabel('網址主機').fill('box.tail1.ts.net\nsecond.ts.net');
+      assert.equal(await warning.isVisible(), false, 'the address in use stays');
+      await page.getByLabel('網址主機').fill('new.tail1.ts.net');
+      assert.match(await warning.innerText(), /已連接的 AI 都要重新設定連線.*Muse 要建一條新連線/s);
+      await page.getByLabel('網址主機').fill('box.tail1.ts.net');
+      assert.equal(await warning.isVisible(), false);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
     // spectra-scenario: coworker-bot / Feature off ignores the group
     await check('coworker bot: the experimental switch is off by default and saved with the settings', async () => {
       const { context, page, calls } = await fixture(browser, { config });

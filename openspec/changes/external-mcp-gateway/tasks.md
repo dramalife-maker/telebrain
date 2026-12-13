@@ -24,6 +24,7 @@
 - [x] 3.7 [after: 2.1] 落實 design「收件匣來源的待辦不給外部」與需求「Inbox-derived todos are hidden from external clients」。驗證：情境「Advice todo is invisible outside」（含 `inbox_candidate` 來源與只有建議連結兩種）。
 - [x] 3.8 [after: 2.6] 落實 design「外部入口狀態」與需求「Gateway status is reported」：supervisor 記錄狀態、`/api/status` 回傳。驗證：情境「Listen failure is visible」與運作中、關閉兩種狀態的 controller 測試。
 - [x] 3.9 [after: 3.2, 3.7, 3.8] 依 design「控制台發放與撤銷」與 Design Source（v2 原型）做「外部 AI 連線」頁：AI 分類下新頁、狀態卡三種狀態與準備清單、AI 卡片與「⋯」選單、三步連接對話框（依 AI 的貼上步驟）、`available_tags`；移除 1.2 在實驗功能區的三個設定欄位。驗證：情境「Choices map to tools」「Setup checklist saves the host」的前端測試（`make test-views`）；工人對照 `.spectra/design-cache/external-mcp-gateway/` 截圖做 content review；擁有者外觀驗收見 4.1。
+- [x] 3.10 參考 openab-sb 補三項：421／401 拒絕的 warn 紀錄每 60 秒最多 20 行加摘要（design「Gateway 檢查順序」）；外部 `initialize` 回 `instructions`（design「連線說明（initialize instructions）」、需求「External server explains itself on initialize」）；換鑰匙對話框依 AI 給步驟、進階設定改網址主機時提醒（需求「Key steps are worded for each AI」）。驗證：情境「Refusal logging is capped」「Initialize carries instructions」「Rotating Muse's key」；`CHANGELOG.md` 不另加條目（併入既有外部 AI 連線那句）。
 
 ## 4. 擁有者驗收
 

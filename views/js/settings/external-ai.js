@@ -48,6 +48,10 @@ function renderExternalGateway() {
   else if (externalStatus?.error) note = '啟動失敗：' + externalStatus.error;
   else if (gateway.enabled) note = '正在等 telebrain 啟動。';
   setText('external-state-note', note);
+  // 連線網址用第一個主機：它不在清單裡了，已連接的 AI 就要重新設定
+  const saved = gateway.allowed_hosts?.[0];
+  const typed = val('f-mcp_gateway.allowed_hosts').split(/[\s,，、]+/).filter(Boolean).map(host => host.toLowerCase());
+  el('external-host-warning').hidden = !saved || typed.includes(saved);
 }
 
 // renderExternalStatus 記下 GET /api/status 的 mcp_gateway（null 代表未知）並重畫。
@@ -226,7 +230,7 @@ function confirmExternalRotate(client) {
     onConfirm: async () => {
       const { json, error } = await externalSend('/' + client.id + '/rotate', 'POST');
       if (error) return showExternalError(error);
-      showExternalKey(client.name, externalKind(client.name), json.token, 0);
+      showExternalRotated(client.name, externalKind(client.name), json.token);
       await loadExternalClients();
     },
   });
@@ -460,7 +464,7 @@ function showExternalAccess() {
       submit.disabled = false;
       if (error) return showExternalDialogError(error);
       if (editing) closeExternalDialog();
-      else showExternalKey(wizard.name, wizard.choice, json.token, 3);
+      else showExternalKey(wizard.name, wizard.choice, json.token);
       await loadExternalClients();
     },
   });
@@ -493,17 +497,37 @@ function externalCopyRow(id, text, label) {
   return row;
 }
 
-function showExternalKey(name, kind, token, step) {
+// externalAddress is the connection URL to paste, or why there is none yet.
+function externalAddress() {
   const url = externalUrl();
-  const address = () => url
+  return url
     ? externalCopyRow('external-key-url', url, '複製網址')
     : ctxEl('p', 'external-error', '還沒有連線網址：先完成這一頁上方的設定。');
-  const key = () => externalCopyRow('external-key', token, '複製鑰匙');
+}
+
+function externalKeyRow(token) { return externalCopyRow('external-key', token, '複製鑰匙'); }
+
+// showExternalKey 是連接一個 AI 的第 3 步。
+function showExternalKey(name, kind, token) {
   const steps = {
-    claude: [['打開 claude.ai →「設定」→「Connectors」→「新增自訂連線」。'], ['「網址」貼上：', address()], ['登入方式選「API key」，貼上這把鑰匙：', key()]],
-    muse: [['在 Muse 對話裡請它新增自訂連線。'], ['它要網址時，貼上：', address()], ['它要鑰匙時，在它跳出的安全輸入框貼上，不要貼在對話裡：', key()]],
-    other: [['在該 AI 的自訂連線設定貼上網址：', address()], ['認證選 Bearer token，貼上鑰匙：', key()]],
+    claude: [['打開 claude.ai →「設定」→「Connectors」→「新增自訂連線」。'], ['「網址」貼上：', externalAddress()], ['登入方式選「API key」，貼上這把鑰匙：', externalKeyRow(token)]],
+    muse: [['在 Muse 對話裡請它新增自訂連線。'], ['它要網址時，貼上：', externalAddress()], ['它要鑰匙時，在它跳出的安全輸入框貼上，不要貼在對話裡：', externalKeyRow(token)]],
+    other: [['在該 AI 的自訂連線設定貼上網址：', externalAddress()], ['認證選 Bearer token，貼上鑰匙：', externalKeyRow(token)]],
   }[kind];
+  showExternalSteps({ step: 3, title: '把這兩樣貼到 ' + name, sub: '照著做一次就好。', steps });
+}
+
+// showExternalRotated 是換鑰匙後的步驟：舊的連線要怎麼換上新鑰匙。
+function showExternalRotated(name, kind, token) {
+  const steps = {
+    claude: [['到 claude.ai 的「Connectors」刪掉這條連線。'], ['按「新增自訂連線」重新新增，網址不變：', externalAddress()], ['登入方式選「API key」，貼上新鑰匙：', externalKeyRow(token)]],
+    muse: [['在 Muse 裡找到原本這條連線，選「重新連接」。網址不用改。'], ['在它跳出的安全輸入框貼上新鑰匙，不要貼在對話裡：', externalKeyRow(token)]],
+    other: [['在該 AI 的連線設定把鑰匙換成新的：', externalKeyRow(token)]],
+  }[kind];
+  showExternalSteps({ step: 0, title: '把新鑰匙放到 ' + name, sub: '舊的鑰匙已經失效。', steps });
+}
+
+function showExternalSteps({ step, title, sub, steps }) {
   const list = ctxEl('ol', 'external-steps');
   list.append(...steps.map(parts => {
     const item = ctxEl('li', '');
@@ -512,8 +536,8 @@ function showExternalKey(name, kind, token, step) {
   }));
   showExternalDialog({
     step,
-    title: '把這兩樣貼到 ' + name,
-    sub: '照著做一次就好。',
+    title,
+    sub,
     body: [list, ctxEl('p', 'external-note', '這把鑰匙只會顯示這一次。關掉之後如果忘了，可以換一把新的。')],
     foot: [ctxEl('span', ''), externalButton('完成', { icon: 'check', onClick: closeExternalDialog })],
     locked: true,

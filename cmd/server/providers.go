@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	mcpclientcommand "telebrain/application/mcpclient/command"
@@ -312,7 +313,9 @@ func provideGeneralTools(settings settingsdomain.Repository, projects mcp.Projec
 
 // provideExternalGateway serves the outside AI clients with the tools of the external handler.
 func provideExternalGateway(todos *mcp.TodoTools, memories *mcp.MemoryTools, general *mcp.GeneralTools, clients mcpclient.Repository) *mcpgateway.Service {
-	return mcpgateway.NewService(clients, mcp.NewExternalHandler(todos, memories, general, clients, time.Now))
+	return mcpgateway.NewService(clients, func(salutation string) http.Handler {
+		return mcp.NewExternalHandler(todos, memories, general, clients, salutation, time.Now)
+	})
 }
 
 // provideManageMCPClients changes the outside AI clients, which may be given the external tools only.
