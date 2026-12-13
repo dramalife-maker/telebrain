@@ -28,5 +28,5 @@
 
 ## 4. 擁有者驗收
 
-- [ ] 4.1 [after: 3.4] 擁有者在設定頁「外部 AI 連線」照準備清單設定、連接一個 AI、複製鑰匙、暫停、換鑰匙、移除，外觀與 v2 原型相符。驗證：擁有者確認。
-- [ ] 4.2 [after: 3.4] 擁有者設定 Funnel、發 claude 的 token、在 claude.ai 加連線；用手機行動網路開 `https://<host>/` 與 `/api/status` 皆 404；Claude（含 Duet）列得出白名單工具、列不出 `send_message`，讀得到標「共享」的記憶。驗證：擁有者確認，log 出現 `external mcp request` 與 client 名稱；有無 Origin header 的紀錄一併回報。
+- [x] 4.1 [after: 3.4] 擁有者在設定頁「外部 AI 連線」照準備清單設定、連接一個 AI、複製鑰匙、暫停、換鑰匙、移除，外觀與 v2 原型相符。驗證：擁有者確認。
+- [x] 4.2 [after: 3.4] 擁有者設定 Funnel、發 claude 的 token、在 claude.ai 加連線；用手機行動網路開 `https://<host>/` 與 `/api/status` 皆 404；Claude（含 Duet）列得出白名單工具、列不出 `send_message`，讀得到標「共享」的記憶。驗證：擁有者確認，log 出現 `external mcp request` 與 client 名稱；有無 Origin header 的紀錄一併回報。
