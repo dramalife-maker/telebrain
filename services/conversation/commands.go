@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 
@@ -50,6 +51,11 @@ type MemoryChanges interface {
 	Updated(ctx context.Context, content string, scope memory.Scope)
 }
 
+// ExternalLockdown pauses every active outside AI client and returns how many it paused.
+type ExternalLockdown interface {
+	Lockdown(ctx context.Context) (int64, error)
+}
+
 // Commands runs the slash commands of the admin and returns the text to reply with.
 type Commands struct {
 	reloader     Reloader
@@ -65,6 +71,8 @@ type Commands struct {
 	projects     ProjectCommands
 	// assistantName is what the replies call the assistant.
 	assistantName string
+	// lockdown is what /lockdown pauses; nil answers that it failed.
+	lockdown ExternalLockdown
 }
 
 // NewCommands creates the runner.
@@ -99,6 +107,29 @@ func (commands *Commands) WithAssistantName(name string) *Commands {
 	return commands
 }
 
+// WithLockdown sets what /lockdown pauses and returns commands.
+func (commands *Commands) WithLockdown(lockdown ExternalLockdown) *Commands {
+	commands.lockdown = lockdown
+	return commands
+}
+
+// pauseExternalAIs runs /lockdown.
+func (commands *Commands) pauseExternalAIs(ctx context.Context) string {
+	paused, err := int64(0), errors.New("這個 bot 沒有接上外部 AI 管理")
+	if commands.lockdown != nil {
+		paused, err = commands.lockdown.Lockdown(ctx)
+	}
+	if err != nil {
+		slog.ErrorContext(ctx, "external ai lockdown failed", "error", err)
+		return "緊急暫停失敗：" + err.Error() + "。請到電腦上的設定頁手動暫停。"
+	}
+	slog.WarnContext(ctx, "external ai lockdown", "paused", paused)
+	if paused == 0 {
+		return "目前沒有使用中的外部 AI。"
+	}
+	return fmt.Sprintf("已暫停 %d 個外部 AI，它們的鑰匙立刻失效。要恢復請到電腦上的設定頁「外部 AI 連線」。", paused)
+}
+
 func (commands *Commands) Run(ctx context.Context, message chat.IncomingMessage) string {
 	parsed := command.Parse(message.Text)
 	switch parsed.Kind {
@@ -130,6 +161,11 @@ func (commands *Commands) Run(ctx context.Context, message chat.IncomingMessage)
 		return commands.runProjectManagement(ctx, parsed)
 	case command.KindBadQuote:
 		return command.BadQuoteReply
+	case command.KindLockdown:
+		if parsed.IsUsage {
+			return command.LockdownUsage
+		}
+		return commands.pauseExternalAIs(ctx)
 	default:
 		return command.UnknownReply(parsed.Verb)
 	}

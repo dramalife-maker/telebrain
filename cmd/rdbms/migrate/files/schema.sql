@@ -382,7 +382,9 @@ CREATE TABLE IF NOT EXISTS mcp_clients (
   enabled      INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)),
   created_at   TEXT NOT NULL,
   last_used_at TEXT,
-  CHECK (auth_method <> 'bearer' OR token_sha256 IS NOT NULL)
+  lockdown_at  TEXT,
+  CHECK (auth_method <> 'bearer' OR token_sha256 IS NOT NULL),
+  CHECK (lockdown_at IS NULL OR enabled = 0)
 );
 CREATE TABLE IF NOT EXISTS mcp_client_tools (
   client_id INTEGER NOT NULL REFERENCES mcp_clients(id) ON DELETE CASCADE,

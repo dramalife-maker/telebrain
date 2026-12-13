@@ -1219,7 +1219,7 @@ async function check(name, body) {
       });
       // the test origin is not a secure context, which the console on 127.0.0.1 is: the clipboard is stood in for
       await fx.context.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.__copied = text; } } }));      await fx.context.route('http://telebrain.test/settings/api/mcp-clients**', route => route.request().method() === 'GET'
-        ? route.fulfill({ json: { ok: true, clients: state.clients, available_tools: [], available_tags: tags } })
+        ? route.fulfill({ json: { ok: true, clients: state.clients, available_tools: [], available_tags: tags, lockdown_at: state.lockdownAt || null } })
         : route.fallback());
       await fx.page.goto('http://telebrain.test/?view=settings&section=external-ai');
       await fx.page.waitForFunction(() => savedBaseline !== null);
@@ -1413,6 +1413,41 @@ async function check(name, body) {
       assert.match(await warning.innerText(), /已連接的 AI 都要重新設定連線.*Muse 要建一條新連線/s);
       await page.getByLabel('網址主機').fill('box.tail1.ts.net');
       assert.equal(await warning.isVisible(), false);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: external-ai-lockdown / Hint is visible
+    await check('external AI page: the lockdown banner restores or dismisses, and the command is explained', async () => {
+      const paused = '2026-12-13T02:05:00Z';
+      const locked = [
+        { id: 1, name: 'Claude', enabled: false, tools: ['datetime_now'], tags: [], token_hint: 'a1b2c3', created_at: paused, last_used_at: null, lockdown_at: paused },
+        { id: 2, name: 'muse', enabled: false, tools: ['datetime_now'], tags: [], token_hint: 'd4e5f6', created_at: paused, last_used_at: null, lockdown_at: null },
+      ];
+      const { context, page, calls, state, errors } = await externalPage({ gateway: gatewayReady });
+      const banner = page.locator('#external-lockdown');
+      assert.equal(await page.locator('#external-lockdown-hint').innerText(), '緊急時在 Telegram 傳 /lockdown，所有外部 AI 立刻暫停。');
+      assert.equal(await banner.isVisible(), false);
+
+      state.clients = locked;
+      state.lockdownAt = paused;
+      await page.evaluate(() => loadExternalClients());
+      assert.equal(await page.locator('#external-lockdown-text').innerText(), '已用 /lockdown 緊急暫停（最近一次 2026-12-13 10:05）');
+      assert.deepEqual(await page.locator('.external-pill').allInnerTexts(), ['緊急暫停', '已暫停']);
+      await page.screenshot({ path: path.join(output, 'external-ai-lockdown.png'), fullPage: true });
+
+      state.clients = [{ ...locked[0], enabled: true, lockdown_at: null }, locked[1]];
+      state.lockdownAt = null;
+      await page.getByRole('button', { name: '恢復剛才暫停的 AI' }).click();
+      await banner.waitFor({ state: 'hidden' });
+      assert.deepEqual(clientCalls(calls).at(-1).slice(0, 2), ['POST', '/settings/api/mcp-clients/lockdown/restore']);
+
+      state.lockdownAt = paused;
+      await page.evaluate(() => loadExternalClients());
+      state.lockdownAt = null;
+      await page.getByRole('button', { name: '知道了' }).click();
+      await banner.waitFor({ state: 'hidden' });
+      assert.deepEqual(clientCalls(calls).at(-1).slice(0, 2), ['POST', '/settings/api/mcp-clients/lockdown/dismiss']);
       assert.deepEqual(errors, []);
       await context.close();
     });

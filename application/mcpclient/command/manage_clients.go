@@ -82,6 +82,21 @@ func (command *ManageClients) Rotate(ctx context.Context, id int64) (string, err
 	return token, nil
 }
 
+// Lockdown pauses every enabled client and returns how many it paused.
+func (command *ManageClients) Lockdown(ctx context.Context) (int64, error) {
+	return command.clients.Lockdown(ctx, command.now())
+}
+
+// RestoreLockdown enables the clients a lockdown paused and returns how many there were.
+func (command *ManageClients) RestoreLockdown(ctx context.Context) (int64, error) {
+	return command.clients.RestoreLockdown(ctx)
+}
+
+// DismissLockdown clears the lockdown marks and enables nobody.
+func (command *ManageClients) DismissLockdown(ctx context.Context) error {
+	return command.clients.DismissLockdown(ctx)
+}
+
 // Delete removes the client and its records.
 func (command *ManageClients) Delete(ctx context.Context, id int64) error {
 	return command.clients.Remove(ctx, id)

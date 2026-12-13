@@ -20,6 +20,8 @@ func Usage() string { return usage }
 // Usage replies of commands that were recognised with the wrong arguments.
 const (
 	ResetUsage = "用法：/reset"
+	// LockdownUsage answers /lockdown with arguments.
+	LockdownUsage = "用法：/lockdown"
 	// CloseUsage answers /close with arguments or outside a topic.
 	CloseUsage = "用法：/close（必須在非 home 的 topic 內下，無參數）"
 	// CloseHomeRejected answers /close in the home thread.
@@ -76,6 +78,8 @@ const (
 	KindUnknown
 	// KindBadQuote is a command whose quotes are not closed.
 	KindBadQuote
+	// KindLockdown is /lockdown: pause every outside AI client. usage.txt does not name it.
+	KindLockdown
 )
 
 // RememberAction is the subcommand of /remember.
@@ -145,6 +149,8 @@ func Parse(text string) Command {
 			return Command{Kind: KindAgent, IsUsage: true}
 		}
 		return Command{Kind: KindAgent, Agent: arguments[0]}
+	case "lockdown":
+		return Command{Kind: KindLockdown, IsUsage: len(arguments) > 0}
 	case "close":
 		return Command{Kind: KindClose, IsUsage: len(arguments) > 0}
 	case "system":

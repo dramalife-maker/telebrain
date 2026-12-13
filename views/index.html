@@ -751,6 +751,13 @@
         </section>
         <section data-section-panel="external-ai" class="external-ai" data-advanced hidden>
           <p class="external-lead">讓 Claude、Muse 這類 AI 讀到你願意分享的記憶和待辦，換哪個 AI 都不用重新教一次。你的訊息、收件匣和付款資料永遠不會給它們。</p>
+          <div id="external-lockdown" class="external-banner" hidden>
+            <p id="external-lockdown-text" role="status"></p>
+            <div class="external-banner-actions">
+              <button type="button" id="external-lockdown-restore" class="btn-icon-text"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-refresh"/></svg><span class="btn-label">恢復剛才暫停的 AI</span></button>
+              <button type="button" id="external-lockdown-dismiss" class="secondary btn-icon-text"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check"/></svg><span class="btn-label">知道了</span></button>
+            </div>
+          </div>
           <div class="external-card">
             <div id="external-setup" hidden>
               <h3>還沒設定好</h3>
@@ -785,6 +792,7 @@
               <p id="external-host-warning" class="external-note" role="status" hidden>改了網址主機後，已連接的 AI 都要重新設定連線；Muse 要建一條新連線，因為它登記後不能改網址。</p>
             </details>
           </div>
+          <p id="external-lockdown-hint" class="external-sub">緊急時在 Telegram 傳 /lockdown，所有外部 AI 立刻暫停。</p>
           <div class="external-title">
             <h3>已連接的 AI</h3>
             <button type="button" class="btn-icon-text external-connect"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg><span class="btn-label">連接一個 AI</span></button>

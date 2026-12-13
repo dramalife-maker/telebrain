@@ -48,6 +48,8 @@ type Client struct {
 	Tags       []string
 	CreatedAt  time.Time
 	LastUsedAt *time.Time
+	// LockdownAt is when a lockdown paused the client; nil unless it is paused by one.
+	LockdownAt *time.Time
 }
 
 // NewClient is a client to store: an enabled bearer client. Repeated tools and tags are stored once.
@@ -137,9 +139,15 @@ type Repository interface {
 	FindByTokenHash(ctx context.Context, hash string) (client Client, found bool, err error)
 	// Touch records that the client used its token at the time given.
 	Touch(ctx context.Context, id int64, at time.Time) error
-	// Update replaces what change gives, tools and tags as a whole, in one transaction; ErrNotFound when there is no
-	// client of the id.
+	// Update replaces what change gives, tools and tags as a whole, in one transaction; enabling clears the lockdown
+	// mark. ErrNotFound when there is no client of the id.
 	Update(ctx context.Context, id int64, change Change) error
+	// Lockdown pauses every enabled client, marks each with the time given and returns how many it paused.
+	Lockdown(ctx context.Context, at time.Time) (int64, error)
+	// RestoreLockdown enables the clients a lockdown paused, clears their marks and returns how many there were.
+	RestoreLockdown(ctx context.Context) (int64, error)
+	// DismissLockdown clears every lockdown mark and enables nobody.
+	DismissLockdown(ctx context.Context) error
 	// Rotate replaces the token of a client, so the previous one is unknown at once; ErrNotFound when there is none.
 	Rotate(ctx context.Context, id int64, tokenSHA256, tokenHint string) error
 	// Remove deletes a client with its tools, tags, call records and idempotency records in one transaction;

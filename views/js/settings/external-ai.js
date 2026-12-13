@@ -15,6 +15,8 @@ const EXTERNAL_KINDS = [
 
 let externalClients = [];
 let externalTags = [];
+// externalLockdownAt 是最近一次緊急暫停的時間；沒有被暫停標記的 AI 時是 null。
+let externalLockdownAt = null;
 let externalStatus = null;
 let externalLoad = 0;
 // externalWizard 是打開中的連接或修改對話框的選擇。
@@ -111,6 +113,7 @@ async function loadExternalClients() {
   if (error) return;
   externalClients = json.clients || [];
   externalTags = json.available_tags || [];
+  externalLockdownAt = json.lockdown_at || null;
   renderExternalClients();
 }
 
@@ -186,7 +189,8 @@ function externalCard(client) {
 
   const body = ctxEl('div', 'external-ai-body');
   const name = ctxEl('div', 'external-ai-name');
-  name.append(ctxEl('span', '', client.name), ctxEl('span', 'external-pill', client.enabled ? '使用中' : '已暫停'));
+  const state = client.enabled ? '使用中' : client.lockdown_at ? '緊急暫停' : '已暫停';
+  name.append(ctxEl('span', '', client.name), ctxEl('span', 'external-pill', state));
   const can = ctxEl('ul', 'external-can');
   const lines = externalPermissions(client);
   can.append(...(lines.length ? lines : ['目前什麼都看不到']).map(line => ctxEl('li', '', line)));
@@ -216,7 +220,22 @@ function externalCard(client) {
   return card;
 }
 
+function renderExternalLockdown() {
+  el('external-lockdown').hidden = !externalLockdownAt;
+  setText('external-lockdown-text', externalLockdownAt ? '已用 /lockdown 緊急暫停（最近一次 ' + scheduleTimeText(externalLockdownAt) + '）' : '');
+}
+
+// endExternalLockdown 送出恢復或「知道了」並重讀清單。
+async function endExternalLockdown(button, path) {
+  button.disabled = true;
+  const { error } = await externalSend(path, 'POST');
+  button.disabled = false;
+  if (error) return showExternalError(error);
+  await loadExternalClients();
+}
+
 function renderExternalClients() {
+  renderExternalLockdown();
   el('external-list').replaceChildren(...externalClients.map(externalCard));
   el('external-empty').hidden = externalClients.length > 0;
   document.querySelector('.external-title .external-connect').hidden = externalClients.length === 0;
@@ -570,6 +589,9 @@ for (const root of [document.querySelector('[data-section-panel="external-ai"]')
 }
 for (const button of document.querySelectorAll('.external-connect')) button.addEventListener('click', openExternalWizard);
 el('external-setup-done').addEventListener('click', finishExternalSetup);
+for (const [id, path] of [['external-lockdown-restore', '/lockdown/restore'], ['external-lockdown-dismiss', '/lockdown/dismiss']]) {
+  el(id).addEventListener('click', () => endExternalLockdown(el(id), path));
+}
 el('external-setup-url').addEventListener('keydown', event => {
   if (event.key !== 'Enter') return;
   event.preventDefault();

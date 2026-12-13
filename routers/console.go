@@ -315,6 +315,8 @@ func (console *Console) Register(app *fiber.App) {
 			settings.Patch("/mcp-clients/:id", handler.BodyHandler(clients.Update, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 			settings.Post("/mcp-clients/:id/rotate", handler.ResponseHandler(clients.Rotate))
 			settings.Delete("/mcp-clients/:id", handler.ResponseHandler(clients.Delete))
+			settings.Post("/mcp-clients/lockdown/restore", handler.ResponseHandler(clients.RestoreLockdown))
+			settings.Post("/mcp-clients/lockdown/dismiss", handler.ResponseHandler(clients.DismissLockdown))
 		}
 
 		if updates := console.extras.Updates; updates != nil {

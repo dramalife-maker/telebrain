@@ -43,8 +43,11 @@ func (controller *Controller) List(req *handler.EmptyRequest) (dto.ListResponse,
 		response.Clients = append(response.Clients, dto.Client{
 			ID: client.ID, Name: client.Name, Enabled: client.Enabled,
 			Tools: append([]string{}, client.Tools...), Tags: append([]string{}, client.Tags...),
-			TokenHint: client.TokenHint, CreatedAt: client.CreatedAt, LastUsedAt: client.LastUsedAt,
+			TokenHint: client.TokenHint, CreatedAt: client.CreatedAt, LastUsedAt: client.LastUsedAt, LockdownAt: client.LockdownAt,
 		})
+		if locked := client.LockdownAt; locked != nil && (response.LockdownAt == nil || locked.After(*response.LockdownAt)) {
+			response.LockdownAt = locked
+		}
 	}
 	return response, nil
 }
@@ -91,6 +94,23 @@ func (controller *Controller) Delete(req *handler.EmptyRequest) (dto.OKResponse,
 	}
 	if err := controller.manage.Delete(req.Ctx.Context(), id); err != nil {
 		return dto.OKResponse{}, describe(err, "刪除外部 AI 失敗")
+	}
+	return dto.OKResponse{OK: true}, nil
+}
+
+// RestoreLockdown enables the clients a lockdown paused.
+func (controller *Controller) RestoreLockdown(req *handler.EmptyRequest) (dto.RestoreResponse, error) {
+	restored, err := controller.manage.RestoreLockdown(req.Ctx.Context())
+	if err != nil {
+		return dto.RestoreResponse{}, describe(err, "恢復外部 AI 失敗")
+	}
+	return dto.RestoreResponse{OK: true, Restored: restored}, nil
+}
+
+// DismissLockdown clears the lockdown marks without enabling anyone.
+func (controller *Controller) DismissLockdown(req *handler.EmptyRequest) (dto.OKResponse, error) {
+	if err := controller.manage.DismissLockdown(req.Ctx.Context()); err != nil {
+		return dto.OKResponse{}, describe(err, "清除緊急暫停標記失敗")
 	}
 	return dto.OKResponse{OK: true}, nil
 }

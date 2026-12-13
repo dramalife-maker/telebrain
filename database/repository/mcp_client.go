@@ -91,9 +91,10 @@ type mcpClientRow struct {
 	Enabled    bool
 	CreatedAt  models.Time
 	LastUsedAt *models.Time
+	LockdownAt *models.Time
 }
 
-const mcpClientColumns = `SELECT id, name, auth_method, token_hint, enabled, created_at, last_used_at FROM mcp_clients`
+const mcpClientColumns = `SELECT id, name, auth_method, token_hint, enabled, created_at, last_used_at, lockdown_at FROM mcp_clients`
 
 // List implements mcpclient.Repository.
 func (repository *MCPClientRepository) List(ctx context.Context) ([]mcpclient.Client, error) {
@@ -122,6 +123,10 @@ func clientOf(db *gorm.DB, row mcpClientRow) (mcpclient.Client, error) {
 	if row.LastUsedAt != nil {
 		used := row.LastUsedAt.Time
 		client.LastUsedAt = &used
+	}
+	if row.LockdownAt != nil {
+		locked := row.LockdownAt.Time
+		client.LockdownAt = &locked
 	}
 	if err := db.Raw(`SELECT tool_name FROM mcp_client_tools WHERE client_id = ? ORDER BY tool_name`, row.ID).Scan(&client.Tools).Error; err != nil {
 		return mcpclient.Client{}, fmt.Errorf("read the tools of mcp client %d: %w", row.ID, err)
@@ -228,7 +233,11 @@ func (repository *MCPClientRepository) Update(ctx context.Context, id int64, cha
 			return err
 		}
 		if change.Enabled != nil {
-			if err := tx.Exec(`UPDATE mcp_clients SET enabled = ? WHERE id = ?`, *change.Enabled, id).Error; err != nil {
+			statement := `UPDATE mcp_clients SET enabled = 0 WHERE id = ?`
+			if *change.Enabled {
+				statement = `UPDATE mcp_clients SET enabled = 1, lockdown_at = NULL WHERE id = ?`
+			}
+			if err := tx.Exec(statement, id).Error; err != nil {
 				return err
 			}
 		}
@@ -249,6 +258,23 @@ func (repository *MCPClientRepository) Update(ctx context.Context, id int64, cha
 		return nil
 	})
 	return wrapWrite("update the mcp client", err)
+}
+
+// Lockdown implements mcpclient.Repository.
+func (repository *MCPClientRepository) Lockdown(ctx context.Context, at time.Time) (int64, error) {
+	result := repository.db.WithContext(ctx).Exec(`UPDATE mcp_clients SET enabled = 0, lockdown_at = ? WHERE enabled = 1`, models.Time{Time: at})
+	return result.RowsAffected, wrapWrite("pause the mcp clients", result.Error)
+}
+
+// RestoreLockdown implements mcpclient.Repository.
+func (repository *MCPClientRepository) RestoreLockdown(ctx context.Context) (int64, error) {
+	result := repository.db.WithContext(ctx).Exec(`UPDATE mcp_clients SET enabled = 1, lockdown_at = NULL WHERE lockdown_at IS NOT NULL`)
+	return result.RowsAffected, wrapWrite("restore the mcp clients", result.Error)
+}
+
+// DismissLockdown implements mcpclient.Repository.
+func (repository *MCPClientRepository) DismissLockdown(ctx context.Context) error {
+	return wrapWrite("clear the lockdown marks", repository.db.WithContext(ctx).Exec(`UPDATE mcp_clients SET lockdown_at = NULL WHERE lockdown_at IS NOT NULL`).Error)
 }
 
 // Rotate implements mcpclient.Repository.

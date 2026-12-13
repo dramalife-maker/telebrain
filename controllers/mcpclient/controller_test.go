@@ -285,6 +285,45 @@ func Test_Controller_DeleteTakesTheRecordsOfThatClient(t *testing.T) {
 	}
 }
 
+// Feature: 外部 AI 的緊急暫停
+//
+//	Scenario: 清單帶暫停時間；恢復只開被緊急暫停的且重按回 0；知道了只清標記（external-ai-lockdown: Access is restored only from the settings page）
+//	  Given claude 使用中、muse 已暫停
+//	  When lockdown 後讀清單、恢復兩次；再 lockdown 後按知道了
+//	  Then 清單與 claude 帶時間、muse 沒有；恢復回 1 再回 0，muse 仍暫停；知道了之後沒有時間、沒人被開啟
+//
+// spectra-scenario: external-ai-lockdown / Restore enables only locked-down clients
+func Test_Controller_RestoresAndDismissesALockdown(t *testing.T) {
+	f := newFixture(t)
+	f.create(t, `{"name":"claude"}`)
+	muse := f.create(t, `{"name":"muse"}`)
+	f.call(t, http.MethodPatch, base+"/"+strconv.FormatInt(muse.ID, 10), `{"enabled":false}`)
+	lockdown := func() {
+		if _, err := f.clients.Lockdown(context.Background(), time.Date(2026, 12, 13, 10, 0, 0, 0, time.FixedZone("+08", 8*3600))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lockdown()
+
+	locked, lockedContent := f.list(t)
+	restoreStatus, restored := f.call(t, http.MethodPost, base+"/lockdown/restore", "")
+	_, again := f.call(t, http.MethodPost, base+"/lockdown/restore", "")
+	after, _ := f.list(t)
+	lockdown()
+	dismissStatus, dismissed := f.call(t, http.MethodPost, base+"/lockdown/dismiss", "")
+	final, finalContent := f.list(t)
+
+	if locked.LockdownAt == nil || locked.Clients[0].LockdownAt == nil || locked.Clients[1].LockdownAt != nil || !strings.Contains(lockedContent, `"lockdown_at":"2026-12-13T10:00:00+08:00"`) {
+		t.Fatalf("locked list %s", lockedContent)
+	}
+	if restoreStatus != http.StatusOK || restored != `{"ok":true,"restored":1}` || again != `{"ok":true,"restored":0}` || after.LockdownAt != nil || !after.Clients[0].Enabled || after.Clients[1].Enabled {
+		t.Fatalf("restore %d %s, again %s, clients %+v", restoreStatus, restored, again, after.Clients)
+	}
+	if dismissStatus != http.StatusOK || dismissed != `{"ok":true}` || final.LockdownAt != nil || final.Clients[0].Enabled || !strings.Contains(finalContent, `"lockdown_at":null`) {
+		t.Fatalf("dismiss %d %s, list %s", dismissStatus, dismissed, finalContent)
+	}
+}
+
 // Feature: 外部 AI 連線的管理
 //
 //	Scenario: 其他來源的網頁不能管理（external-mcp-gateway: Clients are managed from the console）

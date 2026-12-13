@@ -47,6 +47,8 @@ type Workdir string
 
 // Service runs the brain for the saved configuration.
 type Service struct {
+	// lockdown is what /lockdown pauses.
+	lockdown       ExternalLockdown
 	resolver       domain.Resolver
 	sessionReader  brain.SessionReader
 	sessionWriter  brain.SessionWriter
@@ -165,6 +167,12 @@ func NewService(
 	}
 }
 
+// WithExternalLockdown sets what the /lockdown command pauses and returns service.
+func (service *Service) WithExternalLockdown(lockdown ExternalLockdown) *Service {
+	service.lockdown = lockdown
+	return service
+}
+
 // Working tells whether the running brain is answering in a conversation or topic, and whether it is discussing an
 // advice.
 func (service *Service) Working() (conversation, advice bool) {
@@ -268,7 +276,7 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 	if service.followups.Notifier != nil {
 		detachFollowups = service.followups.Notifier.Attach(conversationBrain)
 	}
-	commands := NewCommands(conversationBrain, conversationBrain, conversationBrain, conversationBrain, enabledAgentNames(config.Agents), service.notifier, service.memoryCommands.Add, service.memoryCommands.Update, service.memoryCommands.Remove, service.memoryCommands.List, service.projects).WithAssistantName(config.Brain.AssistantName())
+	commands := NewCommands(conversationBrain, conversationBrain, conversationBrain, conversationBrain, enabledAgentNames(config.Agents), service.notifier, service.memoryCommands.Add, service.memoryCommands.Update, service.memoryCommands.Remove, service.memoryCommands.List, service.projects).WithAssistantName(config.Brain.AssistantName()).WithLockdown(service.lockdown)
 	adminID := strconv.FormatInt(config.Chat.AdminID, 10)
 	var turns sync.WaitGroup
 	allowlist := telegram.NewAllowlist(config.Chat)

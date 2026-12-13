@@ -400,7 +400,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	mcpgatewayService := provideExternalGateway(todoTools, memoryTools, generalTools, mcpClientRepository)
 	coworkerQuestionRepository := repository.NewCoworkerQuestionRepository(db)
 	coworkerSetup := provideCoworkerSetup(coworkerQuestionRepository, runRegistry, deleteSession, addMemory)
-	supervisorConversation := provideConversation(conversationService, turnLog, topicRecord, coworkerSetup)
+	supervisorConversation := provideConversation(conversationService, turnLog, topicRecord, coworkerSetup, manageClients)
 	todosyncDependencies := provideTodoSyncDependencies(syncRepository, syncRepository, todoTypeRepository, syncRepository, remote, hub, optionsFetcher, featureSwitch)
 	todosyncService := todosync.NewService(todosyncDependencies, runner)
 	disableUserClient := command13.NewDisableUserClient(settingsRepository, settingsRepository)

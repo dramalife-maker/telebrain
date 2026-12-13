@@ -3,6 +3,7 @@ package servercmd
 import (
 	"fmt"
 	"path/filepath"
+	mcpclientcommand "telebrain/application/mcpclient/command"
 
 	memorycommand "telebrain/application/memory/command"
 	sessioncommand "telebrain/application/session/command"
@@ -31,8 +32,8 @@ func provideTopicRecord() *chat.TopicRecord { return chat.NewTopicRecord(nil) }
 
 // provideConversation is the conversation the supervisor starts, with the turns of its brain recorded and the coworker
 // groups served.
-func provideConversation(service *conversation.Service, turns *onboardingservice.TurnLog, topics *chat.TopicRecord, coworkers conversation.CoworkerSetup) supervisor.Conversation {
-	return service.RecordTopics(topics).RecordTurns(turns).WithCoworkers(coworkers)
+func provideConversation(service *conversation.Service, turns *onboardingservice.TurnLog, topics *chat.TopicRecord, coworkers conversation.CoworkerSetup, externalAIs *mcpclientcommand.ManageClients) supervisor.Conversation {
+	return service.RecordTopics(topics).RecordTurns(turns).WithCoworkers(coworkers).WithExternalLockdown(externalAIs)
 }
 
 // provideCoworkerSetup gives the coworker groups their store, MCP tokens and the two memory and session commands.

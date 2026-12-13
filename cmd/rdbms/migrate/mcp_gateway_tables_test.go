@@ -42,6 +42,7 @@ func Test_Migrate_MCPGatewayTables_CreatedWithTheirChecks(t *testing.T) {
 		"upper case hash":        `INSERT INTO mcp_clients (name, token_sha256, created_at) VALUES ('c', '` + strings.Repeat("A", 64) + `', ` + at + `)`,
 		"blank name":             `INSERT INTO mcp_clients (name, token_sha256, created_at) VALUES (' ', '` + strings.Repeat("b", 64) + `', ` + at + `)`,
 		"enabled 2":              `UPDATE mcp_clients SET enabled = 2`,
+		"enabled with a mark":    `UPDATE mcp_clients SET lockdown_at = ` + at,
 		"unknown outcome":        `INSERT INTO mcp_client_calls (client_id, tool_name, outcome, duration_ms, called_at) VALUES (1, 'x', 'maybe', 1, ` + at + `)`,
 		"padded tag":             `INSERT INTO mcp_client_memory_tags (client_id, tag) VALUES (1, ' x ')`,
 		"call of no client":      `INSERT INTO mcp_client_calls (client_id, tool_name, outcome, duration_ms, called_at) VALUES (99, 'x', 'ok', 1, ` + at + `)`,

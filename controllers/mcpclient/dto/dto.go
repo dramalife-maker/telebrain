@@ -14,6 +14,8 @@ type Client struct {
 	TokenHint  string     `json:"token_hint"`
 	CreatedAt  time.Time  `json:"created_at"`
 	LastUsedAt *time.Time `json:"last_used_at"`
+	// LockdownAt is when a lockdown paused the client, null unless it is paused by one.
+	LockdownAt *time.Time `json:"lockdown_at"`
 }
 
 // ListResponse is the body of GET /settings/api/mcp-clients.
@@ -23,6 +25,8 @@ type ListResponse struct {
 	AvailableTools []string `json:"available_tools"`
 	// AvailableTags are the memory tags a client can be given.
 	AvailableTags []string `json:"available_tags"`
+	// LockdownAt is the latest lockdown time among the clients, null when none carries one.
+	LockdownAt *time.Time `json:"lockdown_at"`
 }
 
 // CreateRequest is the body of POST /settings/api/mcp-clients.
@@ -44,6 +48,12 @@ type TokenResponse struct {
 	OK    bool   `json:"ok"`
 	ID    int64  `json:"id"`
 	Token string `json:"token"`
+}
+
+// RestoreResponse is the body of POST /settings/api/mcp-clients/lockdown/restore.
+type RestoreResponse struct {
+	OK       bool  `json:"ok"`
+	Restored int64 `json:"restored"`
 }
 
 // OKResponse is the body of a change that returns nothing.
