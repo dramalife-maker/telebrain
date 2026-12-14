@@ -14,6 +14,7 @@ telebrain 是 Go 實作（Rust 版已移除）。專案慣例與各子系統的�
 - 執行：`go run . telebrain.db`；系統匣模式 `make build-desktop` 後點兩下 `telebrain-desktop.exe`（資料庫預設在 exe 旁）或 `telebrain-desktop.exe telebrain.db`。
 - 建置與檢查：`make build`、`make test`、`make linter`、`make wire`。建置用 go.work；只有跑 `contract-tests/` 時才設 `GOWORK=off`。
 - `telebrain.db` 是真實資料，不可讀取內容；測試一律使用暫存資料庫。
+- 修 bug 或開規格處理既有問題前，先查 `.claude/docs/problems/index.md`；有對應紀錄就先讀完再動手。
 
 ### Design Docs
 
