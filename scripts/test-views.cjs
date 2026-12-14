@@ -1240,6 +1240,10 @@ async function check(name, body) {
       await page.screenshot({ path: path.join(output, 'external-ai-setup.png') });
       assert.equal(await page.locator('#external-empty').isVisible(), true);
       assert.equal(await page.locator('.external-connect:visible').count(), 1);
+      const titleButton = page.locator('.external-title .external-connect');
+      assert.deepEqual(await titleButton.evaluate(node => [node.classList.contains('btn-icon'), node.textContent.trim(), node.getAttribute('aria-label'), node.dataset.tip, node.dataset.tipAlign, node.querySelector('use').getAttribute('href')]),
+        [true, '', '連接一個 AI', '連接一個 AI', 'end', '#i-plus']);
+      assert.equal((await page.locator('#external-empty .external-connect').innerText()).trim(), '連接一個 AI', 'the empty state keeps its labelled button');
 
       await page.locator('#external-setup-url').fill('not a url');
       await page.locator('#external-setup-done').click();
@@ -4712,13 +4716,12 @@ async function check(name, body) {
       await page.locator('#overview-day-list .todo-row[data-id="7"]').waitFor();
       const group = page.locator('#overview-completed');
       await group.waitFor({ state: 'visible' });
-      assert.equal(await page.locator('#overview-completed-toggle').getAttribute('aria-expanded'), 'false');
+      assert.equal(await page.locator('#overview-completed-toggle').getAttribute('aria-expanded'), 'true');
       assert.match(await page.locator('#overview-completed-toggle').textContent(), /^已完成 2/);
-      assert.equal(await page.locator('#overview-completed-list').isHidden(), true);
+      assert.equal(await page.locator('#overview-completed-list').isHidden(), false);
       assert.match(await page.locator('#overview-week-days button[data-date="2026-11-06"]').textContent(), /✓ 2/);
       assert.doesNotMatch(await page.locator('#overview-week-days button[data-date="2026-11-02"]').textContent(), /✓/);
 
-      await page.locator('#overview-completed-toggle').click();
       const report = page.locator('#overview-completed-list .todo-row[data-id="501"]');
       await report.waitFor({ state: 'visible' });
       assert.equal(await report.locator('.todo-content').textContent(), '<b>寫完報告</b>');
@@ -4742,8 +4745,6 @@ async function check(name, body) {
       const again = await fixture(browser, { planning: true });
       const reopened = await serveTodos(again.context, [{ id: 7, title: '買牛奶', status: 'done', due_at: '2026-11-06', due_date: '2026-11-06', completed_at: '2026-11-06 09:00:00+08:00' }]);
       await again.page.goto('http://telebrain.test/?view=overview');
-      await again.page.locator('#overview-completed-toggle').waitFor();
-      await again.page.locator('#overview-completed-toggle').click();
       await again.page.locator('#overview-completed-list .todo-row[data-id="7"] .todo-checkbox').uncheck();
       await again.page.locator('#overview-day-list .todo-row[data-id="7"]').waitFor();
       assert.deepEqual(reopened.log.filter(entry => entry.startsWith('PATCH')), ['PATCH 7 {"status":"open"}']);
@@ -4751,6 +4752,43 @@ async function check(name, body) {
       await again.context.close();
     });
 
+    await check('completed and undated sections start expanded, stay as the user left them across dates, and the calendar undated group starts open', async () => {
+      const { context, page } = await fixture(browser, { planning: true });
+      await serveTodos(context, [
+        { id: 7, title: '買牛奶', status: 'done', due_at: '2026-11-06', due_date: '2026-11-06', completed_at: '2026-11-06 09:00:00+08:00' },
+        { id: 8, title: '昨天做完', status: 'done', due_at: '2026-11-05', due_date: '2026-11-05', completed_at: '2026-11-05 09:00:00+08:00' },
+        { id: 9, title: '沒有日期', status: 'open' },
+      ]);
+      await page.goto('http://telebrain.test/?view=overview');
+      const completed = page.locator('#overview-completed-toggle');
+      const undated = page.locator('#overview-undated-toggle');
+      const expanded = async () => [await completed.getAttribute('aria-expanded'), await undated.getAttribute('aria-expanded')];
+      await page.locator('#overview-completed-list .todo-row[data-id="7"]').waitFor();
+      await page.locator('#overview-undated-list .todo-row[data-id="9"]').waitFor();
+      assert.deepEqual(await expanded(), ['true', 'true']);
+      await page.locator('#overview-week-days button[data-date="2026-11-05"]').click();
+      await page.locator('#overview-completed-list .todo-row[data-id="8"]').waitFor();
+      assert.deepEqual(await expanded(), ['true', 'true']);
+
+      await completed.click();
+      await undated.click();
+      assert.deepEqual(await expanded(), ['false', 'false']);
+      await page.locator('#overview-week-days button[data-date="2026-11-06"]').click();
+      await page.waitForFunction(() => /^已完成 1/.test(document.getElementById('overview-completed-toggle').textContent));
+      assert.deepEqual(await expanded(), ['false', 'false'], 'another date does not reopen what the user closed');
+      assert.equal(await page.locator('#overview-completed-list').isHidden(), true);
+
+      await page.goto('http://telebrain.test/?view=calendar');
+      const group = page.locator('#calendar-undated-group');
+      await page.locator('#calendar-undated .todo-row[data-id="9"]').waitFor();
+      assert.equal(await group.evaluate(node => node.open), true);
+      await page.locator('#calendar-grid [aria-label="2026-11-10"]').click();
+      assert.equal(await group.evaluate(node => node.open), true);
+      await group.locator('summary').click();
+      await page.locator('#calendar-grid [aria-label="2026-11-12"]').click();
+      assert.equal(await group.evaluate(node => node.open), false, 'redrawing does not reopen it');
+      await context.close();
+    });
     // spectra-scenario: daily-planning / Failed status change
     await check('overview keeps the previous status and shows the error when a status change fails', async () => {
       const { context, page } = await fixture(browser);
@@ -4772,7 +4810,6 @@ async function check(name, body) {
       const { context, page, errors } = await fixture(browser);
       const server = await serveTodos(context, [{ id: 7, title: '買牛奶', status: 'done', due_at: '2026-11-06', due_date: '2026-11-06', completed_at: '2026-11-06 09:00:00+08:00', ...started }]);
       await page.goto('http://telebrain.test/?view=overview');
-      await page.locator('#overview-completed-toggle').click();
       await page.locator('#overview-completed-list .todo-row[data-id="7"] .todo-checkbox').uncheck();
       const row = page.locator('#overview-day-list .todo-row[data-id="7"]');
       await row.waitFor();
@@ -4796,7 +4833,6 @@ async function check(name, body) {
         { id: 10, title: '明天開始只有日期', ...done, ...tomorrowDate },
       ]);
       await page.goto('http://telebrain.test/?view=overview');
-      await page.locator('#overview-completed-toggle').click();
       for (const id of [8, 9, 10]) {
         await page.locator(`#overview-completed-list .todo-row[data-id="${id}"] .todo-checkbox`).uncheck();
         await page.locator(`#overview-day-list .todo-row[data-id="${id}"]`).waitFor();
@@ -4812,7 +4848,6 @@ async function check(name, body) {
       const { context, page, errors } = await fixture(browser);
       const server = await serveTodos(context, [{ id: 11, title: '今天開始只有日期', status: 'done', due_at: '2026-11-06', due_date: '2026-11-06', completed_at: '2026-11-06 09:00:00+08:00', ...localStartFields(new Date(), false) }]);
       await page.goto('http://telebrain.test/?view=overview');
-      await page.locator('#overview-completed-toggle').click();
       await page.locator('#overview-completed-list .todo-row[data-id="11"] .todo-checkbox').uncheck();
       await page.locator('#overview-day-list .todo-row[data-id="11"] .todo-status-symbol').waitFor();
       assert.deepEqual(server.log.filter(entry => entry.startsWith('PATCH')), ['PATCH 11 {"status":"doing"}']);
@@ -4844,7 +4879,6 @@ async function check(name, body) {
 
       const groupToggle = page.locator('#overview-completed-toggle');
       await groupToggle.waitFor({ state: 'visible' });
-      await groupToggle.click();
 
       const completedRow = page.locator('#overview-completed-list .todo-row[data-id="501"]');
       await completedRow.waitFor({ state: 'visible' });
@@ -5036,7 +5070,6 @@ async function check(name, body) {
       const overviewRow = page.locator('#overview-day-list .todo-row[data-id="1"]');
       await overviewRow.waitFor({ state: 'visible' });
       const overviewGap = await titleIdGap(overviewRow);
-      await page.locator('#overview-undated-toggle').click();
       const overviewUndated = page.locator('#overview-undated-list .todo-row[data-id="2"]');
       await overviewUndated.waitFor({ state: 'visible' });
       const overviewUndatedGap = await titleIdGap(overviewUndated);
@@ -5051,7 +5084,6 @@ async function check(name, body) {
       assert.ok(calendarGap > 0, `calendar title-to-id gap is ${calendarGap}`);
       assert.ok(Math.abs(calendarGap - overviewGap) <= 1, `calendar gap ${calendarGap} vs overview ${overviewGap}`);
 
-      await page.locator('#calendar-undated-group').evaluate(el => { el.open = true; });
       const calendarUndated = page.locator('#calendar-undated .todo-row[data-id="2"]');
       await calendarUndated.waitFor({ state: 'visible' });
       const calendarUndatedGap = await titleIdGap(calendarUndated);
@@ -5162,8 +5194,6 @@ async function check(name, body) {
 
       const undatedCol = page.locator('#overview-col-undated');
       const undatedToggle = page.locator('#overview-undated-toggle');
-      assert.equal(await undatedToggle.getAttribute('aria-expanded'), 'false');
-      await undatedToggle.click();
       assert.equal(await undatedToggle.getAttribute('aria-expanded'), 'true');
       const row204 = undatedCol.locator('.todo-row[data-id="204"]');
       assert(await row204.isVisible());
@@ -5309,7 +5339,6 @@ async function check(name, body) {
       await cell('2026-11-06').click();
       const calendarDone = await dayIds();
       await page.goto('http://telebrain.test/?view=overview');
-      await page.locator('#overview-completed-toggle').click();
       await page.locator('#overview-completed-list .todo-row[data-id="601"]').waitFor();
       const overviewDone = (await page.locator('#overview-completed-list .todo-row[data-id]').evaluateAll(rows => rows.map(row => Number(row.dataset.id)))).sort();
       assert.deepEqual(overviewDone, calendarDone);
@@ -5799,7 +5828,6 @@ async function check(name, body) {
       const { context, page, errors } = await fixture(browser);
       const server = await serveTodos(context, [{ id: 2, title: '已做完', status: 'done', due_at: '2026-11-06', due_date: '2026-11-06', completed_at: '2026-11-06 09:00:00+08:00' }]);
       await page.goto('http://telebrain.test/?view=overview');
-      await page.locator('#overview-completed-toggle').click();
       const completedRow = page.locator('#overview-completed-list .todo-row[data-id="2"]');
       await completedRow.waitFor();
       const listReads = server.log.filter(entry => entry === 'GET list').length;
@@ -5866,7 +5894,6 @@ async function check(name, body) {
         await page.goto(`http://telebrain.test/?view=${view}`);
         let target;
         if (view === 'overview') {
-          await page.locator('#overview-completed-toggle').click();
           target = page.locator('#overview-completed-list .todo-row[data-id="5"]');
         } else {
           await page.locator('#calendar-grid button[aria-label="2026-11-06"]').click();
@@ -6320,8 +6347,6 @@ async function check(name, body) {
         const { context, page, errors } = await fixture(browser, { planning: true });
         await page.goto(`http://telebrain.test/?view=${view}`);
         if (view === 'calendar') await page.locator('#calendar-grid button[aria-label="2026-11-06"]').click();
-        if (list === 'calendar-undated') await page.locator('#calendar-undated-group summary').click();
-        if (list === 'overview-undated-list') await page.locator('#overview-undated-toggle').click();
         await rerender(page, page.locator(`#${list} .todo-row[data-id="${id}"] .${control}`), () => page.evaluate(() => window.__emitLiveEvent('todos')));
         assert.deepEqual(await focusedPlace(page), [list, id, control], `${view} ${list} ${control}`);
         assert.deepEqual(errors, []);
@@ -6331,12 +6356,10 @@ async function check(name, body) {
 
     // spectra-scenario: daily-planning / Focused todo disappears
     await check('todo focus moves to the list when a re-render removes the focused todo', async () => {
-      for (const [view, list, group] of [['calendar', 'calendar-day-detail', null], ['calendar', 'calendar-undated', '#calendar-undated-group summary'], ['overview', 'overview-day-list', null], ['overview', 'overview-undated-list', '#overview-undated-toggle']]) {
+      for (const [view, list, id] of [['calendar', 'calendar-day-detail', 7], ['calendar', 'calendar-undated', 24], ['overview', 'overview-day-list', 7], ['overview', 'overview-undated-list', 24]]) {
         const { context, page, errors } = await fixture(browser, { planning: true });
         await page.goto(`http://telebrain.test/?view=${view}`);
         if (view === 'calendar') await page.locator('#calendar-grid button[aria-label="2026-11-06"]').click();
-        if (group) await page.locator(group).click();
-        const id = group ? 24 : 7;
         const todo = (number, due) => ({ id: number, title: '', content: '待辦 ' + number, status: 'open', due_date: due });
         await rerender(page, page.locator(`#${list} .todo-row[data-id="${id}"] .todo-content`), async () => {
           await context.route('**/api/todos', route => route.fulfill({ json: { ok: true, today: '2026-11-06', timezone: 'Asia/Taipei', todos: [todo(1, '2026-11-06'), todo(2, null)] } }));
@@ -6362,7 +6385,7 @@ async function check(name, body) {
         await context.route('**/api/todos', route => route.fulfill({ json: { ok: true, today: '2026-11-06', timezone: 'Asia/Taipei', todos } }));
         await context.route('**/api/todos/completed**', route => route.fulfill({ json: { ok: true, todos: expanded ? [{ id: 900, content: '做完的', status: 'done', completed_date: '2026-11-06' }] : [] } }));
         await page.goto('http://telebrain.test/?view=overview');
-        if (expanded) await page.locator('#overview-completed-toggle').click();
+        if (!expanded) await page.evaluate(() => { overviewCompletedExpanded = false; });
         await rerender(page, page.locator(`#${list} .todo-row[data-id="${id}"] .todo-checkbox`), () => page.keyboard.press('Space'));
         assert.deepEqual(await focusedPlace(page), want, list);
         assert.deepEqual(errors, []);
@@ -6433,7 +6456,7 @@ async function check(name, body) {
         assert.equal(await page.locator('#qa-due').inputValue(), testDate);
         await page.locator('#qa-cancel').click();
       }
-      assert.equal(await page.locator('#calendar-undated-group').evaluate(e => e.open), false);
+      assert.equal(await page.locator('#calendar-undated-group').evaluate(e => e.open), true);
       assert.match(await page.locator('#calendar-undated-group summary').textContent(), /1/);
       await context.close();
     });
@@ -6454,6 +6477,8 @@ async function check(name, body) {
       }
       const undated = page.locator('#calendar-undated-group summary');
       await undated.focus();
+      await page.keyboard.press('Enter');
+      assert(await page.locator('#calendar-undated .todo-row').isHidden());
       await page.keyboard.press('Enter');
       assert(await page.locator('#calendar-undated .todo-row').isVisible());
       await page.locator('#calendar-undated-group').scrollIntoViewIfNeeded();
@@ -6796,6 +6821,7 @@ async function check(name, body) {
       await page.goto('http://telebrain.test/?view=overview');
       const toggle = page.locator('#overview-undated-toggle');
       await toggle.waitFor({ state: 'visible' });
+      await toggle.click();
       const toggleText = await toggle.textContent();
       assert(!toggleText.includes('·'), `toggle should not format as '0 · ▸', got ${toggleText}`);
       assert.match(toggleText, /未排日期/);

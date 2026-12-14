@@ -109,7 +109,7 @@
             <div id="overview-day-list" tabindex="-1" class="todo-list"></div>
             <p id="overview-day-empty" class="day-empty" hidden>這天沒有待辦，也沒有排程。</p>
             <div id="overview-completed" class="overview-completed" hidden>
-              <button type="button" id="overview-completed-toggle" class="undated-toggle" aria-expanded="false">
+              <button type="button" id="overview-completed-toggle" class="undated-toggle" aria-expanded="true">
                 <span>已完成 0</span>
                 <span id="overview-completed-arrow"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"/></svg></span>
               </button>
@@ -122,7 +122,7 @@
           </section>
           <section id="overview-col-undated" class="overview-col overview-col-undated" aria-label="未排日期">
             <h2 class="col-title">
-              <button id="overview-undated-toggle" type="button" class="undated-toggle" aria-expanded="false" hidden>
+              <button id="overview-undated-toggle" type="button" class="undated-toggle" aria-expanded="true" hidden>
                 <span>未排日期 <span id="overview-undated-arrow"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"/></svg></span></span>
                 <span id="overview-undated-count">0</span>
               </button>
@@ -184,7 +184,7 @@
             <label for="calendar-inline-add" class="sr-only">新增待辦</label>
             <input id="calendar-inline-add" type="text" class="inline-add-input" placeholder="＋ 在這天新增待辦，按 Enter">
           </div>
-          <details id="calendar-undated-group">
+          <details id="calendar-undated-group" open>
             <summary>未排日期（<span id="calendar-undated-count">0</span>）</summary>
             <div id="calendar-undated" tabindex="-1"></div>
           </details>
@@ -795,7 +795,7 @@
           <p id="external-lockdown-hint" class="external-sub">緊急時在 Telegram 傳 /lockdown，所有外部 AI 立刻暫停。</p>
           <div class="external-title">
             <h3>已連接的 AI</h3>
-            <button type="button" class="btn-icon-text external-connect"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg><span class="btn-label">連接一個 AI</span></button>
+            <button type="button" class="btn-icon external-connect" aria-label="連接一個 AI" data-tip="連接一個 AI" data-tip-align="end"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg></button>
           </div>
           <p id="external-error" class="external-error" role="alert" hidden></p>
           <div id="external-list"></div>
