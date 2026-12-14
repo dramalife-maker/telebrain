@@ -146,10 +146,10 @@ func (fixture *digestFixture) capture(t *testing.T, direction domain.Direction, 
 
 // Feature: 收件匣 digest
 //
-//	Scenario: 確認清單有標題時顯示清理後的標題，沒有時顯示原本的短標（inbox-candidate-title: Confirm list shows the title）
+//	Scenario: 確認清單有標題時以清理後的標題取代訊息節錄，沒有時顯示原本的短標（inbox-candidate-title: Confirm list shows the title）
 //	  Given 一則有標題、一則沒有標題的請求
 //	  When 執行 digest
-//	  Then 第一項是標題，第二項是「[聊天] 寄件人: 節錄」
+//	  Then 第一項是「[聊天] 寄件人: 標題」，第二項是「[聊天] 寄件人: 節錄」
 //
 // spectra-scenario: inbox-candidate-title / Entry shows title
 func Test_Digest_ConfirmListShowsTheTitle(t *testing.T) {
@@ -162,7 +162,7 @@ func Test_Digest_ConfirmListShowsTheTitle(t *testing.T) {
 	fixture.digest.RunNow(t.Context())
 
 	if len(fixture.confirm.lists) != 1 || len(fixture.confirm.lists[0].Entries) != 2 ||
-		fixture.confirm.lists[0].Entries[0].Text != "1. 確認明天會議改 3 點\n   話題: 42" ||
+		fixture.confirm.lists[0].Entries[0].Text != "1. [工作群] 同事: 確認明天會議改 3 點\n   話題: 42" ||
 		fixture.confirm.lists[0].Entries[1].Text != "2. [工作群] 同事: 請處理合約\n   話題: 42" {
 		t.Fatalf("lists %+v", fixture.confirm.lists)
 	}

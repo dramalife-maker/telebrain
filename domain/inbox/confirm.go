@@ -71,7 +71,16 @@ func excerptOf(record Record) string {
 
 // CandidateLabel is "[chat] sender: excerpt": the excerpt is at most 100 characters and the whole label 150.
 func CandidateLabel(record Record, chatLabel string) string {
-	label := fmt.Sprintf("[%s] %s: %s", chatLabel, senderLabel(record), excerptOf(record))
+	return labelOf(record, chatLabel, excerptOf(record))
+}
+
+// TitledCandidateLabel is CandidateLabel with title in place of the excerpt.
+func TitledCandidateLabel(record Record, chatLabel, title string) string {
+	return labelOf(record, chatLabel, title)
+}
+
+func labelOf(record Record, chatLabel, about string) string {
+	label := fmt.Sprintf("[%s] %s: %s", chatLabel, senderLabel(record), about)
 	runes := []rune(label)
 	if len(runes) <= labelLimit {
 		return label

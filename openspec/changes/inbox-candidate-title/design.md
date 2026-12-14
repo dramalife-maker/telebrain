@@ -34,7 +34,7 @@ migration（`ensureColumns`，可重跑）：
 
 ### 清單顯示
 
-`buildConfirmList` 有標題時 entry 文字用標題，否則維持原本的 label。
+`buildConfirmList` 有標題時 entry 文字為「[聊天] 寄件人: 標題」（標題取代訊息片段），否則維持原本的 label。
 
 ### 待辦標題
 

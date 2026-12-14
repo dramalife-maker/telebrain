@@ -25,12 +25,12 @@ When the digest classifier judges a message to be a task it SHALL also return a 
 
 ### Requirement: Confirm list shows the title
 
-The Telegram confirm list entry SHALL show the candidate title when it has one, and its existing label otherwise.
+The Telegram confirm list entry SHALL be `[chat] sender: title` when the candidate has a title, the title taking the place of the message snippet, and its existing label otherwise.
 
 #### Scenario: Entry shows title
 
-- **WHEN** a candidate with title `確認明天會議改 3 點` is listed
-- **THEN** its entry shows `確認明天會議改 3 點` instead of the message snippet
+- **WHEN** a candidate with title `確認明天會議改 3 點` from sender `小美` in chat `設計群` is listed
+- **THEN** its entry shows `[設計群] 小美: 確認明天會議改 3 點`, without the message snippet
 
 ### Requirement: Todos from candidates use the title or a clean fallback
 

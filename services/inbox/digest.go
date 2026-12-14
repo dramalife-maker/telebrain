@@ -402,7 +402,7 @@ func buildConfirmList(window domain.DigestWindow, candidates []selectedRecord, l
 		resolved := labels[keyOf(candidate.Record)]
 		label := domain.CandidateLabel(candidate.Record, resolved.chatTitle)
 		if title := newCandidate(candidate, labels).Normalized().Title; title != nil {
-			label = *title
+			label = domain.TitledCandidateLabel(candidate.Record, resolved.chatTitle, *title)
 		}
 		list.Entries = append(list.Entries, domain.ConfirmEntry{
 			ChatID: candidate.ChatID, ThreadID: candidate.ThreadID, MessageID: candidate.MessageID,
