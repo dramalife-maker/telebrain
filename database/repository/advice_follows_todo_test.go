@@ -63,7 +63,7 @@ func (f *followFixture) linked(message int64) (advice, todoID int64) {
 
 func (f *followFixture) link(advice, todoID int64) {
 	f.t.Helper()
-	if written, err := f.advice.SetTodoRef(f.ctx, advice, strconv.FormatInt(todoID, 10), adviceNow); err != nil || !written {
+	if written, err := f.advice.SetTodoRef(f.ctx, advice, strconv.FormatInt(todoID, 10), "", adviceNow); err != nil || !written {
 		f.t.Fatalf("link: %v %v", written, err)
 	}
 }

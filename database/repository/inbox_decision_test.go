@@ -139,8 +139,8 @@ func Test_Decisions_AddToTodos(t *testing.T) {
 
 	_, first := realTodo(fixture.ctx, t, fixture.db)
 	_, second := realTodo(fixture.ctx, t, fixture.db)
-	linked, err := fixture.advice.SetTodoRef(fixture.ctx, owned, first, adviceNow)
-	again, againErr := fixture.advice.SetTodoRef(fixture.ctx, owned, second, adviceNow)
+	linked, err := fixture.advice.SetTodoRef(fixture.ctx, owned, first, "", adviceNow)
+	again, againErr := fixture.advice.SetTodoRef(fixture.ctx, owned, second, "", adviceNow)
 	todoID, createErr := NewTodoRepository(fixture.db).Create(fixture.ctx, todo.Draft{Title: "自動", AdviceID: &automatic, At: adviceNow})
 
 	if err != nil || againErr != nil || createErr != nil || !linked || again ||

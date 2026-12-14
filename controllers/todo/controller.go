@@ -4,14 +4,18 @@ package todo
 import (
 	"encoding/json"
 	"errors"
+	"net/http"
 	"strconv"
 	"strings"
 
+	inboxcommand "telebrain/application/inbox/command"
+	inboxquery "telebrain/application/inbox/query"
 	"telebrain/application/todo/command"
 	applicationdto "telebrain/application/todo/dto"
 	todoquery "telebrain/application/todo/query"
 	"telebrain/controllers/handler"
 	"telebrain/controllers/todo/dto"
+	"telebrain/domain/inbox"
 	"telebrain/domain/todo"
 
 	errorpkg "pkg/error"
@@ -39,6 +43,8 @@ type Controller struct {
 	listTodos     *todoquery.ListActiveTodos
 	listCompleted *todoquery.ListCompletedTodos
 	getTodo       *todoquery.GetTodo
+	adviceSync    *inboxquery.TodoAdviceSync
+	resumeSync    *inboxcommand.ResumeAdviceSync
 }
 
 // NewController creates the controller.
@@ -48,8 +54,26 @@ func NewController(
 	listTodos *todoquery.ListActiveTodos,
 	listCompleted *todoquery.ListCompletedTodos,
 	getTodo *todoquery.GetTodo,
+	adviceSync *inboxquery.TodoAdviceSync,
+	resumeSync *inboxcommand.ResumeAdviceSync,
 ) *Controller {
-	return &Controller{createTodo: createTodo, updateTodo: updateTodo, listTodos: listTodos, listCompleted: listCompleted, getTodo: getTodo}
+	return &Controller{createTodo: createTodo, updateTodo: updateTodo, listTodos: listTodos, listCompleted: listCompleted, getTodo: getTodo,
+		adviceSync: adviceSync, resumeSync: resumeSync}
+}
+
+// ResumeAdviceSync has the todo of the id path parameter follow its advice again, overwriting its content.
+func (controller *Controller) ResumeAdviceSync(req *handler.EmptyRequest) error {
+	id, err := idParameter(req.Ctx)
+	if err != nil {
+		return err
+	}
+	if _, err := controller.getTodo.Handle(req.Ctx.Context(), id); err != nil {
+		return describe(err, readFailedMessage)
+	}
+	if err := controller.resumeSync.Handle(req.Ctx.Context(), id); err != nil {
+		return describe(err, writeFailedMessage)
+	}
+	return req.Ctx.JSON(dto.OKResponse{OK: true})
 }
 
 // Get returns the todo of the id path parameter, whatever its status.
@@ -62,7 +86,13 @@ func (controller *Controller) Get(req *handler.EmptyRequest) (dto.DetailResponse
 	if err != nil {
 		return dto.DetailResponse{}, describe(err, readFailedMessage)
 	}
-	return dto.DetailResponse{OK: true, Todo: dto.NewTodo(row)}, nil
+	detail := dto.NewTodo(row)
+	state, err := controller.adviceSync.State(req.Ctx.Context(), id)
+	if err != nil {
+		return dto.DetailResponse{}, describe(err, readFailedMessage)
+	}
+	detail.AdviceSync = string(state)
+	return dto.DetailResponse{OK: true, Todo: detail}, nil
 }
 
 // List returns the open and doing todos.
@@ -202,6 +232,14 @@ func describe(err error, failedMessage string) error {
 	switch {
 	case errors.Is(err, todo.ErrNotFound):
 		return errorpkg.ErrNotFound.Err().WithMessage("找不到待辦")
+	case errors.Is(err, inbox.ErrTodoClosed):
+		return conflict("已完成或已取消的待辦不能恢復自動更新")
+	case errors.Is(err, inbox.ErrTodoWithoutAdvice):
+		return conflict("這張待辦沒有連到建議")
+	case errors.Is(err, inbox.ErrOriginMissing):
+		return conflict("找不到原始訊息紀錄，無法恢復自動更新")
+	case errors.Is(err, inbox.ErrAdviceUnreadable):
+		return conflict("這張建議沒有可用的內容，無法恢復自動更新")
 	case errors.Is(err, todo.ErrBlankTitle):
 		return invalid("標題不能空白")
 	case errors.Is(err, todo.ErrTitleTooLong):
@@ -225,4 +263,11 @@ func describe(err error, failedMessage string) error {
 
 func invalid(message string) error {
 	return errorpkg.ErrInvalidParameter.Err().WithMessage("%s", message)
+}
+
+// conflict is a request the state of the todo refuses.
+func conflict(message string) error {
+	refused := errorpkg.ErrInvalidParameter.Err().WithMessage("%s", message)
+	refused.StatusCode = http.StatusConflict
+	return refused
 }

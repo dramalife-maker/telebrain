@@ -83,13 +83,18 @@ func (command *AcceptAdvice) Handle(ctx context.Context, id int64) (AdviceAccept
 	if !found {
 		return AdviceAccepted{Outcome: AdviceSourceMissing}, nil
 	}
+	// autoContent is the content made of the advice, recorded on the todo that gets it; blank without a readable result
+	autoContent := ""
 	reference, err := command.add.HandleWith(ctx, candidate.ID, func(origin string) (string, string) {
-		return inbox.AdviceTodo(advice.ResultJSON, origin)
+		if content, readable := inbox.AdviceContent(advice.ResultJSON, advice.AnswersJSON, origin); readable {
+			autoContent = content
+		}
+		return inbox.AdviceTodo(advice.ResultJSON, advice.AnswersJSON, origin)
 	})
 	var sinkErr *inbox.SinkError
 	switch {
 	case err == nil:
-		return command.record(ctx, id, reference, AdviceAdded)
+		return command.record(ctx, id, reference, autoContent, AdviceAdded)
 	case errors.As(err, &sinkErr):
 		return AdviceAccepted{Outcome: AdviceFailed, Reason: sinkErr.Reason}, nil
 	case errors.Is(err, inbox.ErrProcessing), errors.Is(err, inbox.ErrClaimLost):
@@ -122,13 +127,13 @@ func (command *AcceptAdvice) candidateOf(ctx context.Context, source inbox.Sourc
 	if err != nil || !found {
 		return inbox.Candidate{}, false, err
 	}
-	candidate, err = command.candidates.Ensure(ctx, inbox.NewCandidateOf(record, chatTitleOf(record)), command.now())
+	candidate, err = command.candidates.Ensure(ctx, inbox.NewCandidateOf(record, inbox.ChatTitleOf(record)), command.now())
 	return candidate, err == nil, err
 }
 
 // record writes the todo of an add onto the advice; an advice that closed in the meantime has no todo.
-func (command *AcceptAdvice) record(ctx context.Context, id int64, reference string, outcome AdviceOutcome) (AdviceAccepted, error) {
-	written, err := command.advice.SetTodoRef(ctx, id, reference, command.now())
+func (command *AcceptAdvice) record(ctx context.Context, id int64, reference, autoContent string, outcome AdviceOutcome) (AdviceAccepted, error) {
+	written, err := command.advice.SetTodoRef(ctx, id, reference, autoContent, command.now())
 	if err != nil {
 		return AdviceAccepted{}, err
 	}
@@ -147,7 +152,7 @@ func (command *AcceptAdvice) adopt(ctx context.Context, id int64, source inbox.S
 	if candidate.TodoRef == nil {
 		return AdviceAccepted{Outcome: AdviceInvalidState}, nil
 	}
-	return command.record(ctx, id, *candidate.TodoRef, AdviceAlreadyAdded)
+	return command.record(ctx, id, *candidate.TodoRef, "", AdviceAlreadyAdded)
 }
 
 // DismissAdvice sets an open advice aside.

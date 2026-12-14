@@ -15183,6 +15183,75 @@ async function check(name, body) {
       assert.equal(await page.locator('#todo-editor-source a').count(), 0, 'an advice that cannot be read leaves the plain text');
       await context.close();
     });
+    // spectra-scenario: advice-todo-sync / Edited todo is kept
+    // spectra-scenario: advice-todo-sync / Resume restores sync
+    // spectra-scenario: advice-todo-sync / Old todo can be brought in
+    await check('todo dialog says when a todo does not follow its advice and resumes after a confirmation', async () => {
+      const todo = (id, extra) => ({ id, title: '報價單 ' + id, content: '我改的', status: 'open', type: null, params: {}, source_type: 'inbox_advice', source: { advice_id: 56 }, due_at: '2026-11-20', due_date: '2026-11-20', ...extra });
+      const todos = [todo(7, { advice_sync: 'stopped' }), todo(8, { advice_sync: 'none' }), todo(9, { advice_sync: 'syncing' }), todo(10, { advice_sync: 'stopped', status: 'done' }), todo(11, {})];
+      const resumed = [];
+      const { context, page } = await fixture(browser, { planning: true });
+      await context.route('**/api/todos', route => route.fulfill({ json: { ok: true, today: '2026-11-20', timezone: 'Asia/Taipei', todos } }));
+      await context.route('**/api/todos/*', route => fulfillTodoDetail(route, todos));
+      await context.route('**/api/todos/*/advice-sync/resume', route => {
+        const id = Number(route.request().url().split('/').at(-3));
+        resumed.push([route.request().method(), id]);
+        if (id === 8) return route.fulfill({ status: 409, json: { ok: false, error: '找不到原始訊息紀錄，無法恢復自動更新' } });
+        Object.assign(todos[0], { content: '建議的最新內容', advice_sync: 'syncing' });
+        return route.fulfill({ json: { ok: true } });
+      });
+      await context.route('**/api/todo-types**', route => route.fulfill({ json: { ok: true, types: [] } }));
+      await context.route('**/api/inbox/advice/56', route => route.fulfill({ json: { ok: true, id: 56, title: '', todo_ids: [7], images: [] } }));
+      await page.goto('http://telebrain.test/?view=overview');
+      const box = page.locator('#todo-editor-advice-sync');
+      const note = page.locator('#todo-editor-advice-sync-note');
+      const button = page.locator('#todo-editor-advice-resume');
+      const content = page.locator('#todo-editor-content');
+      const open = async id => {
+        await page.evaluate(todoId => openTodoEditor(todoId), id);
+        await page.locator('#todo-editor-dialog').waitFor({ state: 'visible' });
+      };
+      const close = async () => {
+        await page.locator('#todo-editor-cancel').click();
+        await page.locator('#todo-editor-dialog').waitFor({ state: 'hidden' });
+      };
+
+      await open(7);
+      assert.equal(await note.textContent(), '你改過內文，已停止自動更新');
+      assert.equal((await button.innerText()).trim(), '恢復自動更新');
+      assert.equal(await button.locator('use').getAttribute('href'), '#i-refresh');
+      await page.locator('#todo-editor-title-input').fill('還沒存的標題');
+      await button.click();
+      assert.equal(await page.locator('#settings-apply-description').textContent(), '會用建議的最新內容覆蓋目前內文。');
+      await page.locator('#cancel-settings-apply').click();
+      assert.deepEqual(resumed, [], 'no write without the confirmation');
+      await button.click();
+      await page.locator('#confirm-settings-apply').click();
+      await box.waitFor({ state: 'hidden' });
+      assert.deepEqual(resumed, [['POST', 7]]);
+      assert.equal(await content.inputValue(), '建議的最新內容');
+      assert.equal(await page.locator('#todo-editor-title-input').inputValue(), '還沒存的標題', 'the other unsaved fields stay');
+      await page.locator('#todo-editor-cancel').click();
+      await page.locator('#confirm-settings-apply').click();
+      await page.locator('#todo-editor-dialog').waitFor({ state: 'hidden' });
+
+      await open(8);
+      assert.equal(await note.textContent(), '這張待辦不會自動更新');
+      await button.click();
+      await page.locator('#confirm-settings-apply').click();
+      await page.locator('#todo-editor-error').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#todo-editor-error').textContent(), '找不到原始訊息紀錄，無法恢復自動更新');
+      assert.equal(await content.inputValue(), '我改的');
+      assert.equal(await button.isEnabled(), true);
+      await close();
+
+      for (const id of [9, 10, 11]) {
+        await open(id);
+        assert.equal(await box.isHidden(), true, `todo ${id} offers no resume`);
+        await close();
+      }
+      await context.close();
+    });
     await check('todo dialog chooses a connector parameter from cached options and keeps a stored value outside them', async () => {
       const patches = [];
       const types = [{ id: 1, name: '工作', connector_id: 3, ai_instruction: '' }];

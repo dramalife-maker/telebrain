@@ -11,12 +11,15 @@ import (
 	"testing"
 	"time"
 
+	inboxcommand "telebrain/application/inbox/command"
+	inboxquery "telebrain/application/inbox/query"
 	todocommand "telebrain/application/todo/command"
 	todoquery "telebrain/application/todo/query"
 	"telebrain/application/todo/unit_test/fake"
 	"telebrain/controllers/handler"
 	"telebrain/controllers/middleware"
 	todoctrl "telebrain/controllers/todo"
+	"telebrain/domain/inbox"
 	"telebrain/domain/todo"
 
 	"github.com/gofiber/fiber/v3"
@@ -32,8 +35,31 @@ func whenOf(text string) *todo.When {
 	return &when
 }
 
+// fakeAdviceSync links the todos it holds to an advice; a resume of one records its id.
+type fakeAdviceSync struct {
+	links   map[int64]inbox.TodoSync
+	resumed []int64
+}
+
+func (sync *fakeAdviceSync) SyncOfTodo(_ context.Context, todoID int64) (inbox.TodoSync, bool, error) {
+	link, found := sync.links[todoID]
+	return link, found, nil
+}
+
+func (sync *fakeAdviceSync) ResumeSync(_ context.Context, todoID int64, _ string, _ time.Time) error {
+	sync.resumed = append(sync.resumed, todoID)
+	return nil
+}
+
 func newApp(t *testing.T) (*fiber.App, *fake.Todos) {
 	t.Helper()
+	app, todos, _ := newAppWithAdvice(t)
+	return app, todos
+}
+
+func newAppWithAdvice(t *testing.T) (*fiber.App, *fake.Todos, *fakeAdviceSync) {
+	t.Helper()
+	sync := &fakeAdviceSync{links: map[int64]inbox.TodoSync{}}
 	todos, publisher := fake.NewTodos(), &fake.Publisher{}
 	todos.Types[1] = "工作"
 	clock := func() time.Time { return fixedNow }
@@ -43,6 +69,8 @@ func newApp(t *testing.T) (*fiber.App, *fake.Todos) {
 		todoquery.NewListActiveTodos(todos, clock),
 		todoquery.NewListCompletedTodos(todos),
 		todoquery.NewGetTodo(todos),
+		inboxquery.NewTodoAdviceSync(sync),
+		inboxcommand.NewResumeAdviceSync(sync, nil, clock),
 	)
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 	app.Get("/api/todos", handler.ResponseHandler(controller.List))
@@ -50,7 +78,8 @@ func newApp(t *testing.T) (*fiber.App, *fake.Todos) {
 	app.Get("/api/todos/completed", handler.QueryHandler(controller.ListCompleted))
 	app.Get("/api/todos/:id", handler.ResponseHandler(controller.Get))
 	app.Patch("/api/todos/:id", handler.BodyHandler(controller.Update, handler.WithUnmarshalMessage("請求無法解析")))
-	return app, todos
+	app.Post("/api/todos/:id/advice-sync/resume", handler.EmptyHandler(controller.ResumeAdviceSync))
+	return app, todos, sync
 }
 
 func send(t *testing.T, app *fiber.App, method, path, body string) (int, string) {
@@ -342,5 +371,69 @@ func Test_Controller_Create_Status(t *testing.T) {
 	}
 	if _, missing := todos.Get(t.Context(), 2); doneStatus != http.StatusBadRequest || !strings.Contains(doneBody, `"ok":false`) || missing == nil {
 		t.Fatalf("done: %d %s", doneStatus, doneBody)
+	}
+}
+
+// Feature: 控制台待辦的建議同步狀態與恢復
+//
+//	Scenario: 只有連到建議的待辦有 advice_sync（advice-todo-sync: Owner edits stop the sync until resumed）
+//	  Given 一張連到建議、停止更新的待辦與一張沒連的待辦
+//	  When 讀單一待辦
+//	  Then 前者回 advice_sync 為 stopped，後者沒有這個欄位
+//
+// spectra-scenario: advice-todo-sync / Edited todo is kept
+func Test_Controller_Get_ReportsAdviceSync(t *testing.T) {
+	app, _, sync := newAppWithAdvice(t)
+	send(t, app, http.MethodPost, "/api/todos", `{"title":"有建議"}`)
+	send(t, app, http.MethodPost, "/api/todos", `{"title":"沒建議"}`)
+	sync.links[1] = inbox.TodoSync{State: inbox.AdviceSyncStopped}
+
+	_, linked := send(t, app, http.MethodGet, "/api/todos/1", "")
+	_, unlinked := send(t, app, http.MethodGet, "/api/todos/2", "")
+
+	if !strings.Contains(linked, `"advice_sync":"stopped"`) || strings.Contains(unlinked, "advice_sync") {
+		t.Fatalf("linked %s\nunlinked %s", linked, unlinked)
+	}
+}
+
+// Feature: 控制台待辦的建議同步狀態與恢復
+//
+//	Scenario: 恢復的結果以狀態碼與白話文字回答（advice-todo-sync: Owner edits stop the sync until resumed）
+//	  Given 可恢復、已完成、沒連建議、原始訊息不在、不存在的待辦
+//	  When POST 恢復自動更新
+//	  Then 依序 200、409、409、409、404；只有可恢復的那張被寫
+//
+// spectra-scenario: advice-todo-sync / Resume restores sync
+func Test_Controller_ResumeAdviceSync_Table(t *testing.T) {
+	tests := []struct {
+		name       string
+		id         string
+		link       *inbox.TodoSync
+		wantStatus int
+		wantBody   string
+	}{
+		{name: "stopped", id: "1", link: &inbox.TodoSync{State: inbox.AdviceSyncStopped, Origin: "原文"}, wantStatus: http.StatusOK, wantBody: `{"ok":true}`},
+		{name: "done", id: "1", link: &inbox.TodoSync{Closed: true, Origin: "原文"}, wantStatus: http.StatusConflict, wantBody: `{"ok":false,"error":"已完成或已取消的待辦不能恢復自動更新"}`},
+		{name: "no advice", id: "1", wantStatus: http.StatusConflict, wantBody: `{"ok":false,"error":"這張待辦沒有連到建議"}`},
+		{name: "no origin", id: "1", link: &inbox.TodoSync{}, wantStatus: http.StatusConflict, wantBody: `{"ok":false,"error":"找不到原始訊息紀錄，無法恢復自動更新"}`},
+		{name: "no todo", id: "9", wantStatus: http.StatusNotFound, wantBody: `{"ok":false,"error":"找不到待辦"}`},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			app, _, sync := newAppWithAdvice(t)
+			send(t, app, http.MethodPost, "/api/todos", `{"title":"待辦"}`)
+			if testCase.link != nil {
+				sync.links[1] = *testCase.link
+			}
+
+			status, body := send(t, app, http.MethodPost, "/api/todos/"+testCase.id+"/advice-sync/resume", "")
+
+			if status != testCase.wantStatus || body != testCase.wantBody {
+				t.Fatalf("status = %d body = %s", status, body)
+			}
+			if wrote := len(sync.resumed) == 1; wrote != (testCase.wantStatus == http.StatusOK) {
+				t.Fatalf("resumed %v", sync.resumed)
+			}
+		})
 	}
 }

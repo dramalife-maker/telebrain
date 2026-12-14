@@ -170,9 +170,10 @@ type AdviceRepository interface {
 
 	// SetSourceTitles fills the source titles that are still blank.
 	SetSourceTitles(ctx context.Context, id int64, chat, topic *string, now time.Time) error
-	// SetTodoRef records the todo of an open advice that has none; false otherwise. A todo that is already done or
+	// SetTodoRef records the todo of an open advice that has none; false otherwise. A non-blank autoContent is recorded
+	// as what was last written into that todo from the advice, when the todo holds exactly it. A todo that is already done or
 	// cancelled resolves the advice in the same write.
-	SetTodoRef(ctx context.Context, id int64, todoRef string, now time.Time) (bool, error)
+	SetTodoRef(ctx context.Context, id int64, todoRef, autoContent string, now time.Time) (bool, error)
 	// SurfacedSources returns the sources owned by a ready or sent batch, dismissed and resolved ones included.
 	SurfacedSources(ctx context.Context) (map[SourceRef]struct{}, error)
 	// ListAwaitingOwner returns which of the advice are AwaitingOwner with nothing done by the owner since: no discussion

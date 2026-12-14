@@ -753,7 +753,7 @@ func Test_Advice_NamesItsTitleAndTodos(t *testing.T) {
 	f := newFixture(t)
 	f.seed(t, f.now, 7)
 	id := f.informationalAdvice(t)
-	if linked, err := f.advice.SetTodoRef(t.Context(), id, "1", f.now); err != nil || !linked {
+	if linked, err := f.advice.SetTodoRef(t.Context(), id, "1", "", f.now); err != nil || !linked {
 		t.Fatalf("link: %v %v", linked, err)
 	}
 	if err := f.db.Exec(`INSERT INTO inbox_advice_todos (advice_id, todo_id, created_at) VALUES (?, 2, ?)`, id, "2026-11-22 14:20:00+08:00").Error; err != nil {

@@ -16,11 +16,11 @@ import (
 	command5 "telebrain/application/audit/command"
 	query15 "telebrain/application/brain/query"
 	query14 "telebrain/application/calendar/query"
-	query11 "telebrain/application/common/query"
+	query12 "telebrain/application/common/query"
 	command7 "telebrain/application/followup/command"
 	query6 "telebrain/application/followup/query"
 	command10 "telebrain/application/inbox/command"
-	query12 "telebrain/application/inbox/query"
+	query9 "telebrain/application/inbox/query"
 	query18 "telebrain/application/mcpclient/query"
 	command3 "telebrain/application/memory/command"
 	query3 "telebrain/application/memory/query"
@@ -40,9 +40,9 @@ import (
 	command9 "telebrain/application/todo/command"
 	query8 "telebrain/application/todo/query"
 	command12 "telebrain/application/todosync/command"
-	query10 "telebrain/application/todosync/query"
+	query11 "telebrain/application/todosync/query"
 	command11 "telebrain/application/todotype/command"
-	query9 "telebrain/application/todotype/query"
+	query10 "telebrain/application/todotype/query"
 	command13 "telebrain/application/userclient/command"
 	query13 "telebrain/application/userclient/query"
 	agenthome2 "telebrain/controllers/agenthome"
@@ -235,35 +235,37 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	listActiveTodos := query8.NewListActiveTodos(todoRepository, v)
 	listCompletedTodos := query8.NewListCompletedTodos(todoRepository)
 	getTodo := query8.NewGetTodo(todoRepository)
-	todoController := todo.NewController(createTodo, updateTodo, listActiveTodos, listCompletedTodos, getTodo)
+	todoAdviceSync := query9.NewTodoAdviceSync(inboxAdviceRepository)
+	resumeAdviceSync := command10.NewResumeAdviceSync(inboxAdviceRepository, store, v)
+	todoController := todo.NewController(createTodo, updateTodo, listActiveTodos, listCompletedTodos, getTodo, todoAdviceSync, resumeAdviceSync)
 	todoTypeRepository := repository.NewTodoTypeRepository(db)
-	listTodoTypes := query9.NewListTodoTypes(todoTypeRepository)
+	listTodoTypes := query10.NewListTodoTypes(todoTypeRepository)
 	createTodoType := command11.NewCreateTodoType(todoTypeRepository, hub)
 	updateTodoType := command11.NewUpdateTodoType(todoTypeRepository, hub)
 	deleteTodoType := command11.NewDeleteTodoType(todoTypeRepository, hub, v)
 	getAssistantName := query.NewGetAssistantName(settingsRepository)
 	todotypeController := todotype.NewController(listTodoTypes, createTodoType, updateTodoType, deleteTodoType, getAssistantName)
 	syncRepository := repository.NewSyncRepository(db)
-	listConnectors := query10.NewListConnectors(syncRepository, syncRepository)
+	listConnectors := query11.NewListConnectors(syncRepository, syncRepository)
 	remote := provideRemote()
 	optionsFetcher := provideOptionsFetcher(syncRepository, syncRepository, remote)
 	createConnector := command12.NewCreateConnector(syncRepository, hub, optionsFetcher)
 	updateConnector := command12.NewUpdateConnector(syncRepository, hub, optionsFetcher)
 	deleteConnector := command12.NewDeleteConnector(syncRepository, hub)
-	probeTools := query10.NewProbeTools(syncRepository, remote)
-	listConnectorTools := query10.NewListConnectorTools(syncRepository, remote)
-	previewConnector := query10.NewPreviewConnector(syncRepository, todoRepository)
-	testPush := query10.NewTestPush(syncRepository, remote)
-	getSettings := query10.NewGetSettings(syncRepository)
+	probeTools := query11.NewProbeTools(syncRepository, remote)
+	listConnectorTools := query11.NewListConnectorTools(syncRepository, remote)
+	previewConnector := query11.NewPreviewConnector(syncRepository, todoRepository)
+	testPush := query11.NewTestPush(syncRepository, remote)
+	getSettings := query11.NewGetSettings(syncRepository)
 	saveSettings := command12.NewSaveSettings(syncRepository, hub)
-	getStatus := query10.NewGetStatus(syncRepository, syncRepository, runner)
+	getStatus := query11.NewGetStatus(syncRepository, syncRepository, runner)
 	suggester := provideConnectorSuggester(resolver, settingsRepository)
-	suggestConnector := query10.NewSuggestConnector(probeTools, suggester)
+	suggestConnector := query11.NewSuggestConnector(probeTools, suggester)
 	refreshParamOptions := command12.NewRefreshParamOptions(syncRepository, optionsFetcher, syncRepository, hub)
-	previewOptions := query10.NewPreviewOptions(syncRepository, remote)
+	previewOptions := query11.NewPreviewOptions(syncRepository, remote)
 	todosyncController := todosync2.NewController(listConnectors, createConnector, updateConnector, deleteConnector, probeTools, listConnectorTools, previewConnector, testPush, getSettings, saveSettings, getStatus, runner, suggestConnector, refreshParamOptions, previewOptions)
 	listAllMemories := query3.NewListAllMemories(memoryRepository)
-	getChatLabels := query11.NewGetChatLabels(settingsRepository)
+	getChatLabels := query12.NewGetChatLabels(settingsRepository)
 	listMemoryTags := query3.NewListMemoryTags(memoryRepository)
 	memoryController := memory.NewController(listAllMemories, getChatLabels, inboxHabitRepository, addMemory, updateMemory, removeMemory, listMemoryTags, v)
 	updateProject := command4.NewUpdateProject(projectRepository, hub)
@@ -283,9 +285,9 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	setTodoStatus := command9.NewSetTodoStatus(todoRepository, hub, v)
 	listTodosByStatus := query8.NewListTodosByStatus(todoRepository)
 	connectorRepository := repository.NewConnectorRepository(db)
-	getTypeCatalog := query9.NewGetTypeCatalog(todoTypeRepository, connectorRepository)
-	featureSwitch := query10.NewFeatureSwitch(settingsRepository)
-	readAdvice := query12.NewReadAdvice(awaitingAdvice, inboxAdviceRepository)
+	getTypeCatalog := query10.NewGetTypeCatalog(todoTypeRepository, connectorRepository)
+	featureSwitch := query11.NewFeatureSwitch(settingsRepository)
+	readAdvice := query9.NewReadAdvice(awaitingAdvice, inboxAdviceRepository)
 	mcpClientRepository := repository.NewMCPClientRepository(db)
 	todoTools := mcp.NewTodoTools(createTodo, updateTodo, setTodoStatus, getTodo, listTodosByStatus, listCompletedTodos, getTypeCatalog, featureSwitch, readAdvice, mcpClientRepository)
 	messageTools := provideMessageTools(relayRelay, settingsReader)
@@ -333,10 +335,10 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	sendAdviceMessage := command10.NewSendAdviceMessage(awaitingAdvice, discussion, v)
 	discardAdviceProposal := command10.NewDiscardAdviceProposal(awaitingAdvice, v)
 	resetAdviceSession := command10.NewResetAdviceSession(awaitingAdvice, inboxAdviceRepository, discussion)
-	advicePhotos := query12.NewAdvicePhotos(awaitingAdvice, photoStore)
+	advicePhotos := query9.NewAdvicePhotos(awaitingAdvice, photoStore)
 	saveAdviceMemo := command10.NewSaveAdviceMemo(inboxAdviceRepository, hub, memoryNotifier, v)
 	setAdviceKind := command10.NewSetAdviceKind(awaitingAdvice, v)
-	relatedAdvice := query12.NewRelatedAdvice(awaitingAdvice, memoryRepository, v)
+	relatedAdvice := query9.NewRelatedAdvice(awaitingAdvice, memoryRepository, v)
 	sendAdviceOutbound := command10.NewSendAdviceOutbound(awaitingAdvice, inboxAdviceOutboundRepository, sender, v)
 	inboxController := provideInboxController(listInbox, addCandidate, dismissCandidate, restoreCandidate, acceptAdvice, dismissAdvice, restoreAdvice, getAdviceThread, sendAdviceMessage, adoptAdviceDraft, discardAdviceProposal, resetAdviceSession, advicePhotos, saveAdviceMemo, setAdviceKind, relatedAdvice, state, sendAdviceOutbound)
 	testticksController := provideTestTicks(tickTriggers, adviceRunner, handle, settingsRepository, state)
@@ -424,11 +426,11 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 var (
 	// DatabaseSet provides the SQLite connection and the repositories on it.
 	DatabaseSet = wire.NewSet(
-		provideDatabase, repository.NewSettingsRepository, wire.Bind(new(settings2.Repository), new(*repository.SettingsRepository)), wire.Bind(new(settings2.UserClientStore), new(*repository.SettingsRepository)), repository.NewMCPClientRepository, wire.Bind(new(mcpclient2.Repository), new(*repository.MCPClientRepository)), wire.Bind(new(mcp.ExternalClients), new(*repository.MCPClientRepository)), repository.NewTodoRepository, wire.Bind(new(todo2.Repository), new(*repository.TodoRepository)), wire.Bind(new(inbox2.TodoFinder), new(*repository.TodoRepository)), repository.NewTodoTypeRepository, wire.Bind(new(todo2.TypeRepository), new(*repository.TodoTypeRepository)), repository.NewConnectorRepository, wire.Bind(new(todo2.ConnectorReader), new(*repository.ConnectorRepository)), repository.NewMemoryRepository, wire.Bind(new(query12.SavedMemories), new(*repository.MemoryRepository)), wire.Bind(new(query12.AllMemories), new(*repository.MemoryRepository)), wire.Bind(new(memory2.Repository), new(*repository.MemoryRepository)), repository.NewScheduleRepository, wire.Bind(new(schedule2.Repository), new(*repository.ScheduleRepository)), repository.NewInterestFeedFlagRepository, wire.Bind(new(schedule2.SeedFlag), new(*repository.InterestFeedFlagRepository)), repository.NewFollowupRepository, repository.NewHeartbeatNoticeRepository, wire.Bind(new(heartbeat2.NoticeStore), new(*repository.HeartbeatNoticeRepository)), repository.NewHeartbeatSource, wire.Bind(new(heartbeat2.Source), new(*repository.HeartbeatSource)), repository.NewModelCatalogRepository, wire.Bind(new(modelcatalog2.Repository), new(*repository.ModelCatalogRepository)), wire.Bind(new(followup2.Repository), new(*repository.FollowupRepository)), repository.NewSyncRepository, wire.Bind(new(todosync3.ConnectorStore), new(*repository.SyncRepository)), wire.Bind(new(todosync3.SettingsStore), new(*repository.SyncRepository)), wire.Bind(new(todosync3.LinkStore), new(*repository.SyncRepository)), wire.Bind(new(todosync3.OptionStore), new(*repository.SyncRepository)), repository.NewDownloadRepository, wire.Bind(new(attachment.Repository), new(*repository.DownloadRepository)), repository.NewAuditRepository, wire.Bind(new(audit.Repository), new(*repository.AuditRepository)), repository.NewProjectRepository, wire.Bind(new(project2.Repository), new(*repository.ProjectRepository)), repository.NewSessionRepository, wire.Bind(new(session2.Repository), new(*repository.SessionRepository)),
+		provideDatabase, repository.NewSettingsRepository, wire.Bind(new(settings2.Repository), new(*repository.SettingsRepository)), wire.Bind(new(settings2.UserClientStore), new(*repository.SettingsRepository)), repository.NewMCPClientRepository, wire.Bind(new(mcpclient2.Repository), new(*repository.MCPClientRepository)), wire.Bind(new(mcp.ExternalClients), new(*repository.MCPClientRepository)), repository.NewTodoRepository, wire.Bind(new(todo2.Repository), new(*repository.TodoRepository)), wire.Bind(new(inbox2.TodoFinder), new(*repository.TodoRepository)), repository.NewTodoTypeRepository, wire.Bind(new(todo2.TypeRepository), new(*repository.TodoTypeRepository)), repository.NewConnectorRepository, wire.Bind(new(todo2.ConnectorReader), new(*repository.ConnectorRepository)), repository.NewMemoryRepository, wire.Bind(new(query9.SavedMemories), new(*repository.MemoryRepository)), wire.Bind(new(query9.AllMemories), new(*repository.MemoryRepository)), wire.Bind(new(memory2.Repository), new(*repository.MemoryRepository)), repository.NewScheduleRepository, wire.Bind(new(schedule2.Repository), new(*repository.ScheduleRepository)), repository.NewInterestFeedFlagRepository, wire.Bind(new(schedule2.SeedFlag), new(*repository.InterestFeedFlagRepository)), repository.NewFollowupRepository, repository.NewHeartbeatNoticeRepository, wire.Bind(new(heartbeat2.NoticeStore), new(*repository.HeartbeatNoticeRepository)), repository.NewHeartbeatSource, wire.Bind(new(heartbeat2.Source), new(*repository.HeartbeatSource)), repository.NewModelCatalogRepository, wire.Bind(new(modelcatalog2.Repository), new(*repository.ModelCatalogRepository)), wire.Bind(new(followup2.Repository), new(*repository.FollowupRepository)), repository.NewSyncRepository, wire.Bind(new(todosync3.ConnectorStore), new(*repository.SyncRepository)), wire.Bind(new(todosync3.SettingsStore), new(*repository.SyncRepository)), wire.Bind(new(todosync3.LinkStore), new(*repository.SyncRepository)), wire.Bind(new(todosync3.OptionStore), new(*repository.SyncRepository)), repository.NewDownloadRepository, wire.Bind(new(attachment.Repository), new(*repository.DownloadRepository)), repository.NewAuditRepository, wire.Bind(new(audit.Repository), new(*repository.AuditRepository)), repository.NewProjectRepository, wire.Bind(new(project2.Repository), new(*repository.ProjectRepository)), repository.NewSessionRepository, wire.Bind(new(session2.Repository), new(*repository.SessionRepository)),
 	)
 
 	// MemorySet provides the long-term memory use cases and their controller.
-	MemorySet = wire.NewSet(command3.NewAddMemory, command3.NewUpdateMemory, command3.NewRemoveMemory, query3.NewListVisibleMemories, query3.NewListActiveMemories, wire.Bind(new(brain2.MemoryReader), new(*query3.ListActiveMemories)), query3.NewListAllMemories, query3.NewListMemoryTags, query11.NewGetChatLabels, wire.Bind(new(memory.LabelProvider), new(*query11.GetChatLabels)), repository.NewInboxHabitRepository, repository.NewCoworkerQuestionRepository, wire.Bind(new(memory.HabitChats), new(*repository.InboxHabitRepository)), memory.NewController, provideMemoryCommands)
+	MemorySet = wire.NewSet(command3.NewAddMemory, command3.NewUpdateMemory, command3.NewRemoveMemory, query3.NewListVisibleMemories, query3.NewListActiveMemories, wire.Bind(new(brain2.MemoryReader), new(*query3.ListActiveMemories)), query3.NewListAllMemories, query3.NewListMemoryTags, query12.NewGetChatLabels, wire.Bind(new(memory.LabelProvider), new(*query12.GetChatLabels)), repository.NewInboxHabitRepository, repository.NewCoworkerQuestionRepository, wire.Bind(new(memory.HabitChats), new(*repository.InboxHabitRepository)), memory.NewController, provideMemoryCommands)
 
 	// ProjectSet provides the project use cases and their controller.
 	ProjectSet = wire.NewSet(command4.NewCreateProject, command4.NewUpdateProject, command4.NewDeleteProject, command4.NewSetProjectWritable, command4.NewRemoveProject, query4.NewListProjects, wire.Bind(new(query16.ProjectLister), new(*query4.ListProjects)), repository.NewProjectProposalRepository, wire.Bind(new(project2.ProposalRepository), new(*repository.ProjectProposalRepository)), command4.NewProposeProject, wire.Bind(new(mcp.ProjectLister), new(*query4.ListProjects)), wire.Bind(new(mcp.ProjectProposer), new(*command4.ProposeProject)), project.NewController, provideProjectCommands)
@@ -437,7 +439,7 @@ var (
 	ScheduleSet = wire.NewSet(scheduling.NewSettingsReader, scheduling.NewHomeThreads, wire.Bind(new(schedule2.ThreadResolver), new(*scheduling.HomeThreads)), wire.Bind(new(scheduling.SettingsSource), new(*scheduling.SettingsReader)), command6.NewCreateSchedule, command6.NewSeedInterestFeed, command6.NewEditSchedule, command6.NewReplaceSchedule, command6.NewCancelSchedule, command6.NewDeleteSchedule, command6.NewPauseSchedule, command6.NewResumeSchedule, command6.NewClaimSchedule, command6.NewRecordScheduleRun, query5.NewListSchedules, query5.NewListForTool, query5.NewGetSchedule, query5.NewPreviewRule, query5.NewListDue, schedule.NewController, mcp.NewSessionThreads, wire.Bind(new(mcp.ThreadResolver), new(*mcp.SessionThreads)), scheduler.NewExecutor, wire.Bind(new(mcp.ScheduleExecutor), new(*scheduler.Executor)), provideSchedulerDependencies, scheduler.NewActivity, scheduler.NewService, wire.Bind(new(conversation.SchedulerStarter), new(*scheduler.Service)))
 
 	// TodoSyncSet provides the todo connectors, the sync settings and status, and the sync service.
-	TodoSyncSet = wire.NewSet(command12.NewCreateConnector, command12.NewUpdateConnector, command12.NewDeleteConnector, command12.NewSaveSettings, command12.NewRefreshParamOptions, query10.NewListConnectors, query10.NewProbeTools, query10.NewPreviewOptions, wire.Bind(new(query10.ToolServer), new(*query10.ProbeTools)), provideConnectorSuggester, query10.NewSuggestConnector, query10.NewListConnectorTools, query10.NewPreviewConnector, query10.NewTestPush, query10.NewGetSettings, query10.NewGetStatus, query10.NewFeatureSwitch, wire.Bind(new(todosync3.FeatureSwitch), new(*query10.FeatureSwitch)), todosync.NewRunner, wire.Bind(new(todosync3.Trigger), new(*todosync.Runner)), wire.Bind(new(query10.RunState), new(*todosync.Runner)), provideRemote, wire.Bind(new(todosync3.Remote), new(*todosync.Remote)), provideOptionsFetcher, wire.Bind(new(todosync3.OptionsRefresher), new(*todosync.OptionsFetcher)), provideTodoSyncDependencies, todosync.NewService, wire.Bind(new(supervisor.SyncStarter), new(*todosync.Service)), todosync2.NewController)
+	TodoSyncSet = wire.NewSet(command12.NewCreateConnector, command12.NewUpdateConnector, command12.NewDeleteConnector, command12.NewSaveSettings, command12.NewRefreshParamOptions, query11.NewListConnectors, query11.NewProbeTools, query11.NewPreviewOptions, wire.Bind(new(query11.ToolServer), new(*query11.ProbeTools)), provideConnectorSuggester, query11.NewSuggestConnector, query11.NewListConnectorTools, query11.NewPreviewConnector, query11.NewTestPush, query11.NewGetSettings, query11.NewGetStatus, query11.NewFeatureSwitch, wire.Bind(new(todosync3.FeatureSwitch), new(*query11.FeatureSwitch)), todosync.NewRunner, wire.Bind(new(todosync3.Trigger), new(*todosync.Runner)), wire.Bind(new(query11.RunState), new(*todosync.Runner)), provideRemote, wire.Bind(new(todosync3.Remote), new(*todosync.Remote)), provideOptionsFetcher, wire.Bind(new(todosync3.OptionsRefresher), new(*todosync.OptionsFetcher)), provideTodoSyncDependencies, todosync.NewService, wire.Bind(new(supervisor.SyncStarter), new(*todosync.Service)), todosync2.NewController)
 
 	// AttachmentSet provides the cleanup of the documents users uploaded and the records the conversation keeps of them.
 	AttachmentSet = wire.NewSet(query7.NewGetRetention, wire.Bind(new(downloads.RetentionSource), new(*query7.GetRetention)), command8.NewCleanupDownloads, wire.Bind(new(downloads.Cleaner), new(*command8.CleanupDownloads)), downloads.NewService, wire.Bind(new(conversation.SweepStarter), new(*downloads.Service)), provideDownloads)
@@ -458,7 +460,7 @@ var (
 
 	// TodoSet provides the todo and todo type use cases and their controllers.
 	TodoSet = wire.NewSet(
-		provideClock, command9.NewCreateTodo, command9.NewUpdateTodo, command9.NewSetTodoStatus, query8.NewListActiveTodos, query8.NewListCompletedTodos, query8.NewListTodosByStatus, query8.NewGetTodo, command11.NewCreateTodoType, command11.NewUpdateTodoType, command11.NewDeleteTodoType, query9.NewListTodoTypes, query9.NewGetTypeCatalog, todo.NewController, todotype.NewController,
+		provideClock, command9.NewCreateTodo, command9.NewUpdateTodo, command9.NewSetTodoStatus, query8.NewListActiveTodos, query8.NewListCompletedTodos, query8.NewListTodosByStatus, query8.NewGetTodo, command11.NewCreateTodoType, command11.NewUpdateTodoType, command11.NewDeleteTodoType, query10.NewListTodoTypes, query10.NewGetTypeCatalog, todo.NewController, todotype.NewController,
 	)
 
 	// MCPSet provides the MCP todo tools and the guarded endpoint.
@@ -477,7 +479,7 @@ var (
 	// listing and the confirmation buttons.
 	InboxSet = wire.NewSet(
 		provideInboxRoot, inbox.NewStore, provideInboxCapture, repository.NewInboxCandidateRepository, repository.NewInboxAdviceRepository, repository.NewInboxAdviceOutboundRepository, wire.Bind(new(inbox2.OutboundRepository), new(*repository.InboxAdviceOutboundRepository)), provideOwnerSender,
-		provideSendToken, command10.NewSendAdviceOutbound, provideAwaitingAdvice, wire.Bind(new(inbox2.AdviceRepository), new(*inbox.AwaitingAdvice)), wire.Bind(new(inbox.SurfacedSources), new(*repository.InboxAdviceRepository)), wire.Bind(new(inbox2.CandidateRepository), new(*repository.InboxCandidateRepository)), wire.Bind(new(inbox2.DigestStateRepository), new(*repository.InboxCandidateRepository)), wire.Bind(new(inbox2.ProcessedRepository), new(*repository.InboxCandidateRepository)), wire.Bind(new(inbox2.RecordFinder), new(*inbox.Store)), inbox.NewMytodoSink, wire.Bind(new(inbox2.TodoSink), new(*inbox.MytodoSink)), command10.NewAddCandidate, command10.NewDismissCandidate, command10.NewRestoreCandidate, command10.NewAcceptAdvice, command10.NewDismissAdvice, command10.NewRestoreAdvice, command10.NewProposeAdvice, command10.NewAdoptAdviceDraft, command10.NewSaveAdviceMemo, command10.NewSetAdviceKind, wire.Bind(new(inbox2.MemoStore), new(*repository.InboxAdviceRepository)), wire.Bind(new(command10.AdviceNotices), new(*inbox.AdviceRunner)), command10.NewDiscardAdviceProposal, provideAdviceThread, command10.NewSendAdviceMessage, command10.NewResetAdviceSession, wire.Bind(new(inbox2.AdviceSessionEraser), new(*repository.InboxAdviceRepository)), provideDiscussion, wire.Bind(new(inbox2.DiscussionPort), new(*conversation.Discussion)), query12.NewAdvicePhotos, query12.NewReadAdvice, wire.Bind(new(inbox2.TodoAdvice), new(*repository.InboxAdviceRepository)), wire.Bind(new(mcp.LinkedAdvice), new(*query12.ReadAdvice)), provideListInbox, query12.NewRelatedAdvice, provideInboxGate,
+		provideSendToken, command10.NewSendAdviceOutbound, provideAwaitingAdvice, wire.Bind(new(inbox2.AdviceRepository), new(*inbox.AwaitingAdvice)), wire.Bind(new(inbox.SurfacedSources), new(*repository.InboxAdviceRepository)), wire.Bind(new(inbox2.CandidateRepository), new(*repository.InboxCandidateRepository)), wire.Bind(new(inbox2.DigestStateRepository), new(*repository.InboxCandidateRepository)), wire.Bind(new(inbox2.ProcessedRepository), new(*repository.InboxCandidateRepository)), wire.Bind(new(inbox2.RecordFinder), new(*inbox.Store)), inbox.NewMytodoSink, wire.Bind(new(inbox2.TodoSink), new(*inbox.MytodoSink)), command10.NewAddCandidate, command10.NewDismissCandidate, command10.NewRestoreCandidate, command10.NewAcceptAdvice, command10.NewDismissAdvice, command10.NewRestoreAdvice, command10.NewProposeAdvice, command10.NewAdoptAdviceDraft, command10.NewSaveAdviceMemo, command10.NewSetAdviceKind, wire.Bind(new(inbox2.MemoStore), new(*repository.InboxAdviceRepository)), wire.Bind(new(command10.AdviceNotices), new(*inbox.AdviceRunner)), command10.NewDiscardAdviceProposal, provideAdviceThread, command10.NewSendAdviceMessage, command10.NewResetAdviceSession, wire.Bind(new(inbox2.AdviceSessionEraser), new(*repository.InboxAdviceRepository)), provideDiscussion, wire.Bind(new(inbox2.DiscussionPort), new(*conversation.Discussion)), query9.NewAdvicePhotos, query9.NewReadAdvice, wire.Bind(new(inbox2.TodoAdvice), new(*repository.InboxAdviceRepository)), wire.Bind(new(mcp.LinkedAdvice), new(*query9.ReadAdvice)), provideListInbox, query9.NewRelatedAdvice, wire.Bind(new(inbox2.AdviceSync), new(*repository.InboxAdviceRepository)), query9.NewTodoAdviceSync, command10.NewResumeAdviceSync, provideInboxGate,
 		provideInboxClassifier, wire.Bind(new(inbox.Classifier), new(*inbox.AgentClassifier)), provideInboxTitles,
 		provideAdviceAnalyzer, wire.Bind(new(inbox.AdviceAnalyzer), new(*inbox.AgentAdviceAnalyzer)), provideAdviceRunner,
 		provideAutoAsker,

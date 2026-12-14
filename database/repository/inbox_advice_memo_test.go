@@ -239,7 +239,7 @@ func Test_LinkingATodoMakesTheAdviceAnAction(t *testing.T) {
 	added, created := fixture.sent(t, 1, fyiResultJSON), fixture.sent(t, 2, fyiResultJSON)
 
 	_, reference := realTodo(fixture.ctx, t, fixture.db)
-	linked, linkErr := fixture.advice.SetTodoRef(fixture.ctx, added, reference, adviceNow)
+	linked, linkErr := fixture.advice.SetTodoRef(fixture.ctx, added, reference, "", adviceNow)
 	_, createErr := NewTodoRepository(fixture.db).Create(fixture.ctx, todo.Draft{Title: "回覆", AdviceID: &created, At: adviceNow})
 	saved, saveErr := fixture.save.Handle(fixture.ctx, command.SaveMemoInput{AdviceID: added, Memo: deployMemo})
 

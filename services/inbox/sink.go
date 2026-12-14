@@ -35,7 +35,9 @@ func (sink *MytodoSink) Add(ctx context.Context, record domain.Record, title, co
 	}
 	id, err := sink.create.Handle(ctx, tododto.CreateTodoInput{
 		Title: title, Content: content,
-		Source: tododto.Source{InboxCandidate: &tododto.InboxCandidateSource{ChatID: record.ChatID, ThreadID: record.ThreadID, MessageID: record.MessageID}},
+		Source: tododto.Source{InboxCandidate: &tododto.InboxCandidateSource{
+			ChatID: record.ChatID, ThreadID: record.ThreadID, MessageID: record.MessageID, Origin: domain.RecordOrigin(record),
+		}},
 	})
 	if err != nil {
 		return "", fmt.Errorf("create todo: %w", err)

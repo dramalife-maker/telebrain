@@ -565,6 +565,52 @@ async function fillTodoEditorAdviceSource(todo, seq) {
   el('todo-editor-source').replaceChildren(...nodes);
 }
 
+// 連到建議的待辦沒跟著建議更新時，說明原因並提供恢復；已完成或已取消的待辦不提供。
+function renderTodoEditorAdviceSync(todo) {
+  const box = el('todo-editor-advice-sync');
+  if (!box) return;
+  const state = String((todo && todo.advice_sync) || '');
+  const note = state === 'stopped' ? '你改過內文，已停止自動更新' : state === 'none' ? '這張待辦不會自動更新' : '';
+  box.hidden = !note || todo.status === 'done' || todo.status === 'cancelled';
+  el('todo-editor-advice-sync-note').textContent = note;
+}
+
+function requestResumeTodoAdviceSync() {
+  const todo = todoEditorTodo;
+  if (!todo) return;
+  openConfirmDialog({
+    title: '恢復自動更新？',
+    body: '會用建議的最新內容覆蓋目前內文。',
+    confirmLabel: '覆蓋並恢復',
+    onConfirm: () => resumeTodoAdviceSync(todo.id),
+  });
+}
+
+// 只換掉內文欄；其他欄位未存的修改保留。
+async function resumeTodoAdviceSync(id) {
+  hideTodoEditorErrors();
+  const seq = todoEditorSeq;
+  const button = el('todo-editor-advice-resume');
+  button.disabled = true;
+  try {
+    const res = await fetch('/api/todos/' + encodeURIComponent(id) + '/advice-sync/resume', { method: 'POST' });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok || body.ok === false) throw new Error(body.error || '恢復自動更新失敗');
+    const todo = await todoStoreReload(id);
+    if (!todo || seq !== todoEditorSeq) return;
+    todoEditorTodo = todo;
+    el('todo-editor-content').value = String(todo.content || '');
+    renderTodoEditorAdviceSync(todo);
+  } catch (err) {
+    if (seq !== todoEditorSeq) return;
+    const node = el('todo-editor-error');
+    node.hidden = false;
+    node.textContent = err.message || '恢復自動更新失敗';
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function editorDirtyPatch(todo) {
   const title = el('todo-editor-title-input').value.trim();
   const content = el('todo-editor-content').value.trim();
@@ -752,6 +798,7 @@ function showTodoEditor(todo, titleButton) {
   hideTodoEditorErrors();
   el('todo-editor-title-input').value = String(todo.title || '');
   el('todo-editor-content').value = String(todo.content || '');
+  renderTodoEditorAdviceSync(todo);
   todoEditorInitial = { start: todoEditorStartValue(todo), due: todoEditorDueValue(todo) };
   el('todo-editor-start').value = todoEditorInitial.start;
   el('todo-editor-due-date').value = todoEditorInitial.due;
@@ -842,6 +889,7 @@ for (const button of document.querySelectorAll('#todo-editor-status button[data-
 }
 if (el('todo-editor-cancel')) el('todo-editor-cancel').addEventListener('click', requestCloseTodoEditor);
 if (el('todo-editor-save')) el('todo-editor-save').addEventListener('click', saveTodoEditor);
+if (el('todo-editor-advice-resume')) el('todo-editor-advice-resume').addEventListener('click', requestResumeTodoAdviceSync);
 if (el('todo-editor-overlay')) {
   el('todo-editor-overlay').addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {

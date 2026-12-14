@@ -56,7 +56,7 @@ func Test_AdviceTodo_Table(t *testing.T) {
 				result = &test.result
 			}
 
-			title, content := inbox.AdviceTodo(result, originContent)
+			title, content := inbox.AdviceTodo(result, nil, originContent)
 
 			if title != test.title || content != test.content {
 				t.Fatalf("title %q, content %q", title, content)

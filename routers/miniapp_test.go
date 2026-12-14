@@ -14,6 +14,8 @@ import (
 	"testing/fstest"
 	"time"
 
+	inboxcommand "telebrain/application/inbox/command"
+	inboxquery "telebrain/application/inbox/query"
 	todocommand "telebrain/application/todo/command"
 	todoquery "telebrain/application/todo/query"
 	"telebrain/application/todo/unit_test/fake"
@@ -53,6 +55,8 @@ func newMiniApp(t *testing.T) (miniApp, console *fiber.App, token string, todos 
 		todoquery.NewListActiveTodos(todos, clock),
 		todoquery.NewListCompletedTodos(todos),
 		todoquery.NewGetTodo(todos),
+		inboxquery.NewTodoAdviceSync(noAdvice{}),
+		inboxcommand.NewResumeAdviceSync(noAdvice{}, nil, clock),
 	)
 	logs := logsctrl.NewController(filepath.Join(os.TempDir(), "telebrain-no-such-logs"), time.Now)
 	consoleRoutes := routers.NewConsole(nil, statusctrl.NewController(runningProvider{}), nil, controller, nil, nil, nil, nil, nil, nil, nil, viewsctrl.NewController(miniFiles), logs, nil, nil, nil, routers.Extras{}, runningProvider{})

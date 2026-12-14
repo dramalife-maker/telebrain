@@ -513,6 +513,11 @@ func claimInbound(tx *gorm.DB, id int64, inbound []inbox.SourceRef, now time.Tim
 
 // commitOpen runs one write that must change exactly the open batch id, and claims the inbound messages with it.
 func (repository *InboxAdviceRepository) commitOpen(ctx context.Context, id int64, inbound []inbox.SourceRef, now time.Time, statement string, arguments ...any) (bool, error) {
+	return repository.commitOpenThen(ctx, id, inbound, now, nil, statement, arguments...)
+}
+
+// commitOpenThen is commitOpen that also runs then, when given, in the same transaction after the write.
+func (repository *InboxAdviceRepository) commitOpenThen(ctx context.Context, id int64, inbound []inbox.SourceRef, now time.Time, then func(tx *gorm.DB) error, statement string, arguments ...any) (bool, error) {
 	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		result := tx.Exec(statement, arguments...)
 		if result.Error != nil {
@@ -520,6 +525,11 @@ func (repository *InboxAdviceRepository) commitOpen(ctx context.Context, id int6
 		}
 		if result.RowsAffected != 1 {
 			return errNoRow
+		}
+		if then != nil {
+			if err := then(tx); err != nil {
+				return err
+			}
 		}
 		return claimInbound(tx, id, inbound, now)
 	})
@@ -560,7 +570,7 @@ const replaceContent = `result_json = CASE WHEN json_valid(result_json)
 
 // CommitReevalUpdate implements inbox.AdviceRepository.
 func (repository *InboxAdviceRepository) CommitReevalUpdate(ctx context.Context, id int64, resultJSON string, watermark int64, inbound []inbox.SourceRef, now time.Time) (bool, error) {
-	return repository.commitOpen(ctx, id, inbound, now, `UPDATE inbox_advice_batches
+	return repository.commitOpenThen(ctx, id, inbound, now, func(tx *gorm.DB) error { return followAdvice(tx, id, now) }, `UPDATE inbox_advice_batches
 		SET `+replaceContent+`, reeval_watermark = ?, reeval_attempts = 0, reeval_next_attempt_at = NULL, last_error = NULL, updated_at = ?
 		WHERE id = ? AND `+openPredicate, resultJSON, resultJSON, watermark, stamp(now), id)
 }
@@ -643,6 +653,9 @@ func (repository *InboxAdviceRepository) writeGroup(tx *gorm.DB, commit inbox.Gr
 		if err := touch(`UPDATE inbox_advice_batches SET `+replaceContent+`, `+memberWatermark+` WHERE id = ?`, update.ResultJSON, update.ResultJSON, commit.Watermark, at, update.AdviceID); err != nil {
 			return err
 		}
+		if err := followAdvice(tx, update.AdviceID, now); err != nil {
+			return err
+		}
 		touched[update.AdviceID] = true
 	}
 	for _, id := range commit.Resolutions {
@@ -697,7 +710,7 @@ func (repository *InboxAdviceRepository) SetSourceTitles(ctx context.Context, id
 }
 
 // SetTodoRef implements inbox.AdviceRepository.
-func (repository *InboxAdviceRepository) SetTodoRef(ctx context.Context, id int64, todoRef string, now time.Time) (bool, error) {
+func (repository *InboxAdviceRepository) SetTodoRef(ctx context.Context, id int64, todoRef, autoContent string, now time.Time) (bool, error) {
 	todoID, err := todoIDOf(todoRef)
 	if err != nil {
 		return false, err
@@ -705,6 +718,9 @@ func (repository *InboxAdviceRepository) SetTodoRef(ctx context.Context, id int6
 	linked := false
 	err = repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) (err error) {
 		linked, err = linkAdviceTodo(tx, id, todoID, true, now)
+		if err == nil && linked && autoContent != "" {
+			err = recordAutoContent(tx, todoID, autoContent, now)
+		}
 		if err != nil || !linked {
 			return err
 		}
@@ -911,7 +927,10 @@ func (repository *InboxAdviceRepository) SetProposal(ctx context.Context, id int
 		if result.Error != nil || !changed {
 			return result.Error
 		}
-		return recordAnswers(tx, id, before[0].ResultJSON, before[0].AnswersJSON, answersJSON, now)
+		if err := recordAnswers(tx, id, before[0].ResultJSON, before[0].AnswersJSON, answersJSON, now); err != nil {
+			return err
+		}
+		return followAdvice(tx, id, now)
 	})
 	return changed && err == nil, err
 }
@@ -935,7 +954,10 @@ func (repository *InboxAdviceRepository) AdoptDraft(ctx context.Context, id int6
 		if err != nil {
 			return err
 		}
-		return recordKindChange(tx, id, before, after, now)
+		if err := recordKindChange(tx, id, before, after, now); err != nil {
+			return err
+		}
+		return followAdvice(tx, id, now)
 	})
 	return changed && err == nil, err
 }

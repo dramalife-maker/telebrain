@@ -57,7 +57,7 @@ func (command *AddCandidate) HandleWith(ctx context.Context, id int64, compose f
 	if err != nil {
 		return "", err
 	}
-	title, content := compose(inbox.TodoContent(record, chatTitleOf(record), threadTitleOf(record)))
+	title, content := compose(inbox.RecordOrigin(record))
 	reference, sinkErr := command.sink.Add(ctx, record, title, content)
 	if sinkErr == nil && strings.TrimSpace(reference) == "" {
 		sinkErr = errors.New(reasonNoReference)
@@ -79,20 +79,6 @@ func (command *AddCandidate) HandleByKey(ctx context.Context, chatID int64, thre
 		return "", err
 	}
 	return command.Handle(ctx, candidate.ID)
-}
-
-func chatTitleOf(record inbox.Record) string {
-	if record.ChatTitle != nil {
-		return *record.ChatTitle
-	}
-	return fmt.Sprint(record.ChatID)
-}
-
-func threadTitleOf(record inbox.Record) string {
-	if record.ThreadTitle != nil {
-		return *record.ThreadTitle
-	}
-	return "—"
 }
 
 // DismissCandidate sets a pending candidate aside.

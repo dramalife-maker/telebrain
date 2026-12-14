@@ -1,6 +1,7 @@
 package routers_test
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,8 @@ import (
 	"testing/fstest"
 	"time"
 
+	inboxcommand "telebrain/application/inbox/command"
+	inboxquery "telebrain/application/inbox/query"
 	todocommand "telebrain/application/todo/command"
 	todoquery "telebrain/application/todo/query"
 	"telebrain/application/todo/unit_test/fake"
@@ -20,6 +23,7 @@ import (
 	statusctrl "telebrain/controllers/status"
 	todoctrl "telebrain/controllers/todo"
 	viewsctrl "telebrain/controllers/views"
+	"telebrain/domain/inbox"
 	runtimedomain "telebrain/domain/runtime"
 	"telebrain/domain/todo"
 	"telebrain/entity"
@@ -34,6 +38,15 @@ func (runningProvider) Snapshot() runtimedomain.Snapshot {
 	return runtimedomain.Snapshot{Mode: entity.ModeRunning}
 }
 
+// noAdvice links no todo to an advice.
+type noAdvice struct{}
+
+func (noAdvice) SyncOfTodo(context.Context, int64) (inbox.TodoSync, bool, error) {
+	return inbox.TodoSync{}, false, nil
+}
+
+func (noAdvice) ResumeSync(context.Context, int64, string, time.Time) error { return nil }
+
 // newTodoConsole is the real console routes over an in-memory todo store, in running mode.
 func newTodoConsole(t *testing.T) (*fiber.App, *fake.Todos) {
 	t.Helper()
@@ -45,6 +58,8 @@ func newTodoConsole(t *testing.T) (*fiber.App, *fake.Todos) {
 		todoquery.NewListActiveTodos(todos, clock),
 		todoquery.NewListCompletedTodos(todos),
 		todoquery.NewGetTodo(todos),
+		inboxquery.NewTodoAdviceSync(noAdvice{}),
+		inboxcommand.NewResumeAdviceSync(noAdvice{}, nil, clock),
 	)
 	files := fstest.MapFS{"index.html": {Data: []byte("<html></html>")}}
 	logs := logsctrl.NewController(filepath.Join(os.TempDir(), "telebrain-no-such-logs"), time.Now)
@@ -91,5 +106,31 @@ func Test_Console_Todos_CompletedRouteComesBeforeTheDetailRoute(t *testing.T) {
 	}
 	if detailStatus != http.StatusOK || !strings.Contains(detail, `"todo":{"id":1,"title":"寫完了"`) {
 		t.Fatalf("detail: %d %s", detailStatus, detail)
+	}
+}
+
+// Feature: 控制台待辦 API
+//
+//	Scenario: 恢復自動更新只掛在控制台（advice-todo-sync: Owner edits stop the sync until resumed）
+//	  Given 控制台與一張沒連建議的待辦
+//	  When POST 恢復自動更新
+//	  Then 路由存在，回 409
+func Test_Console_ResumeAdviceSync_IsRouted(t *testing.T) {
+	app, todos := newTodoConsole(t)
+	id, err := todos.Create(t.Context(), todo.Draft{Title: "待辦", Status: todo.StatusOpen})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/api/todos/"+strconv.FormatInt(id, 10)+"/advice-sync/resume", nil)
+	request.Host = "127.0.0.1:8765"
+
+	response, err := app.Test(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode != http.StatusConflict {
+		t.Fatalf("status = %d", response.StatusCode)
 	}
 }
