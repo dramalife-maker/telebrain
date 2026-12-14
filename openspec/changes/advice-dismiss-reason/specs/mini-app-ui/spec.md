@@ -2,7 +2,7 @@
 
 ### Requirement: Mini App dismisses Advice with a reason
 
-The dismiss action of the Advice detail's bottom bar SHALL be two text buttons, `已處理` and `不需要`, in place of the single dismiss button. Each SHALL send `POST /mini/api/inbox/advice/:id/dismiss` with the reason `handled` or `not_needed`, and on success leave the detail with the toast `已標為已處理` or `已標為不需要`.
+The Advice detail SHALL show a row of two text buttons of equal width, `已處理` and `不需要`, directly above its bottom bar, and the bottom bar SHALL no longer have the single dismiss button. Each SHALL send `POST /mini/api/inbox/advice/:id/dismiss` with the reason `handled` or `not_needed`, and on success leave the detail with the toast `已標為已處理` or `已標為不需要`.
 
 #### Scenario: Mark as not needed on the phone
 
@@ -13,4 +13,4 @@ The dismiss action of the Advice detail's bottom bar SHALL be two text buttons, 
 #### Scenario: Bottom bar has both buttons
 
 - **WHEN** the owner opens the detail of an open Advice
-- **THEN** the bottom bar shows `已處理` and `不需要` and no single dismiss button
+- **THEN** a row with `已處理` and `不需要` sits above the bottom bar and the bottom bar has no single dismiss button
