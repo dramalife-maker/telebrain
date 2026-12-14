@@ -467,10 +467,19 @@ function miniRelatedCard() {
   return card;
 }
 
-// miniActionBar 是詳情底部固定的按鈕列：討論、依種類排的主要與次要按鈕、略過。
+// miniActionBar 是詳情底部固定的兩列：上列「已處理」「不需要」，下列討論與依種類排的主要與次要按鈕。
 function miniActionBar(advice) {
   const bar = miniEl('div', 'mainbtn');
   bar.id = 'mini-actions';
+  const reasons = miniEl('div', 'reasons');
+  reasons.id = 'mini-dismiss-row';
+  const handled = miniButton('已處理', '', () => miniDismissAdvice(advice, 'handled'));
+  handled.id = 'mini-dismiss-handled';
+  const notNeeded = miniButton('不需要', '', () => miniDismissAdvice(advice, 'not_needed'));
+  notNeeded.id = 'mini-dismiss-not-needed';
+  reasons.append(handled, notNeeded);
+  const row = miniEl('div', 'btnrow');
+  bar.append(reasons, row);
   const discuss = miniButton('', 'g', () => miniThreadOpen(advice));
   discuss.setAttribute('aria-label', '討論');
   discuss.appendChild(iconSvg('chat'));
@@ -481,26 +490,23 @@ function miniActionBar(advice) {
   const accept = miniButton(miniInbox.busy.has(advice.id) ? '加入中…' : '加入待辦', '', () => miniAcceptAdvice(advice));
   accept.id = 'mini-accept';
   accept.disabled = miniInbox.busy.has(advice.id);
-  const dismiss = miniButton('', 'r', () => miniDismissAdvice(advice));
-  dismiss.setAttribute('aria-label', '略過');
-  dismiss.appendChild(iconSvg('x'));
   // 記下過的建議沒有「記下來」（再記一筆在已記下卡上），主按鈕是「加入待辦」
   if (adviceHasTodo(advice)) {
     const done = miniEl('span', 'done-ref', '已加入待辦 ' + adviceTodoLabel(advice));
     done.id = 'mini-todo-ref';
     memo.classList.add('g');
-    bar.append(discuss, done, ...(hasSaved ? [] : [memo]), dismiss);
+    row.append(discuss, done, ...(hasSaved ? [] : [memo]));
     return bar;
   }
   const primary = isInformationalAdvice(advice) && !hasSaved ? memo : accept;
   primary.classList.add('p');
   if (hasSaved) {
-    bar.append(discuss, accept, dismiss);
+    row.append(discuss, accept);
     return bar;
   }
   const secondary = primary === memo ? accept : memo;
   secondary.classList.add('g');
-  bar.append(discuss, primary, secondary, dismiss);
+  row.append(discuss, primary, secondary);
   return bar;
 }
 
@@ -615,14 +621,15 @@ function miniLeaveAdvice(advice, message) {
   });
 }
 
-async function miniDismissAdvice(advice) {
+// miniDismissAdvice 帶原因略過建議：reason 是 handled（已處理）或 not_needed（不需要）。
+async function miniDismissAdvice(advice, reason) {
   try {
-    await miniApi('POST', '/inbox/advice/' + advice.id + '/dismiss');
+    await miniApi('POST', '/inbox/advice/' + advice.id + '/dismiss', { reason });
   } catch (error) {
     miniError(error);
     return;
   }
-  miniLeaveAdvice(advice, '已略過');
+  miniLeaveAdvice(advice, reason === 'handled' ? '已標為已處理' : '已標為不需要');
 }
 
 async function miniAcceptAdvice(advice) {

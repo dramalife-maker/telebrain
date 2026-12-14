@@ -1,6 +1,7 @@
 package contracttests
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -299,6 +300,39 @@ func Test_Inbox_Advice_TelegramTodoButton(t *testing.T) {
 		}
 		return false
 	})
+}
+
+// Feature: inbox-proactive-advice — Telegram 已處理／不需要 buttons
+func Test_Inbox_Advice_TelegramDismissButton(t *testing.T) {
+	verifies(t, "inbox-proactive-advice", "Add to todos from the Telegram Advice notification")
+
+	ctx, inst, feed := startInboxAdvice(t, nil, []int64{inboxGroupID})
+	captureThenAdviceTick(ctx, t, inst, feed, inboxGroupID,
+		harness.ObservedText(801, inboxGroupID, true, "@alice 報價單我寄了", true),
+	)
+	notice := waitAdviceNotice(t, inst)
+	id := int64(readNumber(t, listAdvice(ctx, t, inst)[0], "id"))
+	if data := findCallbackPrefix(t, inst, "advice:not_needed:"); data != fmt.Sprintf("advice:not_needed:%d", id) {
+		t.Fatalf("not needed callback = %q", data)
+	}
+	answered := func(text string) func() bool {
+		return func() bool {
+			for _, req := range inst.Bot.ListRequests() {
+				if req.Method == "answerCallbackQuery" && formatAny(req.Params["text"]) == text {
+					return true
+				}
+			}
+			return false
+		}
+	}
+
+	// spectra-scenario: inbox-proactive-advice / Mark as handled from Telegram
+	inst.Bot.PressButton(inst.ChatID, inst.UserID, notice.ResultMessageID, findCallbackPrefix(t, inst, "advice:handled:"))
+	harness.Eventually(t, eventTimeout, "handled answer", answered("已標為已處理"))
+	inst.WaitAdviceAbsent(t, func() map[string]any { return getInbox(ctx, t, inst) }, id, eventTimeout)
+
+	inst.Bot.PressButton(inst.ChatID, inst.UserID, notice.ResultMessageID, fmt.Sprintf("advice:not_needed:%d", id))
+	harness.Eventually(t, eventTimeout, "already dismissed answer", answered("這則建議已略過"))
 }
 
 func findCallbackPrefix(t *testing.T, inst *harness.Instance, prefix string) string {

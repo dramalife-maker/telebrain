@@ -161,9 +161,10 @@ func NewDismissAdvice(advice inbox.AdviceRepository, now func() time.Time) *Dism
 	return &DismissAdvice{advice: advice, now: now}
 }
 
-// Handle dismisses the advice; inbox.ErrAdviceNotFound or inbox.ErrAdviceInvalidState otherwise.
-func (command *DismissAdvice) Handle(ctx context.Context, id int64) error {
-	return command.advice.Dismiss(ctx, id, command.now())
+// Handle dismisses the advice with reason, nil for reason unknown; inbox.ErrAdviceNotFound or
+// inbox.ErrAdviceInvalidState otherwise.
+func (command *DismissAdvice) Handle(ctx context.Context, id int64, reason *inbox.DismissReason) error {
+	return command.advice.Dismiss(ctx, id, reason, command.now())
 }
 
 // SetAdviceKind changes whether an open advice is an action or information.

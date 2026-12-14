@@ -67,9 +67,9 @@ func Test_Decisions_DismissAndRestore(t *testing.T) {
 	fixture := newDecisionFixture(t)
 	id := fixture.sent(t, 1, decisionResult)
 
-	first := fixture.advice.Dismiss(fixture.ctx, id, adviceNow)
-	second := fixture.advice.Dismiss(fixture.ctx, id, adviceNow)
-	missing := fixture.advice.Dismiss(fixture.ctx, 999, adviceNow)
+	first := fixture.advice.Dismiss(fixture.ctx, id, nil, adviceNow)
+	second := fixture.advice.Dismiss(fixture.ctx, id, nil, adviceNow)
+	missing := fixture.advice.Dismiss(fixture.ctx, 999, nil, adviceNow)
 	restored := fixture.advice.Restore(fixture.ctx, id, adviceNow.Add(time.Minute))
 
 	var rows []string
@@ -286,5 +286,80 @@ func Test_Decisions_PrunedWithTheAdvice(t *testing.T) {
 	textErr := fixture.db.Raw(`SELECT text FROM inbox_habit_proposals ORDER BY id`).Scan(&texts).Error
 	if err != nil || scanErr != nil || textErr != nil || !slices.Equal(chats, []int64{-200}) || !slices.Equal(texts, []string{"舊的待定", "新的拒絕"}) {
 		t.Fatalf("errors %v %v %v, decisions %v, proposals %v", err, scanErr, textErr, chats, texts)
+	}
+}
+
+// Feature: 記錄擁有者對建議的決定
+//
+//	Scenario: 略過帶原因時記在 detail，還原帶回最新一次略過的原因；沒有原因的略過與它的還原都是 NULL
+//	  Given 兩張已送出的建議
+//	  When 第一張標為不需要後還原、再標為已處理；第二張不帶原因略過後還原
+//	  Then 第一張依序是 {"reason":"not_needed"}、還原 {"reason":"not_needed"}、{"reason":"handled"}；第二張的略過與還原都沒有 detail
+//
+// spectra-scenario: habit-learning / Dismiss records its reason
+// spectra-scenario: habit-learning / Restore carries the reason it undoes
+// spectra-scenario: habit-learning / Dismiss without a reason
+func Test_Decisions_DismissReason(t *testing.T) {
+	fixture := newDecisionFixture(t)
+	first := fixture.sent(t, 1, decisionResult)
+	second := fixture.sent(t, 2, decisionResult)
+	handled, notNeeded := inbox.DismissHandled, inbox.DismissNotNeeded
+
+	errs := []error{
+		fixture.advice.Dismiss(fixture.ctx, first, &notNeeded, adviceNow),
+		fixture.advice.Restore(fixture.ctx, first, adviceNow.Add(time.Minute)),
+		fixture.advice.Dismiss(fixture.ctx, first, &handled, adviceNow.Add(2*time.Minute)),
+		fixture.advice.Dismiss(fixture.ctx, second, nil, adviceNow),
+		fixture.advice.Restore(fixture.ctx, second, adviceNow.Add(time.Minute)),
+	}
+
+	want := []string{
+		line(first, "dismiss", `{"reason":"not_needed"}`), line(first, "restore", `{"reason":"not_needed"}`),
+		line(first, "dismiss", `{"reason":"handled"}`), line(second, "dismiss", "-"), line(second, "restore", "-"),
+	}
+	if slices.ContainsFunc(errs, func(err error) bool { return err != nil }) || !slices.Equal(fixture.records(t), want) {
+		t.Fatalf("errors %v, records %v", errs, fixture.records(t))
+	}
+}
+
+// Feature: 每天整理習慣
+//
+//	Scenario: 每日整理只讀不需要的略過與還原，已處理與原因不明的在 50 筆上限之前就排除
+//	  Given 今天依序有一筆不需要的略過、一筆加入待辦，之後是 3 筆已處理的略過、1 筆原因不明的略過、1 筆原因不明的還原與 1 筆已處理的還原
+//	  When 以上限 2 讀今天的紀錄
+//	  Then 讀到的是不需要的略過與加入待辦，被排除的紀錄不佔上限
+//
+// spectra-scenario: habit-learning / Handled dismissals are not analysed
+func Test_Decisions_SinceLeavesOutHandledAndUnknownDismissals(t *testing.T) {
+	fixture := newDecisionFixture(t)
+	insert := func(minute int, action, detail string) {
+		t.Helper()
+		var stored any
+		if detail != "" {
+			stored = detail
+		}
+		err := fixture.db.Exec(`INSERT INTO inbox_owner_decisions (source_chat_id, action, detail, created_at) VALUES (-100, ?, ?, ?)`,
+			action, stored, stamp(adviceNow.Add(time.Duration(minute)*time.Minute))).Error
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert(1, "dismiss", `{"reason":"not_needed"}`)
+	insert(2, "todo", `{"ref":"12"}`)
+	for minute := 3; minute <= 5; minute++ {
+		insert(minute, "dismiss", `{"reason":"handled"}`)
+	}
+	insert(6, "dismiss", "")
+	insert(7, "restore", "")
+	insert(8, "restore", `{"reason":"handled"}`)
+
+	decisions, err := NewInboxHabitRepository(fixture.db).DecisionsSince(fixture.ctx, adviceNow, 2)
+
+	var got []string
+	for _, decision := range decisions {
+		got = append(got, string(decision.Action)+" "+*decision.Detail)
+	}
+	if err != nil || !slices.Equal(got, []string{`dismiss {"reason":"not_needed"}`, `todo {"ref":"12"}`}) {
+		t.Fatalf("err %v, decisions %v", err, got)
 	}
 }

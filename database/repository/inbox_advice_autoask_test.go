@@ -104,7 +104,7 @@ func Test_AutoAskFacts_AdoptingOrKeepingAProposalIsOwnerAction(t *testing.T) {
 	dismissed := sentBatch(ctx, t, advice, 2, 901)
 	proposed := sentBatch(ctx, t, advice, 3, 902)
 	other := sentBatch(ctx, t, advice, 4, 903)
-	if err := advice.Dismiss(ctx, dismissed, adviceNow); err != nil {
+	if err := advice.Dismiss(ctx, dismissed, nil, adviceNow); err != nil {
 		t.Fatal(err)
 	}
 	proposal := `{"reply_draft":"新"}`

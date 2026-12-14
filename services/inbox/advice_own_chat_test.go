@@ -42,7 +42,7 @@ func (fixture *adviceFixture) suggestion(t *testing.T, chatID, message int64, ti
 		}
 	}
 	if dismissed {
-		if err := fixture.repository.Dismiss(ctx, id, fixture.now); err != nil {
+		if err := fixture.repository.Dismiss(ctx, id, nil, fixture.now); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -324,10 +325,20 @@ func itoa(id int64) string { return strconv.FormatInt(id, 10) }
 // sentAdvice stores an advice that owns message 7 of the chat and is delivered as message 900.
 func (f *fixture) sentAdvice(t *testing.T) int64 {
 	t.Helper()
-	title := "工作群"
+	return f.sentAdviceFrom(t, 7)
+}
+
+// sentAdviceFrom stores a delivered advice of source message (topic "42" for message 7, the message id otherwise) on
+// home message 893 + message.
+func (f *fixture) sentAdviceFrom(t *testing.T, message int64) int64 {
+	t.Helper()
+	title, topic := "工作群", "42"
+	if message != 7 {
+		topic = itoa(message)
+	}
 	id, created, err := f.advice.CreateBatch(t.Context(), domain.NewAdviceBatch{
-		SourceChatID: -100777, SourceThreadKey: "42", ChatTitle: &title, InputSnapshot: "snapshot", HomeChatID: 1001,
-		Sources: []domain.SourceRef{{ChatID: -100777, ThreadKey: "42", MessageID: 7}}, SnapshotMaxMessageID: 7,
+		SourceChatID: -100777, SourceThreadKey: topic, ChatTitle: &title, InputSnapshot: "snapshot", HomeChatID: 1001,
+		Sources: []domain.SourceRef{{ChatID: -100777, ThreadKey: topic, MessageID: message}}, SnapshotMaxMessageID: message,
 	}, f.now)
 	if err != nil || !created {
 		t.Fatalf("create advice: %v %v", created, err)
@@ -337,7 +348,7 @@ func (f *fixture) sentAdvice(t *testing.T) int64 {
 		func() (bool, error) { return f.advice.ReserveAnalysis(t.Context(), id, f.now, 3, 10*time.Minute) },
 		func() (bool, error) { return f.advice.RecordSuccess(t.Context(), id, result, f.now) },
 		func() (bool, error) { return f.advice.ReserveDelivery(t.Context(), id, f.now, 3, 10*time.Minute) },
-		func() (bool, error) { return f.advice.RecordDeliverySuccess(t.Context(), id, 900, f.now) },
+		func() (bool, error) { return f.advice.RecordDeliverySuccess(t.Context(), id, 893+message, f.now) },
 	} {
 		if ok, err := step(); err != nil || !ok {
 			t.Fatalf("prepare advice: %v %v", ok, err)
@@ -867,5 +878,37 @@ func Test_InboxController_AnAdviceTodoCarriesTheSummaryAndACandidateTodoDoesNot(
 	}
 	if candidateStatus != 200 || !strings.HasPrefix(f.sink.content, "[inbox] ") || strings.Contains(f.sink.content, "摘要") || f.sink.title != domain.TodoTitle(f.sink.content) {
 		t.Fatalf("candidate: %d %q %q", candidateStatus, f.sink.title, f.sink.content)
+	}
+}
+
+// Feature: 收件匣 API
+//
+//	Scenario: 略過建議可帶原因：帶 handled 記原因、沒有 body 照舊略過且原因不明、不認得的原因或不是 JSON 的 body 回 400 且不改任何東西
+//	  Given 三張已送出的建議
+//	  When 第一張帶 {"reason":"handled"}、第二張不帶 body、第三張先帶 {"reason":"later"} 再帶不是 JSON 的 body
+//	  Then 前兩張 200，決定紀錄分別是 {"reason":"handled"} 與 NULL；第三張兩次都 400「無效的請求內容」，仍未略過也沒有紀錄
+//
+// spectra-scenario: inbox-http-api / Dismiss as handled
+// spectra-scenario: inbox-http-api / Dismiss without a body
+// spectra-scenario: inbox-http-api / Unknown reason is refused
+func Test_DismissAdvice_Reason(t *testing.T) {
+	f := newFixture(t)
+	handled, plain, refused := f.sentAdvice(t), f.sentAdviceFrom(t, 8), f.sentAdviceFrom(t, 9)
+	path := func(id int64) string { return "/api/inbox/advice/" + itoa(id) + "/dismiss" }
+
+	handledStatus, _ := f.callWith(t, http.MethodPost, path(handled), `{"reason":"handled"}`)
+	plainStatus, _ := f.call(t, http.MethodPost, path(plain))
+	laterStatus, laterBody := f.callWith(t, http.MethodPost, path(refused), `{"reason":"later"}`)
+	brokenStatus, brokenBody := f.callWith(t, http.MethodPost, path(refused), `{`)
+
+	var records []string
+	if err := f.db.Raw(`SELECT advice_id || ' ' || ifnull(detail, '-') FROM inbox_owner_decisions WHERE action = 'dismiss' ORDER BY id`).Scan(&records).Error; err != nil {
+		t.Fatal(err)
+	}
+	stored, err := f.advice.Get(t.Context(), refused)
+	want := []string{itoa(handled) + ` {"reason":"handled"}`, itoa(plain) + " -"}
+	if handledStatus != 200 || plainStatus != 200 || laterStatus != 400 || laterBody["error"] != "無效的請求內容" || brokenStatus != 400 ||
+		brokenBody["error"] != "無效的請求內容" || err != nil || stored.DismissedAt != nil || !slices.Equal(records, want) {
+		t.Fatalf("status %d %d %d %v %d %v, records %v, refused %+v %v", handledStatus, plainStatus, laterStatus, laterBody, brokenStatus, brokenBody, records, stored.DismissedAt, err)
 	}
 }

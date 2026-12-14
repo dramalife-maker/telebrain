@@ -86,12 +86,23 @@ func (fixture *habitFixture) exec(t *testing.T, statement string, arguments ...a
 	}
 }
 
-// decided records count dismissals made on the day of the fixture clock in chat -100.
+// decided records count dismissals marked not needed, made on the day of the fixture clock in chat -100.
 func (fixture *habitFixture) decided(t *testing.T, count int) {
 	t.Helper()
 	for range count {
-		fixture.exec(t, `INSERT INTO inbox_owner_decisions (source_chat_id, source_chat_title, action, created_at) VALUES (-100, '客服群', 'dismiss', `+habitTime+`)`)
+		fixture.record(t, "dismiss", `{"reason":"not_needed"}`)
 	}
+}
+
+// record writes one decision with detail (empty for NULL) made on the day of the fixture clock in chat -100.
+func (fixture *habitFixture) record(t *testing.T, action, detail string) {
+	t.Helper()
+	var stored any
+	if detail != "" {
+		stored = detail
+	}
+	fixture.exec(t, `INSERT INTO inbox_owner_decisions (source_chat_id, source_chat_title, action, detail, created_at)
+		VALUES (-100, '客服群', ?, ?, `+habitTime+`)`, action, stored)
 }
 
 func (fixture *habitFixture) tick(t *testing.T) error {
@@ -430,5 +441,57 @@ func Test_Service_Step_RunsTheHabitsAfterNine(t *testing.T) {
 
 	if len(fixture.chat.sent) != 1 || len(fixture.script.inputs) != 1 {
 		t.Fatalf("sent %d, runs %d", len(fixture.chat.sent), len(fixture.script.inputs))
+	}
+}
+
+// Feature: 每天整理習慣
+//
+//	Scenario: 標為已處理的略過不進每日整理，不需要的略過與加入待辦照常進
+//	  Given 功能開著，今天有一筆已處理的略過、一筆不需要的略過、一筆加入待辦
+//	  When 21:00 後跑一次
+//	  Then 分析輸入只有不需要的略過與加入待辦兩筆
+//
+// spectra-scenario: habit-learning / Handled dismissals are not analysed
+func Test_Habits_HandledDismissalsAreNotAnalysed(t *testing.T) {
+	fixture := newHabitFixture(t)
+	fixture.record(t, "dismiss", `{"reason":"handled"}`)
+	fixture.record(t, "dismiss", `{"reason":"not_needed"}`)
+	fixture.record(t, "todo", `{"ref":"12"}`)
+
+	err := fixture.tick(t)
+
+	if err != nil || len(fixture.script.inputs) != 1 {
+		t.Fatalf("tick %v, runs %d", err, len(fixture.script.inputs))
+	}
+	var got []string
+	for _, decision := range fixture.script.inputs[0].Decisions {
+		got = append(got, string(decision.Action)+" "+*decision.Detail)
+	}
+	if !slices.Equal(got, []string{`dismiss {"reason":"not_needed"}`, `todo {"ref":"12"}`}) {
+		t.Fatalf("decisions %v", got)
+	}
+}
+
+// Feature: 每天整理習慣
+//
+//	Scenario: 只有已處理或原因不明的略過、還原的日子不分析也不發訊息
+//	  Given 功能開著，今天有三筆已處理的略過、一筆原因不明的略過與一筆原因不明的還原
+//	  When 21:00 後跑一次
+//	  Then 沒有分析、沒有訊息
+//
+// spectra-scenario: habit-learning / Only handled dismissals is a quiet day
+// spectra-scenario: habit-learning / Old dismissals are not analysed
+func Test_Habits_OnlyHandledOrUnknownDismissalsIsAQuietDay(t *testing.T) {
+	fixture := newHabitFixture(t)
+	for range 3 {
+		fixture.record(t, "dismiss", `{"reason":"handled"}`)
+	}
+	fixture.record(t, "dismiss", "")
+	fixture.record(t, "restore", "")
+
+	err := fixture.tick(t)
+
+	if err != nil || len(fixture.script.inputs) != 0 || len(fixture.chat.sent) != 0 {
+		t.Fatalf("tick %v, runs %d, sent %d", err, len(fixture.script.inputs), len(fixture.chat.sent))
 	}
 }

@@ -73,8 +73,9 @@ func (repository *InboxHabitRepository) DecisionsSince(ctx context.Context, sinc
 	err := repository.db.WithContext(ctx).Raw(`SELECT * FROM (
 			SELECT d.id, d.advice_id, d.source_chat_id, d.source_chat_title, d.action, d.detail, d.created_at, b.result_json
 			FROM inbox_owner_decisions d LEFT JOIN inbox_advice_batches b ON b.id = d.advice_id
-			WHERE d.created_at >= ? ORDER BY d.created_at DESC, d.id DESC LIMIT ?
-		) ORDER BY created_at, id`, stamp(since), limit).Scan(&rows).Error
+			WHERE d.created_at >= ? AND (d.action NOT IN (?, ?) OR json_extract(d.detail, '$.reason') IS ?)
+			ORDER BY d.created_at DESC, d.id DESC LIMIT ?
+		) ORDER BY created_at, id`, stamp(since), inbox.DecisionDismiss, inbox.DecisionRestore, inbox.DismissNotNeeded, limit).Scan(&rows).Error
 	if err != nil {
 		return nil, fmt.Errorf("list owner decisions: %w", err)
 	}

@@ -31,6 +31,31 @@ func recordDecision(tx *gorm.DB, adviceID int64, action inbox.DecisionAction, de
 	return nil
 }
 
+// reasonDetail is the detail of a dismiss or restore record: {"reason": ...}, or nil (NULL) for reason unknown.
+func reasonDetail(reason *inbox.DismissReason) any {
+	if reason == nil {
+		return nil
+	}
+	return map[string]inbox.DismissReason{"reason": *reason}
+}
+
+// latestDismissReason is the reason of the newest dismiss record of an advice; nil when it has none or no record is left.
+func latestDismissReason(tx *gorm.DB, adviceID int64) (*inbox.DismissReason, error) {
+	var rows []struct{ Reason *string }
+	err := tx.Raw(`SELECT json_extract(detail, '$.reason') AS reason FROM inbox_owner_decisions WHERE advice_id = ? AND action = ?
+		ORDER BY created_at DESC, id DESC LIMIT 1`, adviceID, inbox.DecisionDismiss).Scan(&rows).Error
+	if err != nil {
+		return nil, fmt.Errorf("read the dismiss reason of advice %d: %w", adviceID, err)
+	}
+	if len(rows) == 0 || rows[0].Reason == nil {
+		return nil, nil
+	}
+	if reason := inbox.DismissReason(*rows[0].Reason); reason.Valid() {
+		return &reason, nil
+	}
+	return nil, nil
+}
+
 // kindIn is the kind of the stored suggestion of an advice; action when there is none to read.
 func kindIn(tx *gorm.DB, adviceID int64) (inbox.AdviceKind, error) {
 	var results []*string

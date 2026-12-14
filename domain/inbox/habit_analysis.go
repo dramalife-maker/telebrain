@@ -34,6 +34,7 @@ const habitPromptHead = `你是擁有者的助理。下面是擁有者今天對�
 - 只適用某個來源聊天時，chat_id 填該聊天（只能用今天紀錄裡出現的聊天），否則填 null。
 - 和已採用的習慣重複或矛盾時，replaces 填那一條的編號；新的習慣填 null。
 - 不要再提最近被拒絕的內容。
+- 紀錄只含擁有者標為「不需要」的略過；擁有者標為「已處理」的略過不在紀錄裡，不要從某類建議沒出現在紀錄推論任何習慣。
 
 只回傳 JSON（不要 markdown、不要其他文字）：
 {"habits":[{"text":"...","reason":"...","chat_id":null,"replaces":null}]}
@@ -105,8 +106,14 @@ func decisionText(decision OwnerDecision) string {
 	}
 	switch decision.Action {
 	case DecisionDismiss:
+		if DismissReason(field("reason")) == DismissNotNeeded {
+			return "不需要（擁有者判斷這則不用處理）"
+		}
 		return "略過"
 	case DecisionRestore:
+		if DismissReason(field("reason")) == DismissNotNeeded {
+			return "把標為不需要的建議復原"
+		}
 		return "把略過的建議復原"
 	case DecisionKind:
 		return fmt.Sprintf("改分類：%s → %s", kindName("from"), kindName("to"))

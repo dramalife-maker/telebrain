@@ -3,12 +3,15 @@ package inbox_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"strconv"
 	"testing"
 
 	"telebrain/application/inbox/command"
 	domain "telebrain/domain/inbox"
 	"telebrain/services/inbox"
+	"telebrain/services/telegram"
 )
 
 type adviceAcceptFake struct {
@@ -33,6 +36,12 @@ func (fake adviceReaderFake) Get(_ context.Context, id int64) (domain.AdviceBatc
 }
 
 func i64(value int64) *int64 { return &value }
+
+// isDismissRow reports whether row is the two dismiss buttons of advice id.
+func isDismissRow(row []telegram.InlineKeyboardButton, id int64) bool {
+	return len(row) == 2 && row[0].Text == "已處理" && row[0].CallbackData == fmt.Sprintf("advice:handled:%d", id) &&
+		row[1].Text == "不需要" && row[1].CallbackData == fmt.Sprintf("advice:not_needed:%d", id)
+}
 
 // sentAdvice is an open advice whose notice is message 77 of the chat the presses come from.
 func sentAdvice(todo *string) domain.AdviceBatch {
@@ -118,7 +127,8 @@ func Test_Buttons_AdviceAddOutcomes(t *testing.T) {
 				}
 			default:
 				rows := bot.keyboards[0].InlineKeyboard
-				if len(bot.keyboards) != 1 || len(rows) != 1 || rows[0][0].CallbackData != testCase.keyboard || rows[0][0].Text != testCase.text {
+				if len(bot.keyboards) != 1 || len(rows) != 2 || len(rows[0]) != 1 || rows[0][0].CallbackData != testCase.keyboard || rows[0][0].Text != testCase.text ||
+					!isDismissRow(rows[1], 5) {
 					t.Fatalf("keyboards = %+v", bot.keyboards)
 				}
 			}
@@ -194,5 +204,63 @@ func Test_Buttons_AdviceStatusNamesSeveralTodos(t *testing.T) {
 
 	if len(bot.answers) != 1 || bot.answers[0] != "已加入待辦 T-12 等 2 筆" || len(bot.keyboards) != 1 || bot.keyboards[0].InlineKeyboard[0][0].Text != "已加入待辦 T-12 等 2 筆" {
 		t.Fatalf("answers %v, keyboards %+v", bot.answers, bot.keyboards)
+	}
+}
+
+type adviceDismissFake struct {
+	err     error
+	ids     []int64
+	reasons []domain.DismissReason
+}
+
+func (fake *adviceDismissFake) Handle(_ context.Context, id int64, reason *domain.DismissReason) error {
+	fake.ids = append(fake.ids, id)
+	if reason != nil {
+		fake.reasons = append(fake.reasons, *reason)
+	}
+	return fake.err
+}
+
+// Feature: 建議通知按鈕
+//
+//	Scenario: 按已處理／不需要就帶原因略過並移除鍵盤；已略過、已結案的建議只回狀態並移除鍵盤，不再略過；沒有略過處理器時回「收件匣未在執行中」
+//	  Given 建議 5 的通知是訊息 77
+//	  When 開著的建議按 advice:handled:5 與 advice:not_needed:5；已略過與已結案的建議按 advice:not_needed:5；略過時資料庫回狀態不符；沒有略過處理器時按 advice:handled:5
+//	  Then 依序回「已標為已處理」「已標為不需要」「這則建議已略過」「這則建議已結案」「狀態不符」「收件匣未在執行中」；略過處理器只收到前兩次與狀態不符那次，原因分別是 handled、not_needed、not_needed；除了沒有處理器那次，每次鍵盤都清空
+//
+// spectra-scenario: inbox-proactive-advice / Mark as handled from Telegram
+// spectra-scenario: inbox-proactive-advice / Already dismissed in the console
+func Test_Buttons_AdviceDismissWithAReason(t *testing.T) {
+	stamp := at("2026-11-22 14:00:00")
+	dismissed, resolved := sentAdvice(nil), sentAdvice(nil)
+	dismissed.DismissedAt, resolved.ResolvedAt = &stamp, &stamp
+	dismiss := &adviceDismissFake{}
+	refused := &adviceDismissFake{err: domain.ErrAdviceInvalidState}
+	bot := &botFake{}
+	with := func(dismisser inbox.AdviceDismisser, batch domain.AdviceBatch) *inbox.Buttons {
+		buttons := adviceButtons(&adviceAcceptFake{}, batch)
+		if dismisser != nil {
+			buttons.AdviceDismiss = dismisser
+		}
+		return buttons
+	}
+
+	with(dismiss, sentAdvice(nil)).Handle(t.Context(), bot, buttonAllowlist, pressQuery("advice:handled:5", 42))
+	with(dismiss, sentAdvice(nil)).Handle(t.Context(), bot, buttonAllowlist, pressQuery("advice:not_needed:5", 42))
+	with(dismiss, dismissed).Handle(t.Context(), bot, buttonAllowlist, pressQuery("advice:not_needed:5", 42))
+	with(dismiss, resolved).Handle(t.Context(), bot, buttonAllowlist, pressQuery("advice:not_needed:5", 42))
+	with(refused, sentAdvice(nil)).Handle(t.Context(), bot, buttonAllowlist, pressQuery("advice:not_needed:5", 42))
+	with(nil, sentAdvice(nil)).Handle(t.Context(), bot, buttonAllowlist, pressQuery("advice:handled:5", 42))
+
+	want := []string{"已標為已處理", "已標為不需要", "這則建議已略過", "這則建議已結案", "狀態不符", "收件匣未在執行中"}
+	if !slices.Equal(bot.answers, want) {
+		t.Fatalf("answers = %v, want %v", bot.answers, want)
+	}
+	if !slices.Equal(dismiss.ids, []int64{5, 5}) || !slices.Equal(dismiss.reasons, []domain.DismissReason{domain.DismissHandled, domain.DismissNotNeeded}) ||
+		!slices.Equal(refused.reasons, []domain.DismissReason{domain.DismissNotNeeded}) {
+		t.Fatalf("dismissed %v %v, refused %v", dismiss.ids, dismiss.reasons, refused.reasons)
+	}
+	if len(bot.keyboards) != 5 || slices.ContainsFunc(bot.keyboards, func(keyboard telegram.InlineKeyboardMarkup) bool { return len(keyboard.InlineKeyboard) != 0 }) {
+		t.Fatalf("keyboards = %+v", bot.keyboards)
 	}
 }

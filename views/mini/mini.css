@@ -144,12 +144,14 @@ mark { background: color-mix(in srgb, var(--warn) 25%, transparent); color: inhe
 .proposal .pold { color: var(--hint); text-decoration: line-through; }
 .proposal .pnew { font-weight: 500; }
 .proposal .full { margin-top: 8px; }
-.mainbtn { position: sticky; bottom: 0; margin: 0 -12px; background: var(--bg); border-top: 1px solid var(--sep); padding: 10px 12px calc(14px + env(safe-area-inset-bottom)); display: flex; gap: 8px; align-items: stretch; }
+.mainbtn { position: sticky; bottom: 0; margin: 0 -12px; background: var(--bg); border-top: 1px solid var(--sep); padding: 10px 12px calc(14px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 8px; }
+.mainbtn .btnrow { display: flex; gap: 8px; align-items: stretch; }
+.mainbtn .reasons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.mainbtn .reasons button { padding: 10px; }
 .mainbtn button { border: 0; border-radius: 10px; font-weight: 600; padding: 12px; cursor: pointer; background: var(--sec); color: var(--text); display: grid; place-items: center; }
 .mainbtn button:disabled { opacity: .5; }
 .mainbtn .p { flex: 1; background: var(--btn); color: var(--btnt); }
 .mainbtn .g { flex: none; }
-.mainbtn .r { color: var(--danger); width: 48px; padding: 12px 0; }
 .mainbtn .done-ref { flex: 1; align-self: center; color: var(--ok); font-weight: 600; font-size: 13px; }
 
 .scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, .35); z-index: 7; }

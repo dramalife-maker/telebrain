@@ -1,6 +1,7 @@
 package contracttests
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strings"
@@ -202,27 +203,72 @@ func Test_Inbox_Advice_BrainDismiss(t *testing.T) {
 	id := int64(readNumber(t, listAdvice(ctx, t, inst)[0], "id"))
 
 	client := inst.NewMCPClient(ctx, t)
-	got := inst.CallTool(ctx, t, client, "inbox_advice_dismiss", map[string]any{"advice_id": id})
-	if !strings.Contains(got, "已略過建議") {
+	missing := inst.CallTool(ctx, t, client, "inbox_advice_dismiss", map[string]any{"advice_id": id})
+	if !strings.Contains(missing, "請指定 reason") {
+		t.Fatalf("dismiss without a reason = %q", missing)
+	}
+	if !adviceListed(ctx, t, inst, id) {
+		t.Fatalf("advice %d left the inbox without a reason", id)
+	}
+
+	got := inst.CallTool(ctx, t, client, "inbox_advice_dismiss", map[string]any{"advice_id": id, "reason": "handled"})
+	if !strings.Contains(got, "標為已處理") {
 		t.Fatalf("dismiss = %q", got)
 	}
 	inst.WaitAdviceAbsent(t, func() map[string]any { return getInbox(ctx, t, inst) }, id, eventTimeout)
 
-	again := inst.CallTool(ctx, t, client, "inbox_advice_dismiss", map[string]any{"advice_id": id})
+	again := inst.CallTool(ctx, t, client, "inbox_advice_dismiss", map[string]any{"advice_id": id, "reason": "handled"})
 	if !strings.Contains(again, "目前無法略過") {
 		t.Fatalf("second dismiss = %q", again)
 	}
 
 	inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost,
 		fmt.Sprintf("/api/inbox/advice/%d/restore", id), nil)
-	items := listAdvice(ctx, t, inst)
-	found := false
-	for _, item := range items {
+	if !adviceListed(ctx, t, inst, id) {
+		t.Fatalf("restored advice %d missing", id)
+	}
+}
+
+// Feature: inbox-http-api — advice dismissal carries a reason
+func Test_Inbox_Advice_DismissReason(t *testing.T) {
+	verifies(t, "inbox-http-api", "Advice dismissal carries a reason")
+
+	ctx, inst, feed := startInboxAdvice(t, nil, []int64{inboxGroupID})
+	captureThenAdviceTick(ctx, t, inst, feed, inboxGroupID,
+		harness.ObservedText(911, inboxGroupID, true, "@alice 週五前回覆報價", true),
+	)
+	_ = waitAdviceNotice(t, inst)
+	id := int64(readNumber(t, listAdvice(ctx, t, inst)[0], "id"))
+	dismiss := fmt.Sprintf("/api/inbox/advice/%d/dismiss", id)
+	restore := fmt.Sprintf("/api/inbox/advice/%d/restore", id)
+
+	// spectra-scenario: inbox-http-api / Unknown reason is refused
+	inst.Console.Expect(ctx, t, http.StatusBadRequest, http.MethodPost, dismiss, map[string]any{"reason": "later"})
+	if !adviceListed(ctx, t, inst, id) {
+		t.Fatalf("advice %d left the inbox on an unknown reason", id)
+	}
+
+	// spectra-scenario: inbox-http-api / Dismiss as handled
+	inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, dismiss, map[string]any{"reason": "handled"})
+	if adviceListed(ctx, t, inst, id) {
+		t.Fatalf("advice %d still listed after dismissing as handled", id)
+	}
+	inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, restore, nil)
+
+	// spectra-scenario: inbox-http-api / Dismiss without a body
+	inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, dismiss, nil)
+	if adviceListed(ctx, t, inst, id) {
+		t.Fatalf("advice %d still listed after dismissing without a body", id)
+	}
+}
+
+// adviceListed reports whether GET /api/inbox lists advice id.
+func adviceListed(ctx context.Context, t *testing.T, inst *harness.Instance, id int64) bool {
+	t.Helper()
+	for _, item := range listAdvice(ctx, t, inst) {
 		if int64(readNumber(t, item, "id")) == id {
-			found = true
+			return true
 		}
 	}
-	if !found {
-		t.Fatalf("restored advice missing: %v", items)
-	}
+	return false
 }

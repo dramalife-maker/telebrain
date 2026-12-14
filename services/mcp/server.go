@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"telebrain/domain/entityref"
+	"telebrain/domain/inbox"
 	"telebrain/environment"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -278,8 +279,12 @@ func registerInboxTools(server *toolServer, tools *InboxTools) {
 		objectSchema([]string{"advice_id"}, adviceID), tools.advice.AdviceGet)
 	register(server, "inbox_advice_adopt_draft", "採用 Inbox 主動建議的大腦草稿提議，將提議中的回覆草稿寫入建議並清除待處理提議。",
 		objectSchema([]string{"advice_id"}, adviceID), tools.advice.AdviceAdoptDraft)
-	register(server, "inbox_advice_dismiss", "略過收件匣中的主動建議。僅在使用者明確要求略過、不處理或不用記待辦時呼叫。",
-		objectSchema([]string{"advice_id"}, adviceID), tools.advice.AdviceDismiss)
+	register(server, "inbox_advice_dismiss",
+		"略過收件匣中的主動建議。僅在使用者明確要求略過、不處理或不用記待辦時呼叫，並帶 reason：使用者說已經處理好、已在別處回過或已經做了，用 handled（已處理）；說不用管、不重要或不用記，用 not_needed（不需要）；聽不出是哪一種就先問使用者，不要猜。",
+		objectSchema([]string{"advice_id", "reason"}, adviceID, property{"reason", &jsonschema.Schema{
+			Type: "string", Enum: []any{string(inbox.DismissHandled), string(inbox.DismissNotNeeded)},
+			Description: "略過原因：handled（已處理，事情已在別處處理掉）或 not_needed（不需要，這則不用處理）。",
+		}}), tools.advice.AdviceDismiss)
 }
 
 func textListSchema(description string) *jsonschema.Schema {

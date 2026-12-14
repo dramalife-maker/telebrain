@@ -822,6 +822,28 @@ async function goto(page, hash) {
       assert.equal(await page.locator('.saved .mt').count(), 0);
       await context.close();
     });
+    // spectra-scenario: mini-app-ui / Bottom bar has both buttons
+    // spectra-scenario: mini-app-ui / Mark as not needed on the phone
+    await check('mini marks an advice as not needed from the row above the bottom bar', async () => {
+      const { context, page, state, errors } = await openMini(browser);
+      await goto(page, 'inbox/213');
+      await page.locator('#mini-dismiss-row').waitFor();
+      assert.deepEqual(await page.locator('#mini-dismiss-row button').allInnerTexts(), ['已處理', '不需要']);
+      const widths = await page.locator('#mini-dismiss-row button').evaluateAll(nodes => nodes.map(node => Math.round(node.getBoundingClientRect().width)));
+      assert.equal(widths[0], widths[1], 'the two buttons share the width');
+      assert.equal(await page.locator('#mini-dismiss-row').evaluate(node => node.nextElementSibling.classList.contains('btnrow')), true, 'the row sits above the buttons');
+      assert.equal(await page.locator('#mini-actions [aria-label="略過"]').count(), 0, 'no single dismiss button');
+      await shot(page, 'dismiss-row');
+
+      await page.locator('#mini-dismiss-not-needed').click();
+      await page.locator('#mini-toast-text', { hasText: '已標為不需要' }).waitFor();
+      assert.equal(await page.locator('#mini-toast-text').innerText(), '已標為不需要');
+      assert.deepEqual(apiCalls(state, 'POST', '/inbox/advice/213/dismiss').map(call => call.body), [{ reason: 'not_needed' }]);
+      assert.equal(state.advice.some(entry => entry.id === 213), false);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
     // spectra-scenario: mini-app-ui / Kind label switches the bottom bar
     await check('mini kind label switches the primary action of the bottom bar', async () => {
       const { context, page, state } = await openMini(browser);
