@@ -40,3 +40,6 @@
 | 2026-12-09 | [coworker-session-isolation](./2026-12-09/coworker-session-isolation.md) | 不受信任者觸發的 AI 回合走獨立路由與最小唯讀 session＋專用閘門；分批上線第一批先完全擋住；每層隔離都要有變異抓得到的測試 |
 | 2026-12-13 | [external-gateway-hardening](./2026-12-13/external-gateway-hardening.md) | 對外入口要逐一看拒絕路徑：拒絕後關連線、拒絕 log 限量、未授權請求不先觸發較貴動作；Funnel 後 per-IP 無效；標記外部資料要 grep 所有輸出點 |
 | 2026-12-13 | [defense-layer-needs-own-test](./2026-12-13/defense-layer-needs-own-test.md) | 同一個安全條件有兩層過濾時，每層都要有一個讓前一層放行、只靠它擋住的測試；變異挑最後一道防線改 |
+| 2026-12-14 | [race-condition: AI rewrite vs owner edit](./2026-12-14/race-condition.md) | 動到 AI 會改寫、擁有者也可能編輯的欄位時，寫入要 compare-and-set 比對上次自動寫入值；競態測試注入點要在讀與寫之間 |
+| 2026-12-14 | [knowledge-gap: new link table needs event topics](./2026-12-14/knowledge-gap.md) | 新增會同步寫入既有資料的表時，事件對應要涵蓋所有受影響畫面的主題；逐條拿掉主題跑測試 |
+| 2026-12-14 | [architecture-defect: untrusted candidate title](./2026-12-14/architecture-defect.md) | 不受信任來源的短標題只在 domain 單一函式清理一次，寫入與顯示都只信任它；上限要有測試綁定 |
