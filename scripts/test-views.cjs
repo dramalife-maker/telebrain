@@ -15149,7 +15149,7 @@ async function check(name, body) {
       assert.equal(patches.length, sent);
       assert.equal(await page.locator('#todo-editor-dialog').isVisible(), true);
       // 沒有連接器的類型仍列出存下來的參數，且可以新增；換類型時連接器的 key 變成一般列並保留值
-      await page.reload();
+      await page.goto('http://telebrain.test/?view=overview');
       await open(8);
       assert.deepEqual(await rows().evaluateAll(list => list.map(row => row.querySelector('td.k input').value)), ['ticket_url']);
       assert.equal(await page.locator('#todo-editor-params .todo-param-add').isVisible(), true);
@@ -15277,6 +15277,70 @@ async function check(name, body) {
         await close();
       }
       await context.close();
+    });
+    await check('going back from the advice of a todo reopens that todo on the same date, and a missing todo is ignored', async () => {
+      const todo = (id, due) => ({ id, title: '報價單 ' + id, content: '', status: 'open', type: null, params: {}, source_type: 'inbox_advice', source: { advice_id: 56 }, due_at: due, due_date: due });
+      const todos = [todo(7, '2026-11-06'), todo(8, '2026-11-04')];
+      const { context, page, errors } = await fixture(browser, { planning: true });
+      await context.route('**/api/todos', route => route.fulfill({ json: { ok: true, today: '2026-11-06', timezone: 'Asia/Taipei', todos } }));
+      await context.route('**/api/todos/*', route => fulfillTodoDetail(route, todos));
+      await context.route('**/api/todos/completed**', route => route.fulfill({ json: { ok: true, todos: [] } }));
+      await context.route('**/api/todo-types**', route => route.fulfill({ json: { ok: true, types: [] } }));
+      await context.route('**/api/inbox/advice/56', route => route.fulfill({ json: { ok: true, id: 56, title: '', todo_ids: [7, 8], images: [] } }));
+      const dialog = page.locator('#todo-editor-dialog');
+      const params = () => { const query = new URL(page.url()).searchParams; return [query.get('view'), query.get('todo'), query.get('date')]; };
+
+      for (const [view, pickDate, row] of [
+        ['overview', '#overview-week-days button[data-date="2026-11-04"]', '#overview-day-list .todo-row[data-id="8"] .todo-content'],
+        ['calendar', '#calendar-grid button[aria-label^="2026-11-04"]', '#calendar-day-detail .todo-row[data-id="8"] .todo-content'],
+      ]) {
+        await page.goto(`http://telebrain.test/?view=${view}`);
+        await page.locator(pickDate).click();
+        await page.locator(row).click();
+        await dialog.waitFor({ state: 'visible' });
+        assert.deepEqual(params(), [view, '8', '2026-11-04']);
+        await page.locator('#todo-editor-source a').click();
+        await page.waitForURL(/view=inbox/);
+        await page.goBack();
+        await dialog.waitFor({ state: 'visible' });
+        assert.equal(await page.locator('#todo-editor-title-input').inputValue(), '報價單 8', view);
+        assert.deepEqual(params(), [view, '8', '2026-11-04']);
+        await page.locator('#todo-editor-cancel').click();
+        await dialog.waitFor({ state: 'hidden' });
+        assert.deepEqual(params(), [view, null, null]);
+        await page.locator(row).waitFor();
+      }
+
+      const missing = page.waitForResponse(response => response.url().endsWith('/api/todos/999'));
+      await page.goto('http://telebrain.test/?view=overview&todo=999&date=2026-11-04');
+      await missing;
+      await page.waitForFunction(() => !location.search.includes('todo='));
+      assert.deepEqual(params(), ['overview', null, null]);
+      assert.equal(await dialog.isVisible(), false);
+      assert.equal(await page.locator('#overview-todos-error').isVisible(), false);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('the desktop web view goes back on Alt+Left and the mouse back button, a browser is left to itself', async () => {
+      for (const [desktop, want] of [[true, [1, 2, [true, true]]], [false, [0, 0, [false, false]]]]) {
+        const { context, page } = await fixture(browser);
+        if (desktop) await context.addInitScript(() => { window.chrome = Object.assign(window.chrome || {}, { webview: {} }); });
+        await page.goto('http://telebrain.test/?view=overview');
+        await page.evaluate(() => {
+          window.__backs = 0;
+          history.back = () => { window.__backs += 1; };
+          window.__prevented = [];
+          window.addEventListener('keydown', event => { if (event.key === 'ArrowLeft') window.__prevented.push(event.defaultPrevented); event.preventDefault(); });
+          window.addEventListener('mouseup', event => window.__prevented.push(event.defaultPrevented));
+        });
+        await page.keyboard.press('Alt+ArrowLeft');
+        const afterKey = await page.evaluate(() => window.__backs);
+        await page.evaluate(() => document.body.dispatchEvent(new MouseEvent('mouseup', { button: 3, bubbles: true, cancelable: true })));
+        const [afterButton, prevented] = await page.evaluate(() => [window.__backs, window.__prevented]);
+        assert.deepEqual([afterKey, afterButton, prevented], want, desktop ? 'desktop' : 'browser');
+        await context.close();
+      }
     });
     await check('todo dialog chooses a connector parameter from cached options and keeps a stored value outside them', async () => {
       const patches = [];

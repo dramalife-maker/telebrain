@@ -440,6 +440,8 @@ async function loadPlanningData(monthDate, scope = 'calendar') {
   planningToday = todosBody.today;
   planningTimezone = todosBody.timezone || TAIWAN_TIMEZONE;
   todoStoreReplaceListed(todosBody.todos || []);
+  const restore = takeTodoEditorRestore();
+  if (restore && restore.date && parseYmd(restore.date)) planningSelectedDate = restore.date;
   if (!planningSelectedDate) planningSelectedDate = planningToday;
   if (scope === 'calendar' && !planningMonth) {
     const base = parseYmd(planningSelectedDate || planningToday) || new Date();
@@ -479,6 +481,7 @@ async function loadPlanningData(monthDate, scope = 'calendar') {
       calendarTodoTypes = [];
     }
   }
+  if (restore) restoreTodoEditor(restore.id);
 }
 
 function selectOverviewDate(dateText) {

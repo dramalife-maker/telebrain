@@ -107,3 +107,17 @@ function openScheduleDetail(id) {
   if (id != null) selectedScheduleId = Number(id);
   showTool('schedule', id != null ? String(id) : null);
 }
+
+// 桌面版的 WebView2 關掉了瀏覽器快捷鍵，上一頁由頁面處理；一般瀏覽器維持原生行為。
+// preventDefault 讓同一次按鍵或側鍵只回一頁。
+function desktopGoBack(event) {
+  if (!(window.chrome && window.chrome.webview)) return;
+  event.preventDefault();
+  history.back();
+}
+document.addEventListener('keydown', (event) => {
+  if (event.altKey && !event.ctrlKey && !event.shiftKey && !event.metaKey && event.key === 'ArrowLeft') desktopGoBack(event);
+}, true);
+document.addEventListener('mouseup', (event) => {
+  if (event.button === 3) desktopGoBack(event);
+}, true);

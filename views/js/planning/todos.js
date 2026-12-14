@@ -647,12 +647,47 @@ function focusTodoTitle(id, fallback) {
   if (btn) btn.focus();
 }
 
+// 開著待辦詳細時，網址帶 todo 與選定日期 date；頁面重新載入（含從別頁按上一頁回來）時依此重開一次。
+let todoEditorRestore = (() => {
+  const params = new URLSearchParams(location.search);
+  return params.has('todo') ? { id: params.get('todo'), date: params.get('date') } : null;
+})();
+
+function takeTodoEditorRestore() {
+  const restore = todoEditorRestore;
+  todoEditorRestore = null;
+  return restore;
+}
+
+function writeTodoEditorUrl(id) {
+  const url = new URL(location.href);
+  if (id == null) {
+    url.searchParams.delete('todo');
+    url.searchParams.delete('date');
+  } else {
+    url.searchParams.set('todo', id);
+    if (planningSelectedDate) url.searchParams.set('date', planningSelectedDate);
+  }
+  history.replaceState(history.state, '', url.pathname + url.search + url.hash);
+}
+
+// 讀不到或已刪除的待辦不提示，只把網址清掉。
+async function restoreTodoEditor(id) {
+  let todo = null;
+  try {
+    todo = await todoStoreReload(id);
+  } catch (_) {}
+  if (todo) showTodoEditor(todo, null);
+  else writeTodoEditorUrl(null);
+}
+
 function hideTodoEditor() {
   const overlay = el('todo-editor-overlay');
   if (overlay) overlay.hidden = true;
   todoEditorSeq += 1;
   clearInterval(todoEditorTimer);
   todoEditorTimer = null;
+  writeTodoEditorUrl(null);
 }
 
 function closeTodoEditor() {
@@ -795,6 +830,7 @@ function showTodoEditor(todo, titleButton) {
   todoEditorReturn = titleButton || null;
   todoEditorSeq += 1;
   const seq = todoEditorSeq;
+  writeTodoEditorUrl(todo.id);
   hideTodoEditorErrors();
   el('todo-editor-title-input').value = String(todo.title || '');
   el('todo-editor-content').value = String(todo.content || '');
