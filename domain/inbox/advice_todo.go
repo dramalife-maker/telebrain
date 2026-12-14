@@ -12,18 +12,18 @@ import (
 )
 
 // AdviceTodo is the title and content of the todo added from an advice, made of its stored result and answers and of
-// origin, the TodoContent of its source message. The content is AdviceContent. Without a readable result both are those
-// of a todo made from origin alone; with a blank title only the title is.
-func AdviceTodo(resultJSON, answersJSON *string, origin string) (title, content string) {
+// origin, the TodoContent of its source message. The content is AdviceContent, or origin alone without a readable
+// result. The title is that of the result, or fallbackTitle without a readable result or with a blank one.
+func AdviceTodo(resultJSON, answersJSON *string, origin, fallbackTitle string) (title, content string) {
 	content, readable := AdviceContent(resultJSON, answersJSON, origin)
 	if !readable {
-		return TodoTitle(origin), origin
+		return fallbackTitle, origin
 	}
 	var result AdviceAnalysisResult
 	// AdviceContent has read it
 	_ = json.Unmarshal([]byte(*resultJSON), &result)
 	if title = strings.TrimSpace(result.Title); title == "" {
-		title = TodoTitle(origin)
+		title = fallbackTitle
 	}
 	return title, content
 }

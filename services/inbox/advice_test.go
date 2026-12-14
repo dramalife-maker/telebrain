@@ -768,7 +768,7 @@ func Test_UntrustedTurns_RefuseABackendThatDeclaresNothing(t *testing.T) {
 	_, analyzeErr := analyzer.Analyze(t.Context(), "snapshot", nil, nil, nil)
 	_, reevaluateErr := analyzer.Reevaluate(t.Context(), "input", domain.ReevalWithReply, "2026-11-22", nil)
 	_, groupErr := analyzer.ReevaluateGroup(t.Context(), "input", nil, "2026-11-22", nil)
-	_, classifyErr := classifier.IsRequestOrTask(t.Context(), domain.Record{Text: str("請處理")})
+	_, _, classifyErr := classifier.IsRequestOrTask(t.Context(), domain.Record{Text: str("請處理")})
 
 	for _, err := range []error{analyzeErr, reevaluateErr, groupErr, classifyErr} {
 		if !errors.Is(err, agent.ErrUngatedAgent) {
@@ -799,7 +799,7 @@ func Test_UntrustedTurns_RefuseCursorAndAgy(t *testing.T) {
 			_, analyzeErr := analyzer.Analyze(t.Context(), "snapshot", nil, nil, nil)
 			_, reevaluateErr := analyzer.Reevaluate(t.Context(), "input", domain.ReevalWithReply, "2026-11-22", nil)
 			_, groupErr := analyzer.ReevaluateGroup(t.Context(), "input", nil, "2026-11-22", nil)
-			_, classifyErr := classifier.IsRequestOrTask(t.Context(), domain.Record{Text: str("請處理")})
+			_, _, classifyErr := classifier.IsRequestOrTask(t.Context(), domain.Record{Text: str("請處理")})
 
 			for _, err := range []error{analyzeErr, reevaluateErr, groupErr, classifyErr} {
 				if !errors.Is(err, agent.ErrUngatedAgent) {
@@ -840,7 +840,7 @@ func Test_AnalysisTurns_AreIsolatedAnalysisTurns(t *testing.T) {
 	analyzer := &inbox.AgentAdviceAnalyzer{Resolver: resolver, AgentName: name}
 	classifier := &inbox.AgentClassifier{Resolver: resolver, AgentName: name}
 
-	_, classifyErr := classifier.IsRequestOrTask(t.Context(), domain.Record{Text: str("請處理")})
+	_, _, classifyErr := classifier.IsRequestOrTask(t.Context(), domain.Record{Text: str("請處理")})
 	_, analyzeErr := analyzer.Analyze(t.Context(), "snapshot", nil, nil, nil)
 	_, reevaluateErr := analyzer.Reevaluate(t.Context(), "input", domain.ReevalWithReply, "2026-11-22", nil)
 	_, groupErr := analyzer.ReevaluateGroup(t.Context(), "input", nil, "2026-11-22", nil)

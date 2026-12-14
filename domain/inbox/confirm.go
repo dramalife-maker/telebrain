@@ -2,6 +2,7 @@ package inbox
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -117,16 +118,16 @@ func TodoContent(record Record, chatTitle, threadTitle string) string {
 		chatTitle, record.ChatID, threadLine, senderLabel(record), record.MessageID, record.ChatID, threadKey, record.MessageID, body)
 }
 
-// TodoTitle is the first non-blank line of the content, at most 200 characters; 待辦 when there is none.
-func TodoTitle(content string) string {
-	for _, line := range strings.Split(content, "\n") {
-		if trimmed := trimBlank(line); trimmed != "" {
-			runes := []rune(trimmed)
-			if len(runes) > 200 {
-				runes = runes[:200]
-			}
-			return string(runes)
+// CandidateTodoTitle is the title of a todo made from a message: title when there is one, else the message of the first
+// of chatTitles that names the chat, else 收件匣訊息. A chat title that is only the chat id names nothing.
+func CandidateTodoTitle(title *string, chatID int64, chatTitles ...*string) string {
+	if named := nonBlank(title); named != nil {
+		return *named
+	}
+	for _, chatTitle := range chatTitles {
+		if name := nonBlank(chatTitle); name != nil && *name != strconv.FormatInt(chatID, 10) {
+			return *name + " 的訊息"
 		}
 	}
-	return "待辦"
+	return "收件匣訊息"
 }

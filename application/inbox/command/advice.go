@@ -85,11 +85,11 @@ func (command *AcceptAdvice) Handle(ctx context.Context, id int64) (AdviceAccept
 	}
 	// autoContent is the content made of the advice, recorded on the todo that gets it; blank without a readable result
 	autoContent := ""
-	reference, err := command.add.HandleWith(ctx, candidate.ID, func(origin string) (string, string) {
+	reference, err := command.add.HandleWith(ctx, candidate.ID, func(candidateTitle, origin string) (string, string) {
 		if content, readable := inbox.AdviceContent(advice.ResultJSON, advice.AnswersJSON, origin); readable {
 			autoContent = content
 		}
-		return inbox.AdviceTodo(advice.ResultJSON, advice.AnswersJSON, origin)
+		return inbox.AdviceTodo(advice.ResultJSON, advice.AnswersJSON, origin, candidateTitle)
 	})
 	var sinkErr *inbox.SinkError
 	switch {

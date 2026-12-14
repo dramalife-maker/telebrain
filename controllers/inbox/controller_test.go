@@ -865,7 +865,7 @@ func Test_InboxController_AnAdviceTodoCarriesTheSummaryAndACandidateTodoDoesNot(
 	if acceptStatus != 200 || adviceTitle != "確認活動範圍" || !strings.HasPrefix(adviceContent, "摘要\n對方請確認範圍\n\n下一步\n回覆釐清\n\n待釐清\n- 範圍是什麼？\n\n---\n原始訊息\n[inbox] ") || !strings.Contains(adviceContent, "\nid: -100777:42:7\n") {
 		t.Fatalf("advice: %d %q %q", acceptStatus, adviceTitle, adviceContent)
 	}
-	if candidateStatus != 200 || !strings.HasPrefix(f.sink.content, "[inbox] ") || strings.Contains(f.sink.content, "摘要") || f.sink.title != domain.TodoTitle(f.sink.content) {
+	if candidateStatus != 200 || !strings.HasPrefix(f.sink.content, "[inbox] ") || strings.Contains(f.sink.content, "摘要") || f.sink.title != "工作群 的訊息" {
 		t.Fatalf("candidate: %d %q %q", candidateStatus, f.sink.title, f.sink.content)
 	}
 }

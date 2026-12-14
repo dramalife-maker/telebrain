@@ -16,9 +16,10 @@ import (
 	"pkg/taipei"
 )
 
-// Classifier says whether a message is a request or a task.
+// Classifier says whether a message is a request or a task, and for one that is, what there is to do in a short title;
+// "" when it gave none.
 type Classifier interface {
-	IsRequestOrTask(ctx context.Context, record domain.Record) (bool, error)
+	IsRequestOrTask(ctx context.Context, record domain.Record) (isTask bool, title string, err error)
 }
 
 // Titles resolves the display names of chats and topics the captured messages did not carry.
@@ -271,10 +272,16 @@ func (digest *Digest) surfaced(ctx context.Context) map[domain.SourceRef]struct{
 	return surfaced
 }
 
+// selectedRecord is a message the classifier calls a task, with the title it gave.
+type selectedRecord struct {
+	domain.Record
+	title string
+}
+
 // selectCandidates picks the incoming messages of the window that were not processed, were not answered later in the
 // same chat and topic, that no suggestion owns, and that the classifier calls a request or a task.
-func (digest *Digest) selectCandidates(ctx context.Context, records []domain.Record, processed domain.ProcessedSet, surfaced map[domain.SourceRef]struct{}) ([]domain.Record, error) {
-	var selected []domain.Record
+func (digest *Digest) selectCandidates(ctx context.Context, records []domain.Record, processed domain.ProcessedSet, surfaced map[domain.SourceRef]struct{}) ([]selectedRecord, error) {
+	var selected []selectedRecord
 	for _, record := range records {
 		if record.Direction != domain.In || processed.Has(record) || answeredLater(records, record) {
 			continue
@@ -282,12 +289,12 @@ func (digest *Digest) selectCandidates(ctx context.Context, records []domain.Rec
 		if _, owned := surfaced[record.SourceRef()]; owned {
 			continue
 		}
-		isRequest, err := digest.Classifier.IsRequestOrTask(ctx, record)
+		isRequest, title, err := digest.Classifier.IsRequestOrTask(ctx, record)
 		if err != nil {
 			return nil, err
 		}
 		if isRequest {
-			selected = append(selected, record)
+			selected = append(selected, selectedRecord{Record: record, title: title})
 		}
 	}
 	return selected, nil
@@ -350,7 +357,7 @@ func compareKeys(left, right threadKey) int {
 	return cmp.Compare(left.thread, right.thread)
 }
 
-func (digest *Digest) writeSummaries(window domain.DigestWindow, records, candidates []domain.Record, labels map[threadKey]resolvedLabels) {
+func (digest *Digest) writeSummaries(window domain.DigestWindow, records []domain.Record, candidates []selectedRecord, labels map[threadKey]resolvedLabels) {
 	counts := map[threadKey]int{}
 	for _, record := range records {
 		counts[keyOf(record)]++
@@ -365,8 +372,8 @@ func (digest *Digest) writeSummaries(window domain.DigestWindow, records, candid
 		resolved := labels[key]
 		var pending []string
 		for _, candidate := range candidates {
-			if keyOf(candidate) == key {
-				pending = append(pending, domain.CandidateLabel(candidate, resolved.chatTitle))
+			if keyOf(candidate.Record) == key {
+				pending = append(pending, domain.CandidateLabel(candidate.Record, resolved.chatTitle))
 			}
 		}
 		overview := fmt.Sprintf("此時段共 %d 則訊息，無待確認請求。", counts[key])
@@ -388,12 +395,15 @@ func (digest *Digest) writeSummaries(window domain.DigestWindow, records, candid
 	}
 }
 
-func buildConfirmList(window domain.DigestWindow, candidates []domain.Record, labels map[threadKey]resolvedLabels) domain.ConfirmList {
+func buildConfirmList(window domain.DigestWindow, candidates []selectedRecord, labels map[threadKey]resolvedLabels) domain.ConfirmList {
 	start, end := taipei.In(window.Start), taipei.In(window.End)
 	list := domain.ConfirmList{Header: domain.ConfirmHeader(end.Format("2006-01-02"), start.Format("1504"), end.Format("1504"), taipei.Name)}
 	for index, candidate := range candidates {
-		resolved := labels[keyOf(candidate)]
-		label := domain.CandidateLabel(candidate, resolved.chatTitle)
+		resolved := labels[keyOf(candidate.Record)]
+		label := domain.CandidateLabel(candidate.Record, resolved.chatTitle)
+		if title := newCandidate(candidate, labels).Normalized().Title; title != nil {
+			label = *title
+		}
 		list.Entries = append(list.Entries, domain.ConfirmEntry{
 			ChatID: candidate.ChatID, ThreadID: candidate.ThreadID, MessageID: candidate.MessageID,
 			Text: domain.ConfirmEntryText(index+1, label, domain.ThreadLabel(candidate.ThreadID, resolved.threadTitle)),
@@ -402,12 +412,13 @@ func buildConfirmList(window domain.DigestWindow, candidates []domain.Record, la
 	return list
 }
 
-func newCandidate(record domain.Record, labels map[threadKey]resolvedLabels) domain.NewCandidate {
+func newCandidate(selected selectedRecord, labels map[threadKey]resolvedLabels) domain.NewCandidate {
+	record := selected.Record
 	resolved := labels[keyOf(record)]
 	chatTitle := resolved.chatTitle
 	found := domain.NewCandidate{
 		ChatID: record.ChatID, MessageID: record.MessageID, Label: domain.CandidateLabel(record, chatTitle),
-		ChatTitle: &chatTitle, ThreadTitle: resolved.threadTitle,
+		ChatTitle: &chatTitle, ThreadTitle: resolved.threadTitle, Title: &selected.title,
 	}
 	if record.ThreadID != nil {
 		found.ThreadKey = *record.ThreadID

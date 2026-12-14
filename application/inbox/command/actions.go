@@ -27,17 +27,17 @@ func NewAddCandidate(candidates inbox.CandidateRepository, records inbox.RecordF
 	return &AddCandidate{candidates: candidates, records: records, sink: sink, now: now}
 }
 
-// Handle adds the candidate with the content of its message as the todo; see HandleWith.
+// Handle adds the candidate as a todo with its title and the content of its message; see HandleWith.
 func (command *AddCandidate) Handle(ctx context.Context, id int64) (string, error) {
-	return command.HandleWith(ctx, id, func(origin string) (string, string) { return inbox.TodoTitle(origin), origin })
+	return command.HandleWith(ctx, id, func(title, origin string) (string, string) { return title, origin })
 }
 
 // HandleWith claims the candidate, calls the destination without holding anything in the database, and then completes
-// the claim with the returned reference or releases it. compose makes the title and content of the todo from origin,
-// the TodoContent of the message. It returns the reference of the todo. The errors are those of
-// inbox.CandidateRepository.Claim, inbox.ErrRecordNotFound, a *inbox.SinkError when the destination failed (the
-// candidate stays pending) and database errors.
-func (command *AddCandidate) HandleWith(ctx context.Context, id int64, compose func(origin string) (title, content string)) (string, error) {
+// the claim with the returned reference or releases it. compose makes the title and content of the todo from
+// candidateTitle, the CandidateTodoTitle of the candidate, and origin, the TodoContent of the message. It returns the
+// reference of the todo. The errors are those of inbox.CandidateRepository.Claim, inbox.ErrRecordNotFound, a
+// *inbox.SinkError when the destination failed (the candidate stays pending) and database errors.
+func (command *AddCandidate) HandleWith(ctx context.Context, id int64, compose func(candidateTitle, origin string) (title, content string)) (string, error) {
 	candidate, err := command.candidates.Get(ctx, id)
 	if err != nil {
 		return "", err
@@ -57,7 +57,8 @@ func (command *AddCandidate) HandleWith(ctx context.Context, id int64, compose f
 	if err != nil {
 		return "", err
 	}
-	title, content := compose(inbox.RecordOrigin(record))
+	candidateTitle := inbox.CandidateTodoTitle(candidate.Title, candidate.ChatID, candidate.ChatTitle, record.ChatTitle)
+	title, content := compose(candidateTitle, inbox.RecordOrigin(record))
 	reference, sinkErr := command.sink.Add(ctx, record, title, content)
 	if sinkErr == nil && strings.TrimSpace(reference) == "" {
 		sinkErr = errors.New(reasonNoReference)
