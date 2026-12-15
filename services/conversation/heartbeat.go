@@ -11,6 +11,7 @@ import (
 	"telebrain/services/brain"
 	"telebrain/services/heartbeat"
 	"telebrain/services/mcp"
+	reminders "telebrain/services/reminder"
 	"telebrain/services/scheduler"
 )
 
@@ -24,6 +25,8 @@ type HeartbeatSetup struct {
 	Notices heartbeatdomain.NoticeStore
 	// Runs issues the MCP credential of each heartbeat run; nil leaves the runs with the credential of the brain.
 	Runs HeartbeatRuns
+	// Reminders knows what the other reminders sent lately; nil skips nothing.
+	Reminders *reminders.Delivery
 }
 
 // HeartbeatRuns issues the credential of a background run; *mcp.RunRegistry implements it.
@@ -62,7 +65,7 @@ func (service *Service) startHeartbeat(ctx context.Context, runner *brain.Brain)
 	if setup.Settings == nil {
 		return func() {}
 	}
-	beat := &heartbeat.Heartbeat{Settings: setup.Settings, Runner: runner, Workdir: string(service.workdir), Now: time.Now, Source: setup.Source, Notices: setup.Notices}
+	beat := &heartbeat.Heartbeat{Settings: setup.Settings, Runner: runner, Workdir: string(service.workdir), Now: time.Now, Source: setup.Source, Notices: setup.Notices, Reminders: setup.Reminders}
 	detach := func() {}
 	if setup.Handle != nil {
 		detach = setup.Handle.Attach(beat)

@@ -150,6 +150,25 @@ func (repository *InboxHabitRepository) SetMessage(ctx context.Context, ids []in
 	return nil
 }
 
+// Unsent implements inbox.HabitRepository.
+func (repository *InboxHabitRepository) Unsent(ctx context.Context) ([]inbox.UnsentHabit, error) {
+	var rows []struct {
+		inbox.HabitSuggestion
+		CreatedAt models.Time
+	}
+	err := repository.db.WithContext(ctx).Raw(`SELECT id, run_date, slot, text, reason, chat_id, chat_title, replaces_memory_id, status,
+		message_chat_id, message_id, created_at FROM inbox_habit_proposals WHERE status = 'pending' AND message_id IS NULL ORDER BY slot, id`).
+		Scan(&rows).Error
+	if err != nil {
+		return nil, fmt.Errorf("list the unsent habit proposals: %w", err)
+	}
+	unsent := make([]inbox.UnsentHabit, 0, len(rows))
+	for _, row := range rows {
+		unsent = append(unsent, inbox.UnsentHabit{Suggestion: row.HabitSuggestion, ProposedAt: row.CreatedAt.Time})
+	}
+	return unsent, nil
+}
+
 // Suggestion implements inbox.HabitRepository.
 func (repository *InboxHabitRepository) Suggestion(ctx context.Context, id int64) (inbox.HabitSuggestion, error) {
 	return suggestionIn(repository.db.WithContext(ctx), id)
