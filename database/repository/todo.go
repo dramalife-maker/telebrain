@@ -106,8 +106,14 @@ func insertTodo(tx *gorm.DB, draft todo.Draft) (int64, error) {
 		return 0, fmt.Errorf("insert todo: %w", translateForeignKey(err, todo.ErrTypeNotFound))
 	}
 	if draft.AdviceID != nil {
-		if _, err := linkAdviceTodo(tx, *draft.AdviceID, row.ID, false, draft.At); err != nil {
+		linked, err := linkAdviceTodo(tx, *draft.AdviceID, row.ID, false, draft.At)
+		if err != nil {
 			return 0, err
+		}
+		if linked && draft.RecordAdviceContent {
+			if err := recordAutoContent(tx, row.ID, draft.Content, draft.At); err != nil {
+				return 0, err
+			}
 		}
 	}
 	return row.ID, nil
@@ -166,6 +172,17 @@ func (repository *TodoRepository) Update(ctx context.Context, id int64, change f
 		return false, err
 	}
 	return wrote, nil
+}
+
+// writeContentOfRecord replaces the content of an open todo that still holds what inbox_advice_todos records for it, and
+// reports whether it did. The statement starts with UPDATE todos SET, which the write observer reads the table from.
+func writeContentOfRecord(tx *gorm.DB, todoID int64, content string, now time.Time) (bool, error) {
+	result := tx.Exec(`UPDATE todos SET content = ?, updated_at = ? WHERE id = ? AND status NOT IN `+closedTodoStatuses+`
+		AND content = (SELECT auto_content FROM inbox_advice_todos WHERE todo_id = ?)`, content, models.Time{Time: now}, todoID, todoID)
+	if result.Error != nil {
+		return false, fmt.Errorf("write the content of todo %d: %w", todoID, result.Error)
+	}
+	return result.RowsAffected == 1, nil
 }
 
 // relinkTodo links the todo to the advice, or takes it from its advice when advice is nil; todo.ErrUnknownAdvice when
@@ -288,4 +305,15 @@ func (repository *TodoRepository) TypeExists(ctx context.Context, typeID int64) 
 // AdviceExists reports whether the inbox advice exists.
 func (repository *TodoRepository) AdviceExists(ctx context.Context, adviceID int64) (bool, error) {
 	return repository.exists(ctx, "inbox_advice_batches", adviceID)
+}
+
+// overwriteContentAndOrigin writes content over whatever the todo holds and keeps origin in its source.
+func overwriteContentAndOrigin(tx *gorm.DB, todoID int64, content, origin string, now time.Time) error {
+	err := tx.Exec(`UPDATE todos SET content = ?, updated_at = ?,
+		source = CASE WHEN json_valid(source) THEN json_set(source, '$.origin', ?) ELSE json_object('origin', ?) END
+		WHERE id = ?`, content, models.Time{Time: now}, origin, origin, todoID).Error
+	if err != nil {
+		return fmt.Errorf("write the content of todo %d: %w", todoID, err)
+	}
+	return nil
 }

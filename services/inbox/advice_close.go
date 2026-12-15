@@ -93,6 +93,27 @@ func (runner *AdviceRunner) operatorRepliedSinceSent(batch domain.AdviceBatch) (
 	}), nil
 }
 
+// originOf is the latest inbound message the advice owns, as it goes into a todo; found is false when it cannot be read.
+func (runner *AdviceRunner) originOf(ctx context.Context, adviceID int64) (origin string, found bool) {
+	source, owned, err := runner.Repo.LatestOwnedInbound(ctx, adviceID)
+	if err != nil || !owned {
+		if err != nil {
+			slog.WarnContext(ctx, "inbox advice todo could not read its source", "batch", adviceID, "error", err)
+		}
+		return "", false
+	}
+	var thread *string
+	if source.ThreadKey != "" {
+		thread = &source.ThreadKey
+	}
+	record, found, err := runner.Store.Find(source.ChatID, thread, source.MessageID)
+	if err != nil || !found {
+		slog.WarnContext(ctx, "inbox advice todo could not read its source message", "batch", adviceID, "error", err)
+		return "", false
+	}
+	return domain.RecordOrigin(record), true
+}
+
 // addTodo makes the commitment of the operator a todo of the advice and says so under its notice; an advice that is no
 // longer open or has a todo already is left alone. A failure is logged and not tried again.
 func (runner *AdviceRunner) addTodo(ctx context.Context, adviceID int64, todo domain.ReevalTodo, now time.Time) {
@@ -108,6 +129,13 @@ func (runner *AdviceRunner) addTodo(ctx context.Context, adviceID int64, todo do
 	input := dto.CreateTodoInput{Title: todo.Title, Source: dto.Source{AdviceID: &adviceID}}
 	if todo.DueDate != "" {
 		input.DueAt = &todo.DueDate
+	}
+	origin, found := runner.originOf(ctx, adviceID)
+	if content, readable := domain.AdviceContent(batch.ResultJSON, batch.AnswersJSON, origin); readable {
+		input.Content = content
+		if found {
+			input.Source.AdviceOrigin = &origin
+		}
 	}
 	todoID, err := runner.Todos.Handle(ctx, input)
 	if err != nil {

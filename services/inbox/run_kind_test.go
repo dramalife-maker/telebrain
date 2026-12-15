@@ -53,7 +53,7 @@ func Test_Inbox_StatesTheRunKindOfEveryTurn(t *testing.T) {
 	_, _ = analyzer.Reevaluate(ctx, "新訊息", domain.ReevalLevel(0), "2026-12-10", nil)
 	_, _ = analyzer.ReevaluateGroup(ctx, "新訊息", map[int64]domain.ReevalLevel{}, "2026-12-10", nil)
 	_, _ = analyzer.ProposeHabits(ctx, domain.HabitInput{})
-	_, _ = classifier.IsRequestOrTask(ctx, domain.Record{Text: str("請安排")})
+	_, _, _ = classifier.IsRequestOrTask(ctx, domain.Record{Text: str("請安排")})
 
 	want := []agent.RunKind{agent.RunAdviceAnalysis, agent.RunAdviceReeval, agent.RunAdviceReeval, agent.RunHabitLearning, agent.RunDigestClassify}
 	if !slices.Equal(backend.kinds, want) {
@@ -111,7 +111,7 @@ func Test_Inbox_TimedOutClassificationIsLogged(t *testing.T) {
 	var classifyErr error
 
 	lines := runLines(t, func() {
-		_, classifyErr = classifier.IsRequestOrTask(t.Context(), domain.Record{Text: str("請安排")})
+		_, _, classifyErr = classifier.IsRequestOrTask(t.Context(), domain.Record{Text: str("請安排")})
 	})
 
 	var timeout *agent.TimeoutError

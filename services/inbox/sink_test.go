@@ -48,7 +48,7 @@ func Test_MytodoSink_CreatesATodoFromTheMessage(t *testing.T) {
 
 	stored, _ := repository.Get(t.Context(), 1)
 	if err != nil || reference != "1" || stored.Title != "查標籤並回覆" || stored.Content != content ||
-		stored.SourceType == nil || *stored.SourceType != "inbox_candidate" || stored.Source == nil || *stored.Source != `{"chat_id":-100777,"thread_id":"42","message_id":9001}` ||
+		stored.SourceType == nil || *stored.SourceType != "inbox_candidate" || stored.Source == nil || !strings.HasPrefix(*stored.Source, `{"chat_id":-100777,"thread_id":"42","message_id":9001,"origin":"[inbox] -100777 (-100777)`) ||
 		!strings.Contains(stored.Content, "id: -100777:42:9001") {
 		t.Fatalf("reference %q, err %v, todo %+v", reference, err, stored)
 	}

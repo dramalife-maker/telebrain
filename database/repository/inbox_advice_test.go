@@ -358,9 +358,9 @@ func Test_InboxAdviceRepository_TodoLinkedOnce(t *testing.T) {
 	_, two := realTodo(ctx, t, db)
 	_, three := realTodo(ctx, t, db)
 
-	first, _ := repository.SetTodoRef(ctx, open, "#"+one, adviceNow)
-	second, _ := repository.SetTodoRef(ctx, open, two, adviceNow)
-	onClosed, _ := repository.SetTodoRef(ctx, closed, three, adviceNow)
+	first, _ := repository.SetTodoRef(ctx, open, "#"+one, "", adviceNow)
+	second, _ := repository.SetTodoRef(ctx, open, two, "", adviceNow)
+	onClosed, _ := repository.SetTodoRef(ctx, closed, three, "", adviceNow)
 
 	got := statusOf(ctx, t, repository, open)
 	if !first || second || onClosed || got.TodoRef == nil || *got.TodoRef != one || !slices.Equal(got.TodoIDs, []int64{1}) || statusOf(ctx, t, repository, closed).HasTodo() {
@@ -382,7 +382,7 @@ func Test_InboxAdviceRepository_AdviceIDsOfTodo(t *testing.T) {
 	linked := sentBatch(ctx, t, repository, 2, 901)
 	_, one := realTodo(ctx, t, db)
 	realTodo(ctx, t, db)
-	if ok, err := repository.SetTodoRef(ctx, linked, one, adviceNow); err != nil || !ok {
+	if ok, err := repository.SetTodoRef(ctx, linked, one, "", adviceNow); err != nil || !ok {
 		t.Fatalf("link: %v %v", ok, err)
 	}
 

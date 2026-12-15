@@ -25,6 +25,8 @@ type InboxCandidateSource struct {
 	// ThreadID is the forum topic as a decimal string; nil outside topics.
 	ThreadID  *string
 	MessageID int64
+	// Origin is the message as it goes into a todo (inbox.RecordOrigin); blank stores none.
+	Origin string
 }
 
 // Source says where a new todo came from. At most one kind applies, in this order: Manual, AdviceID, InboxCandidate, ExternalClientID, ChatID.
@@ -37,6 +39,9 @@ type Source struct {
 	InboxCandidate *InboxCandidateSource
 	// ExternalClientID is the external MCP client that added the todo.
 	ExternalClientID *int64
+	// AdviceOrigin, set with AdviceID, is the source message of a todo whose content is made of the advice: it is
+	// stored with the source, and the content is recorded as written from the advice.
+	AdviceOrigin *string
 	// ChatID and ThreadID identify the chat a todo was created in; both are trimmed, blank counts as absent.
 	ChatID   string
 	ThreadID string

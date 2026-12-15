@@ -5,6 +5,7 @@
 | 狀態 | 問題 | 輪數 | 檔案 |
 |------|------|------|------|
 | 處理中 | 不可信回合閘門缺口：Claude Code 不徵詢就讀檔、執行指令 | 1 | [untrusted-turn-gate-gaps.md](untrusted-turn-gate-gaps.md) |
+| 觀察中 | 私訊照片下載失敗（某一個私訊對象） | 2 | [userclient-dm-photo-download.md](userclient-dm-photo-download.md) |
 | 觀察中 | 主動建議／收件匣重複出現 | 3 | [advice-duplicates.md](advice-duplicates.md) |
 | 已解決 | Go 版 SetupInbox_Save 契約測試等待條件 | 1 | [go-setup-inbox-save-test-race.md](go-setup-inbox-save-test-race.md) |
 | 已解決 | 系統匣版點兩下沒反應（cobra mousetrap） | 1 | [desktop-double-click-no-start.md](desktop-double-click-no-start.md) |

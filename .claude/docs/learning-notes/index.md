@@ -39,3 +39,4 @@
 | 2026-12-08 | [habit-learning-trust-boundaries](./2026-12-08/habit-learning-trust-boundaries.md) | 影響 prompt 的資料寫入路徑要收窄、不受信任來源一律拒絕；用 id 指舊資料要再比 created_at 防 SQLite 重用 id；實驗功能關閉時也不注入 prompt |
 | 2026-12-09 | [coworker-session-isolation](./2026-12-09/coworker-session-isolation.md) | 不受信任者觸發的 AI 回合走獨立路由與最小唯讀 session＋專用閘門；分批上線第一批先完全擋住；每層隔離都要有變異抓得到的測試 |
 | 2026-12-13 | [external-gateway-hardening](./2026-12-13/external-gateway-hardening.md) | 對外入口要逐一看拒絕路徑：拒絕後關連線、拒絕 log 限量、未授權請求不先觸發較貴動作；Funnel 後 per-IP 無效；標記外部資料要 grep 所有輸出點 |
+| 2026-12-13 | [defense-layer-needs-own-test](./2026-12-13/defense-layer-needs-own-test.md) | 同一個安全條件有兩層過濾時，每層都要有一個讓前一層放行、只靠它擋住的測試；變異挑最後一道防線改 |

@@ -2,6 +2,7 @@ package inbox
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -70,7 +71,16 @@ func excerptOf(record Record) string {
 
 // CandidateLabel is "[chat] sender: excerpt": the excerpt is at most 100 characters and the whole label 150.
 func CandidateLabel(record Record, chatLabel string) string {
-	label := fmt.Sprintf("[%s] %s: %s", chatLabel, senderLabel(record), excerptOf(record))
+	return labelOf(record, chatLabel, excerptOf(record))
+}
+
+// TitledCandidateLabel is CandidateLabel with title in place of the excerpt.
+func TitledCandidateLabel(record Record, chatLabel, title string) string {
+	return labelOf(record, chatLabel, title)
+}
+
+func labelOf(record Record, chatLabel, about string) string {
+	label := fmt.Sprintf("[%s] %s: %s", chatLabel, senderLabel(record), about)
 	runes := []rune(label)
 	if len(runes) <= labelLimit {
 		return label
@@ -117,16 +127,16 @@ func TodoContent(record Record, chatTitle, threadTitle string) string {
 		chatTitle, record.ChatID, threadLine, senderLabel(record), record.MessageID, record.ChatID, threadKey, record.MessageID, body)
 }
 
-// TodoTitle is the first non-blank line of the content, at most 200 characters; 待辦 when there is none.
-func TodoTitle(content string) string {
-	for _, line := range strings.Split(content, "\n") {
-		if trimmed := trimBlank(line); trimmed != "" {
-			runes := []rune(trimmed)
-			if len(runes) > 200 {
-				runes = runes[:200]
-			}
-			return string(runes)
+// CandidateTodoTitle is the title of a todo made from a message: title when there is one, else the message of the first
+// of chatTitles that names the chat, else 收件匣訊息. A chat title that is only the chat id names nothing.
+func CandidateTodoTitle(title *string, chatID int64, chatTitles ...*string) string {
+	if named := nonBlank(title); named != nil {
+		return *named
+	}
+	for _, chatTitle := range chatTitles {
+		if name := nonBlank(chatTitle); name != nil && *name != strconv.FormatInt(chatID, 10) {
+			return *name + " 的訊息"
 		}
 	}
-	return "待辦"
+	return "收件匣訊息"
 }

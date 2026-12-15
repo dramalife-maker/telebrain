@@ -172,7 +172,7 @@ func Test_HeartbeatSource_ReadsOpenSentAdvice(t *testing.T) {
 		}
 	}
 	if _, reference := realTodo(ctx, t, db); true {
-		if linked, err := advice.SetTodoRef(ctx, action, reference, adviceNow); err != nil || !linked {
+		if linked, err := advice.SetTodoRef(ctx, action, reference, "", adviceNow); err != nil || !linked {
 			t.Fatalf("link: %v %v", linked, err)
 		}
 	}

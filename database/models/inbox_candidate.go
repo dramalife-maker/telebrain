@@ -9,6 +9,7 @@ type InboxCandidate struct {
 	Label       string  // 短標
 	ChatTitle   *string // 聊天名稱
 	ThreadTitle *string // topic 名稱
+	Title       *string // 待辦短標題，沒有為 NULL
 	MessageDate *Time   // 訊息時間
 	Text        string  // 訊息文字，至多 500 字
 	Status      string  // pending／captured／dismissed

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -36,11 +37,13 @@ func at(value string) time.Time {
 type classifierFake struct {
 	mutex   sync.Mutex
 	answers map[string]bool
+	// titles is the title given with a message that is a task
+	titles  map[string]string
 	failure error
 	asked   []string
 }
 
-func (fake *classifierFake) IsRequestOrTask(_ context.Context, record domain.Record) (bool, error) {
+func (fake *classifierFake) IsRequestOrTask(_ context.Context, record domain.Record) (bool, string, error) {
 	fake.mutex.Lock()
 	defer fake.mutex.Unlock()
 	text := ""
@@ -49,9 +52,9 @@ func (fake *classifierFake) IsRequestOrTask(_ context.Context, record domain.Rec
 	}
 	fake.asked = append(fake.asked, text)
 	if fake.failure != nil {
-		return false, fake.failure
+		return false, "", fake.failure
 	}
-	return fake.answers[text], nil
+	return fake.answers[text], fake.titles[text], nil
 }
 
 // confirmFake records the lists it is given; onSend runs inside Send.
@@ -138,6 +141,66 @@ func (fixture *digestFixture) capture(t *testing.T, direction domain.Direction, 
 	record := domain.Record{MessageID: id, ChatID: chat, ThreadID: thread, Direction: direction, From: str("同事"), Date: date, ChatTitle: str("工作群"), Text: str(text)}
 	if _, err := fixture.store.Append(record); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Feature: 收件匣 digest
+//
+//	Scenario: 確認清單有標題時以清理後的標題取代訊息節錄，沒有時顯示原本的短標（inbox-candidate-title: Confirm list shows the title）
+//	  Given 一則有標題、一則沒有標題的請求
+//	  When 執行 digest
+//	  Then 第一項是「[聊天] 寄件人: 標題」，第二項是「[聊天] 寄件人: 節錄」
+//
+// spectra-scenario: inbox-candidate-title / Entry shows title
+func Test_Digest_ConfirmListShowsTheTitle(t *testing.T) {
+	fixture := newDigest(t)
+	fixture.classifier.answers = map[string]bool{"明天會議改 3 點可以嗎": true, "請處理合約": true}
+	fixture.classifier.titles = map[string]string{"明天會議改 3 點可以嗎": "確認明天會議改 3 點\n"}
+	fixture.capture(t, domain.In, -100777, str("42"), 1, "2026-11-22T13:00:00+08:00", "明天會議改 3 點可以嗎")
+	fixture.capture(t, domain.In, -100777, str("42"), 2, "2026-11-22T13:01:00+08:00", "請處理合約")
+
+	fixture.digest.RunNow(t.Context())
+
+	if len(fixture.confirm.lists) != 1 || len(fixture.confirm.lists[0].Entries) != 2 ||
+		fixture.confirm.lists[0].Entries[0].Text != "1. [工作群] 同事: 確認明天會議改 3 點\n   話題: 42" ||
+		fixture.confirm.lists[0].Entries[1].Text != "2. [工作群] 同事: 請處理合約\n   話題: 42" {
+		t.Fatalf("lists %+v", fixture.confirm.lists)
+	}
+}
+
+// Feature: 收件匣 digest
+//
+//	Scenario: 分類器給的標題清理後與候選一起存；壞標題不影響這輪摘要（inbox-candidate-title: Classifier gives a title for tasks）
+//	  Given 三則請求：正常標題、100 字多行標題、沒有標題
+//	  When 執行 digest
+//	  Then 結果 Ran；標題分別是原標題、換行換空白的前 40 字、無
+//
+// spectra-scenario: inbox-candidate-title / Task gets a title
+// spectra-scenario: inbox-candidate-title / Bad title does not fail the digest
+// spectra-scenario: inbox-candidate-title / Missing title is tolerated
+func Test_Digest_StoresTheTitleOfTheClassifier(t *testing.T) {
+	fixture := newDigest(t)
+	fixture.classifier.answers = map[string]bool{"正常": true, "很長": true, "沒有": true}
+	fixture.classifier.titles = map[string]string{"正常": "確認明天會議改 3 點", "很長": "第一行\n" + strings.Repeat("字", 100)}
+	for message, text := range []string{"正常", "很長", "沒有"} {
+		fixture.capture(t, domain.In, -100777, str("42"), int64(message+1), "2026-11-22T13:00:00+08:00", text)
+	}
+
+	result := fixture.digest.RunNow(t.Context())
+
+	pending, err := fixture.repository.ListPending(t.Context())
+	if err != nil || result != "Ran period_id=20261122-1230-1420" || len(pending) != 3 {
+		t.Fatalf("result %q, %d candidates, %v", result, len(pending), err)
+	}
+	titles := map[int64]string{}
+	for _, candidate := range pending {
+		if candidate.Title != nil {
+			titles[candidate.MessageID] = *candidate.Title
+		}
+	}
+	want := map[int64]string{1: "確認明天會議改 3 點", 2: "第一行 " + strings.Repeat("字", 36)}
+	if !maps.Equal(titles, want) {
+		t.Fatalf("titles %v, want %v", titles, want)
 	}
 }
 

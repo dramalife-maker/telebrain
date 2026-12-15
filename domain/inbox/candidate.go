@@ -3,7 +3,9 @@ package inbox
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
+	"unicode"
 )
 
 // ClaimLease is how long a claimed candidate stays reserved for the add that claimed it; it is longer than the longest
@@ -13,8 +15,11 @@ const ClaimLease = 5 * time.Minute
 // ExpiredAfter is the age after which a pending candidate is shown as expired and no longer counted.
 const ExpiredAfter = 7 * 24 * time.Hour
 
-// maxCandidateText is the longest candidate text in characters.
-const maxCandidateText = 500
+// maxCandidateText and maxCandidateTitle are the longest candidate text and title in characters.
+const (
+	maxCandidateText  = 500
+	maxCandidateTitle = 40
+)
 
 // CandidateStatus is the processing state of a candidate.
 type CandidateStatus string
@@ -50,6 +55,8 @@ type Candidate struct {
 	Label       string
 	ChatTitle   *string
 	ThreadTitle *string
+	// Title is what there is to do, as the classifier put it; nil without one.
+	Title       *string
 	MessageDate *time.Time
 	Text        string
 	Status      CandidateStatus
@@ -76,6 +83,8 @@ type NewCandidate struct {
 	Label       string
 	ChatTitle   *string
 	ThreadTitle *string
+	// Title is what there is to do; nil without one.
+	Title       *string
 	MessageDate *time.Time
 	Text        string
 }
@@ -95,12 +104,29 @@ func NewCandidateOf(record Record, chatTitle string) NewCandidate {
 	return found
 }
 
-// Normalized is the candidate with the text cut to 500 characters and blank titles removed.
+// Normalized is the candidate as it may be stored: the text cut to 500 characters, blank chat and topic names removed
+// and the title on one line of at most 40 characters, nil when nothing is left of it.
 func (candidate NewCandidate) Normalized() NewCandidate {
 	candidate.Text = truncateText(candidate.Text, maxCandidateText)
 	candidate.ChatTitle = nonBlank(candidate.ChatTitle)
 	candidate.ThreadTitle = nonBlank(candidate.ThreadTitle)
+	candidate.Title = cleanCandidateTitle(candidate.Title)
 	return candidate
+}
+
+// cleanCandidateTitle turns every control and space character into a space, trims and cuts the title.
+func cleanCandidateTitle(title *string) *string {
+	if title == nil {
+		return nil
+	}
+	line := strings.TrimSpace(strings.Map(func(character rune) rune {
+		if unicode.IsControl(character) || unicode.IsSpace(character) {
+			return ' '
+		}
+		return character
+	}, *title))
+	line = truncateText(line, maxCandidateTitle)
+	return nonBlank(&line)
 }
 
 func truncateText(text string, limit int) string {

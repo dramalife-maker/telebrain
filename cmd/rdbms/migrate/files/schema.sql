@@ -358,6 +358,7 @@ CREATE TABLE IF NOT EXISTS inbox_candidates (
     label        TEXT    NOT NULL,
     chat_title   TEXT,
     thread_title TEXT,
+    title        TEXT CHECK (title IS NULL OR (length(title) BETWEEN 1 AND 40 AND title = trim(title))),
     message_date TEXT,
     text         TEXT    NOT NULL DEFAULT '',
     status       TEXT    NOT NULL DEFAULT 'pending'

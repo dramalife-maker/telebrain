@@ -35,6 +35,8 @@ type Todo struct {
 	SourceType  *string         `json:"source_type"`
 	Source      json.RawMessage `json:"source"`
 	Params      json.RawMessage `json:"params"`
+	// AdviceSync is none, syncing or stopped on the read of one todo that is linked to an advice; absent otherwise.
+	AdviceSync string `json:"advice_sync,omitempty"`
 }
 
 // NewTodo converts a stored todo.

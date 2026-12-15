@@ -192,6 +192,8 @@ func (console *Console) Register(app *fiber.App) {
 		console.registerInboxRoutes(api, middleware.RequireSendToken(console.extras.SendToken))
 		api.Get("/inbox/send-token", handler.EmptyHandler(console.sendToken))
 		console.registerTodoRoutes(api)
+		// console only: the Mini App has no control for it
+		api.Post("/todos/:id/advice-sync/resume", middleware.RequireRunning(console.runtime, todosUnavailableMessage), handler.EmptyHandler(console.todos.ResumeAdviceSync))
 
 		todoTypes := api.Group("/todo-types", middleware.RequireRunning(console.runtime, typesUnavailableMessage))
 		{

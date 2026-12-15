@@ -26,3 +26,11 @@
 - 原因：沒有類型時，類型清單回來後多出「設定待辦類型」連結，置中的 dialog 長高，連結下方的欄位下移 10px。舊測試分兩次量位置。兩個欄位一直在同一列，屬於測試等待條件的問題。
 - 改動：測試扣住類型回應，dialog 開啟後放行，等連結出現才量位置。產品程式不改。
 - 紅：舊的量測順序在上述注入下失敗（`actual: 528, expected: 538`）。綠：新的順序通過。
+
+## quick add 提示文字偶發空字串（2026-12-13，c74ba549）
+
+- 症狀：「quick add form: layout, defaults and every field is posted」偶發失敗，toast 文字 actual 為空字串（pm2 驗收 external-ai-lockdown 時遇到）。
+- 原因：`todos.js` 先 `closeQuickAdd`、await 重讀清單、最後才 `showTodoToast`（fdeb3d21 起）；測試在卡片隱藏後就斷言 toast。屬測試等待條件的問題。
+- 改動：只改測試，斷言前等 toast 出現文字。
+- 紅綠：讓 `GET /api/todos/301` 固定延遲 500ms，舊寫法必敗、新寫法通過。
+- 同檔另兩處（存 memo、採用提議）查過，toast 與被等的條件在同一段同步程式，不會競爭，未改。

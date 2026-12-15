@@ -145,7 +145,7 @@ func Test_Reeval_OwnerCommitmentBecomesATodo(t *testing.T) {
 		t.Fatalf("todos %+v, err %v, advice error %v", todos, err, after.LastError)
 	}
 	created := todos[0]
-	if created.Title != "重編 mock 給 Paul" || created.DueAt == nil || created.DueAt.String() != "2026-11-23" || created.Source == nil || *created.Source != fmt.Sprintf(`{"advice_id":%d}`, advice.ID) {
+	if created.Title != "重編 mock 給 Paul" || created.DueAt == nil || created.DueAt.String() != "2026-11-23" || created.Source == nil || !strings.HasPrefix(*created.Source, fmt.Sprintf(`{"advice_id":%d,"origin":"[inbox] 工作群`, advice.ID)) {
 		t.Fatalf("todo %+v", created)
 	}
 	if !slices.Equal(after.TodoIDs, []int64{created.ID}) || !after.Open() || *after.ResultJSON == "" || !strings.Contains(*after.ResultJSON, "對方請確認範圍") {
@@ -171,7 +171,7 @@ func Test_Reeval_CommitmentOnAnAdviceInTodosChangesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if linked, err := fixture.repository.SetTodoRef(t.Context(), advice.ID, strconv.FormatInt(existing, 10), fixture.now); err != nil || !linked {
+	if linked, err := fixture.repository.SetTodoRef(t.Context(), advice.ID, strconv.FormatInt(existing, 10), "", fixture.now); err != nil || !linked {
 		t.Fatalf("link %v %v", linked, err)
 	}
 	fixture.capture(t, domain.Out, 501, 1, "會處理")

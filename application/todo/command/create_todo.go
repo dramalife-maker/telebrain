@@ -93,6 +93,7 @@ func (command *CreateTodo) HandleWith(ctx context.Context, input dto.CreateTodoI
 	}
 	if sourceType != nil && *sourceType == dto.SourceInboxAdvice {
 		draft.AdviceID = input.Source.AdviceID
+		draft.RecordAdviceContent = input.Source.AdviceOrigin != nil
 	}
 	id, created, err := insert(ctx, draft)
 	if err != nil {
@@ -129,9 +130,14 @@ func resolveSource(ctx context.Context, repository todo.Repository, source dto.S
 		if !exists {
 			return nil, nil, todo.ErrUnknownAdvice
 		}
+		origin := ""
+		if source.AdviceOrigin != nil {
+			origin = *source.AdviceOrigin
+		}
 		detail, err := json.Marshal(struct {
-			AdviceID int64 `json:"advice_id"`
-		}{*source.AdviceID})
+			AdviceID int64  `json:"advice_id"`
+			Origin   string `json:"origin,omitempty"`
+		}{*source.AdviceID, origin})
 		if err != nil {
 			return nil, nil, fmt.Errorf("encode advice source: %w", err)
 		}
@@ -151,7 +157,8 @@ func resolveSource(ctx context.Context, repository todo.Repository, source dto.S
 			ChatID    int64   `json:"chat_id"`
 			ThreadID  *string `json:"thread_id"`
 			MessageID int64   `json:"message_id"`
-		}{source.InboxCandidate.ChatID, source.InboxCandidate.ThreadID, source.InboxCandidate.MessageID})
+			Origin    string  `json:"origin,omitempty"`
+		}{source.InboxCandidate.ChatID, source.InboxCandidate.ThreadID, source.InboxCandidate.MessageID, source.InboxCandidate.Origin})
 		if err != nil {
 			return nil, nil, fmt.Errorf("encode inbox candidate source: %w", err)
 		}

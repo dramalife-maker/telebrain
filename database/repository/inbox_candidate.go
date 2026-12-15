@@ -45,7 +45,7 @@ func optionalStamp(at *time.Time) *string {
 func candidateOf(row models.InboxCandidate) inbox.Candidate {
 	candidate := inbox.Candidate{
 		ID: row.ID, ChatID: row.ChatID, ThreadKey: row.ThreadKey, MessageID: row.MessageID, Label: row.Label, ChatTitle: row.ChatTitle,
-		ThreadTitle: row.ThreadTitle, Text: row.Text, Status: inbox.CandidateStatus(row.Status), TodoRef: row.TodoRef,
+		ThreadTitle: row.ThreadTitle, Title: row.Title, Text: row.Text, Status: inbox.CandidateStatus(row.Status), TodoRef: row.TodoRef,
 		CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time,
 	}
 	if row.MessageDate != nil && !row.MessageDate.IsZero() {
@@ -97,22 +97,23 @@ func (repository *InboxCandidateRepository) ListPending(ctx context.Context) ([]
 }
 
 const upsertCandidate = `INSERT INTO inbox_candidates
-	(chat_id, thread_key, message_id, label, chat_title, thread_title, message_date, text, status, created_at, updated_at)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+	(chat_id, thread_key, message_id, label, chat_title, thread_title, title, message_date, text, status, created_at, updated_at)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
 	ON CONFLICT (chat_id, thread_key, message_id) DO UPDATE SET
 		label = excluded.label, chat_title = excluded.chat_title, thread_title = excluded.thread_title,
+		title = COALESCE(excluded.title, inbox_candidates.title),
 		message_date = excluded.message_date, text = excluded.text, updated_at = excluded.updated_at`
 
 const ensureCandidate = `INSERT INTO inbox_candidates
-	(chat_id, thread_key, message_id, label, chat_title, thread_title, message_date, text, status, created_at, updated_at)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+	(chat_id, thread_key, message_id, label, chat_title, thread_title, title, message_date, text, status, created_at, updated_at)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
 	ON CONFLICT (chat_id, thread_key, message_id) DO NOTHING`
 
 // Ensure implements inbox.CandidateRepository.
 func (repository *InboxCandidateRepository) Ensure(ctx context.Context, found inbox.NewCandidate, now time.Time) (inbox.Candidate, error) {
 	candidate := found.Normalized()
 	err := repository.db.WithContext(ctx).Exec(ensureCandidate, candidate.ChatID, candidate.ThreadKey, candidate.MessageID, candidate.Label, candidate.ChatTitle,
-		candidate.ThreadTitle, optionalStamp(candidate.MessageDate), candidate.Text, stamp(now), stamp(now)).Error
+		candidate.ThreadTitle, candidate.Title, optionalStamp(candidate.MessageDate), candidate.Text, stamp(now), stamp(now)).Error
 	if err != nil {
 		return inbox.Candidate{}, fmt.Errorf("ensure inbox candidate %d/%d: %w", candidate.ChatID, candidate.MessageID, err)
 	}
@@ -128,7 +129,7 @@ func (repository *InboxCandidateRepository) SaveDigest(ctx context.Context, run 
 		for _, found := range run.Candidates {
 			candidate := found.Normalized()
 			err := tx.Exec(upsertCandidate, candidate.ChatID, candidate.ThreadKey, candidate.MessageID, candidate.Label, candidate.ChatTitle,
-				candidate.ThreadTitle, optionalStamp(candidate.MessageDate), candidate.Text, stamp(run.At), stamp(run.At)).Error
+				candidate.ThreadTitle, candidate.Title, optionalStamp(candidate.MessageDate), candidate.Text, stamp(run.At), stamp(run.At)).Error
 			if err != nil {
 				return fmt.Errorf("save inbox candidate %d/%d: %w", candidate.ChatID, candidate.MessageID, err)
 			}

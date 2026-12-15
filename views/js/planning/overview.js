@@ -85,9 +85,8 @@ function renderOverviewWeekStrip() {
   }
 }
 
-let overviewUndatedExpanded = false;
-let overviewCompletedExpanded = false;
-let overviewCompletedExpandedDate = null;
+let overviewUndatedExpanded = true;
+let overviewCompletedExpanded = true;
 
 
 function renderOverviewTodoRow(todo, opts = {}) {
@@ -350,10 +349,6 @@ function renderOverviewTodos() {
     }
   }
   const completedForDay = todoStoreCompletedOn(selDate);
-  if (overviewCompletedExpandedDate !== selDate) {
-    overviewCompletedExpandedDate = selDate;
-    overviewCompletedExpanded = false;
-  }
   const completedBox = el('overview-completed');
   const completedToggle = el('overview-completed-toggle');
   const completedList = el('overview-completed-list');

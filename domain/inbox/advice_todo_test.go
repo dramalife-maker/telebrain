@@ -10,7 +10,7 @@ const originContent = "[inbox] 客戶群 (-100123)\nthread: — (null)\nfrom: �
 
 // Feature: 從建議加入的待辦
 //
-//	Scenario: 標題用 AI 標題；內文依序是摘要、下一步、待釐清、分隔線與原始訊息，空的段落省略，不放已知事實；沒有可讀結果時沿用 [inbox] 格式（inbox-proactive-advice: Todo added from an advice carries the advice's summary）
+//	Scenario: 標題用 AI 標題；內文依序是摘要、下一步、待釐清、分隔線與原始訊息，空的段落省略，不放已知事實；沒有 AI 標題或沒有可讀結果時用呼叫端給的退路標題（inbox-proactive-advice: Todo added from an advice carries the advice's summary）
 //	  Given 各段齊全、缺段、沒有標題、沒有結果與讀不懂的結果
 //	  When 組待辦
 //	  Then 標題與內文如各列
@@ -44,10 +44,10 @@ func Test_AdviceTodo_Table(t *testing.T) {
 		},
 		{
 			"no title", `{"decision":"suggest","summary":"s"}`,
-			"[inbox] 客戶群 (-100123)", "摘要\ns\n\n" + tail,
+			"客戶群 的訊息", "摘要\ns\n\n" + tail,
 		},
-		{"unreadable result", `{"summary":"s"}`, "[inbox] 客戶群 (-100123)", originContent},
-		{"no result", "", "[inbox] 客戶群 (-100123)", originContent},
+		{"unreadable result", `{"summary":"s"}`, "客戶群 的訊息", originContent},
+		{"no result", "", "客戶群 的訊息", originContent},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -56,7 +56,7 @@ func Test_AdviceTodo_Table(t *testing.T) {
 				result = &test.result
 			}
 
-			title, content := inbox.AdviceTodo(result, originContent)
+			title, content := inbox.AdviceTodo(result, nil, originContent, "客戶群 的訊息")
 
 			if title != test.title || content != test.content {
 				t.Fatalf("title %q, content %q", title, content)

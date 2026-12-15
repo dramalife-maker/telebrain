@@ -64,9 +64,6 @@ func Test_ConfirmTexts(t *testing.T) {
 	if got := inbox.TodoContent(direct, "小美", "—"); got != wantDirect {
 		t.Errorf("direct content %q", got)
 	}
-	if inbox.TodoTitle("\n  \n[inbox] 客戶群\nx") != "[inbox] 客戶群" || inbox.TodoTitle("  \n ") != "待辦" || len([]rune(inbox.TodoTitle(strings.Repeat("a", 300)))) != 200 {
-		t.Error("todo title")
-	}
 }
 
 // Feature: 收件匣候選

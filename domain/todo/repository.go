@@ -35,6 +35,8 @@ type Draft struct {
 	Params     *string
 	// AdviceID is the inbox advice the todo is made for; an open one without a todo is linked to it.
 	AdviceID *int64
+	// RecordAdviceContent records Content on the link to AdviceID as what was last written from the advice.
+	RecordAdviceContent bool
 	// At is the time of the write; it becomes created_at and updated_at.
 	At time.Time
 }
