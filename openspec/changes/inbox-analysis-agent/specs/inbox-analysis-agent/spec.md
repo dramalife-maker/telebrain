@@ -35,3 +35,25 @@ A save request that omits `inbox.analysis_agent` SHALL keep the stored value. A 
 - **GIVEN** the stored analysis agent is `claude-code`
 - **WHEN** settings are saved without the field, then with the field blank
 - **THEN** the first save keeps `claude-code`, the second stores blank, and the second adds no pending apply
+
+### Requirement: The console offers only agents that can analyse the inbox
+
+The analysis agent dropdown SHALL show an agent whose provider kind is reported with `inbox_supported` false by `GET /settings/api/setup/agents` as disabled, with the note `不能分析收件匣`. The stored value SHALL stay shown and selected even when it is such an agent. When the support of a kind is unknown, because the request failed or the kind is not listed, its agents SHALL stay selectable.
+
+#### Scenario: An agent that cannot analyse is not selectable
+
+- **GIVEN** a `claude-code` agent that is supported and an `agy` agent that is not
+- **WHEN** the owner opens the analysis agent dropdown
+- **THEN** the `agy` agent is disabled with the note 不能分析收件匣, and the `claude-code` agent and 跟助理相同 are selectable
+
+#### Scenario: A stored unsupported agent stays shown
+
+- **GIVEN** the stored analysis agent is an `agy` agent
+- **WHEN** the settings page loads
+- **THEN** the dropdown shows that agent as selected with the note, and the form has no unsaved change
+
+#### Scenario: Unknown support does not block
+
+- **GIVEN** `GET /settings/api/setup/agents` fails
+- **WHEN** the owner opens the analysis agent dropdown
+- **THEN** every agent is selectable
