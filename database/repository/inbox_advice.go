@@ -355,6 +355,15 @@ const suggestionColumns = `SELECT id, source_chat_title, source_thread_title,
 		CASE WHEN json_valid(result_json) THEN json_extract(result_json, '$.summary') END AS summary
 	FROM inbox_advice_batches `
 
+// dismissedColumns is suggestionColumns with the reason of the dismissal: the reason of the newest dismiss, restore
+// and memo record of the advice when that one is a dismiss, as dismissedReason reads it; it binds the dismiss action
+// twice, then the restore and memo actions.
+const dismissedColumns = `SELECT id, source_chat_title, source_thread_title,
+		CASE WHEN json_valid(result_json) THEN json_extract(result_json, '$.summary') END AS summary,
+		(SELECT CASE WHEN action = ? THEN json_extract(detail, '$.reason') END FROM inbox_owner_decisions
+			WHERE advice_id = inbox_advice_batches.id AND action IN (?, ?, ?) ORDER BY created_at DESC, id DESC LIMIT 1) AS reason
+	FROM inbox_advice_batches `
+
 // ofChat narrows a suggestion list to one source chat, binding the chat id twice; a nil id keeps every chat.
 const ofChat = ` AND (? IS NULL OR source_chat_id = ?)`
 
@@ -372,8 +381,9 @@ func (repository *InboxAdviceRepository) ListOpenSuggestions(ctx context.Context
 // ListRecentlyDismissed implements inbox.AdviceRepository.
 func (repository *InboxAdviceRepository) ListRecentlyDismissed(ctx context.Context, now time.Time, onlyChat *int64) ([]inbox.OpenSuggestion, error) {
 	// dismissed_at is always Taiwan time with +08:00, so string order is time order.
-	dismissed, err := repository.suggestions(ctx, suggestionColumns+`WHERE dismissed_at >= ? AND dismissed_at <= ?`+ofChat+`
-		ORDER BY dismissed_at DESC, id DESC LIMIT ?`, stamp(now.Add(-dismissedWindow)), stamp(now), onlyChat, onlyChat, openListSize)
+	dismissed, err := repository.suggestions(ctx, dismissedColumns+`WHERE dismissed_at >= ? AND dismissed_at <= ?`+ofChat+`
+		ORDER BY dismissed_at DESC, id DESC LIMIT ?`, inbox.DecisionDismiss, inbox.DecisionDismiss, inbox.DecisionRestore, inbox.DecisionMemo,
+		stamp(now.Add(-dismissedWindow)), stamp(now), onlyChat, onlyChat, openListSize)
 	if err != nil {
 		return nil, fmt.Errorf("list dismissed advice: %w", err)
 	}
@@ -386,6 +396,7 @@ func (repository *InboxAdviceRepository) suggestions(ctx context.Context, query 
 		SourceChatTitle   *string
 		SourceThreadTitle *string
 		Summary           *string
+		Reason            *string
 	}
 	if err := repository.db.WithContext(ctx).Raw(query, arguments...).Scan(&rows).Error; err != nil {
 		return nil, err
@@ -395,6 +406,11 @@ func (repository *InboxAdviceRepository) suggestions(ctx context.Context, query 
 		suggestion := inbox.OpenSuggestion{ID: row.ID, SourceChatTitle: row.SourceChatTitle, SourceThreadTitle: row.SourceThreadTitle}
 		if row.Summary != nil {
 			suggestion.Summary = *row.Summary
+		}
+		if row.Reason != nil {
+			if reason := inbox.DismissReason(*row.Reason); reason.Valid() {
+				suggestion.Reason = &reason
+			}
 		}
 		suggestions = append(suggestions, suggestion)
 	}
