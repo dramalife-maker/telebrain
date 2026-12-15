@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	domain "telebrain/domain/inbox"
 	"telebrain/domain/reminder"
@@ -18,11 +19,24 @@ import (
 	"pkg/taipei"
 )
 
-// Classifier says whether a message is a request or a task, and for one that is, what there is to do in a short title;
-// "" when it gave none.
+// Classifier says of each message whether it is a request or a task, in the order of records.
 type Classifier interface {
-	IsRequestOrTask(ctx context.Context, record domain.Record) (isTask bool, title string, err error)
+	Classify(ctx context.Context, records []domain.Record) ([]Classification, error)
 }
+
+// Classification is whether a message is a request or a task, and for one that is, what there is to do in a short
+// title; "" when it gave none.
+type Classification struct {
+	IsTask bool
+	Title  string
+}
+
+// Limits of one classifier turn: at most this many messages, and no more message text than this many characters
+// unless one message alone is longer.
+const (
+	MaxClassifyBatch = 20
+	maxClassifyChars = 12000
+)
 
 // Titles resolves the display names of chats and topics the captured messages did not carry.
 type Titles interface {
@@ -83,6 +97,8 @@ type Digest struct {
 
 	mutex sync.Mutex
 	names nameCache
+	// classified is what the classifier said about messages since the last recorded run, by source.
+	classified map[domain.SourceRef]Classification
 }
 
 // Gate decides whether the inbox is active for a configuration: the user client is configured, and its session can be
@@ -253,6 +269,7 @@ func (digest *Digest) run(ctx context.Context, window domain.DigestWindow, confi
 	if err := digest.Candidates.SaveDigest(ctx, run); err != nil {
 		return Ran, err
 	}
+	digest.classified = nil
 	slog.InfoContext(ctx, "inbox digest recorded", "period_id", window.PeriodID, "candidates", len(candidates))
 	// The candidates are committed: a list that cannot be sent is not sent again, the panel lists them.
 	if len(list.Entries) > 0 && digest.Confirm != nil {
@@ -288,9 +305,10 @@ type selectedRecord struct {
 }
 
 // selectCandidates picks the incoming messages of the window that were not processed, were not answered later in the
-// same chat and topic, that no suggestion owns, and that the classifier calls a request or a task.
+// same chat and topic, that no suggestion owns, and that the classifier calls a request or a task. The messages are
+// asked in batches; the answers stay in digest.classified, so a run that fails part way asks the rest only.
 func (digest *Digest) selectCandidates(ctx context.Context, records []domain.Record, processed domain.ProcessedSet, surfaced map[domain.SourceRef]struct{}) ([]selectedRecord, error) {
-	var selected []selectedRecord
+	var eligible, pending []domain.Record
 	for _, record := range records {
 		if record.Direction != domain.In || processed.Has(record) || answeredLater(records, record) {
 			continue
@@ -298,15 +316,55 @@ func (digest *Digest) selectCandidates(ctx context.Context, records []domain.Rec
 		if _, owned := surfaced[record.SourceRef()]; owned {
 			continue
 		}
-		isRequest, title, err := digest.Classifier.IsRequestOrTask(ctx, record)
+		eligible = append(eligible, record)
+		if _, known := digest.classified[record.SourceRef()]; !known {
+			pending = append(pending, record)
+		}
+	}
+	for _, batch := range classifyBatches(pending) {
+		results, err := digest.Classifier.Classify(ctx, batch)
 		if err != nil {
 			return nil, err
 		}
-		if isRequest {
-			selected = append(selected, selectedRecord{Record: record, title: title})
+		if len(results) != len(batch) {
+			return nil, fmt.Errorf("classifier answered %d of %d messages", len(results), len(batch))
+		}
+		if digest.classified == nil {
+			digest.classified = map[domain.SourceRef]Classification{}
+		}
+		for index, record := range batch {
+			digest.classified[record.SourceRef()] = results[index]
+		}
+	}
+	var selected []selectedRecord
+	for _, record := range eligible {
+		if result := digest.classified[record.SourceRef()]; result.IsTask {
+			selected = append(selected, selectedRecord{Record: record, title: result.Title})
 		}
 	}
 	return selected, nil
+}
+
+// classifyBatches splits records, in order, into the batches of one classifier turn: at most MaxClassifyBatch messages
+// and maxClassifyChars characters of text, a longer message alone.
+func classifyBatches(records []domain.Record) [][]domain.Record {
+	var batches [][]domain.Record
+	var batch []domain.Record
+	chars := 0
+	for _, record := range records {
+		length := 0
+		if record.Text != nil {
+			length = utf8.RuneCountInString(*record.Text)
+		}
+		if len(batch) == MaxClassifyBatch || len(batch) > 0 && chars+length > maxClassifyChars {
+			batches, batch, chars = append(batches, batch), nil, 0
+		}
+		batch, chars = append(batch, record), chars+length
+	}
+	if len(batch) > 0 {
+		batches = append(batches, batch)
+	}
+	return batches
 }
 
 func sameThread(left, right domain.Record) bool {
