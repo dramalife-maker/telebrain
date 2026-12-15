@@ -4,7 +4,7 @@
 
 ## What Changes
 
-- `source_type` 是 `inbox_advice` 或 `inbox_candidate` 的待辦：清單行與確認卡標題前加 `[收件匣] `，標題經 `untrusted.Sanitize`；`mytodo_get` 的內文包在 `untrusted.Block("inbox_todo", …)`。
+- `source_type` 是 `inbox_advice` 或 `inbox_candidate` 的待辦：清單行與確認卡的標題經 `untrusted.Sanitize`，標題前不加來源標記（擁有者 2026-12-16 決定：待辦大多來自收件匣，標記沒有用處）；`mytodo_get` 的內文包在 `untrusted.Block("inbox_todo", …)`。
 - 這個標記對每個讀者都加，外部 client 也一樣（外部 client 自己新增的待辦，讀給外部 client 時照舊不加標記）。
 - 外部 client 與大腦讀到的收件匣待辦仍然相同，只是內文消毒後換行會變成空白。
 
