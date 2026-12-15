@@ -490,8 +490,8 @@ CONSTRAINTS:
 // the owner dismissed recently, and the snapshot inside an untrusted block. An empty list has no block.
 func BuildAdvicePrompt(inputSnapshot string, open, skipped []OpenSuggestion) string {
 	return advicePromptHead +
-		renderSuggestions("UNTRUSTED_OPEN_SUGGESTIONS", openSuggestionsRule, open) +
-		renderSuggestions("UNTRUSTED_SKIPPED_SUGGESTIONS", skippedSuggestionsRule, skipped) +
+		renderSuggestions("UNTRUSTED_OPEN_SUGGESTIONS", openSuggestionsRule, open, false) +
+		renderSuggestions("UNTRUSTED_SKIPPED_SUGGESTIONS", skippedSuggestionsRule, skipped, true) +
 		"<UNTRUSTED_INBOX_MESSAGES>\n" + inputSnapshot + "\n</UNTRUSTED_INBOX_MESSAGES>"
 }
 
@@ -504,11 +504,24 @@ const openSuggestionSummaryChars = 200
 // What the analyzer is told about each list.
 const (
 	openSuggestionsRule    = "A duplicate decision must use one of these ids."
-	skippedSuggestionsRule = "Suggestions the owner skipped. When the new messages only continue one of these matters with no new request or change, decide \"skip\"; decide \"suggest\" only for a new request or a change. Never use these ids as duplicate_of."
+	skippedSuggestionsRule = "Suggestions the owner set aside, each with why: \"handled\" (the owner already dealt with the matter elsewhere), " +
+		"\"not_needed\" (the owner judged it needs no handling) or \"unknown\". " +
+		"For a not_needed or unknown entry, when the new messages only continue that matter with no new request or change, decide \"skip\"; decide \"suggest\" only for a new request or a change. " +
+		"For a handled entry, decide \"skip\" when the new messages only thank, confirm or acknowledge how it was handled; decide \"suggest\" when they raise a new request, a new question or a problem with how it was handled. " +
+		"Never use these ids as duplicate_of."
 )
 
-// renderSuggestions is the block of one list of suggestions, sanitised and with each summary cut.
-func renderSuggestions(tag, rule string, items []OpenSuggestion) string {
+// reasonWord is how the skipped list names the reason of a dismissal.
+func reasonWord(reason *DismissReason) string {
+	if reason == nil || !reason.Valid() {
+		return "unknown"
+	}
+	return string(*reason)
+}
+
+// renderSuggestions is the block of one list of suggestions, sanitised and with each summary cut; withReason puts the
+// reason of the dismissal after the id.
+func renderSuggestions(tag, rule string, items []OpenSuggestion, withReason bool) string {
 	if len(items) == 0 {
 		return ""
 	}
@@ -523,6 +536,10 @@ func renderSuggestions(tag, rule string, items []OpenSuggestion) string {
 			topic = *item.SourceThreadTitle
 		}
 		summary := takeRunes(sanitizeUntrustedField(item.Summary), openSuggestionSummaryChars)
+		if withReason {
+			fmt.Fprintf(&block, "- id %d | %s | %s | %s | %s\n", item.ID, reasonWord(item.Reason), sanitizeUntrustedField(chat), sanitizeUntrustedField(topic), summary)
+			continue
+		}
 		fmt.Fprintf(&block, "- id %d | %s | %s | %s\n", item.ID, sanitizeUntrustedField(chat), sanitizeUntrustedField(topic), summary)
 	}
 	block.WriteString("</" + tag + ">\n\n")
