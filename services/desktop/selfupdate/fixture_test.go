@@ -2,6 +2,7 @@ package selfupdate_test
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -31,6 +32,8 @@ type release struct {
 	assetName string
 	// checksum is the line of checksums.txt; blank takes the one of the executable, "none" publishes no checksums.txt.
 	checksum string
+	// signature is the content of the signature sidecar of the executable; blank publishes none.
+	signature string
 }
 
 // github is a fake of the releases API of GitHub on loopback.
@@ -84,6 +87,9 @@ func (fake *github) serve(writer http.ResponseWriter, request *http.Request) {
 		if fake.latest.checksum != "none" {
 			assets = append(assets, map[string]any{"id": 2, "name": "checksums.txt", "size": 100, "url": fake.server.URL + "/assets/sums"})
 		}
+		if fake.latest.signature != "" {
+			assets = append(assets, map[string]any{"id": 3, "name": name + ".sig", "size": len(fake.latest.signature), "url": fake.server.URL + "/assets/sig"})
+		}
 		_ = json.NewEncoder(writer).Encode(map[string]any{
 			"tag_name": fake.latest.tag, "body": fake.latest.notes, "prerelease": fake.latest.prerelease, "draft": fake.latest.draft, "assets": assets,
 		})
@@ -100,6 +106,8 @@ func (fake *github) serve(writer http.ResponseWriter, request *http.Request) {
 			line = hex.EncodeToString(sum[:]) + "  " + name
 		}
 		_, _ = writer.Write([]byte(line + "\n"))
+	case "/assets/sig":
+		_, _ = writer.Write([]byte(fake.latest.signature))
 	default:
 		writer.WriteHeader(http.StatusNotFound)
 	}
@@ -159,6 +167,12 @@ type fixture struct {
 // newFixture is a manager of the version current that updates from a fake GitHub with the latest release.
 func newFixture(t *testing.T, current string, latest *release) *fixture {
 	t.Helper()
+	return newSignedFixture(t, current, latest, nil)
+}
+
+// newSignedFixture is newFixture that wants the signature of key, or none when key is nil.
+func newSignedFixture(t *testing.T, current string, latest *release, key ed25519.PublicKey) *fixture {
+	t.Helper()
 	folder := t.TempDir()
 	running := filepath.Join(folder, "app.exe")
 	if err := os.WriteFile(running, []byte(runningExecutable), 0o600); err != nil {
@@ -166,7 +180,7 @@ func newFixture(t *testing.T, current string, latest *release) *fixture {
 	}
 	result := &fixture{github: newGitHub(t, latest), preferences: &preferences{}, previous: filepath.Join(folder, "app.prev.exe")}
 	result.manager = selfupdate.New(current, result.preferences, func() string { return result.busy })
-	source := selfupdate.Source{Repository: "owner/app", BaseURL: result.github.server.URL}
+	source := selfupdate.Source{Repository: "owner/app", BaseURL: result.github.server.URL, PublicKey: key}
 	if err := result.manager.Enable(updater.New(host{}), source, running); err != nil {
 		t.Fatal(err)
 	}

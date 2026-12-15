@@ -9,6 +9,7 @@ import (
 	_ "time/tzdata" // IANA zone data for hosts without a system zone database
 
 	rdbmscmd "telebrain/cmd/rdbms"
+	releasecmd "telebrain/cmd/release"
 	servercmd "telebrain/cmd/server"
 	"telebrain/environment"
 
@@ -45,6 +46,7 @@ func init() {
 	root.PersistentFlags().Bool("tray", false, "run as a Windows system tray resident app")
 	root.AddCommand(servercmd.Command)
 	root.AddCommand(rdbmscmd.Command)
+	root.AddCommand(releasecmd.Command)
 }
 
 // execute runs the command line and hands report the error it ends with.

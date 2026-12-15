@@ -5,6 +5,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- 自動更新可以要求發布帶簽章：程式釘住發布公鑰後，只接受用你的私鑰簽過的執行檔，GitHub 帳號被盜也換不掉更新檔；新增 `telebrain release keygen` 與 `telebrain release sign` 兩個指令。
+
 ## [0.36.0] - 2026-12-15
 
 ### Changed

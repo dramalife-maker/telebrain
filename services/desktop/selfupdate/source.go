@@ -3,6 +3,7 @@ package selfupdate
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/updater"
@@ -39,6 +41,8 @@ type Source struct {
 	Repository string
 	// BaseURL replaces https://api.github.com.
 	BaseURL string
+	// PublicKey is the key whose signature the executable of a release must carry; nil accepts its checksum alone.
+	PublicKey ed25519.PublicKey
 }
 
 // releases is the GitHub provider of the updater that counts only a stable release with a verifiable executable, and
@@ -48,6 +52,14 @@ type releases struct {
 	progress func(written, total int64)
 	// failed is told that a download did not receive the whole file.
 	failed func()
+	// key is the key of the signature a release must carry, nil for none.
+	key    ed25519.PublicKey
+	client *http.Client
+
+	// mutex guards signatureURL.
+	mutex sync.Mutex
+	// signatureURL is the API URL of the signature sidecar of the executable the last check picked, blank for none.
+	signatureURL string
 }
 
 func newReleases(source Source, progress func(written, total int64), failed func()) (*releases, error) {
@@ -56,18 +68,21 @@ func newReleases(source Source, progress func(written, total int64), failed func
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.ResponseHeaderTimeout = responseTimeout
+	client := &http.Client{Transport: stableOnly{next: transport}}
+	found := &releases{progress: progress, failed: failed, key: source.PublicKey, client: client}
 	provider, err := github.New(github.Config{
-		Repository: source.Repository, BaseURL: source.BaseURL, ChecksumAsset: checksumsAsset, AssetMatcher: matchExecutable,
-		HTTPClient: &http.Client{Transport: stableOnly{next: transport}},
+		Repository: source.Repository, BaseURL: source.BaseURL, ChecksumAsset: checksumsAsset, AssetMatcher: found.matchExecutable,
+		HTTPClient: client,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("set up the releases of %s: %w", source.Repository, err)
 	}
-	return &releases{Provider: provider, progress: progress, failed: failed}, nil
+	found.Provider = provider
+	return found, nil
 }
 
-// matchExecutable picks the executable of a release that has exactly one.
-func matchExecutable(_ updater.CheckRequest, assets []github.ReleaseAsset) int {
+// matchExecutable picks the executable of a release that has exactly one, and keeps the URL of its signature sidecar.
+func (provider *releases) matchExecutable(_ updater.CheckRequest, assets []github.ReleaseAsset) int {
 	found := -1
 	for index, asset := range assets {
 		if !executableName.MatchString(asset.Name) {
@@ -78,6 +93,15 @@ func matchExecutable(_ updater.CheckRequest, assets []github.ReleaseAsset) int {
 		}
 		found = index
 	}
+	signatureURL := ""
+	for _, asset := range assets {
+		if found >= 0 && asset.Name == assets[found].Name+SignatureSuffix {
+			signatureURL = asset.URL
+		}
+	}
+	provider.mutex.Lock()
+	provider.signatureURL = signatureURL
+	provider.mutex.Unlock()
 	return found
 }
 
@@ -98,7 +122,29 @@ func (provider *releases) Check(ctx context.Context, request updater.CheckReques
 	if found.Verification == nil || len(found.Verification.Digest) == 0 || found.Artifact.Filename != "telebrain-desktop-v"+found.Version+"-windows-amd64.exe" {
 		return nil, errUnverifiable
 	}
+	if err := provider.checkSignature(ctx, found); err != nil {
+		return nil, err
+	}
 	return found, nil
+}
+
+// checkSignature refuses a release whose executable has no signature of the release key over its line of
+// checksums.txt; without a key every release passes. The updater then checks the download against that checksum.
+func (provider *releases) checkSignature(ctx context.Context, found *updater.Release) error {
+	if provider.key == nil {
+		return nil
+	}
+	provider.mutex.Lock()
+	url := provider.signatureURL
+	provider.mutex.Unlock()
+	if url == "" {
+		return errUnsigned
+	}
+	content, err := fetchSignature(ctx, provider.client, url)
+	if err != nil {
+		return err
+	}
+	return verifySignature(provider.key, found.Artifact.Filename, found.Verification.Digest, content)
 }
 
 // Download implements updater.Provider.
