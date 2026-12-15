@@ -86,6 +86,9 @@ func (command *SaveConfig) prepare(ctx context.Context, input dto.SaveConfigInpu
 		if !input.HasOwnerAliases {
 			config.Inbox.OwnerAliases = original.Inbox.OwnerAliases
 		}
+		if !input.HasAnalysisAgent {
+			config.Inbox.AnalysisAgent = original.Inbox.AnalysisAgent
+		}
 		if !input.HasTodoSync {
 			config.Features.TodoSync = original.Features.TodoSync
 		}
@@ -175,14 +178,17 @@ func (command *SaveConfig) commit(ctx context.Context, pending pendingSave) erro
 }
 
 // changedLiveSettingsOnly reports whether what is stored now differs from before, and only in settings the running
-// process does not read: inbox.show_tab. The console must treat the same settings as live (views/js/settings/state.js).
-// A store that cannot be read back counts as any other change.
+// process reads anew on every use or not at all: inbox.show_tab and inbox.analysis_agent. The console must treat the same
+// settings as live (views/js/settings/state.js). A store that cannot be read back counts as any other change.
 func (command *SaveConfig) changedLiveSettingsOnly(ctx context.Context, before settingsdomain.Config) bool {
 	after, err := command.repository.Load(ctx)
-	if err != nil || after.State != settingsdomain.LoadStateLoaded || before.Inbox.ShowTab == after.Config.Inbox.ShowTab {
+	if err != nil || after.State != settingsdomain.LoadStateLoaded {
 		return false
 	}
-	before.Inbox.ShowTab = after.Config.Inbox.ShowTab
+	if before.Inbox.ShowTab == after.Config.Inbox.ShowTab && before.Inbox.AnalysisAgent == after.Config.Inbox.AnalysisAgent {
+		return false
+	}
+	before.Inbox.ShowTab, before.Inbox.AnalysisAgent = after.Config.Inbox.ShowTab, after.Config.Inbox.AnalysisAgent
 	return reflect.DeepEqual(before, after.Config)
 }
 

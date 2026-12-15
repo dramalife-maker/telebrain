@@ -83,6 +83,7 @@ func saveInput(request dto.SaveConfigRequest) applicationdto.SaveConfigInput {
 		HasHabitLearning: request.HasHabitLearning,
 		HasCoworkerBot:   request.HasCoworkerBot,
 		HasOwnerAliases:  request.HasOwnerAliases,
+		HasAnalysisAgent: request.HasAnalysisAgent,
 		HasMiniApp:       request.HasMiniApp,
 		HasMCPGateway:    request.HasMCPGateway,
 		HasAdviceEnabled: request.HasAdviceEnabled,

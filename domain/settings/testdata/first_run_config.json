@@ -41,7 +41,8 @@
     "user_client_api_hash": "",
     "advice_enabled": false,
     "show_tab": true,
-    "owner_aliases": []
+    "owner_aliases": [],
+    "analysis_agent": ""
   },
   "heartbeat": {
     "enabled": true,

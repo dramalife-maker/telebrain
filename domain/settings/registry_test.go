@@ -16,7 +16,7 @@ var settingKeys = []string{
 	"scheduler.max_lateness_minutes", "inbox.digest_times", "inbox.raw_retention_days", "inbox.summary_retention_days",
 	"inbox.processed_retention_days", "heartbeat.enabled", "heartbeat.interval_minutes", "heartbeat.active_hours",
 	"heartbeat.check_due", "heartbeat.check_inbox", "heartbeat.check_stuck", "heartbeat.check_briefing",
-	"inbox.user_client_api_id", "inbox.user_client_api_hash", "inbox.advice_enabled", "inbox.show_tab", "inbox.owner_aliases", "features.todo_sync", "features.advice_auto_ask", "features.habit_learning", "features.coworker_bot", "miniapp.enabled", "miniapp.port", "miniapp.public_url",
+	"inbox.user_client_api_id", "inbox.user_client_api_hash", "inbox.advice_enabled", "inbox.show_tab", "inbox.owner_aliases", "inbox.analysis_agent", "features.todo_sync", "features.advice_auto_ask", "features.habit_learning", "features.coworker_bot", "miniapp.enabled", "miniapp.port", "miniapp.public_url",
 	"mcp_gateway.enabled", "mcp_gateway.port", "mcp_gateway.allowed_hosts",
 	"state.inbox_user_client_configured", "state.onboarding_checklist_dismissed", "state.schedule_interest_feed_seeded", "state.update_auto_check", "state.update_skipped_version", "state.habit_last_run_date",
 }

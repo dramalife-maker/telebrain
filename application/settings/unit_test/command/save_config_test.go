@@ -344,6 +344,35 @@ func Test_SaveConfig_Handle_KeepsTheShowTabSwitch_WhenOmitted(t *testing.T) {
 
 // Feature: 儲存設定
 //
+//	Scenario: 請求沒帶 inbox.analysis_agent 時保留原值；只改它不標待套用
+//	  Given 已儲存的分析用 agent 是 claude-code
+//	  When 儲存一份沒帶它的設定，再儲存一份帶空白的設定
+//	  Then 第一次存下的仍是 claude-code；第二次存下空白，且沒有多標待套用
+//
+// spectra-scenario: inbox-analysis-agent / The setting applies without a restart
+func Test_SaveConfig_Handle_AnalysisAgent(t *testing.T) {
+	stored := buildValidConfig()
+	stored.Inbox.AnalysisAgent = "claude-code"
+	repository := &memoryRepository{result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: stored}}
+	runtime := &fakeRuntime{isPortFree: true}
+	handler := command.NewSaveConfig(repository, runtime)
+	allPresent := dto.SaveConfigInput{HasShowTab: true, HasHeartbeat: true, HasAdviceEnabled: true, HasTodoSync: true, HasDisplayName: true}
+
+	omitted := allPresent
+	omitted.Config = buildValidConfig()
+	omittedErr := handler.Handle(context.Background(), omitted)
+	kept, pendingAfterOmitted := repository.saved.Inbox.AnalysisAgent, runtime.pendingCount
+	given := allPresent
+	given.Config, given.HasAnalysisAgent = buildValidConfig(), true
+	givenErr := handler.Handle(context.Background(), given)
+
+	if omittedErr != nil || givenErr != nil || kept != "claude-code" || repository.saved.Inbox.AnalysisAgent != "" || runtime.pendingCount != pendingAfterOmitted {
+		t.Fatalf("kept %q, given blank saved %q, pending %d then %d (errors %v %v)", kept, repository.saved.Inbox.AnalysisAgent, pendingAfterOmitted, runtime.pendingCount, omittedErr, givenErr)
+	}
+}
+
+// Feature: 儲存設定
+//
 //	Scenario: 只改收件匣頁籤開關不標待套用；同時改別的設定、或什麼都沒改，照舊標待套用（settings-web-ui: Inbox tab visibility）
 //	  Given 已儲存的設定顯示收件匣頁籤
 //	  When 依序：只關掉頁籤、只打開頁籤、關掉頁籤並改心跳間隔、原樣再存一次

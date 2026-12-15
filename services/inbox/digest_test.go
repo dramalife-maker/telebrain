@@ -3,6 +3,7 @@ package inbox_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"os"
@@ -40,21 +41,34 @@ type classifierFake struct {
 	// titles is the title given with a message that is a task
 	titles  map[string]string
 	failure error
-	asked   []string
+	// failBatch, when not zero, is the number of the turn, from 1, that fails with failure; zero fails every turn
+	failBatch int
+	asked     []string
+	// batches are the texts asked in each turn
+	batches [][]string
 }
 
-func (fake *classifierFake) IsRequestOrTask(_ context.Context, record domain.Record) (bool, string, error) {
+func (fake *classifierFake) Classify(_ context.Context, records []domain.Record) ([]inbox.Classification, error) {
 	fake.mutex.Lock()
 	defer fake.mutex.Unlock()
-	text := ""
-	if record.Text != nil {
-		text = *record.Text
+	var texts []string
+	for _, record := range records {
+		text := ""
+		if record.Text != nil {
+			text = *record.Text
+		}
+		texts = append(texts, text)
 	}
-	fake.asked = append(fake.asked, text)
-	if fake.failure != nil {
-		return false, "", fake.failure
+	fake.asked = append(fake.asked, texts...)
+	fake.batches = append(fake.batches, texts)
+	if fake.failure != nil && (fake.failBatch == 0 || fake.failBatch == len(fake.batches)) {
+		return nil, fake.failure
 	}
-	return fake.answers[text], fake.titles[text], nil
+	results := make([]inbox.Classification, len(texts))
+	for index, text := range texts {
+		results[index] = inbox.Classification{IsTask: fake.answers[text], Title: fake.titles[text]}
+	}
+	return results, nil
 }
 
 // confirmFake records the lists it is given; onSend runs inside Send.
@@ -502,5 +516,61 @@ func Test_Digest_ExcludesTheSourcesASuggestionOwns(t *testing.T) {
 	pending, _ := fixture.repository.ListPending(t.Context())
 	if len(pending) != 1 || pending[0].MessageID != 2 || len(fixture.classifier.asked) != 1 || fixture.classifier.asked[0] != "請處理合約" {
 		t.Fatalf("pending %+v, asked %v", pending, fixture.classifier.asked)
+	}
+}
+
+// Feature: 收件匣 digest
+//
+//	Scenario: 一個分類回合最多問 20 則訊息（inbox-digest: Digest classifies messages in batches）
+//	  Given 25 則請求
+//	  When 執行 digest
+//	  Then 分類器被問兩回合，各 20 則與 5 則，順序同訊息；25 則都成為候選
+//
+// spectra-scenario: inbox-digest / Messages are asked twenty at a time
+func Test_Digest_ClassifiesTwentyMessagesPerTurn(t *testing.T) {
+	fixture := newDigest(t)
+	for message := 1; message <= 25; message++ {
+		text := fmt.Sprintf("請求 %02d", message)
+		fixture.classifier.answers[text] = true
+		fixture.capture(t, domain.In, -100777, nil, int64(message), fmt.Sprintf("2026-11-22T13:%02d:00+08:00", message), text)
+	}
+
+	result := fixture.digest.RunNow(t.Context())
+
+	pending, _ := fixture.repository.ListPending(t.Context())
+	batches := fixture.classifier.batches
+	if result != "Ran period_id=20261122-1230-1420" || len(batches) != 2 || len(batches[0]) != 20 || len(batches[1]) != 5 ||
+		batches[0][0] != "請求 01" || batches[1][4] != "請求 25" || len(pending) != 25 {
+		t.Fatalf("result %q, batches %q, pending %d", result, batches, len(pending))
+	}
+}
+
+// Feature: 收件匣 digest
+//
+//	Scenario: 分類在第二回合失敗時這輪失敗，下一輪只問還沒有答案的訊息（inbox-digest: Classified messages are not asked again after a failed run）
+//	  Given 25 則請求，分類器第二回合失敗
+//	  When 執行 digest 兩次，第二次分類器正常
+//	  Then 第一次 AnalysisFailed 且沒有候選；第二次只問第二回合的 5 則，25 則都成為候選；第三次沒有訊息要問
+//
+// spectra-scenario: inbox-digest / A failed run asks only the rest next time
+func Test_Digest_DoesNotAskAgainAfterAFailedRun(t *testing.T) {
+	fixture := newDigest(t)
+	for message := 1; message <= 25; message++ {
+		text := fmt.Sprintf("請求 %02d", message)
+		fixture.classifier.answers[text] = true
+		fixture.capture(t, domain.In, -100777, nil, int64(message), fmt.Sprintf("2026-11-22T13:%02d:00+08:00", message), text)
+	}
+	fixture.classifier.failure, fixture.classifier.failBatch = errors.New("timeout"), 2
+
+	failed := fixture.digest.RunNow(t.Context())
+	failedPending, _ := fixture.repository.ListPending(t.Context())
+	fixture.classifier.failure = nil
+	ran := fixture.digest.RunNow(t.Context())
+	pending, _ := fixture.repository.ListPending(t.Context())
+
+	batches := fixture.classifier.batches
+	if failed != "AnalysisFailed period_id=20261122-1230-1420" || len(failedPending) != 0 || !strings.HasPrefix(ran, "Ran ") ||
+		len(batches) != 3 || len(batches[2]) != 5 || batches[2][0] != "請求 21" || len(pending) != 25 {
+		t.Fatalf("failed %q (%d), ran %q, batches %q, pending %d", failed, len(failedPending), ran, batches, len(pending))
 	}
 }
