@@ -96,4 +96,7 @@ type OpenSuggestion struct {
 	SourceChatTitle   *string
 	SourceThreadTitle *string
 	Summary           string
+	// Reason is why the owner dismissed it, for an item of the recently dismissed list; nil when the reason is unknown
+	// or the suggestion is open.
+	Reason *DismissReason
 }
