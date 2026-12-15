@@ -142,8 +142,8 @@ func (tools *TodoTools) Get(ctx context.Context, arguments IDArguments) string {
 	lines := []string{tools.lineWriter(ctx)(row)}
 	if strings.TrimSpace(row.Content) != "" {
 		content := row.Content
-		if isUntrusted(ctx, row) {
-			content = untrusted.Block("external_todo", content)
+		if _, tag, marked := tools.untrustedMark(ctx, row, tools.outsideNamer(ctx)); marked {
+			content = untrusted.Block(tag, content)
 		}
 		lines = append(lines, "內容：", content)
 	}
@@ -320,9 +320,9 @@ func (tools *TodoTools) card(ctx context.Context, action cardAction, id int64, f
 			connector = connectorOf(catalog, row.TypeID)
 		}
 	}
-	mark := ""
-	if isUntrusted(ctx, row) {
-		mark = outsideMark(escapeRichMarkdown(tools.outsideNamer(ctx)(row)))
+	nameOf := tools.outsideNamer(ctx)
+	mark, _, marked := tools.untrustedMark(ctx, row, func(row todo.Todo) string { return escapeRichMarkdown(nameOf(row)) })
+	if marked {
 		row = sanitized(row)
 	}
 	return buildCard(action, mark, row, connector)

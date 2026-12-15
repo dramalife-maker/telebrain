@@ -9,6 +9,7 @@ import (
 	tododto "telebrain/application/todo/dto"
 	"telebrain/domain/mcpclient"
 	"telebrain/domain/todo"
+	"telebrain/domain/untrusted"
 )
 
 // Feature: 外部 client 讀收件匣來源的待辦
@@ -16,7 +17,7 @@ import (
 //	Scenario: 收件匣建議、收件匣訊息做成的、與連到建議的待辦，外部 client 讀到的跟協調者一樣
 //	  Given 這三種待辦各一件未完成、一件已完成，內文帶原始訊息段
 //	  When 外部 client 與協調者各自列出、查完成、逐一讀取
-//	  Then 兩邊答案相同，內文完整
+//	  Then 兩邊答案相同，內文完整；收件匣來源的內文消毒後包在 inbox_todo 區塊
 func Test_TodoTools_GivesInboxTodosToOutsideClients(t *testing.T) {
 	fixture := newToolsFixture(t, todo.ConnectorCatalog{})
 	brain := context.Background()
@@ -58,8 +59,12 @@ func Test_TodoTools_GivesInboxTodosToOutsideClients(t *testing.T) {
 	if strings.Count(seen[0], "\n") != 2 || strings.Count(seen[1], "\n") != 2 {
 		t.Errorf("list %q, completed %q", seen[0], seen[1])
 	}
-	for _, got := range seen[2:] {
-		if !strings.Contains(got, content) {
+	for index, got := range seen[2:] {
+		want := content
+		if index%3 != 2 {
+			want = untrusted.Block("inbox_todo", content)
+		}
+		if !strings.Contains(got+"\n", "\n"+want+"\n") {
 			t.Errorf("content is not whole: %q", got)
 		}
 	}
