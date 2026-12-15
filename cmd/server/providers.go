@@ -170,7 +170,7 @@ func provideInboxGate(options environment.Options, feed InboxFeedURL) inboxservi
 	return inboxservice.Gate{Sessions: userclientservice.SessionFiles{}, SessionPath: userclientservice.SessionPath(options.DBPath), FeedOverride: feed.URL != nil}
 }
 
-// provideInboxClassifier asks the agent the brain runs on whether a message is a request.
+// provideInboxClassifier asks the analysis agent of the inbox whether messages are requests.
 func provideInboxClassifier(resolver domainagent.Resolver, settings settingsdomain.Repository) *inboxservice.AgentClassifier {
 	return &inboxservice.AgentClassifier{
 		Resolver: resolver,
@@ -179,12 +179,12 @@ func provideInboxClassifier(resolver domainagent.Resolver, settings settingsdoma
 			if err != nil {
 				return "", err
 			}
-			return result.Config.Brain.Agent, nil
+			return result.Config.AnalysisAgentName(), nil
 		},
 	}
 }
 
-// provideAdviceAnalyzer runs the advice turns on the agent the brain runs on.
+// provideAdviceAnalyzer runs the advice and habit turns on the analysis agent of the inbox.
 func provideAdviceAnalyzer(resolver domainagent.Resolver, settings settingsdomain.Repository, hub *userclientdomain.Hub, now func() time.Time) *inboxservice.AgentAdviceAnalyzer {
 	return &inboxservice.AgentAdviceAnalyzer{
 		Resolver: resolver,
@@ -205,7 +205,7 @@ func provideAdviceAnalyzer(resolver domainagent.Resolver, settings settingsdomai
 			if err != nil {
 				return "", err
 			}
-			return result.Config.Brain.Agent, nil
+			return result.Config.AnalysisAgentName(), nil
 		},
 	}
 }

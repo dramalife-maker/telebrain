@@ -505,6 +505,7 @@ var registry = []Setting{
 	boolSetting("inbox.advice_enabled", false, func(config *Config) *bool { return &config.Inbox.AdviceEnabled }),
 	onByDefault(boolSetting("inbox.show_tab", false, func(config *Config) *bool { return &config.Inbox.ShowTab })),
 	ownerAliases,
+	stringSetting(AnalysisAgentKey, "", false, func(config *Config) *string { return &config.Inbox.AnalysisAgent }),
 	boolSetting("features.todo_sync", false, func(config *Config) *bool { return &config.Features.TodoSync }),
 	boolSetting("features.advice_auto_ask", false, func(config *Config) *bool { return &config.Features.AdviceAutoAsk }),
 	boolSetting("features.habit_learning", false, func(config *Config) *bool { return &config.Features.HabitLearning }),

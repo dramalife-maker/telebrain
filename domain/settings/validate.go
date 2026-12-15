@@ -31,6 +31,9 @@ type SaveOptions struct {
 	StoredAgents map[string]AgentConfig
 }
 
+// AnalysisAgentKey is the setting of the agent of the background inbox turns.
+const AnalysisAgentKey = "inbox.analysis_agent"
+
 // ReservedTokenPrefix starts the run tokens of the short-lived agents; the MCP token of the settings must not.
 const ReservedTokenPrefix = "telebrain-run-"
 
@@ -81,6 +84,11 @@ func (config Config) ValidateForSave(options SaveOptions) []FieldError {
 	}
 	if err := config.validateStructure(); err != nil {
 		check("general", true, err.Error())
+	}
+	if name := strings.TrimSpace(config.Inbox.AnalysisAgent); name != "" {
+		agent, exists := config.Agents[name]
+		check(AnalysisAgentKey, !exists, fmt.Sprintf("分析用的 agent %q 在 agents 裡找不到", name))
+		check(AnalysisAgentKey, exists && !agent.Enabled, fmt.Sprintf("分析用的 agent %q 已停用", name))
 	}
 	errors = append(errors, config.checkProviders()...)
 	errors = append(errors, config.checkModelValues()...)
