@@ -24,7 +24,7 @@ type AdviceAnalyzer interface {
 	ReevaluateGroup(ctx context.Context, input string, levels map[int64]domain.ReevalLevel, today string, photos []domain.PromptPhoto, habits ...string) (string, error)
 }
 
-// AgentAdviceAnalyzer runs every turn as an isolated session of the agent the brain runs on: a new session in a
+// AgentAdviceAnalyzer runs every turn as an isolated session of the analysis agent of the inbox: a new session in a
 // temporary directory, no MCP server and every permission refused except reading the photos of the turn. The turns
 // carry untrusted chat text, so the agent must pass domain.RequireAnalysis.
 type AgentAdviceAnalyzer struct {

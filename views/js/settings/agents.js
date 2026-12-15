@@ -106,17 +106,20 @@ function addAgentRow(name, agent, isNew) {
   const syncHomeId = () => { homeInput.id = 'f-agents.' + nameInput.value.trim() + '.home_dir'; };
   nameInput.value = initialName;
   syncHomeId();
-  // 大腦用的是這一列時，改名後大腦下拉跟著新名稱
+  // 大腦或收件匣分析用的是這一列時，改名後下拉跟著新名稱
   let followsBrain = false;
+  let followsAnalysis = false;
   nameInput.addEventListener('focus', () => {
     const current = nameInput.value.trim();
-    followsBrain = current !== '' && el('f-brain.agent').value === current
-      && agentRows().every(other => other === row || other.querySelector('[data-f="name"]').value.trim() !== current);
+    const unique = current !== '' && agentRows().every(other => other === row || other.querySelector('[data-f="name"]').value.trim() !== current);
+    followsBrain = unique && el('f-brain.agent').value === current;
+    followsAnalysis = unique && el('f-inbox.analysis_agent').value === current;
   });
   nameInput.addEventListener('input', () => {
     syncHomeId();
     const current = nameInput.value.trim();
     if (followsBrain && current) setBrainAgent(current);
+    if (followsAnalysis && current) setAnalysisAgent(current);
   });
 
   effortInput.value = agent.effort || '';
@@ -214,19 +217,21 @@ function agentRowKind(row) {
   return providerById(row.querySelector('[data-f=provider]').value)?.kind || '';
 }
 
-// 大腦的「預設 Agent」下拉列出表單裡有名稱的 agent；selected 不在其中時仍列出並標示未設定。清單同時標出它。
-function setBrainAgent(selected) {
-  const select = el('f-brain.agent');
-  const wanted = selected || '';
+// 表單裡有名稱的 agent，每個一項 [名稱, 顯示文字]。
+function agentOptions() {
   const options = [];
   for (const row of agentRows()) {
     const name = row.querySelector('[data-f=name]').value.trim();
-    row.listItem.querySelector('.agent-badge').hidden = !name || name !== wanted;
     if (!name || options.some(option => option[0] === name)) continue;
     const provider = providerById(row.querySelector('[data-f=provider]').value);
     const disabled = row.querySelector('[data-f=enabled]').checked ? '' : '，停用';
     options.push([name, `${name}（${provider?.name || '不存在的 Provider'}${disabled}）`]);
   }
+  return options;
+}
+
+// 把 options 畫進 select 並選 wanted；wanted 不在其中時仍列出並標示未設定。
+function fillAgentSelect(select, options, wanted) {
   if (!options.some(option => option[0] === wanted)) options.push([wanted, wanted ? wanted + '（未設定）' : '（未設定）']);
   const key = JSON.stringify(options);
   if (select.dataset.key !== key) {
@@ -234,6 +239,21 @@ function setBrainAgent(selected) {
     select.replaceChildren(...options.map(([value, text]) => new Option(text, value)));
   }
   if (select.value !== wanted) select.value = wanted;
+}
+
+// 大腦的「預設 Agent」下拉列出表單裡有名稱的 agent；selected 不在其中時仍列出並標示未設定。清單同時標出它。
+function setBrainAgent(selected) {
+  const wanted = selected || '';
+  for (const row of agentRows()) {
+    const name = row.querySelector('[data-f=name]').value.trim();
+    row.listItem.querySelector('.agent-badge').hidden = !name || name !== wanted;
+  }
+  fillAgentSelect(el('f-brain.agent'), agentOptions(), wanted);
+}
+
+// 收件匣「分析用的 Agent」下拉：第一項是空值「跟助理相同」，其後是表單裡有名稱的 agent。
+function setAnalysisAgent(selected) {
+  fillAgentSelect(el('f-inbox.analysis_agent'), [['', '跟助理相同'], ...agentOptions()], selected || '');
 }
 
 el('f-brain.agent').addEventListener('change', event => {

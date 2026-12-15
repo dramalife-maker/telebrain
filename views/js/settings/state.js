@@ -7,7 +7,7 @@ function configSnapshot(config) {
 }
 const settingsPendingGroups = new Set();
 // 儲存即生效的設定路徑：不算進套用時要重啟的變更。必須與 application/settings/command 不標待套用的設定一致。
-const SETTINGS_LIVE_PATHS = new Set(['inbox.show_tab']);
+const SETTINGS_LIVE_PATHS = new Set(['inbox.show_tab', 'inbox.analysis_agent']);
 // 變更裡要套用（重啟）才生效的路徑。
 function settingsRestartPaths(changes) {
   return changes.filter(path => !SETTINGS_LIVE_PATHS.has(path));
@@ -37,6 +37,7 @@ function settingsChanges() {
 function updateSettingsState() {
   // agent 的新增、改名與停用要反映在大腦下拉
   if (typeof setBrainAgent === 'function' && el('f-brain.agent').options.length) setBrainAgent(val('f-brain.agent'));
+  if (typeof setAnalysisAgent === 'function' && el('f-inbox.analysis_agent').options.length) setAnalysisAgent(val('f-inbox.analysis_agent'));
   const changes = settingsChanges();
   const dirty = changes.length > 0;
   const state = el('settings-state');

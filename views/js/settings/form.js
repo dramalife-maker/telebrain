@@ -75,6 +75,7 @@ function collectFields() {
     inbox: {
       digest_times: val('f-inbox.digest_times').split(',').map(s => s.trim()).filter(Boolean),
       owner_aliases: val('f-inbox.owner_aliases').split(/[,，、]/).map(s => s.trim()).filter(Boolean),
+      analysis_agent: val('f-inbox.analysis_agent'),
       raw_retention_days: num('f-inbox.raw_retention_days'),
       summary_retention_days: num('f-inbox.summary_retention_days'),
       processed_retention_days: num('f-inbox.processed_retention_days'),
@@ -137,6 +138,7 @@ function fillForm(config) {
   const agents = config.agents || {};
   Object.keys(agents).forEach(name => addAgentRow(name, agents[name]));
   setBrainAgent(brainAgentName);
+  setAnalysisAgent((config.inbox && config.inbox.analysis_agent) || '');
   if (typeof showAgentCreatedNote === 'function') showAgentCreatedNote('');
   if (typeof filterAgentRows === 'function') filterAgentRows();
   restoreAgentSelection();

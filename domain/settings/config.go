@@ -188,6 +188,17 @@ type InboxConfig struct {
 	ShowTab bool `json:"show_tab"`
 	// OwnerAliases are the names others call the owner, as NormalizeOwnerAliases leaves them.
 	OwnerAliases []string `json:"owner_aliases"`
+	// AnalysisAgent is the agent of the background inbox turns (digest classification, advice analysis and
+	// re-evaluation, habit learning); blank is the brain agent.
+	AnalysisAgent string `json:"analysis_agent"`
+}
+
+// AnalysisAgentName is the agent the background inbox turns run on: inbox.analysis_agent, else brain.agent.
+func (config Config) AnalysisAgentName() string {
+	if name := strings.TrimSpace(config.Inbox.AnalysisAgent); name != "" {
+		return name
+	}
+	return config.Brain.Agent
 }
 
 // Limits of the owner aliases, the lengths in characters.

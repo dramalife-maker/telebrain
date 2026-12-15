@@ -43,7 +43,7 @@ type StartResponse struct {
 }
 
 // SaveConfigRequest is the body of PUT /settings/api/config. HasHeartbeat, HasAdviceEnabled, HasShowTab, HasTodoSync,
-// HasMiniApp, HasMCPGateway and HasDisplayName tell whether the body carried those fields; the read-only "defaults"
+// HasAnalysisAgent, HasMiniApp, HasMCPGateway and HasDisplayName tell whether the body carried those fields; the read-only "defaults"
 // key is ignored.
 type SaveConfigRequest struct {
 	Config           settingsdomain.Config
@@ -55,6 +55,7 @@ type SaveConfigRequest struct {
 	HasHabitLearning bool
 	HasCoworkerBot   bool
 	HasOwnerAliases  bool
+	HasAnalysisAgent bool
 	HasMiniApp       bool
 	HasMCPGateway    bool
 	HasDisplayName   bool
@@ -78,6 +79,7 @@ func (request *SaveConfigRequest) UnmarshalJSON(data []byte) error {
 			_, decoded.HasAdviceEnabled = inboxFields["advice_enabled"]
 			_, decoded.HasShowTab = inboxFields["show_tab"]
 			_, decoded.HasOwnerAliases = inboxFields["owner_aliases"]
+			_, decoded.HasAnalysisAgent = inboxFields["analysis_agent"]
 		}
 	}
 

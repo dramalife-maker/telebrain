@@ -52,18 +52,27 @@ func MatchAgents(stored, next map[string]AgentConfig) map[string]string {
 	return matched
 }
 
-// FollowRenamedBrain points a brain.agent that still names a renamed agent at its new name. A brain.agent that names an
-// agent of the configuration stays.
+// FollowRenamedBrain points a brain.agent and an inbox.analysis_agent that still name a renamed agent at its new name. A
+// name of an agent of the configuration, and a blank inbox.analysis_agent, stay.
 func (config *Config) FollowRenamedBrain(stored map[string]AgentConfig) {
-	if _, exists := config.Agents[config.Brain.Agent]; exists {
-		return
+	config.Brain.Agent = config.followRenamed(stored, config.Brain.Agent)
+	if strings.TrimSpace(config.Inbox.AnalysisAgent) != "" {
+		config.Inbox.AnalysisAgent = config.followRenamed(stored, config.Inbox.AnalysisAgent)
+	}
+}
+
+// followRenamed is the new name of the stored agent current names, or current when it names an agent of the
+// configuration or no renamed one.
+func (config *Config) followRenamed(stored map[string]AgentConfig, current string) string {
+	if _, exists := config.Agents[current]; exists {
+		return current
 	}
 	for name, storedName := range MatchAgents(stored, config.Agents) {
-		if storedName == config.Brain.Agent {
-			config.Brain.Agent = name
-			return
+		if storedName == current {
+			return name
 		}
 	}
+	return current
 }
 
 // checkAgentHomes refuses a changed home that is not an absolute path of an existing folder.
