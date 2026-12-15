@@ -819,7 +819,7 @@ func (repository *InboxAdviceRepository) SetKind(ctx context.Context, id int64, 
 // Restore implements inbox.AdviceRepository.
 func (repository *InboxAdviceRepository) Restore(ctx context.Context, id int64, now time.Time) error {
 	changed, err := repository.decided(ctx, id, inbox.DecisionRestore, now, func(tx *gorm.DB) (any, error) {
-		reason, err := latestDismissReason(tx, id)
+		reason, err := dismissedReason(tx, id)
 		return reasonDetail(reason), err
 	}, `UPDATE inbox_advice_batches SET dismissed_at = NULL, updated_at = ?
 		WHERE id = ? AND status = 'sent' AND dismissed_at IS NOT NULL AND resolved_at IS NULL`, stamp(now), id)

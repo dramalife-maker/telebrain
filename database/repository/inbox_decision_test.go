@@ -363,3 +363,31 @@ func Test_Decisions_SinceLeavesOutHandledAndUnknownDismissals(t *testing.T) {
 		t.Fatalf("err %v, decisions %v", err, got)
 	}
 }
+
+// Feature: 記錄擁有者對建議的決定
+//
+//	Scenario: 還原只帶它所還原的那次略過的原因；記下來收起的建議再還原沒有原因
+//	  Given 一張已送出的知會建議
+//	  When 標為不需要後還原，再記下來（收起建議），然後還原
+//	  Then 第一次還原是 {"reason":"not_needed"}，第二次還原沒有 detail
+//
+// spectra-scenario: habit-learning / Restore carries the reason it undoes
+// spectra-scenario: habit-learning / Restore after a memory has no reason
+func Test_Decisions_RestoreAfterAMemoHasNoReason(t *testing.T) {
+	fixture := newDecisionFixture(t)
+	id := fixture.sent(t, 1, decisionFYI)
+	notNeeded := inbox.DismissNotNeeded
+
+	dismissErr := fixture.advice.Dismiss(fixture.ctx, id, &notNeeded, adviceNow)
+	firstErr := fixture.advice.Restore(fixture.ctx, id, adviceNow.Add(time.Minute))
+	saved, memoErr := fixture.advice.SaveMemo(fixture.ctx, id, inbox.MemoSave{Memo: inbox.AdviceMemo{Title: "t", Content: "c"}}, adviceNow.Add(2*time.Minute))
+	secondErr := fixture.advice.Restore(fixture.ctx, id, adviceNow.Add(3*time.Minute))
+
+	want := []string{
+		line(id, "dismiss", `{"reason":"not_needed"}`), line(id, "restore", `{"reason":"not_needed"}`),
+		line(id, "memo", fmt.Sprintf(`{"memory_id":%d}`, saved.MemoryID)), line(id, "restore", "-"),
+	}
+	if errs := []error{dismissErr, firstErr, memoErr, secondErr}; slices.ContainsFunc(errs, func(err error) bool { return err != nil }) || !saved.Dismissed || !slices.Equal(fixture.records(t), want) {
+		t.Fatalf("errors %v, saved %+v, records %v", errs, saved, fixture.records(t))
+	}
+}

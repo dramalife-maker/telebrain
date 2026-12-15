@@ -141,7 +141,7 @@ func Test_Buttons_AdviceAddOutcomes(t *testing.T) {
 //	Scenario: 按鈕必須按在該建議的主場通知上；狀態鈕只回報目前狀態，不加入待辦（go-inbox-advice: Telegram add-to-todo from the Advice notice）
 //	  Given 建議 5 的通知是訊息 77；已加入、尚未加入、已結案與不存在的建議的狀態鈕
 //	  When 在別的訊息（78）上按 advice:add:5；按 advice:done:5（已加入／尚未／已結案）與 advice:done:9（不存在）
-//	  Then 別的訊息回「這個按鈕已失效」且不呼叫加入待辦；已加入回「已加入待辦 T-7」；尚未回「尚未加入待辦」並還原加入鈕；已結案回「狀態不符」鍵盤清空；不存在的建議沒有主場通知可比對，回「這個按鈕已失效」；加入待辦從未被呼叫
+//	  Then 別的訊息回「這個按鈕已失效」且不呼叫加入待辦；已加入回「已加入待辦 T-7」；尚未回「尚未加入待辦」並還原加入鈕；已結案回「這則建議已結案」鍵盤清空；不存在的建議沒有主場通知可比對，回「這個按鈕已失效」；加入待辦從未被呼叫
 func Test_Buttons_AdviceNoticeMatchAndStatusButton(t *testing.T) {
 	ref := "7"
 	resolved := at("2026-11-22 14:00:00")
@@ -158,7 +158,7 @@ func Test_Buttons_AdviceNoticeMatchAndStatusButton(t *testing.T) {
 	adviceButtons(accept, closed).Handle(t.Context(), bot, buttonAllowlist, pressQuery("advice:done:5", 42))
 	adviceButtons(accept, sentAdvice(&ref)).Handle(t.Context(), bot, buttonAllowlist, pressQuery("advice:done:9", 42))
 
-	want := []string{"這個按鈕已失效", "已加入待辦 T-7", "尚未加入待辦", "狀態不符", "這個按鈕已失效"}
+	want := []string{"這個按鈕已失效", "已加入待辦 T-7", "尚未加入待辦", "這則建議已結案", "這個按鈕已失效"}
 	if len(accept.calls) != 0 || len(bot.answers) != len(want) {
 		t.Fatalf("calls %v, answers %v", accept.calls, bot.answers)
 	}
@@ -262,5 +262,69 @@ func Test_Buttons_AdviceDismissWithAReason(t *testing.T) {
 	}
 	if len(bot.keyboards) != 5 || slices.ContainsFunc(bot.keyboards, func(keyboard telegram.InlineKeyboardMarkup) bool { return len(keyboard.InlineKeyboard) != 0 }) {
 		t.Fatalf("keyboards = %+v", bot.keyboards)
+	}
+}
+
+// Feature: 建議通知按鈕
+//
+//	Scenario: 已略過或已結案的建議按加入待辦，回答與已處理／不需要相同並移除鍵盤，不呼叫加入待辦；加入時才變成已略過的建議也一樣
+//	  Given 建議 5 已略過；另一份已結案；第三份按下時還開著，但加入待辦回狀態不符，之後讀到已略過
+//	  When 各按 advice:add:5
+//	  Then 依序回「這則建議已略過」「這則建議已結案」「這則建議已略過」，每次鍵盤都清空；加入待辦只在第三次被呼叫
+//
+// spectra-scenario: inbox-proactive-advice / Add on a dismissed advice
+func Test_Buttons_AdviceAddOnAClosedAdvice(t *testing.T) {
+	stamp := at("2026-11-22 14:00:00")
+	dismissed, resolved := sentAdvice(nil), sentAdvice(nil)
+	dismissed.DismissedAt, resolved.ResolvedAt = &stamp, &stamp
+	accept := &adviceAcceptFake{}
+	closing := &adviceAcceptFake{result: command.AdviceAccepted{Outcome: command.AdviceInvalidState}}
+	bot := &botFake{}
+
+	adviceButtons(accept, dismissed).Handle(t.Context(), bot, buttonAllowlist, pressQuery("advice:add:5", 42))
+	adviceButtons(accept, resolved).Handle(t.Context(), bot, buttonAllowlist, pressQuery("advice:add:5", 42))
+	closingButtons := adviceButtons(closing, sentAdvice(nil))
+	closingButtons.Advice = &closingReaderFake{first: sentAdvice(nil), then: dismissed}
+	closingButtons.Handle(t.Context(), bot, buttonAllowlist, pressQuery("advice:add:5", 42))
+
+	want := []string{"這則建議已略過", "這則建議已結案", "這則建議已略過"}
+	if !slices.Equal(bot.answers, want) || len(accept.calls) != 0 || len(closing.calls) != 1 {
+		t.Fatalf("answers %v, calls %v %v", bot.answers, accept.calls, closing.calls)
+	}
+	if len(bot.keyboards) != 3 || slices.ContainsFunc(bot.keyboards, func(keyboard telegram.InlineKeyboardMarkup) bool { return len(keyboard.InlineKeyboard) != 0 }) {
+		t.Fatalf("keyboards = %+v", bot.keyboards)
+	}
+}
+
+// closingReaderFake reads first on the first Get and then on every later one.
+type closingReaderFake struct {
+	first, then domain.AdviceBatch
+	reads       int
+}
+
+func (fake *closingReaderFake) Get(context.Context, int64) (domain.AdviceBatch, error) {
+	fake.reads++
+	if fake.reads == 1 {
+		return fake.first, nil
+	}
+	return fake.then, nil
+}
+
+// Feature: 建議通知按鈕
+//
+//	Scenario: 來源正在加入待辦時按不需要，回「正在加入，請稍候」，鍵盤不變
+//	  Given 開著的建議 5，略過處理器回 ErrProcessing
+//	  When 按 advice:not_needed:5
+//	  Then 回「正在加入，請稍候」，沒有改鍵盤
+//
+// spectra-scenario: inbox-proactive-advice / Dismiss while the source is being added
+func Test_Buttons_AdviceDismissWhileAdding(t *testing.T) {
+	buttons, bot := adviceButtons(&adviceAcceptFake{}, sentAdvice(nil)), &botFake{}
+	buttons.AdviceDismiss = &adviceDismissFake{err: domain.ErrProcessing}
+
+	buttons.Handle(t.Context(), bot, buttonAllowlist, pressQuery("advice:not_needed:5", 42))
+
+	if !slices.Equal(bot.answers, []string{"正在加入，請稍候"}) || len(bot.keyboards) != 0 {
+		t.Fatalf("answers %v, keyboards %+v", bot.answers, bot.keyboards)
 	}
 }

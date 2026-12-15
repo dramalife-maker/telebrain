@@ -196,6 +196,8 @@ func (tools *AdviceTools) AdviceDismiss(ctx context.Context, arguments AdviceDis
 		return fmt.Sprintf("已將建議 %s 標為%s，可在收件匣的「已略過」還原。", entityref.Format(entityref.Advice, arguments.AdviceID), reason.Label())
 	case errors.Is(err, inbox.ErrAdviceInvalidState):
 		return fmt.Sprintf("錯誤：建議 %s 目前無法略過。", entityref.Format(entityref.Advice, arguments.AdviceID))
+	case errors.Is(err, inbox.ErrProcessing):
+		return fmt.Sprintf("錯誤：建議 %s 的來源正在加入待辦，請稍候再試。", entityref.Format(entityref.Advice, arguments.AdviceID))
 	default:
 		return adviceFailure(arguments.AdviceID, err)
 	}

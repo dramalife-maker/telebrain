@@ -134,8 +134,8 @@ func newFixture(t *testing.T) *fixture {
 		command.NewDismissCandidate(f.repository, clock),
 		command.NewRestoreCandidate(f.repository, clock),
 		command.NewAcceptAdvice(f.advice, f.repository, recordsFake{}, add, clock),
-		command.NewDismissAdvice(f.advice, clock),
-		command.NewRestoreAdvice(f.advice, clock),
+		command.NewDismissAdvice(f.advice, f.repository, clock),
+		command.NewRestoreAdvice(f.advice, nil, clock),
 		f.thread,
 		command.NewSendAdviceMessage(f.advice, f.port, clock),
 		command.NewAdoptAdviceDraft(f.advice, &services.AdviceRunner{}, clock),
@@ -910,5 +910,35 @@ func Test_DismissAdvice_Reason(t *testing.T) {
 	if handledStatus != 200 || plainStatus != 200 || laterStatus != 400 || laterBody["error"] != "無效的請求內容" || brokenStatus != 400 ||
 		brokenBody["error"] != "無效的請求內容" || err != nil || stored.DismissedAt != nil || !slices.Equal(records, want) {
 		t.Fatalf("status %d %d %d %v %d %v, records %v, refused %+v %v", handledStatus, plainStatus, laterStatus, laterBody, brokenStatus, brokenBody, records, stored.DismissedAt, err)
+	}
+}
+
+// Feature: 收件匣 API
+//
+//	Scenario: 來源訊息正在加入待辦時略過建議回 409，建議仍開著也沒有略過紀錄
+//	  Given 已送出的建議，它的來源訊息 7 的候選正被加入待辦（已認領）
+//	  When 帶 {"reason":"not_needed"} 略過
+//	  Then 409「處理中」，建議沒有略過，沒有 dismiss 紀錄
+//
+// spectra-scenario: inbox-http-api / Dismiss while its source is being added
+func Test_DismissAdvice_WhileItsSourceIsBeingAdded(t *testing.T) {
+	f := newFixture(t)
+	id := f.sentAdvice(t)
+	f.seed(t, f.now, 7)
+	candidate, err := f.repository.FindByKey(t.Context(), -100777, "42", 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.repository.Claim(t.Context(), candidate.ID, f.now); err != nil {
+		t.Fatal(err)
+	}
+
+	status, body := f.callWith(t, http.MethodPost, "/api/inbox/advice/"+itoa(id)+"/dismiss", `{"reason":"not_needed"}`)
+
+	var records int64
+	countErr := f.db.Raw(`SELECT count(*) FROM inbox_owner_decisions WHERE action = 'dismiss'`).Scan(&records).Error
+	stored, getErr := f.advice.Get(t.Context(), id)
+	if status != http.StatusConflict || body["error"] != "處理中" || countErr != nil || getErr != nil || stored.DismissedAt != nil || records != 0 {
+		t.Fatalf("status %d %v, records %d %v, dismissed %v %v", status, body, records, countErr, stored.DismissedAt, getErr)
 	}
 }

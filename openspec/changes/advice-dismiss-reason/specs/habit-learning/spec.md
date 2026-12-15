@@ -2,7 +2,7 @@
 
 ### Requirement: Owner decisions on Advice are recorded
 
-While the system runs, each of these owner actions on an Advice SHALL be recorded in the same transaction as the action, with the Advice id, the action and the time: dismiss (with its reason, `handled` or `not_needed`, when the dismissal carried one), restore (with the reason of the newest dismissal of that Advice, when it has one), change of kind (with the old and new kind), add to todos (with the todo reference), save a memory (with the memory id), a manual send that was sent (with the draft it started from and the sent text, each cut to 500 characters), and an answer to a question (with the question and answer, each cut to 300 characters). A dismissal without a reason, and every dismissal recorded before reasons existed, SHALL be treated as reason unknown. Automatic sends, closes by re-evaluation and closes by a linked todo SHALL NOT be recorded. Records older than 30 days SHALL be deleted by the existing cleanup.
+While the system runs, each of these owner actions on an Advice SHALL be recorded in the same transaction as the action, with the Advice id, the action and the time: dismiss (with its reason, `handled` or `not_needed`, when the dismissal carried one), restore (with the reason of the dismissal it undoes, when that dismissal carried one: the newest dismiss, restore or save-a-memory record of that Advice, when that record is a dismissal), change of kind (with the old and new kind), add to todos (with the todo reference), save a memory (with the memory id), a manual send that was sent (with the draft it started from and the sent text, each cut to 500 characters), and an answer to a question (with the question and answer, each cut to 300 characters). A dismissal without a reason, and every dismissal recorded before reasons existed, SHALL be treated as reason unknown. Automatic sends, closes by re-evaluation and closes by a linked todo SHALL NOT be recorded. Records older than 30 days SHALL be deleted by the existing cleanup.
 
 #### Scenario: Dismiss is recorded
 
@@ -19,6 +19,12 @@ While the system runs, each of these owner actions on an Advice SHALL be recorde
 - **GIVEN** Advice 20 was marked `不需要`
 - **WHEN** the owner restores Advice 20
 - **THEN** the `restore` record for Advice 20 carries the reason `not_needed`
+
+#### Scenario: Restore after a memory has no reason
+
+- **GIVEN** Advice 20 was marked `不需要`, restored, and a memory was then saved from it, which dismissed it again
+- **WHEN** the owner restores Advice 20
+- **THEN** the second `restore` record for Advice 20 has no reason
 
 #### Scenario: Dismiss without a reason
 

@@ -35,6 +35,7 @@ const (
 type AdviceChat interface {
 	SendInlineKeyboard(ctx context.Context, chatID int64, threadID *int64, text string, keyboard telegram.InlineKeyboardMarkup) (int64, error)
 	EditMessageText(ctx context.Context, chatID, messageID int64, text string, keyboard telegram.InlineKeyboardMarkup) error
+	EditReplyMarkup(ctx context.Context, chatID, messageID int64, keyboard telegram.InlineKeyboardMarkup) error
 	SendReply(ctx context.Context, chatID int64, threadID *int64, replyTo int64, text string) (int64, error)
 }
 

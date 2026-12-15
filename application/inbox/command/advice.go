@@ -157,19 +157,44 @@ func (command *AcceptAdvice) adopt(ctx context.Context, id int64, source inbox.S
 
 // DismissAdvice sets an open advice aside.
 type DismissAdvice struct {
-	advice inbox.AdviceRepository
-	now    func() time.Time
+	advice     inbox.AdviceRepository
+	candidates inbox.CandidateRepository
+	now        func() time.Time
 }
 
 // NewDismissAdvice creates the command.
-func NewDismissAdvice(advice inbox.AdviceRepository, now func() time.Time) *DismissAdvice {
-	return &DismissAdvice{advice: advice, now: now}
+func NewDismissAdvice(advice inbox.AdviceRepository, candidates inbox.CandidateRepository, now func() time.Time) *DismissAdvice {
+	return &DismissAdvice{advice: advice, candidates: candidates, now: now}
 }
 
-// Handle dismisses the advice with reason, nil for reason unknown; inbox.ErrAdviceNotFound or
-// inbox.ErrAdviceInvalidState otherwise.
+// Handle dismisses the advice with reason, nil for reason unknown; inbox.ErrProcessing while an add of its source is in
+// progress, inbox.ErrAdviceNotFound or inbox.ErrAdviceInvalidState otherwise.
 func (command *DismissAdvice) Handle(ctx context.Context, id int64, reason *inbox.DismissReason) error {
-	return command.advice.Dismiss(ctx, id, reason, command.now())
+	now := command.now()
+	adding, err := command.sourceAdding(ctx, id, now)
+	if err != nil {
+		return err
+	}
+	if adding {
+		return inbox.ErrProcessing
+	}
+	return command.advice.Dismiss(ctx, id, reason, now)
+}
+
+// sourceAdding is true while an add holds the candidate of the newest inbound message the advice owns.
+func (command *DismissAdvice) sourceAdding(ctx context.Context, id int64, now time.Time) (bool, error) {
+	source, owned, err := command.advice.LatestOwnedInbound(ctx, id)
+	if err != nil || !owned {
+		return false, err
+	}
+	candidate, err := command.candidates.FindByKey(ctx, source.ChatID, source.ThreadKey, source.MessageID)
+	if errors.Is(err, inbox.ErrCandidateNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return candidate.Adding(now), nil
 }
 
 // SetAdviceKind changes whether an open advice is an action or information.
@@ -193,16 +218,35 @@ func (command *SetAdviceKind) Handle(ctx context.Context, id int64, kind inbox.A
 
 // RestoreAdvice brings a dismissed advice back.
 type RestoreAdvice struct {
-	advice inbox.AdviceRepository
-	now    func() time.Time
+	advice    inbox.AdviceRepository
+	keyboards AdviceKeyboards
+	now       func() time.Time
 }
 
-// NewRestoreAdvice creates the command.
-func NewRestoreAdvice(advice inbox.AdviceRepository, now func() time.Time) *RestoreAdvice {
-	return &RestoreAdvice{advice: advice, now: now}
+// AdviceKeyboards puts back the keyboard under the delivered notice of an advice; a failure is its own to log.
+type AdviceKeyboards interface {
+	RestoreKeyboard(ctx context.Context, batch inbox.AdviceBatch)
 }
 
-// Handle restores the advice; inbox.ErrAdviceNotFound or inbox.ErrAdviceInvalidState otherwise.
+// NewRestoreAdvice creates the command; keyboards may be nil.
+func NewRestoreAdvice(advice inbox.AdviceRepository, keyboards AdviceKeyboards, now func() time.Time) *RestoreAdvice {
+	return &RestoreAdvice{advice: advice, keyboards: keyboards, now: now}
+}
+
+// Handle restores the advice and puts the keyboard of its notice back; inbox.ErrAdviceNotFound or
+// inbox.ErrAdviceInvalidState otherwise. A failure to read the restored advice does not fail the restore.
 func (command *RestoreAdvice) Handle(ctx context.Context, id int64) error {
-	return command.advice.Restore(ctx, id, command.now())
+	if err := command.advice.Restore(ctx, id, command.now()); err != nil {
+		return err
+	}
+	if command.keyboards == nil {
+		return nil
+	}
+	batch, err := command.advice.Get(ctx, id)
+	if err != nil {
+		slog.ErrorContext(ctx, "inbox advice restored but could not be read for its notice", "advice", id, "error", err)
+		return nil
+	}
+	command.keyboards.RestoreKeyboard(ctx, batch)
+	return nil
 }

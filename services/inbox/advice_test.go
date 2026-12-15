@@ -121,6 +121,7 @@ type adviceChat struct {
 	sent    []sentNotice
 	edits   []sentNotice
 	replies []sentNotice
+	markups []sentNotice
 	failure error
 	// editFailure is what every edit answers; the edit is recorded either way.
 	editFailure error
@@ -142,6 +143,19 @@ func (chat *adviceChat) EditMessageText(_ context.Context, chatID, messageID int
 	defer chat.mutex.Unlock()
 	chat.edits = append(chat.edits, sentNotice{chatID: chatID, id: messageID, text: text, keyboard: keyboard})
 	return chat.editFailure
+}
+
+func (chat *adviceChat) EditReplyMarkup(_ context.Context, chatID, messageID int64, keyboard telegram.InlineKeyboardMarkup) error {
+	chat.mutex.Lock()
+	defer chat.mutex.Unlock()
+	chat.markups = append(chat.markups, sentNotice{chatID: chatID, id: messageID, keyboard: keyboard})
+	return chat.editFailure
+}
+
+func (chat *adviceChat) keyboards() []sentNotice {
+	chat.mutex.Lock()
+	defer chat.mutex.Unlock()
+	return append([]sentNotice(nil), chat.markups...)
 }
 
 func (chat *adviceChat) SendReply(_ context.Context, chatID int64, threadID *int64, replyTo int64, text string) (int64, error) {

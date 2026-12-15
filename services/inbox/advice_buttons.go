@@ -114,9 +114,17 @@ func (buttons *Buttons) adviceReply(ctx context.Context, query telegram.Callback
 	if reason := domain.DismissReason(action); reason.Valid() {
 		return buttons.dismissReply(ctx, batch, reason)
 	}
+	if !batch.Open() {
+		return adviceClosedReply(batch)
+	}
 	accepted, err := buttons.AdviceAccept.Handle(ctx, id)
 	if err != nil {
 		return adviceFailure(ctx, id, err)
+	}
+	if accepted.Outcome == command.AdviceInvalidState {
+		if current, readErr := buttons.Advice.Get(ctx, id); readErr == nil && !current.Open() {
+			return adviceClosedReply(current)
+		}
 	}
 	return adviceAcceptReply(ctx, id, accepted)
 }
@@ -135,6 +143,8 @@ func (buttons *Buttons) dismissReply(ctx context.Context, batch domain.AdviceBat
 	switch {
 	case err == nil:
 		return adviceReply{text: "已標為" + reason.Label(), keyboard: cleared}
+	case errors.Is(err, domain.ErrProcessing):
+		return adviceReply{text: answerAdding}
 	case errors.Is(err, domain.ErrAdviceNotFound):
 		return adviceReply{text: answerNoAdvice, keyboard: cleared}
 	case errors.Is(err, domain.ErrAdviceInvalidState):
@@ -164,7 +174,7 @@ func adviceClosedReply(batch domain.AdviceBatch) adviceReply {
 func adviceStatus(batch domain.AdviceBatch) adviceReply {
 	switch {
 	case !batch.Open():
-		return adviceAcceptReply(context.Background(), batch.ID, command.AdviceAccepted{Outcome: command.AdviceInvalidState})
+		return adviceClosedReply(batch)
 	case batch.HasTodo():
 		return adviceAcceptReply(context.Background(), batch.ID, command.AdviceAccepted{Outcome: command.AdviceAlreadyAdded, Ref: domain.TodoLabel(batch.TodoIDs)})
 	default:

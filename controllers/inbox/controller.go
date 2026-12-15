@@ -453,6 +453,8 @@ func (controller *Controller) adviceAction(req *handler.EmptyRequest, act func(c
 		return refuse(ctx, fiber.StatusNotFound, textAdviceNotFound)
 	case errors.Is(err, domain.ErrAdviceInvalidState):
 		return refuse(ctx, fiber.StatusBadRequest, textAdviceState)
+	case errors.Is(err, domain.ErrProcessing):
+		return refuse(ctx, fiber.StatusConflict, textProcessing)
 	default:
 		return refuse(ctx, fiber.StatusInternalServerError, err.Error())
 	}
