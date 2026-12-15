@@ -21,7 +21,7 @@ func Test_ListRecentlyDismissed_WindowAndOrder(t *testing.T) {
 	now := adviceNow.Add(48 * time.Hour)
 	dismiss := func(message int64, ago time.Duration) int64 {
 		id := sentBatch(ctx, t, advice, message, 900+message)
-		if err := advice.Dismiss(ctx, id, now.Add(-ago)); err != nil {
+		if err := advice.Dismiss(ctx, id, nil, now.Add(-ago)); err != nil {
 			t.Fatal(err)
 		}
 		return id
@@ -64,7 +64,7 @@ func Test_ListRecentlyDismissed_AtMostTen(t *testing.T) {
 	var ids []int64
 	for message := int64(1); message <= 12; message++ {
 		id := sentBatch(ctx, t, advice, message, 900+message)
-		if err := advice.Dismiss(ctx, id, now.Add(-time.Duration(message)*time.Hour)); err != nil {
+		if err := advice.Dismiss(ctx, id, nil, now.Add(-time.Duration(message)*time.Hour)); err != nil {
 			t.Fatal(err)
 		}
 		ids = append(ids, id)

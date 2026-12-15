@@ -23,9 +23,9 @@ type AdviceDraftAdopter interface {
 	Handle(ctx context.Context, id int64) error
 }
 
-// AdviceDismisser sets an advice aside.
+// AdviceDismisser sets an advice aside with a reason.
 type AdviceDismisser interface {
-	Handle(ctx context.Context, id int64) error
+	Handle(ctx context.Context, id int64, reason *inbox.DismissReason) error
 }
 
 // AdviceReader reads one advice.
@@ -77,7 +77,7 @@ type AdviceMemoArguments struct {
 	ExpiresAt string `json:"expires_at"`
 }
 
-// AdviceArguments are the arguments of inbox_advice_get, inbox_advice_adopt_draft and inbox_advice_dismiss.
+// AdviceArguments are the arguments of inbox_advice_get and inbox_advice_adopt_draft.
 type AdviceArguments struct {
 	AdviceID int64 `json:"advice_id"`
 }
@@ -178,14 +178,26 @@ func (tools *AdviceTools) AdviceAdoptDraft(ctx context.Context, arguments Advice
 	return fmt.Sprintf("已採用建議 %s 的新草稿。", entityref.Format(entityref.Advice, arguments.AdviceID))
 }
 
+// AdviceDismissArguments are the arguments of inbox_advice_dismiss.
+type AdviceDismissArguments struct {
+	AdviceID int64  `json:"advice_id"`
+	Reason   string `json:"reason"`
+}
+
 // AdviceDismiss is inbox_advice_dismiss.
-func (tools *AdviceTools) AdviceDismiss(ctx context.Context, arguments AdviceArguments) string {
-	err := tools.Dismiss.Handle(ctx, arguments.AdviceID)
+func (tools *AdviceTools) AdviceDismiss(ctx context.Context, arguments AdviceDismissArguments) string {
+	reason := inbox.DismissReason(arguments.Reason)
+	if !reason.Valid() {
+		return "錯誤：請指定 reason：handled（已處理）或 not_needed（不需要）。"
+	}
+	err := tools.Dismiss.Handle(ctx, arguments.AdviceID, &reason)
 	switch {
 	case err == nil:
-		return fmt.Sprintf("已略過建議 %s，可在收件匣的「已略過」還原。", entityref.Format(entityref.Advice, arguments.AdviceID))
+		return fmt.Sprintf("已將建議 %s 標為%s，可在收件匣的「已略過」還原。", entityref.Format(entityref.Advice, arguments.AdviceID), reason.Label())
 	case errors.Is(err, inbox.ErrAdviceInvalidState):
 		return fmt.Sprintf("錯誤：建議 %s 目前無法略過。", entityref.Format(entityref.Advice, arguments.AdviceID))
+	case errors.Is(err, inbox.ErrProcessing):
+		return fmt.Sprintf("錯誤：建議 %s 的來源正在加入待辦，請稍候再試。", entityref.Format(entityref.Advice, arguments.AdviceID))
 	default:
 		return adviceFailure(arguments.AdviceID, err)
 	}

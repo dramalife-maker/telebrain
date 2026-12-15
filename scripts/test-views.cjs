@@ -10081,10 +10081,10 @@ async function check(name, body) {
       const inbox = { ok: true, enabled: true, pending_count: advice.length, candidates: [], advice };
       const fx = await fixture(browser, { inbox, ...extra });
       await fx.page.goto('http://telebrain.test/?view=inbox&section=' + section);
-      await fx.page.locator('#inbox-advice-dismiss').waitFor();
+      await fx.page.locator('#inbox-advice-handled').waitFor();
       return fx;
     };
-    const actionRow = page => page.locator('#inbox-advice-dismiss').evaluate(node => [...node.parentElement.querySelectorAll('button, .inbox-advice-todo')]
+    const actionRow = page => page.locator('#inbox-advice-handled').evaluate(node => [...node.parentElement.querySelectorAll('button, .inbox-advice-todo')]
       .map(child => child.id + (child.classList.contains('inbox-btn-primary') ? ' primary' : '')));
     const memoReply = more => route => route.fulfill({ json: { ok: true, memory_id: 231, ...more } });
 
@@ -10095,12 +10095,12 @@ async function check(name, body) {
       assert.equal(await page.locator('#inbox-list-items [data-section="advice-212"] .inbox-kind').textContent(), '知會');
       assert.equal(await page.locator('#inbox-list-items [data-section="advice-215"] .inbox-kind').count(), 0);
       assert.equal(await page.locator('#inbox-advice-kind').textContent(), '知會');
-      assert.deepEqual(await actionRow(page), ['inbox-advice-memo-save primary', 'inbox-advice-accept', 'inbox-advice-dismiss']);
+      assert.deepEqual(await actionRow(page), ['inbox-advice-memo-save primary', 'inbox-advice-accept', 'inbox-advice-handled', 'inbox-advice-not-needed']);
 
       await page.locator('#inbox-advice-kind').click();
       await page.waitForFunction(() => document.getElementById('inbox-advice-kind').textContent === '待辦');
       assert.deepEqual(calls.at(-1), { path: '/api/inbox/advice/212/kind', method: 'POST', body: { kind: 'action' } });
-      assert.deepEqual(await actionRow(page), ['inbox-advice-accept primary', 'inbox-advice-memo-save', 'inbox-advice-dismiss']);
+      assert.deepEqual(await actionRow(page), ['inbox-advice-accept primary', 'inbox-advice-memo-save', 'inbox-advice-handled', 'inbox-advice-not-needed']);
       assert.equal(await page.locator('#inbox-list-items [data-section="advice-212"] .inbox-kind').count(), 0);
       assert.deepEqual(errors, []);
       await context.close();
@@ -10113,7 +10113,7 @@ async function check(name, body) {
       await page.locator('#inbox-advice-accept').click();
       await page.waitForFunction(() => document.getElementById('inbox-advice-todo'));
       assert.equal(await page.locator('#inbox-advice-kind').textContent(), '待辦');
-      assert.deepEqual(await actionRow(page), ['inbox-advice-todo', 'inbox-advice-memo-save', 'inbox-advice-dismiss']);
+      assert.deepEqual(await actionRow(page), ['inbox-advice-todo', 'inbox-advice-memo-save', 'inbox-advice-handled', 'inbox-advice-not-needed']);
 
       await page.locator('#inbox-advice-memo-save').click();
       await page.locator('.inbox-saved-card').waitFor();
@@ -10247,7 +10247,7 @@ async function check(name, body) {
       assert.equal(await card.locator('.inbox-saved-content').textContent(), 'ACME 採購窗口由 Ben 改為 Cathy（cathy@acme.example）。');
       assert.deepEqual(await card.locator('.inbox-memo-chip').allTextContents(), ['# ACME', '有效到 2999/12/12']);
       assert.equal(await page.locator('#inbox-memo-card').count(), 0, 'no draft card');
-      assert.deepEqual(await actionRow(page), ['inbox-advice-accept primary', 'inbox-advice-dismiss'], 'no 記下來 in the action row');
+      assert.deepEqual(await actionRow(page), ['inbox-advice-accept primary', 'inbox-advice-handled', 'inbox-advice-not-needed'], 'no 記下來 in the action row');
       assert.equal(await page.getByText('內容來自收件匣，存之前請確認').count(), 0);
       await page.screenshot({ path: path.join(output, 'inbox-memo-saved-1280.png'), fullPage: true });
 
@@ -10367,7 +10367,7 @@ async function check(name, body) {
       assert.equal(await page.locator('#inbox-list-items [data-section="advice-198"]').getAttribute('aria-current'), 'true');
 
       await page.locator('#inbox-list-items [data-section="advice-197"]').click();
-      await page.locator('#inbox-advice-dismiss').click();
+      await page.locator('#inbox-advice-not-needed').click();
       await page.waitForFunction(() => document.getElementById('inbox-group-followed-title').textContent === '已轉待辦 2');
       assert.equal(await page.locator('#inbox-badge').isVisible(), false);
       assert.equal(await page.locator('#inbox-list-items summary').count(), 0, 'an old advice with a todo is not expired');
@@ -10426,30 +10426,30 @@ async function check(name, body) {
       await page.locator('#inbox-advice-accept').waitFor();
       const pendingRow = await page.locator('#inbox-advice-accept').evaluate(node => {
         const row = node.closest('.inbox-actions-row');
-        const dismiss = document.getElementById('inbox-advice-dismiss');
+        const dismiss = document.getElementById('inbox-advice-handled');
         return {
           same: !!(row && dismiss && dismiss.parentElement === row),
           children: row ? [...row.children].map(el => el.id || el.className) : []
         };
       });
       assert.equal(pendingRow.same, true);
-      assert.deepEqual(pendingRow.children, ['inbox-advice-accept', 'inbox-advice-memo-save', 'inbox-advice-dismiss', 'inbox-busy-hint']);
-      assert.equal(await page.locator('#inbox-advice-dismiss').getAttribute('class'), 'inbox-btn-secondary btn-icon');
-      assert.deepEqual(await page.locator('#inbox-advice-accept, #inbox-advice-dismiss').evaluateAll(nodes => nodes.map(node => [node.textContent, node.getAttribute('aria-label'), node.querySelector('use').getAttribute('href')])), [['加入待辦', null, '#i-plus'], ['', '略過', '#i-x']]);
+      assert.deepEqual(pendingRow.children, ['inbox-advice-accept', 'inbox-advice-memo-save', 'inbox-advice-handled', 'inbox-advice-not-needed', 'inbox-busy-hint']);
+      assert.deepEqual(await page.locator('#inbox-advice-handled, #inbox-advice-not-needed').evaluateAll(nodes => nodes.map(node => node.getAttribute('class'))), ['inbox-btn-secondary btn-icon', 'inbox-btn-secondary btn-icon']);
+      assert.deepEqual(await page.locator('#inbox-advice-accept, #inbox-advice-handled, #inbox-advice-not-needed').evaluateAll(nodes => nodes.map(node => [node.textContent, node.getAttribute('aria-label'), node.querySelector('use').getAttribute('href')])), [['加入待辦', null, '#i-plus'], ['', '已處理', '#i-check'], ['', '不需要', '#i-x']]);
       await page.locator('#inbox-advice-accept').click();
       await page.waitForFunction(() => document.getElementById('inbox-advice-todo'));
       assert.equal(await page.locator('#inbox-advice-todo').textContent(), '已加入待辦 T-42');
       assert.equal(await page.locator('#inbox-advice-accept').count(), 0);
       const addedRow = await page.locator('#inbox-advice-todo').evaluate(node => {
         const row = node.closest('.inbox-actions-row');
-        const dismiss = document.getElementById('inbox-advice-dismiss');
+        const dismiss = document.getElementById('inbox-advice-handled');
         return {
           same: !!(row && dismiss && dismiss.parentElement === row),
           children: row ? [...row.children].map(el => el.id || el.className) : []
         };
       });
       assert.equal(addedRow.same, true);
-      assert.deepEqual(addedRow.children, ['inbox-advice-todo', 'inbox-advice-memo-save', 'inbox-advice-dismiss']);
+      assert.deepEqual(addedRow.children, ['inbox-advice-todo', 'inbox-advice-memo-save', 'inbox-advice-handled', 'inbox-advice-not-needed']);
       assert.equal(await page.locator('#inbox-list-items [data-section="advice-70"]').count(), 1);
       await context.close();
     });
@@ -10479,15 +10479,15 @@ async function check(name, body) {
       assert.equal(await page.locator('#inbox-advice-accept').count(), 0);
       const addedRow = await page.locator('#inbox-advice-todo').evaluate(node => {
         const row = node.closest('.inbox-actions-row');
-        const dismiss = document.getElementById('inbox-advice-dismiss');
+        const dismiss = document.getElementById('inbox-advice-handled');
         return {
           same: !!(row && dismiss && dismiss.parentElement === row),
           children: row ? [...row.children].map(el => el.id || el.className) : []
         };
       });
       assert.equal(addedRow.same, true);
-      assert.deepEqual(addedRow.children, ['inbox-advice-todo', 'inbox-advice-memo-save', 'inbox-advice-dismiss']);
-      assert.equal(await page.locator('#inbox-advice-dismiss').getAttribute('class'), 'inbox-btn-secondary btn-icon');
+      assert.deepEqual(addedRow.children, ['inbox-advice-todo', 'inbox-advice-memo-save', 'inbox-advice-handled', 'inbox-advice-not-needed']);
+      assert.deepEqual(await page.locator('#inbox-advice-handled, #inbox-advice-not-needed').evaluateAll(nodes => nodes.map(node => node.getAttribute('class'))), ['inbox-btn-secondary btn-icon', 'inbox-btn-secondary btn-icon']);
       await context.close();
     });
 
@@ -11286,7 +11286,7 @@ async function check(name, body) {
       await visit('總覽', '?view=overview', '#overview-week-days button.week-day');
       await visit('行事曆', '?view=calendar', '#view-calendar');
       await visit('收件匣 候選', '?view=inbox&section=candidate-1', '#inbox-cand-dismiss');
-      await visit('收件匣 建議', '?view=inbox&section=advice-20', '#inbox-advice-dismiss');
+      await visit('收件匣 建議', '?view=inbox&section=advice-20', '#inbox-advice-handled');
       await visit('收件匣 已過期', '?view=inbox&section=candidate-2', '#inbox-expired-dismiss-all');
 
       await page.goto('http://telebrain.test/?view=schedule');
@@ -11355,6 +11355,7 @@ async function check(name, body) {
 
     await check('inbox dismiss-all expired confirms, dismisses only expired items one by one, and undo restores the batch', async () => {
       const callsMade = [];
+      const bodies = [];
       const { context, page } = await fixture(browser, {
         inbox: {
           ok: true,
@@ -11370,6 +11371,7 @@ async function check(name, body) {
         },
         write: async (route) => {
           callsMade.push(new URL(route.request().url()).pathname);
+          bodies.push(route.request().postData());
           return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
         }
       });
@@ -11390,6 +11392,7 @@ async function check(name, body) {
       await page.locator('#confirm-settings-apply').click();
       await page.waitForFunction(() => document.getElementById('todo-toast-text')?.textContent === '已略過 2 則過期項目');
       assert.deepEqual(callsMade, ['/api/inbox/candidates/2/dismiss', '/api/inbox/advice/21/dismiss']);
+      assert.deepEqual(bodies, [null, null], 'expired advice is dismissed without a reason');
       assert.equal(await page.locator('#inbox-expired-details').count(), 0, 'expired group is gone');
       assert.equal(await page.locator('#inbox-list-items button[data-section="candidate-1"]').count(), 1, 'pending candidate stays');
       assert.equal(await page.locator('#todo-toast-undo').isVisible(), true);
@@ -11587,7 +11590,9 @@ async function check(name, body) {
       await context.close();
     });
 
-    await check('advice dismiss and undo restore puts advice back', async () => {
+    // spectra-scenario: inbox-console / Mark an advice as handled and undo
+    // spectra-scenario: inbox-console / Advice has no plain dismiss
+    await check('advice marked as handled and undo restore puts advice back', async () => {
       const callsMade = [];
       const { context, page } = await fixture(browser, {
         inbox: {
@@ -11598,25 +11603,29 @@ async function check(name, body) {
           advice: [{ id: 20, chat_title: '窗口', summary: '給小工具上線一個明確時程', next_step: '步驟', questions: [], reply_draft: '草稿', expired: false }]
         },
         write: async (route) => {
-          callsMade.push(new URL(route.request().url()).pathname);
+          callsMade.push({ path: new URL(route.request().url()).pathname, body: route.request().postData() });
           return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
         }
       });
       await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
-      await page.waitForFunction(() => document.getElementById('inbox-advice-dismiss'));
+      await page.waitForFunction(() => document.getElementById('inbox-advice-handled'));
+      assert.deepEqual(await page.locator('#inbox-advice-handled, #inbox-advice-not-needed').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))), ['已處理', '不需要']);
+      assert.equal(await page.locator('#inbox-detail [aria-label="略過"]').count(), 0, 'no plain dismiss on an advice');
 
-      // Dismiss advice 20
-      await page.locator('#inbox-advice-dismiss').click();
-      await page.waitForFunction(() => document.getElementById('todo-toast-text')?.textContent.includes('已略過「給小工具上線一個明確時程」'));
-      assert(callsMade.includes('/api/inbox/advice/20/dismiss'));
+      await page.locator('#inbox-advice-handled').click();
+      await page.waitForFunction(() => document.getElementById('todo-toast-text')?.textContent.includes('已標為已處理「給小工具上線一個明確時程」'));
+      assert.deepEqual(callsMade, [{ path: '/api/inbox/advice/20/dismiss', body: '{"reason":"handled"}' }]);
       assert.equal(await page.locator('#inbox-list-items button[data-section="advice-20"]').count(), 0);
-      assert.equal(await page.locator('#todo-toast-text').innerText(), '已略過「給小工具上線一個明確時程」');
+      assert.equal(await page.locator('#todo-toast-text').innerText(), '已標為已處理「給小工具上線一個明確時程」');
 
-      // Undo dismiss
       await page.locator('#todo-toast-undo').click();
       await page.waitForFunction(() => document.querySelector('#inbox-list-items button[data-section="advice-20"]'));
-      assert(callsMade.includes('/api/inbox/advice/20/restore'));
+      assert.equal(callsMade.at(-1).path, '/api/inbox/advice/20/restore');
       assert.equal(await page.locator('#inbox-list-items button[data-section="advice-20"]').getAttribute('aria-current'), 'true');
+
+      await page.locator('#inbox-advice-not-needed').click();
+      await page.waitForFunction(() => document.getElementById('todo-toast-text')?.textContent === '已標為不需要「給小工具上線一個明確時程」');
+      assert.deepEqual(callsMade.at(-1), { path: '/api/inbox/advice/20/dismiss', body: '{"reason":"not_needed"}' });
       await context.close();
     });
 

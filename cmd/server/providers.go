@@ -385,8 +385,8 @@ func provideHabitRunner(habits *repository.InboxHabitRepository, analyzer *inbox
 }
 
 // provideInboxButtons answers the presses of the confirmation buttons.
-func provideInboxButtons(add *inboxcommand.AddCandidate, dismiss *inboxcommand.DismissCandidate, accept *inboxcommand.AcceptAdvice, advice inboxdomain.AdviceRepository, autoAsk *inboxservice.AutoAsker, habits *inboxservice.HabitRunner) *inboxservice.Buttons {
-	return &inboxservice.Buttons{Add: add, Dismiss: dismiss, Advice: advice, AdviceAccept: accept, AutoAsk: autoAsk, Habits: habits}
+func provideInboxButtons(add *inboxcommand.AddCandidate, dismiss *inboxcommand.DismissCandidate, accept *inboxcommand.AcceptAdvice, dismissAdvice *inboxcommand.DismissAdvice, advice inboxdomain.AdviceRepository, autoAsk *inboxservice.AutoAsker, habits *inboxservice.HabitRunner) *inboxservice.Buttons {
+	return &inboxservice.Buttons{Add: add, Dismiss: dismiss, Advice: advice, AdviceAccept: accept, AdviceDismiss: dismissAdvice, AutoAsk: autoAsk, Habits: habits}
 }
 
 // SendToken is the per-launch token the console page carries to send from the owner's account.

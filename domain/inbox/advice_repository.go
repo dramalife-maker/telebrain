@@ -181,8 +181,8 @@ type AdviceRepository interface {
 	ListAwaitingOwner(ctx context.Context, ids []int64) (map[int64]bool, error)
 	// LatestOwnedInbound returns the owned inbound message with the largest id; false when the batch owns none.
 	LatestOwnedInbound(ctx context.Context, id int64) (SourceRef, bool, error)
-	// Dismiss and Restore return ErrAdviceNotFound or ErrAdviceInvalidState.
-	Dismiss(ctx context.Context, id int64, now time.Time) error
+	// Dismiss and Restore return ErrAdviceNotFound or ErrAdviceInvalidState. A nil reason dismisses with reason unknown.
+	Dismiss(ctx context.Context, id int64, reason *DismissReason, now time.Time) error
 	Restore(ctx context.Context, id int64, now time.Time) error
 	// SetKind changes the kind of an open advice and nothing else of it; ErrAdviceNotFound or ErrAdviceInvalidState.
 	SetKind(ctx context.Context, id int64, kind AdviceKind, now time.Time) error

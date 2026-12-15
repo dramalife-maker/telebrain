@@ -120,9 +120,10 @@ type Buttons struct {
 	Add     Adder
 	Dismiss Dismisser
 	// Advice and AdviceAccept answer the buttons under the notices of advice; without them those presses are answered as
-	// not running.
-	Advice       AdviceReader
-	AdviceAccept AdviceAcceptor
+	// not running. AdviceDismiss answers the two dismiss buttons; without it those presses are answered as not running.
+	Advice        AdviceReader
+	AdviceAccept  AdviceAcceptor
+	AdviceDismiss AdviceDismisser
 	// AutoAsk answers the button that pauses automatic asking; without it that press is answered as not running.
 	AutoAsk AutoAskPauser
 	// Habits answers the buttons of the habit proposals; without it those presses are answered as not running.

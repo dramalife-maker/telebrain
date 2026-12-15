@@ -67,6 +67,11 @@ type Candidate struct {
 	UpdatedAt time.Time
 }
 
+// Adding is true while an add of the pending candidate holds a claim that has not passed ClaimLease at now.
+func (candidate Candidate) Adding(now time.Time) bool {
+	return candidate.Status == Pending && candidate.ClaimedAt != nil && now.Sub(*candidate.ClaimedAt) < ClaimLease
+}
+
 // Thread is the topic of the candidate; nil outside topics.
 func (candidate Candidate) Thread() *string {
 	if candidate.ThreadKey == "" {

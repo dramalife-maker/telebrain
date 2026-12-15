@@ -121,6 +121,7 @@ type adviceChat struct {
 	sent    []sentNotice
 	edits   []sentNotice
 	replies []sentNotice
+	markups []sentNotice
 	failure error
 	// editFailure is what every edit answers; the edit is recorded either way.
 	editFailure error
@@ -142,6 +143,19 @@ func (chat *adviceChat) EditMessageText(_ context.Context, chatID, messageID int
 	defer chat.mutex.Unlock()
 	chat.edits = append(chat.edits, sentNotice{chatID: chatID, id: messageID, text: text, keyboard: keyboard})
 	return chat.editFailure
+}
+
+func (chat *adviceChat) EditReplyMarkup(_ context.Context, chatID, messageID int64, keyboard telegram.InlineKeyboardMarkup) error {
+	chat.mutex.Lock()
+	defer chat.mutex.Unlock()
+	chat.markups = append(chat.markups, sentNotice{chatID: chatID, id: messageID, keyboard: keyboard})
+	return chat.editFailure
+}
+
+func (chat *adviceChat) keyboards() []sentNotice {
+	chat.mutex.Lock()
+	defer chat.mutex.Unlock()
+	return append([]sentNotice(nil), chat.markups...)
 }
 
 func (chat *adviceChat) SendReply(_ context.Context, chatID int64, threadID *int64, replyTo int64, text string) (int64, error) {
@@ -292,7 +306,7 @@ func Test_AdviceRunner_DeliversOnceToTheHome(t *testing.T) {
 		t.Fatalf("notice = %+v", notice)
 	}
 	wantData := fmt.Sprintf("advice:add:%d", active[0].ID)
-	if got := notice.keyboard.InlineKeyboard; len(got) != 1 || got[0][0].CallbackData != wantData {
+	if got := notice.keyboard.InlineKeyboard; len(got) != 2 || got[0][0].CallbackData != wantData || len(got[1]) != 2 {
 		t.Fatalf("keyboard = %+v, want %s", got, wantData)
 	}
 	if active[0].Status != domain.AdviceSent || active[0].SentMessageID == nil || *active[0].SentMessageID != notice.id {
@@ -874,7 +888,7 @@ func Test_Advice_TheNextAnalysisIsToldWhatTheOwnerSkipped(t *testing.T) {
 	fixture.capture(t, domain.In, 1, 30, "請幫我報價")
 	fixture.tick(t)
 	skippedID := fixture.active(t)[0].ID
-	if err := fixture.repository.Dismiss(t.Context(), skippedID, fixture.now); err != nil {
+	if err := fixture.repository.Dismiss(t.Context(), skippedID, nil, fixture.now); err != nil {
 		t.Fatal(err)
 	}
 	var seenOpen []domain.OpenSuggestion

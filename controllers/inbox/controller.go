@@ -2,6 +2,7 @@
 package inbox
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -397,9 +398,38 @@ func answerAcceptAdvice(ctx fiber.Ctx, accepted command.AdviceAccepted, err erro
 	}
 }
 
-// DismissAdvice sets an open advice aside.
+// DismissAdvice sets an open advice aside. The body is optional: {"reason":"handled"|"not_needed"}; no body, no reason
+// or a null reason dismisses with reason unknown, any other reason or a body that is not JSON is refused.
 func (controller *Controller) DismissAdvice(req *handler.EmptyRequest) error {
-	return controller.adviceAction(req, controller.dismissAdvice.Handle)
+	reason, valid := dismissReason(req.Ctx.Body())
+	if !valid {
+		return refuse(req.Ctx, fiber.StatusBadRequest, textBadRequest)
+	}
+	return controller.adviceAction(req, func(ctx context.Context, id int64) error {
+		return controller.dismissAdvice.Handle(ctx, id, reason)
+	})
+}
+
+// dismissReason reads the reason of an advice dismiss body; valid is false for a body that is not JSON or a reason
+// that is no dismiss reason.
+func dismissReason(body []byte) (reason *domain.DismissReason, valid bool) {
+	if len(bytes.TrimSpace(body)) == 0 {
+		return nil, true
+	}
+	var request struct {
+		Reason *string `json:"reason"`
+	}
+	if err := json.Unmarshal(body, &request); err != nil {
+		return nil, false
+	}
+	if request.Reason == nil {
+		return nil, true
+	}
+	value := domain.DismissReason(*request.Reason)
+	if !value.Valid() {
+		return nil, false
+	}
+	return &value, true
 }
 
 // RestoreAdvice brings a dismissed advice back.
@@ -423,6 +453,8 @@ func (controller *Controller) adviceAction(req *handler.EmptyRequest, act func(c
 		return refuse(ctx, fiber.StatusNotFound, textAdviceNotFound)
 	case errors.Is(err, domain.ErrAdviceInvalidState):
 		return refuse(ctx, fiber.StatusBadRequest, textAdviceState)
+	case errors.Is(err, domain.ErrProcessing):
+		return refuse(ctx, fiber.StatusConflict, textProcessing)
 	default:
 		return refuse(ctx, fiber.StatusInternalServerError, err.Error())
 	}

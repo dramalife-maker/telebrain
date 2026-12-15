@@ -789,10 +789,11 @@ func (repository *InboxAdviceRepository) LatestOwnedInbound(ctx context.Context,
 }
 
 // Dismiss implements inbox.AdviceRepository.
-func (repository *InboxAdviceRepository) Dismiss(ctx context.Context, id int64, now time.Time) error {
+func (repository *InboxAdviceRepository) Dismiss(ctx context.Context, id int64, reason *inbox.DismissReason, now time.Time) error {
 	at := stamp(now)
-	changed, err := repository.decided(ctx, id, inbox.DecisionDismiss, now,
-		`UPDATE inbox_advice_batches SET dismissed_at = ?, updated_at = ? WHERE id = ? AND `+openPredicate, at, at, id)
+	changed, err := repository.decided(ctx, id, inbox.DecisionDismiss, now, func(*gorm.DB) (any, error) {
+		return reasonDetail(reason), nil
+	}, `UPDATE inbox_advice_batches SET dismissed_at = ?, updated_at = ? WHERE id = ? AND `+openPredicate, at, at, id)
 	return repository.actionResult(ctx, id, changed, err)
 }
 
@@ -817,14 +818,17 @@ func (repository *InboxAdviceRepository) SetKind(ctx context.Context, id int64, 
 
 // Restore implements inbox.AdviceRepository.
 func (repository *InboxAdviceRepository) Restore(ctx context.Context, id int64, now time.Time) error {
-	changed, err := repository.decided(ctx, id, inbox.DecisionRestore, now, `UPDATE inbox_advice_batches SET dismissed_at = NULL, updated_at = ?
+	changed, err := repository.decided(ctx, id, inbox.DecisionRestore, now, func(tx *gorm.DB) (any, error) {
+		reason, err := dismissedReason(tx, id)
+		return reasonDetail(reason), err
+	}, `UPDATE inbox_advice_batches SET dismissed_at = NULL, updated_at = ?
 		WHERE id = ? AND status = 'sent' AND dismissed_at IS NOT NULL AND resolved_at IS NULL`, stamp(now), id)
 	return repository.actionResult(ctx, id, changed, err)
 }
 
 // decided runs the update of an owner action on an advice and, when it changed the advice, records the action in the
-// same transaction.
-func (repository *InboxAdviceRepository) decided(ctx context.Context, id int64, action inbox.DecisionAction, now time.Time, statement string, arguments ...any) (bool, error) {
+// same transaction with the detail that detailOf reads in it; a nil detail stores NULL.
+func (repository *InboxAdviceRepository) decided(ctx context.Context, id int64, action inbox.DecisionAction, now time.Time, detailOf func(*gorm.DB) (any, error), statement string, arguments ...any) (bool, error) {
 	changed := false
 	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		result := tx.Exec(statement, arguments...)
@@ -832,7 +836,11 @@ func (repository *InboxAdviceRepository) decided(ctx context.Context, id int64, 
 		if result.Error != nil || !changed {
 			return result.Error
 		}
-		return recordDecision(tx, id, action, nil, now)
+		detail, err := detailOf(tx)
+		if err != nil {
+			return err
+		}
+		return recordDecision(tx, id, action, detail, now)
 	})
 	return changed && err == nil, err
 }

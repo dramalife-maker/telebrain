@@ -163,7 +163,7 @@ func Test_Advice_DismissedAndResolvedKeepTheirStateWhenLinked(t *testing.T) {
 	f := newFollowFixture(t)
 	dismissed := sentBatch(f.ctx, t, f.advice, 1, 901)
 	resolved := sentBatch(f.ctx, t, f.advice, 2, 902)
-	if err := f.advice.Dismiss(f.ctx, dismissed, adviceNow); err != nil {
+	if err := f.advice.Dismiss(f.ctx, dismissed, nil, adviceNow); err != nil {
 		t.Fatal(err)
 	}
 	if ok, err := f.advice.CommitReevalResolved(f.ctx, resolved, adviceNow, 20, nil); err != nil || !ok {

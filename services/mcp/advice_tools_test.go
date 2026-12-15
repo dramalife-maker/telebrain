@@ -26,6 +26,18 @@ type idActionFake struct{ err error }
 
 func (fake idActionFake) Handle(context.Context, int64) error { return fake.err }
 
+type dismisserFake struct {
+	err    error
+	calls  int
+	reason *inbox.DismissReason
+}
+
+func (fake *dismisserFake) Handle(_ context.Context, _ int64, reason *inbox.DismissReason) error {
+	fake.calls++
+	fake.reason = reason
+	return fake.err
+}
+
 // Feature: 建議討論工具
 //
 //	Scenario: inbox_advice_propose、inbox_advice_adopt_draft、inbox_advice_dismiss 的回覆文字與 Rust 相同，錯誤都以「錯誤：」開頭（go-inbox-advice-thread: Advice discussion parity）
@@ -35,14 +47,14 @@ func (fake idActionFake) Handle(context.Context, int64) error { return fake.err 
 func Test_AdviceTools_Texts(t *testing.T) {
 	draft := "B"
 	proposer := &proposerFake{}
-	tools := &mcp.AdviceTools{Propose: proposer, Adopt: idActionFake{}, Dismiss: idActionFake{}}
+	tools := &mcp.AdviceTools{Propose: proposer, Adopt: idActionFake{}, Dismiss: &dismisserFake{}}
 	arguments := mcp.AdviceProposeArguments{AdviceID: 7, ReplyDraft: &draft, Answers: []mcp.AdviceAnswer{{Index: 1, Answer: "週五"}}}
 
 	proposed := tools.AdvicePropose(t.Context(), arguments)
 	adopted := tools.AdviceAdoptDraft(t.Context(), mcp.AdviceArguments{AdviceID: 7})
-	dismissed := tools.AdviceDismiss(t.Context(), mcp.AdviceArguments{AdviceID: 7})
+	dismissed := tools.AdviceDismiss(t.Context(), mcp.AdviceDismissArguments{AdviceID: 7, Reason: "not_needed"})
 
-	if proposed != "已為建議 A-7 記錄草稿提議與已回答問題。" || adopted != "已採用建議 A-7 的新草稿。" || dismissed != "已略過建議 A-7，可在收件匣的「已略過」還原。" {
+	if proposed != "已為建議 A-7 記錄草稿提議與已回答問題。" || adopted != "已採用建議 A-7 的新草稿。" || dismissed != "已將建議 A-7 標為不需要，可在收件匣的「已略過」還原。" {
 		t.Fatalf("success texts: %q / %q / %q", proposed, adopted, dismissed)
 	}
 	if proposer.input.AdviceID != 7 || proposer.input.ReplyDraft == nil || *proposer.input.ReplyDraft != "B" || len(proposer.input.Answers) != 1 || proposer.input.Answers[0] != (command.QuestionAnswer{Index: 1, Answer: "週五"}) {
@@ -74,13 +86,13 @@ func Test_AdviceTools_Texts(t *testing.T) {
 			return (&mcp.AdviceTools{Adopt: idActionFake{err}}).AdviceAdoptDraft(t.Context(), mcp.AdviceArguments{AdviceID: 7})
 		}, inbox.ErrProposalFormat, "錯誤：建議 A-7 的提議格式無效。"},
 		{"dismiss closed", func(err error) string {
-			return (&mcp.AdviceTools{Dismiss: idActionFake{err}}).AdviceDismiss(t.Context(), mcp.AdviceArguments{AdviceID: 7})
+			return (&mcp.AdviceTools{Dismiss: &dismisserFake{err: err}}).AdviceDismiss(t.Context(), mcp.AdviceDismissArguments{AdviceID: 7, Reason: "handled"})
 		}, inbox.ErrAdviceInvalidState, "錯誤：建議 A-7 目前無法略過。"},
 		{"dismiss missing", func(err error) string {
-			return (&mcp.AdviceTools{Dismiss: idActionFake{err}}).AdviceDismiss(t.Context(), mcp.AdviceArguments{AdviceID: 7})
+			return (&mcp.AdviceTools{Dismiss: &dismisserFake{err: err}}).AdviceDismiss(t.Context(), mcp.AdviceDismissArguments{AdviceID: 7, Reason: "handled"})
 		}, inbox.ErrAdviceNotFound, "錯誤：找不到建議 A-7。"},
 		{"dismiss database error", func(err error) string {
-			return (&mcp.AdviceTools{Dismiss: idActionFake{err}}).AdviceDismiss(t.Context(), mcp.AdviceArguments{AdviceID: 7})
+			return (&mcp.AdviceTools{Dismiss: &dismisserFake{err: err}}).AdviceDismiss(t.Context(), mcp.AdviceDismissArguments{AdviceID: 7, Reason: "handled"})
 		}, errors.New("database is locked"), "錯誤：database is locked"},
 	}
 	for _, failure := range failures {
@@ -124,6 +136,37 @@ func Test_AdviceTools_ProposeMemoAndKind(t *testing.T) {
 	} {
 		if got := (&mcp.AdviceTools{Propose: &proposerFake{err: failure.err}}).AdvicePropose(t.Context(), arguments); got != failure.want {
 			t.Errorf("%v: %q, want %q", failure.err, got, failure.want)
+		}
+	}
+}
+
+// Feature: 建議討論工具
+//
+//	Scenario: inbox_advice_dismiss 帶原因略過，缺少或不認得的原因回固定錯誤且不呼叫指令（advice-dismiss-reason: Brain dismisses advice on request）
+//	  Given 可記錄呼叫的略過指令
+//	  When 以 handled、not_needed、空字串與 later 呼叫
+//	  Then handled／not_needed 原樣交給指令並回「標為已處理／不需要」；其餘回「錯誤：請指定 reason…」且指令沒被呼叫
+func Test_AdviceDismiss_Reason(t *testing.T) {
+	for _, testCase := range []struct {
+		reason string
+		want   string
+	}{
+		{"handled", "已將建議 A-74 標為已處理，可在收件匣的「已略過」還原。"},
+		{"not_needed", "已將建議 A-74 標為不需要，可在收件匣的「已略過」還原。"},
+		{"", "錯誤：請指定 reason：handled（已處理）或 not_needed（不需要）。"},
+		{"later", "錯誤：請指定 reason：handled（已處理）或 not_needed（不需要）。"},
+	} {
+		dismisser := &dismisserFake{}
+		got := (&mcp.AdviceTools{Dismiss: dismisser}).AdviceDismiss(t.Context(), mcp.AdviceDismissArguments{AdviceID: 74, Reason: testCase.reason})
+		if got != testCase.want {
+			t.Errorf("reason %q: %q, want %q", testCase.reason, got, testCase.want)
+		}
+		valid := inbox.DismissReason(testCase.reason).Valid()
+		switch {
+		case valid && (dismisser.calls != 1 || dismisser.reason == nil || string(*dismisser.reason) != testCase.reason):
+			t.Errorf("reason %q: calls=%d reason=%v", testCase.reason, dismisser.calls, dismisser.reason)
+		case !valid && dismisser.calls != 0:
+			t.Errorf("reason %q: dismissed anyway", testCase.reason)
 		}
 	}
 }

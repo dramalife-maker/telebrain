@@ -51,7 +51,7 @@ func Test_AdviceRunner_InformationalAdviceIsTaggedAndLabelled(t *testing.T) {
 		t.Fatalf("notice = %q", notice.text)
 	}
 	wantData := fmt.Sprintf("advice:add:%d", advice.ID)
-	if got := notice.keyboard.InlineKeyboard; len(got) != 1 || got[0][0].CallbackData != wantData {
+	if got := notice.keyboard.InlineKeyboard; len(got) != 2 || got[0][0].CallbackData != wantData || len(got[1]) != 2 {
 		t.Fatalf("keyboard = %+v, want %s", got, wantData)
 	}
 }

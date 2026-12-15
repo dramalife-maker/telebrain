@@ -157,7 +157,7 @@ func Test_InboxAdviceRepository_DismissAndResolveNeverBoth(t *testing.T) {
 	ctx, db, repository := adviceDatabase(t)
 	dismissed := sentBatch(ctx, t, repository, 1, 900)
 	resolved := sentBatch(ctx, t, repository, 2, 901)
-	if err := repository.Dismiss(ctx, dismissed, adviceNow); err != nil {
+	if err := repository.Dismiss(ctx, dismissed, nil, adviceNow); err != nil {
 		t.Fatal(err)
 	}
 	if ok, err := repository.CommitReevalResolved(ctx, resolved, adviceNow, 20, nil); err != nil || !ok {
@@ -165,9 +165,9 @@ func Test_InboxAdviceRepository_DismissAndResolveNeverBoth(t *testing.T) {
 	}
 
 	resolveDismissed, _ := repository.CommitReevalResolved(ctx, dismissed, adviceNow, 21, nil)
-	dismissResolved := repository.Dismiss(ctx, resolved, adviceNow)
+	dismissResolved := repository.Dismiss(ctx, resolved, nil, adviceNow)
 	restoreResolved := repository.Restore(ctx, resolved, adviceNow)
-	missing := repository.Dismiss(ctx, 999, adviceNow)
+	missing := repository.Dismiss(ctx, 999, nil, adviceNow)
 
 	if resolveDismissed || !errors.Is(dismissResolved, inbox.ErrAdviceInvalidState) || !errors.Is(restoreResolved, inbox.ErrAdviceInvalidState) || !errors.Is(missing, inbox.ErrAdviceNotFound) {
 		t.Fatalf("resolve dismissed %v, dismiss resolved %v, restore resolved %v, missing %v", resolveDismissed, dismissResolved, restoreResolved, missing)
@@ -298,7 +298,7 @@ func Test_InboxAdviceRepository_GroupCommitIsAtomic(t *testing.T) {
 	ctx, _, repository := adviceDatabase(t)
 	first := sentBatch(ctx, t, repository, 1, 900)
 	second := sentBatch(ctx, t, repository, 2, 901)
-	if err := repository.Dismiss(ctx, second, adviceNow); err != nil {
+	if err := repository.Dismiss(ctx, second, nil, adviceNow); err != nil {
 		t.Fatal(err)
 	}
 	before := statusOf(ctx, t, repository, first)

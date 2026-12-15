@@ -180,7 +180,7 @@ func Test_Advice_ReevaluationAndDismissalStay(t *testing.T) {
 	if ok, err := f.advice.CommitGroupReeval(f.ctx, inbox.GroupCommit{MemberIDs: []int64{grouped}, Watermark: 20, Resolutions: []int64{grouped}, ResolvedAt: adviceNow}, adviceNow); err != nil || !ok {
 		t.Fatalf("resolve the group: %v %v", ok, err)
 	}
-	if err := f.advice.Dismiss(f.ctx, dismissed, adviceNow); err != nil {
+	if err := f.advice.Dismiss(f.ctx, dismissed, nil, adviceNow); err != nil {
 		t.Fatal(err)
 	}
 
@@ -325,7 +325,7 @@ func Test_Advice_ACreatedTodoLinksWithoutChangingState(t *testing.T) {
 	if ok, err := f.advice.CommitReevalResolved(f.ctx, resolved, adviceNow, 20, nil); err != nil || !ok {
 		t.Fatalf("resolve: %v %v", ok, err)
 	}
-	if err := f.advice.Dismiss(f.ctx, dismissed, adviceNow); err != nil {
+	if err := f.advice.Dismiss(f.ctx, dismissed, nil, adviceNow); err != nil {
 		t.Fatal(err)
 	}
 

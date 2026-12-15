@@ -135,3 +135,27 @@ func Test_WithOwnerHabits_AddsOneBlockBeforeTheMessages(t *testing.T) {
 		}
 	}
 }
+
+// Feature: 整理習慣的 prompt
+//
+//	Scenario: 標為不需要的略過與它的還原寫成擁有者判斷不用處理；規則說明已處理的略過不在紀錄裡
+//	  Given 一筆不需要的略過、一筆帶不需要原因的還原
+//	  When 組 prompt
+//	  Then 兩行分別是「不需要（擁有者判斷這則不用處理）」與「把標為不需要的建議復原」，且有不要從缺席推論的規則
+//
+// spectra-scenario: habit-learning / Handled dismissals are not analysed
+func Test_BuildHabitPrompt_DescribesNotNeededDismissals(t *testing.T) {
+	reason := `{"reason":"not_needed"}`
+	at := time.Date(2026, 11, 22, 6, 0, 0, 0, time.UTC)
+	prompt := inbox.BuildHabitPrompt(inbox.HabitInput{Decisions: []inbox.OwnerDecision{
+		{SourceChatID: -100, Action: inbox.DecisionDismiss, Detail: &reason, CreatedAt: at},
+		{SourceChatID: -100, Action: inbox.DecisionRestore, Detail: &reason, CreatedAt: at},
+	}})
+
+	for _, want := range []string{"| 不需要（擁有者判斷這則不用處理）\n", "| 把標為不需要的建議復原\n",
+		"紀錄只含擁有者標為「不需要」的略過；擁有者標為「已處理」的略過不在紀錄裡，不要從某類建議沒出現在紀錄推論任何習慣。"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("the prompt lacks %q:\n%s", want, prompt)
+		}
+	}
+}

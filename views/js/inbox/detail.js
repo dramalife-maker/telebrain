@@ -1,24 +1,31 @@
 const adviceAcceptBusy = new Set();
 const adviceAcceptErrors = new Map();
 
-function adviceDismissButton(advice) {
-  const dismissBtn = document.createElement('button');
-  dismissBtn.type = 'button';
-  dismissBtn.id = 'inbox-advice-dismiss';
-  dismissBtn.className = 'inbox-btn-secondary';
-  decorateButton(dismissBtn, { icon: 'x', label: '略過' });
-  dismissBtn.addEventListener('click', () => {
-    if (typeof handleDismissItem === 'function') {
-      handleDismissItem('advice', advice.id, adviceHeading(advice) || ('建議 ' + formatEntityRef('advice', advice.id)));
-    }
+// adviceDismissButtons 是建議的「已處理」「不需要」兩顆略過按鈕，依序並排。
+function adviceDismissButtons(advice) {
+  const choices = [
+    { id: 'inbox-advice-handled', icon: 'check', reason: 'handled', label: '已處理' },
+    { id: 'inbox-advice-not-needed', icon: 'x', reason: 'not_needed', label: '不需要' },
+  ];
+  return choices.map(choice => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = choice.id;
+    btn.className = 'inbox-btn-secondary';
+    decorateButton(btn, { icon: choice.icon, label: choice.label });
+    btn.addEventListener('click', () => {
+      if (typeof handleDismissItem === 'function') {
+        handleDismissItem('advice', advice.id, adviceHeading(advice) || ('建議 ' + formatEntityRef('advice', advice.id)), choice.reason);
+      }
+    });
+    return btn;
   });
-  return dismissBtn;
 }
 
 function renderAdviceTodoAction(advice, mainCol) {
   const wrap = document.createElement('div');
   wrap.className = 'inbox-actions-row';
-  const dismissBtn = adviceDismissButton(advice);
+  const dismissBtns = adviceDismissButtons(advice);
   // 知會卡以「記下來」為主要按鈕，待辦卡以「加入待辦」為主；已經記下過的建議沒有「記下來」，主按鈕是「加入待辦」
   const informational = isInformationalAdvice(advice);
   const memoBtn = adviceHasSavedMemory(advice) ? null : adviceMemoButton(advice, informational && !adviceHasTodo(advice));
@@ -27,7 +34,7 @@ function renderAdviceTodoAction(advice, mainCol) {
     done.id = 'inbox-advice-todo';
     done.className = 'inbox-advice-todo';
     done.textContent = '已加入待辦 ' + adviceTodoLabel(advice);
-    wrap.append(done, ...(memoBtn ? [memoBtn] : []), dismissBtn);
+    wrap.append(done, ...(memoBtn ? [memoBtn] : []), ...dismissBtns);
     mainCol.appendChild(wrap);
     return;
   }
@@ -59,7 +66,7 @@ function renderAdviceTodoAction(advice, mainCol) {
   hint.hidden = !busy;
 
   btn.addEventListener('click', () => { handleAcceptAdvice(advice); });
-  wrap.append(...(!memoBtn ? [btn] : informational ? [memoBtn, btn] : [btn, memoBtn]), dismissBtn, hint);
+  wrap.append(...(!memoBtn ? [btn] : informational ? [memoBtn, btn] : [btn, memoBtn]), ...dismissBtns, hint);
   mainCol.append(errBox, wrap);
 }
 
@@ -130,7 +137,10 @@ function announceInboxMessage(msg) {
   }
 }
 
-async function handleDismissItem(kind, id, title) {
+const adviceDismissReasonLabels = { handled: '已處理', not_needed: '不需要' };
+
+// handleDismissItem 略過一則候選或建議；建議帶 reason（handled／not_needed），候選不帶。
+async function handleDismissItem(kind, id, title, reason) {
   const isCand = kind === 'candidate';
   const sec = (isCand ? 'candidate-' : 'advice-') + id;
   const dismissUrl = isCand ? `/api/inbox/candidates/${id}/dismiss` : `/api/inbox/advice/${id}/dismiss`;
@@ -145,7 +155,9 @@ async function handleDismissItem(kind, id, title) {
   }
 
   try {
-    const res = await fetch(dismissUrl, { method: 'POST' });
+    const res = reason
+      ? await fetch(dismissUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason }) })
+      : await fetch(dismissUrl, { method: 'POST' });
     if (!res.ok) {
       if (res.status === 400) {
         announceInboxMessage('這則已在 Telegram 處理過');
@@ -159,7 +171,8 @@ async function handleDismissItem(kind, id, title) {
     return;
   }
 
-  finishDismiss(kind, id, stashedItem, '已略過「' + title + '」');
+  const label = reason ? adviceDismissReasonLabels[reason] : '';
+  finishDismiss(kind, id, stashedItem, label ? '已標為' + label + '「' + title + '」' : '已略過「' + title + '」');
 }
 
 // finishDismiss 收掉已在伺服器略過的項目、選下一個，並提供復原的提示。

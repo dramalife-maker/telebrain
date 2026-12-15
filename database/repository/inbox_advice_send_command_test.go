@@ -136,7 +136,7 @@ func Test_SendAdviceOutbound_RefusesWhatIsNotSendable(t *testing.T) {
 	fixture := newSendFixture(t)
 	id := sentWithQuestions(fixture.ctx, t, fixture.advice)
 	dismissed := sentBatch(fixture.ctx, t, fixture.advice, 2, 901)
-	if err := fixture.advice.Dismiss(fixture.ctx, dismissed, adviceNow); err != nil {
+	if err := fixture.advice.Dismiss(fixture.ctx, dismissed, nil, adviceNow); err != nil {
 		t.Fatal(err)
 	}
 	outOfRange := 5
@@ -225,7 +225,7 @@ func Test_SendAdviceOutbound_RepeatedKeyAnswersEvenAfterTheAdviceIsHandled(t *te
 	fixture := newSendFixture(t)
 	id := sentBatch(fixture.ctx, t, fixture.advice, 1, 900)
 	first, firstErr := fixture.send.Handle(fixture.ctx, draftInput(id, "好的", "k1"))
-	if err := fixture.advice.Dismiss(fixture.ctx, id, adviceNow); err != nil {
+	if err := fixture.advice.Dismiss(fixture.ctx, id, nil, adviceNow); err != nil {
 		t.Fatal(err)
 	}
 

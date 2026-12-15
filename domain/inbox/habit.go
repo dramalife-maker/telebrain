@@ -10,7 +10,8 @@ import (
 type DecisionAction string
 
 // The recorded actions. The detail of each is JSON: kind {from,to}, send {draft,sent}, answer {question,answer},
-// todo {ref}, memo {memory_id}; dismiss and restore have none.
+// todo {ref}, memo {memory_id}; dismiss {reason} when the dismissal carried one, restore {reason} of the newest
+// dismissal of the advice when it has one, otherwise NULL (reason unknown).
 const (
 	DecisionDismiss DecisionAction = "dismiss"
 	DecisionRestore DecisionAction = "restore"
@@ -20,6 +21,30 @@ const (
 	DecisionSend    DecisionAction = "send"
 	DecisionAnswer  DecisionAction = "answer"
 )
+
+// DismissReason is why the owner set an advice aside.
+type DismissReason string
+
+// The reasons of a dismissal.
+const (
+	// DismissHandled: the matter was already handled elsewhere.
+	DismissHandled DismissReason = "handled"
+	// DismissNotNeeded: the advice needed no handling.
+	DismissNotNeeded DismissReason = "not_needed"
+)
+
+// Valid reports whether reason is one of the dismiss reasons.
+func (reason DismissReason) Valid() bool {
+	return reason == DismissHandled || reason == DismissNotNeeded
+}
+
+// Label is the button text of the reason.
+func (reason DismissReason) Label() string {
+	if reason == DismissHandled {
+		return "已處理"
+	}
+	return "不需要"
+}
 
 // Limits of the texts a decision record keeps, in characters.
 const (
@@ -100,7 +125,8 @@ type HabitRepository interface {
 	SetRunDate(ctx context.Context, date string) error
 	// ExpirePending ends every pending proposal and returns them.
 	ExpirePending(ctx context.Context) ([]HabitSuggestion, error)
-	// DecisionsSince returns the newest limit records made at or after since, oldest first.
+	// DecisionsSince returns the newest limit analysable records made at or after since, oldest first: a dismiss or
+	// restore record counts only with the reason not_needed, the others are left out before the limit.
 	DecisionsSince(ctx context.Context, since time.Time, limit int) ([]OwnerDecision, error)
 	// Adopted returns the habits that have not expired on today, ordered by memory id.
 	Adopted(ctx context.Context, today string) ([]Habit, error)

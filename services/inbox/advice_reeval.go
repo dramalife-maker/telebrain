@@ -425,6 +425,20 @@ func (runner *AdviceRunner) RewriteNotice(ctx context.Context, batch domain.Advi
 	}
 }
 
+// RestoreKeyboard implements command.AdviceKeyboards: the delivered notice gets the keyboard of the advice as it now
+// is, with its text unchanged. It does not wait for a running tick.
+func (runner *AdviceRunner) RestoreKeyboard(ctx context.Context, batch domain.AdviceBatch) {
+	runner.attached.Lock()
+	chat := runner.noticeChat
+	runner.attached.Unlock()
+	if chat == nil || batch.SentMessageID == nil {
+		return
+	}
+	if err := chat.EditReplyMarkup(ctx, batch.HomeChatID, *batch.SentMessageID, adviceKeyboard(batch)); err != nil {
+		slog.ErrorContext(ctx, "inbox advice home notification keyboard edit failed", "batch", batch.ID, "error", err)
+	}
+}
+
 // editNotice rewrites the notice of a delivered advice; a failure is logged and does not stop the tick.
 func (runner *AdviceRunner) editNotice(ctx context.Context, batch domain.AdviceBatch, text string) {
 	if runner.chat == nil {
