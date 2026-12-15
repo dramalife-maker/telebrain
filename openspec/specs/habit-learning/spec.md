@@ -8,12 +8,34 @@ Learn the owner's habits from their decisions on inbox Advice, confirmed by the 
 
 ### Requirement: Owner decisions on Advice are recorded
 
-While the system runs, each of these owner actions on an Advice SHALL be recorded in the same transaction as the action, with the Advice id, the action and the time: dismiss, restore, change of kind (with the old and new kind), add to todos (with the todo reference), save a memory (with the memory id), a manual send that was sent (with the draft it started from and the sent text, each cut to 500 characters), and an answer to a question (with the question and answer, each cut to 300 characters). Automatic sends, closes by re-evaluation and closes by a linked todo SHALL NOT be recorded. Records older than 30 days SHALL be deleted by the existing cleanup.
+While the system runs, each of these owner actions on an Advice SHALL be recorded in the same transaction as the action, with the Advice id, the action and the time: dismiss (with its reason, `handled` or `not_needed`, when the dismissal carried one), restore (with the reason of the dismissal it undoes, when that dismissal carried one: the newest dismiss, restore or save-a-memory record of that Advice, when that record is a dismissal), change of kind (with the old and new kind), add to todos (with the todo reference), save a memory (with the memory id), a manual send that was sent (with the draft it started from and the sent text, each cut to 500 characters), and an answer to a question (with the question and answer, each cut to 300 characters). A dismissal without a reason, and every dismissal recorded before reasons existed, SHALL be treated as reason unknown. Automatic sends, closes by re-evaluation and closes by a linked todo SHALL NOT be recorded. Records older than 30 days SHALL be deleted by the existing cleanup.
 
 #### Scenario: Dismiss is recorded
 
 - **WHEN** the owner dismisses Advice 20
 - **THEN** a `dismiss` record for Advice 20 with the current time exists
+
+#### Scenario: Dismiss records its reason
+
+- **WHEN** the owner marks Advice 20 as `已處理`
+- **THEN** the `dismiss` record for Advice 20 carries the reason `handled`
+
+#### Scenario: Restore carries the reason it undoes
+
+- **GIVEN** Advice 20 was marked `不需要`
+- **WHEN** the owner restores Advice 20
+- **THEN** the `restore` record for Advice 20 carries the reason `not_needed`
+
+#### Scenario: Restore after a memory has no reason
+
+- **GIVEN** Advice 20 was marked `不需要`, restored, and a memory was then saved from it, which dismissed it again
+- **WHEN** the owner restores Advice 20
+- **THEN** the second `restore` record for Advice 20 has no reason
+
+#### Scenario: Dismiss without a reason
+
+- **WHEN** Advice 20 is dismissed by a request that carries no reason
+- **THEN** the `dismiss` record for Advice 20 has no reason
 
 #### Scenario: Automatic actions are not recorded
 
@@ -22,72 +44,16 @@ While the system runs, each of these owner actions on an Advice SHALL be recorde
 
 
 <!-- @trace
-source: habit-learning
-updated: 2026-12-08
+source: advice-dismiss-reason
+updated: 2026-12-15
 code:
-  - AGENTS.md
-  - CHANGELOG.md
-  - application/memory/query/memory.go
-  - application/settings/command/save_config.go
-  - application/settings/dto/dto.go
-  - cmd/rdbms/migrate/files/1796580000_create_habit_learning.go
-  - cmd/rdbms/migrate/version.go
-  - cmd/server/providers.go
-  - cmd/server/wire.go
-  - cmd/server/wire_gen.go
-  - controllers/memory/controller.go
-  - controllers/memory/dto/dto.go
-  - controllers/settings/controller.go
-  - controllers/settings/dto/dto.go
-  - database/repository/inbox_advice.go
-  - database/repository/inbox_advice_memo.go
-  - database/repository/inbox_advice_outbound.go
-  - database/repository/inbox_decision.go
-  - database/repository/inbox_habit.go
-  - database/repository/memory.go
-  - database/repository/update_preferences.go
-  - domain/inbox/advice_related.go
-  - domain/inbox/habit.go
-  - domain/inbox/habit_analysis.go
-  - domain/memory/details.go
-  - domain/memory/memory.go
-  - domain/settings/config.go
-  - domain/settings/registry.go
-  - domain/settings/testdata/first_run_config.json
-  - scripts/test-views.cjs
-  - services/inbox/advice.go
-  - services/inbox/advice_agent.go
-  - services/inbox/advice_reeval.go
-  - services/inbox/autoask.go
-  - services/inbox/habits.go
-  - services/inbox/service.go
-  - services/inbox/telegram.go
-  - services/mcp/memory_tools.go
-  - views/css/pages.css
-  - views/index.html
-  - views/js/data/memory.js
-  - views/js/settings/form.js
-tests:
-  - application/memory/unit_test/query/query_test.go
-  - application/settings/unit_test/command/save_config_test.go
-  - cmd/rdbms/migrate/habit_tables_test.go
-  - controllers/memory/controller_test.go
-  - controllers/settings/dto/dto_test.go
-  - database/repository/inbox_decision_test.go
-  - database/repository/memory_habit_test.go
-  - domain/inbox/habit_analysis_test.go
-  - domain/settings/registry_test.go
-  - services/inbox/advice_test.go
-  - services/inbox/autoask_test.go
-  - services/inbox/habit_prompts_test.go
-  - services/inbox/habits_test.go
-  - services/mcp/memory_habit_tools_test.go
+  - wails-update-1373256744/telebrain-desktop-v0.31.0-windows-amd64.exe
 -->
 
 ---
 ### Requirement: Daily habit proposals
 
-When `features.habit_learning` is true (default false), once per Taiwan day after 21:00 the system SHALL mark the day as run, expire the pending proposals of earlier days, and, when that day has decision records, run an isolated analysis turn without tools that reads the day's records (at most 50, newest kept, as untrusted data), the adopted habits numbered, and the proposals rejected in the last 30 days, and returns at most 5 proposals, each with a text of 1 to 60 characters, a reason, an optional source chat that appears in the day's records, and an optional number of an adopted habit it replaces. Extra proposals SHALL be dropped, longer texts cut with a warning, an unknown chat treated as no chat, and an invalid replace number treated as a new habit; an unreadable result SHALL be logged and not retried. When at least one proposal remains, the system SHALL send one message to the home thread listing each proposal with its scope and reason, with buttons `✅ 採用 N` and `✖ 不要 N` per proposal. A day without records SHALL send nothing.
+When `features.habit_learning` is true (default false), once per Taiwan day after 21:00 the system SHALL mark the day as run, expire the pending proposals of earlier days, and, when that day has analysable decision records, run an isolated analysis turn without tools that reads the day's analysable records (at most 50, newest kept, as untrusted data), the adopted habits numbered, and the proposals rejected in the last 30 days, and returns at most 5 proposals, each with a text of 1 to 60 characters, a reason, an optional source chat that appears in the day's records, and an optional number of an adopted habit it replaces. A `dismiss` or `restore` record is analysable only when its reason is `not_needed`; records with the reason `handled` or no reason SHALL be left out before the 50-record limit is applied, and the analysis SHALL describe a `not_needed` dismissal as the owner judging that the Advice needed no handling. All other recorded actions are analysable. Extra proposals SHALL be dropped, longer texts cut with a warning, an unknown chat treated as no chat, and an invalid replace number treated as a new habit; an unreadable result SHALL be logged and not retried. When at least one proposal remains, the system SHALL send one message to the home thread listing each proposal with its scope and reason, with buttons `✅ 採用 N` and `✖ 不要 N` per proposal. A day without analysable records SHALL send nothing.
 
 #### Scenario: Proposals are sent at 21:00
 
@@ -102,6 +68,24 @@ When `features.habit_learning` is true (default false), once per Taiwan day afte
 - **WHEN** the step runs after 21:00
 - **THEN** no analysis runs and no message is sent
 
+#### Scenario: Handled dismissals are not analysed
+
+- **GIVEN** the feature is on and today Advice 20 was marked `已處理`, Advice 21 was marked `不需要` and Advice 22 was added to todos
+- **WHEN** the step runs after 21:00
+- **THEN** the analysis input has the `不需要` record of Advice 21 and the todo record of Advice 22, and nothing about Advice 20
+
+#### Scenario: Only handled dismissals is a quiet day
+
+- **GIVEN** the feature is on and today's only records are three dismissals marked `已處理`
+- **WHEN** the step runs after 21:00
+- **THEN** no analysis runs and no message is sent
+
+#### Scenario: Old dismissals are not analysed
+
+- **GIVEN** a `dismiss` record from before reasons existed was made today
+- **WHEN** the step runs after 21:00
+- **THEN** that record is not in the analysis input
+
 #### Scenario: Unanswered proposals expire the next day
 
 - **GIVEN** proposal 7 from yesterday is still pending
@@ -110,66 +94,10 @@ When `features.habit_learning` is true (default false), once per Taiwan day afte
 
 
 <!-- @trace
-source: habit-learning
-updated: 2026-12-08
+source: advice-dismiss-reason
+updated: 2026-12-15
 code:
-  - AGENTS.md
-  - CHANGELOG.md
-  - application/memory/query/memory.go
-  - application/settings/command/save_config.go
-  - application/settings/dto/dto.go
-  - cmd/rdbms/migrate/files/1796580000_create_habit_learning.go
-  - cmd/rdbms/migrate/version.go
-  - cmd/server/providers.go
-  - cmd/server/wire.go
-  - cmd/server/wire_gen.go
-  - controllers/memory/controller.go
-  - controllers/memory/dto/dto.go
-  - controllers/settings/controller.go
-  - controllers/settings/dto/dto.go
-  - database/repository/inbox_advice.go
-  - database/repository/inbox_advice_memo.go
-  - database/repository/inbox_advice_outbound.go
-  - database/repository/inbox_decision.go
-  - database/repository/inbox_habit.go
-  - database/repository/memory.go
-  - database/repository/update_preferences.go
-  - domain/inbox/advice_related.go
-  - domain/inbox/habit.go
-  - domain/inbox/habit_analysis.go
-  - domain/memory/details.go
-  - domain/memory/memory.go
-  - domain/settings/config.go
-  - domain/settings/registry.go
-  - domain/settings/testdata/first_run_config.json
-  - scripts/test-views.cjs
-  - services/inbox/advice.go
-  - services/inbox/advice_agent.go
-  - services/inbox/advice_reeval.go
-  - services/inbox/autoask.go
-  - services/inbox/habits.go
-  - services/inbox/service.go
-  - services/inbox/telegram.go
-  - services/mcp/memory_tools.go
-  - views/css/pages.css
-  - views/index.html
-  - views/js/data/memory.js
-  - views/js/settings/form.js
-tests:
-  - application/memory/unit_test/query/query_test.go
-  - application/settings/unit_test/command/save_config_test.go
-  - cmd/rdbms/migrate/habit_tables_test.go
-  - controllers/memory/controller_test.go
-  - controllers/settings/dto/dto_test.go
-  - database/repository/inbox_decision_test.go
-  - database/repository/memory_habit_test.go
-  - domain/inbox/habit_analysis_test.go
-  - domain/settings/registry_test.go
-  - services/inbox/advice_test.go
-  - services/inbox/autoask_test.go
-  - services/inbox/habit_prompts_test.go
-  - services/inbox/habits_test.go
-  - services/mcp/memory_habit_tools_test.go
+  - wails-update-1373256744/telebrain-desktop-v0.31.0-windows-amd64.exe
 -->
 
 ---

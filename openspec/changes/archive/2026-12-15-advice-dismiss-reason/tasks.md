@@ -17,8 +17,8 @@
 
 ## 4. 文件與整體驗證
 
-- [ ] 4.1 [after: 1.4, 2.1, 3.1, 3.2] `AGENTS.md` habit learning 一節補「略過帶原因，每日整理只讀不需要」；`CHANGELOG.md` Changed 一句白話（建議的「略過」改成「已處理」「不需要」兩顆，只有「不需要」會被拿來學習慣）；`make build`、`make test`、`make linter`、`node scripts/test-views.cjs`、`node scripts/test-mini.cjs`、契約測試（`GOWORK=off`）全綠。
+- [x] 4.1 [after: 1.4, 2.1, 3.1, 3.2] `AGENTS.md` habit learning 一節補「略過帶原因，每日整理只讀不需要」；`CHANGELOG.md` Changed 一句白話（建議的「略過」改成「已處理」「不需要」兩顆，只有「不需要」會被拿來學習慣）；`make build`、`make test`、`make linter`、`node scripts/test-views.cjs`、`node scripts/test-mini.cjs`、契約測試（`GOWORK=off`）全綠。
 
 ## 5. 擁有者驗收
 
-- [ ] 5.1 [after: 4.1] 擁有者到記憶頁檢查已採用的習慣，刪改因「已處理」被誤學的條目（不寫程式）；之後用「已處理」略過的建議不再出現在當天的習慣提議理由裡。
+- [x] 5.1 [after: 4.1] 擁有者到記憶頁檢查已採用的習慣，刪改因「已處理」被誤學的條目（不寫程式）；之後用「已處理」略過的建議不再出現在當天的習慣提議理由裡。
