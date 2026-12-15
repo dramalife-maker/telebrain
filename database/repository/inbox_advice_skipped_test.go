@@ -152,3 +152,39 @@ func Test_ListRecentlyDismissed_CarriesTheReason(t *testing.T) {
 		t.Errorf("advice dismissed without a reason has reason %v", *reason)
 	}
 }
+
+// Feature: 近 24 小時略過的建議
+//
+//	Scenario: 最新一筆處理紀錄不是略過時，原因不明；知會類先略過、還原、再存成備忘就是這種情況
+//	  Given 一則知會類建議先以「不需要」略過、還原，再存成備忘（備忘會讓它被略過）
+//	  When 讀近期略過清單
+//	  Then 這則在清單裡，原因是 nil，不是更早那次略過的 not_needed
+//
+// spectra-scenario: inbox-proactive-advice / Skipped Advice carries the reason of its dismissal
+func Test_ListRecentlyDismissed_UnknownWhenTheLatestRecordIsNotADismissal(t *testing.T) {
+	ctx, db, advice := adviceDatabase(t)
+	now := adviceNow.Add(24 * time.Hour)
+	id := sentBatch(ctx, t, advice, 1, 901)
+	if err := db.WithContext(ctx).Exec(`UPDATE inbox_advice_batches SET result_json = ? WHERE id = ?`, fyiResultJSON, id).Error; err != nil {
+		t.Fatal(err)
+	}
+	notNeeded := inbox.DismissNotNeeded
+	if err := advice.Dismiss(ctx, id, &notNeeded, now.Add(-3*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := advice.Restore(ctx, id, now.Add(-2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := advice.SaveMemo(ctx, id, inbox.MemoSave{Memo: deployMemo}, now.Add(-time.Hour)); err != nil || !saved.Dismissed {
+		t.Fatalf("save memo: %+v, %v", saved, err)
+	}
+
+	skipped, err := advice.ListRecentlyDismissed(ctx, now, nil)
+
+	if err != nil || len(skipped) != 1 || skipped[0].ID != id {
+		t.Fatalf("err %v, skipped %+v", err, skipped)
+	}
+	if skipped[0].Reason != nil {
+		t.Errorf("reason %v, want none", *skipped[0].Reason)
+	}
+}
