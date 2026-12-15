@@ -8,7 +8,7 @@ Heartbeat periodically wakes the main conversation's agent to work through a use
 
 ### Requirement: Heartbeat fires on a configured interval and targets the main conversation
 
-The system SHALL run a heartbeat loop that, every `heartbeat.interval_minutes`, attempts one agent turn in the main conversation identified by `config.chat.hello_destination()`. The loop SHALL re-read heartbeat settings on every tick. When `heartbeat.enabled` is false the tick SHALL do nothing. A tick missed because the process was busy or suspended SHALL NOT be replayed.
+The system SHALL run a heartbeat loop that, every `heartbeat.interval_minutes`, attempts one heartbeat run whose reply goes to the main conversation identified by `config.chat.hello_destination()`. The loop SHALL re-read heartbeat settings on every tick. When `heartbeat.enabled` is false the tick SHALL do nothing. A tick missed because the process was busy or suspended SHALL NOT be replayed.
 
 #### Scenario: Disabled heartbeat does nothing
 
@@ -20,7 +20,7 @@ The system SHALL run a heartbeat loop that, every `heartbeat.interval_minutes`, 
 
 - **GIVEN** `heartbeat.enabled` is true, a non-empty `HEARTBEAT.md`, and no active-hours restriction
 - **WHEN** an interval tick occurs
-- **THEN** one agent turn runs in the session keyed by `hello_destination()`
+- **THEN** one heartbeat run starts and a reply it produces is sent to `hello_destination()`
 
 #### Scenario: Missed ticks are not replayed
 
@@ -30,24 +30,30 @@ The system SHALL run a heartbeat loop that, every `heartbeat.interval_minutes`, 
 
 
 <!-- @trace
-source: add-heartbeat
-updated: 2026-10-22
+source: heartbeat-isolated-run
+updated: 2026-12-15
 code:
-  - src/db/settings.rs
-  - src/db/store.rs
-  - src/lib.rs
-  - README.md
-  - src/db/schema.sql
-  - src/heartbeat.rs
-  - src/main.rs
-  - src/config.rs
-  - src/mcp/tools.rs
-  - src/settings/handlers.rs
-  - src/settings/page.html
-  - src/agents/profiles/claude_code.rs
-  - src/settings/tests.rs
-  - src/brain.rs
+  - AGENTS.md
   - CHANGELOG.md
+  - cmd/server/providers.go
+  - cmd/server/wire_gen.go
+  - docs/design/architecture.md
+  - domain/heartbeat/outcome.go
+  - domain/relay/relay.go
+  - services/brain/brain.go
+  - services/brain/heartbeat.go
+  - services/brain/reminders.go
+  - services/conversation/heartbeat.go
+  - services/conversation/service.go
+  - services/heartbeat/heartbeat.go
+  - services/scheduler/gate.go
+  - services/scheduler/scheduler.go
+tests:
+  - contract-tests/heartbeat_test.go
+  - domain/relay/put_if_absent_test.go
+  - services/brain/heartbeat_test.go
+  - services/conversation/heartbeat_access_test.go
+  - services/heartbeat/skip_test.go
 -->
 
 ---
@@ -151,78 +157,6 @@ code:
   - views/mini/app.js
   - wails-update-1373256744/telebrain-desktop-v0.31.0-windows-amd64.exe
   - views/mini/sheet.js
--->
-
----
-### Requirement: Heartbeat skips when the main session is busy
-
-When the main conversation's session is processing another turn at the moment a heartbeat fires, the system SHALL skip that heartbeat without waiting or queuing, and SHALL NOT delay or interrupt the in-progress turn.
-
-#### Scenario: Busy session is skipped
-
-- **GIVEN** the main session slot's lock is held by a user turn
-- **WHEN** an interval tick occurs
-- **THEN** the heartbeat is skipped and the user turn is unaffected
-
-
-<!-- @trace
-source: add-heartbeat
-updated: 2026-10-22
-code:
-  - src/db/settings.rs
-  - src/db/store.rs
-  - src/lib.rs
-  - README.md
-  - src/db/schema.sql
-  - src/heartbeat.rs
-  - src/main.rs
-  - src/config.rs
-  - src/mcp/tools.rs
-  - src/settings/handlers.rs
-  - src/settings/page.html
-  - src/agents/profiles/claude_code.rs
-  - src/settings/tests.rs
-  - src/brain.rs
-  - CHANGELOG.md
--->
-
----
-### Requirement: Heartbeat shares and creates the main session
-
-A heartbeat turn SHALL run in the main conversation's registered session. When no live session is registered for that key, the system SHALL obtain one through the same open-or-resume path used for user messages and SHALL register it in `SessionRegistry`, so a later user message in the main conversation continues the same session.
-
-#### Scenario: No live session opens and registers one
-
-- **GIVEN** `SessionRegistry` has no entry for the main conversation
-- **WHEN** a heartbeat turn runs
-- **THEN** a session is opened or resumed and the registry contains an entry for the main conversation afterwards
-
-#### Scenario: User message continues the heartbeat-created session
-
-- **GIVEN** a heartbeat turn created the main session
-- **WHEN** the user sends a message in the main conversation
-- **THEN** the message is handled by that same session without opening another
-
-
-<!-- @trace
-source: add-heartbeat
-updated: 2026-10-22
-code:
-  - src/db/settings.rs
-  - src/db/store.rs
-  - src/lib.rs
-  - README.md
-  - src/db/schema.sql
-  - src/heartbeat.rs
-  - src/main.rs
-  - src/config.rs
-  - src/mcp/tools.rs
-  - src/settings/handlers.rs
-  - src/settings/page.html
-  - src/agents/profiles/claude_code.rs
-  - src/settings/tests.rs
-  - src/brain.rs
-  - CHANGELOG.md
 -->
 
 ---
@@ -585,4 +519,127 @@ source: heartbeat-daily-briefing
 updated: 2026-12-15
 code:
   - wails-update-1373256744/telebrain-desktop-v0.31.0-windows-amd64.exe
+-->
+
+---
+### Requirement: Heartbeat runs in its own short-lived session
+
+Each heartbeat run SHALL open a new agent session with the coordinator's agent, model and effort, in the coordinator's working directory, with the short-lived tool set of scheduled runs plus `heartbeat_list`, `heartbeat_add` and `heartbeat_remove`, SHALL prompt it once with the heartbeat prompt, and SHALL close it afterwards. A heartbeat run SHALL NOT prompt, open or register the main conversation's session.
+
+#### Scenario: Main session is untouched
+
+- **GIVEN** the main conversation has a live session
+- **WHEN** a heartbeat run happens
+- **THEN** the main session receives no prompt and a separate session is opened and closed
+
+#### Scenario: Busy main conversation does not stop the heartbeat
+
+- **GIVEN** the main session is answering a user message
+- **WHEN** an interval tick occurs
+- **THEN** the heartbeat run still happens and the user turn is unaffected
+
+
+<!-- @trace
+source: heartbeat-isolated-run
+updated: 2026-12-15
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - cmd/server/providers.go
+  - cmd/server/wire_gen.go
+  - docs/design/architecture.md
+  - domain/heartbeat/outcome.go
+  - domain/relay/relay.go
+  - services/brain/brain.go
+  - services/brain/heartbeat.go
+  - services/brain/reminders.go
+  - services/conversation/heartbeat.go
+  - services/conversation/service.go
+  - services/heartbeat/heartbeat.go
+  - services/scheduler/gate.go
+  - services/scheduler/scheduler.go
+tests:
+  - contract-tests/heartbeat_test.go
+  - domain/relay/put_if_absent_test.go
+  - services/brain/heartbeat_test.go
+  - services/conversation/heartbeat_access_test.go
+  - services/heartbeat/skip_test.go
+-->
+
+---
+### Requirement: Delivered heartbeat reminders are noted to the main conversation
+
+When a heartbeat run's reply is sent to the main conversation, the system SHALL keep its text, cut to 1,000 characters, as a background reminder note, holding at most the 5 newest notes in memory. The next time the main conversation handles a user message, the notes SHALL be put before that message as context marked as reminders sent earlier by the heartbeat, and SHALL then be cleared. No extra agent turn SHALL be run for the notes.
+
+#### Scenario: Next user message carries the reminder
+
+- **GIVEN** a heartbeat run sent `T-56 期限是今天`
+- **WHEN** the user then sends `幫我延到明天`
+- **THEN** the main session's prompt for that message contains the reminder text before the user's message
+- **AND** the following user message does not contain it again
+
+
+<!-- @trace
+source: heartbeat-isolated-run
+updated: 2026-12-15
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - cmd/server/providers.go
+  - cmd/server/wire_gen.go
+  - docs/design/architecture.md
+  - domain/heartbeat/outcome.go
+  - domain/relay/relay.go
+  - services/brain/brain.go
+  - services/brain/heartbeat.go
+  - services/brain/reminders.go
+  - services/conversation/heartbeat.go
+  - services/conversation/service.go
+  - services/heartbeat/heartbeat.go
+  - services/scheduler/gate.go
+  - services/scheduler/scheduler.go
+tests:
+  - contract-tests/heartbeat_test.go
+  - domain/relay/put_if_absent_test.go
+  - services/brain/heartbeat_test.go
+  - services/conversation/heartbeat_access_test.go
+  - services/heartbeat/skip_test.go
+-->
+
+---
+### Requirement: Heartbeat runs do not overlap
+
+When a heartbeat tick occurs while the previous heartbeat run has not finished, the system SHALL skip that tick and log it.
+
+#### Scenario: Slow run skips the next tick
+
+- **GIVEN** a heartbeat run is still running
+- **WHEN** the next interval tick occurs
+- **THEN** no second run starts
+
+<!-- @trace
+source: heartbeat-isolated-run
+updated: 2026-12-15
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - cmd/server/providers.go
+  - cmd/server/wire_gen.go
+  - docs/design/architecture.md
+  - domain/heartbeat/outcome.go
+  - domain/relay/relay.go
+  - services/brain/brain.go
+  - services/brain/heartbeat.go
+  - services/brain/reminders.go
+  - services/conversation/heartbeat.go
+  - services/conversation/service.go
+  - services/heartbeat/heartbeat.go
+  - services/scheduler/gate.go
+  - services/scheduler/scheduler.go
+tests:
+  - contract-tests/heartbeat_test.go
+  - domain/relay/put_if_absent_test.go
+  - services/brain/heartbeat_test.go
+  - services/conversation/heartbeat_access_test.go
+  - services/heartbeat/skip_test.go
 -->
