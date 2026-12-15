@@ -230,13 +230,17 @@ function agentOptions() {
   return options;
 }
 
-// 把 options 畫進 select 並選 wanted；wanted 不在其中時仍列出並標示未設定。
+// 把 options（[值, 文字, 是否停用]）畫進 select 並選 wanted；wanted 不在其中時仍列出並標示未設定。停用的選項被選著時照常顯示。
 function fillAgentSelect(select, options, wanted) {
   if (!options.some(option => option[0] === wanted)) options.push([wanted, wanted ? wanted + '（未設定）' : '（未設定）']);
   const key = JSON.stringify(options);
   if (select.dataset.key !== key) {
     select.dataset.key = key;
-    select.replaceChildren(...options.map(([value, text]) => new Option(text, value)));
+    select.replaceChildren(...options.map(([value, text, disabled]) => {
+      const option = new Option(text, value);
+      option.disabled = !!disabled;
+      return option;
+    }));
   }
   if (select.value !== wanted) select.value = wanted;
 }
@@ -251,9 +255,34 @@ function setBrainAgent(selected) {
   fillAgentSelect(el('f-brain.agent'), agentOptions(), wanted);
 }
 
-// 收件匣「分析用的 Agent」下拉：第一項是空值「跟助理相同」，其後是表單裡有名稱的 agent。
+// 各 provider kind 能不能分析收件匣（GET /settings/api/setup/agents 的 inbox_supported）：kind 對 true／false。
+// 查詢失敗是 null；沒列到的 kind 沒有鍵。兩者都視為未知，不擋。
+let analysisKindSupport = null;
+let analysisKindRequest = 0;
+
+async function loadAnalysisKindSupport() {
+  const request = ++analysisKindRequest;
+  let support = null;
+  try {
+    const res = await fetch('/settings/api/setup/agents');
+    const json = await res.json().catch(() => ({}));
+    if (res.ok && json.ok) support = Object.fromEntries((json.agents || []).map(agent => [agent.profile, !!agent.inbox_supported]));
+  } catch (_) {}
+  if (request !== analysisKindRequest) return;
+  analysisKindSupport = support;
+  setAnalysisAgent(val('f-inbox.analysis_agent'));
+}
+
+// 收件匣「分析用的 Agent」下拉：第一項是空值「跟助理相同」，其後是表單裡有名稱的 agent；
+// 所選 provider 不能分析收件匣的 agent 停用並註明。
 function setAnalysisAgent(selected) {
-  fillAgentSelect(el('f-inbox.analysis_agent'), [['', '跟助理相同'], ...agentOptions()], selected || '');
+  const kindOf = {};
+  for (const row of agentRows()) {
+    const name = row.querySelector('[data-f=name]').value.trim();
+    if (name && !(name in kindOf)) kindOf[name] = agentRowKind(row);
+  }
+  const options = agentOptions().map(([name, text]) => analysisKindSupport?.[kindOf[name]] === false ? [name, text + ' — 不能分析收件匣', true] : [name, text]);
+  fillAgentSelect(el('f-inbox.analysis_agent'), [['', '跟助理相同'], ...options], selected || '');
 }
 
 el('f-brain.agent').addEventListener('change', event => {
