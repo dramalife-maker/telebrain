@@ -22,6 +22,15 @@
         ],
         "createdAt": "2026-12-03T06:57:00.172Z",
         "reason": "Agent: false positive, #todo-sync-steps button sets border-radius: 0, the 3px top border is a step indicator on a square edge"
+      },
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "views/mini/mini.css"
+        ],
+        "createdAt": "2026-12-15T00:51:38.580Z",
+        "reason": "Agent: false positive, .sendbox .quote is a blockquote marker (3px neutral --sep border on quoted text, not a colored card accent)"
       }
     ]
   }
