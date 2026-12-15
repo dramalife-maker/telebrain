@@ -103,3 +103,52 @@ func Test_ListOpenSuggestions_OfOneChatKeepsItsLimitToItself(t *testing.T) {
 		t.Fatalf("scoped %+v (%v), all %d (%v)", scoped, err, len(all), allErr)
 	}
 }
+
+// Feature: 近 24 小時略過的建議
+//
+//	Scenario: 每則帶最近那次略過的原因；還原後再略過，以新的那次為準；沒帶原因的是原因不明
+//	  Given 一則按「已處理」略過；一則先按「已處理」略過、還原、再按「不需要」略過；一則略過時沒帶原因
+//	  When 讀近期略過清單
+//	  Then 原因依序是 handled、not_needed、不明（nil）
+//
+// spectra-scenario: inbox-proactive-advice / Skipped Advice carries the reason of its dismissal
+func Test_ListRecentlyDismissed_CarriesTheReason(t *testing.T) {
+	ctx, _, advice := adviceDatabase(t)
+	now := adviceNow.Add(24 * time.Hour)
+	handled, notNeeded := inbox.DismissHandled, inbox.DismissNotNeeded
+	dismiss := func(id int64, reason *inbox.DismissReason, at time.Time) {
+		t.Helper()
+		if err := advice.Dismiss(ctx, id, reason, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	handledID := sentBatch(ctx, t, advice, 1, 901)
+	dismiss(handledID, &handled, now.Add(-3*time.Hour))
+	changedID := sentBatch(ctx, t, advice, 2, 902)
+	dismiss(changedID, &handled, now.Add(-5*time.Hour))
+	if err := advice.Restore(ctx, changedID, now.Add(-4*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	dismiss(changedID, &notNeeded, now.Add(-2*time.Hour))
+	unknownID := sentBatch(ctx, t, advice, 3, 903)
+	dismiss(unknownID, nil, now.Add(-time.Hour))
+
+	skipped, err := advice.ListRecentlyDismissed(ctx, now, nil)
+
+	if err != nil || len(skipped) != 3 {
+		t.Fatalf("err %v, skipped %+v", err, skipped)
+	}
+	reasons := map[int64]*inbox.DismissReason{}
+	for _, item := range skipped {
+		reasons[item.ID] = item.Reason
+	}
+	if reason := reasons[handledID]; reason == nil || *reason != inbox.DismissHandled {
+		t.Errorf("handled advice reason %v", reason)
+	}
+	if reason := reasons[changedID]; reason == nil || *reason != inbox.DismissNotNeeded {
+		t.Errorf("re-dismissed advice reason %v", reason)
+	}
+	if reason := reasons[unknownID]; reason != nil {
+		t.Errorf("advice dismissed without a reason has reason %v", *reason)
+	}
+}
