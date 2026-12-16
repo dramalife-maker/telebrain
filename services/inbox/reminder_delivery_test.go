@@ -2,6 +2,8 @@ package inbox_test
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -169,8 +171,8 @@ func Test_Habits_NoReminderHoursSendAtNine(t *testing.T) {
 //
 //	Scenario: 落在時段外的 digest 時刻移到時段開始時才發，發出後記下清單裡的訊息
 //	  Given 提醒時段 08:00–21:00，digest 時刻 07:00，06:00 有一則請求
-//	  When 07:30 tick，08:00 再 tick
-//	  Then 07:30 不跑；08:00 發出確認清單，並記下那則訊息的對象
+//	  When 07:30 tick，08:00 與 08:00:30 再各 tick 一次
+//	  Then 07:30 不跑；08:00 起發出一張確認清單（前一天 07:00 的視窗先跑、沒有請求），並記下那則訊息的對象
 //
 // spectra-scenario: reminder-delivery / Digest time outside the window moves to the opening
 func Test_Digest_TimeOutsideTheHoursMovesToTheOpening(t *testing.T) {
@@ -189,10 +191,196 @@ func Test_Digest_TimeOutsideTheHoursMovesToTheOpening(t *testing.T) {
 	tick("2026-11-22 07:30:00")
 	early := len(fixture.confirm.lists)
 	tick("2026-11-22 08:00:00")
+	tick("2026-11-22 08:00:30")
 
 	if early != 0 || len(fixture.confirm.lists) != 1 || len(store.records) != 1 ||
 		store.records[0].Source != reminder.Digest || !strings.HasPrefix(store.records[0].Subject, "message:-100777:") {
 		t.Fatalf("lists early %d, after %d, records %+v", early, len(fixture.confirm.lists), store.records)
+	}
+}
+
+// Feature: 共用提醒投遞層
+//
+//	Scenario: 從沒跑過摘要、時刻 07:00 與 22:00 都在提醒時段外：時段一開，前一天的時刻先跑，再跑當天的，每則請求只進一張清單（reminder-delivery: First digest ever waits for the opening too）
+//	  Given 提醒時段 08:00–21:00，digest 時刻 07:00 與 22:00，從沒跑過，昨天 20:00 與今天 06:00 各一則請求
+//	  When 隔天 08:00 起每 30 秒 tick 一次，共四次
+//	  Then 兩則請求都進了確認清單，各出現一次
+//
+// spectra-scenario: reminder-delivery / First digest ever waits for the opening too
+func Test_Digest_FirstDigestEverRunsTheSlotsOfYesterdayFirst(t *testing.T) {
+	fixture := newDigest(t)
+	fixture.digest.Reminders = reminders.NewDelivery(&reminderStoreFake{})
+	fixture.settings.Result.Config.Inbox.DigestTimes = []string{"07:00", "22:00"}
+	fixture.capture(t, domain.In, -100777, nil, 1, "2026-11-21T20:00:00+08:00", "請安排下週簡報")
+	fixture.capture(t, domain.In, -100777, nil, 2, "2026-11-22T06:00:00+08:00", "請處理合約")
+	for _, now := range []string{"2026-11-22 08:00:00", "2026-11-22 08:00:30", "2026-11-22 08:01:00", "2026-11-22 08:01:30"} {
+		fixture.now = at(now)
+		if err := fixture.digest.Tick(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var listed []int64
+	for _, list := range fixture.confirm.lists {
+		for _, entry := range list.Entries {
+			listed = append(listed, entry.MessageID)
+		}
+	}
+	slices.Sort(listed)
+	if !slices.Equal(listed, []int64{1, 2}) {
+		t.Fatalf("listed %v in %d lists", listed, len(fixture.confirm.lists))
+	}
+}
+
+// Feature: 共用提醒投遞層
+//
+//	Scenario: 從沒跑過摘要、唯一的時刻在提醒時段外：時段一開就跑那個時刻（reminder-delivery: First digest ever waits for the opening too）
+//	  Given 提醒時段 08:00–21:00，digest 時刻只有 22:00，從沒跑過，21:30 有一則請求
+//	  When 22:00 tick，隔天 08:00 再 tick
+//	  Then 22:00 不跑；08:00 跑 22:00 那個時刻的視窗，發出含那則請求的確認清單
+//
+// spectra-scenario: reminder-delivery / First digest ever waits for the opening too
+func Test_Digest_FirstDigestEverWaitsForTheOpening(t *testing.T) {
+	fixture := newDigest(t)
+	store := &reminderStoreFake{}
+	fixture.digest.Reminders = reminders.NewDelivery(store)
+	fixture.settings.Result.Config.Inbox.DigestTimes = []string{"22:00"}
+	fixture.capture(t, domain.In, -100777, nil, 1, "2026-11-21T21:30:00+08:00", "請安排下週簡報")
+	tick := func(now string) {
+		fixture.now = at(now)
+		if err := fixture.digest.Tick(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	tick("2026-11-21 22:00:00")
+	atNight := len(fixture.confirm.lists)
+	tick("2026-11-22 08:00:00")
+	watermark, _ := fixture.repository.LastEnd(t.Context())
+
+	if atNight != 0 || len(fixture.confirm.lists) != 1 || watermark == nil || !watermark.Equal(at("2026-11-21 22:00:00")) {
+		t.Fatalf("lists at night %d, after %d, watermark %v", atNight, len(fixture.confirm.lists), watermark)
+	}
+}
+
+// Feature: 共用提醒投遞層
+//
+//	Scenario: 提醒時段放寬後，之前存著沒送的習慣提議照樣送出，只送一次
+//	  Given 提醒時段 08:00–21:00，21:01 存下提議但沒送
+//	  When 21:05 把時段改成 08:00–22:00，21:06 與 21:07 各 tick 一次
+//	  Then 21:06 送出一則，21:07 不重送
+//
+// spectra-scenario: reminder-delivery / Widened hours still send the kept proposals
+func Test_Habits_WidenedHoursStillSendTheKeptProposals(t *testing.T) {
+	fixture := newHabitFixture(t)
+	fixture.runner.Reminders = reminders.NewDelivery(repository.NewReminderNoticeRepository(fixture.db))
+	fixture.decided(t, 1)
+	fixture.script.answer = oneHabit
+	if err := fixture.tick(t); err != nil || len(fixture.chat.sent) != 0 {
+		t.Fatalf("tick %v, sent %d", err, len(fixture.chat.sent))
+	}
+	widened := "08:00-22:00"
+	fixture.config.Heartbeat.ActiveHours = &widened
+	var sent []int
+	for _, moment := range []string{"2026-11-22 21:06:00", "2026-11-22 21:07:00"} {
+		fixture.now = at(moment)
+		if err := fixture.tick(t); err != nil {
+			t.Fatal(err)
+		}
+		sent = append(sent, len(fixture.chat.sent))
+	}
+
+	if sent[0] != 1 || sent[1] != 1 {
+		t.Fatalf("sent %v", sent)
+	}
+}
+
+// Feature: 共用提醒投遞層
+//
+//	Scenario: 送失敗後隔 10 分鐘才再試，再試成功就送一次；提出超過 24 小時的不送
+//	  Given 沒有提醒時段，21:01 送提議失敗
+//	  When 之後 bot 恢復，21:02、21:10、21:12、21:13 各 tick 一次；另一天提議放了 24 小時才 tick
+//	  Then 21:02 與 21:10 不送，21:12 送出一則，21:13 不重送；超過 24 小時的提議不送且過期
+//
+// spectra-scenario: habit-learning / Failed send is tried again later
+func Test_Habits_AFailedSendIsTriedAgainLater(t *testing.T) {
+	fixture := newHabitFixture(t)
+	fixture.config.Heartbeat.ActiveHours = nil
+	fixture.decided(t, 1)
+	fixture.script.answer = oneHabit
+	fixture.chat.failure = errors.New("telegram unavailable")
+	if err := fixture.tick(t); err == nil {
+		t.Fatal("the failed send was not reported")
+	}
+	fixture.chat.failure = nil
+	var sent []int
+	for _, moment := range []string{"2026-11-22 21:02:00", "2026-11-22 21:10:00", "2026-11-22 21:12:00", "2026-11-22 21:13:00"} {
+		fixture.now = at(moment)
+		if err := fixture.tick(t); err != nil {
+			t.Fatal(err)
+		}
+		sent = append(sent, len(fixture.chat.sent))
+	}
+
+	if !slices.Equal(sent, []int{0, 0, 1, 1}) {
+		t.Fatalf("sent %v", sent)
+	}
+}
+
+// Feature: 共用提醒投遞層
+//
+//	Scenario: 提出超過 24 小時的提議不再送
+//	  Given 沒有提醒時段，提議在 21:01 存下但一直沒送出
+//	  When 隔天 21:01 之後 bot 才恢復並 tick
+//	  Then 不送，提議過期
+func Test_Habits_ProposalsOlderThanADayAreNotSent(t *testing.T) {
+	fixture := newHabitFixture(t)
+	fixture.config.Heartbeat.ActiveHours = nil
+	fixture.decided(t, 1)
+	fixture.script.answer = oneHabit
+	fixture.chat.failure = errors.New("telegram unavailable")
+	if err := fixture.tick(t); err == nil {
+		t.Fatal("the failed send was not reported")
+	}
+	fixture.chat.failure = nil
+	fixture.now = at("2026-11-23 21:01:30")
+
+	err := fixture.tick(t)
+
+	if err != nil || len(fixture.chat.sent) != 0 || !slices.Equal(fixture.statuses(t), []string{"expired"}) {
+		t.Fatalf("tick %v, sent %d, statuses %v", err, len(fixture.chat.sent), fixture.statuses(t))
+	}
+}
+
+// failingSetMessage is a habit repository that cannot record the message of the proposals.
+type failingSetMessage struct{ domain.HabitRepository }
+
+func (failingSetMessage) SetMessage(context.Context, []int64, int64, int64) error {
+	return errors.New("database is locked")
+}
+
+// Feature: 共用提醒投遞層
+//
+//	Scenario: 訊息已送出但記不下來時，同一個行程內不重送
+//	  Given 沒有提醒時段，記錄訊息會失敗
+//	  When 21:01 送出，之後 21:30、21:50 再 tick
+//	  Then 只送過一則
+func Test_Habits_AMessageThatCannotBeRecordedIsNotSentAgain(t *testing.T) {
+	fixture := newHabitFixture(t)
+	fixture.config.Heartbeat.ActiveHours = nil
+	fixture.runner.Repo = failingSetMessage{fixture.repo}
+	fixture.decided(t, 1)
+	fixture.script.answer = oneHabit
+	if err := fixture.tick(t); err == nil {
+		t.Fatal("the failed record was not reported")
+	}
+	for _, moment := range []string{"2026-11-22 21:30:00", "2026-11-22 21:50:00"} {
+		fixture.now = at(moment)
+		_ = fixture.tick(t)
+	}
+
+	if len(fixture.chat.sent) != 1 {
+		t.Fatalf("sent %d", len(fixture.chat.sent))
 	}
 }
 

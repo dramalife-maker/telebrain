@@ -68,10 +68,12 @@ func at(reference time.Time, clock minutesOfDay, location *time.Location) time.T
 	return time.Date(year, month, day, int(clock)/60, int(clock)%60, 0, 0, location)
 }
 
-// DueWindow returns the window of a digest that is due at now, or nil when none is. With no previous digest only a
-// slot of today that has passed counts; with one, the earliest slot after it up to now is due, so a missed slot is
-// caught up.
-func DueWindow(now time.Time, digestTimes []string, last *time.Time) (*DigestWindow, error) {
+// DueWindow returns the window of a digest that is due at now, or nil when none is. With no previous digest, the
+// earliest slot of the previous Taiwan day for which closed reports the reminder hours closed is due first, so that a
+// digest whose slots fall outside the hours still runs once they open, and then the earliest slot of today that has
+// passed. closed is nil without reminder hours. With a previous digest, the earliest slot after it up to now is due, so
+// a missed slot is caught up.
+func DueWindow(now time.Time, digestTimes []string, last *time.Time, closed func(time.Time) bool) (*DigestWindow, error) {
 	location := taipei.Location
 	times, err := parseTimes(digestTimes)
 	if err != nil {
@@ -79,10 +81,21 @@ func DueWindow(now time.Time, digestTimes []string, last *time.Time) (*DigestWin
 	}
 	var end *time.Time
 	if last == nil {
+		if closed != nil {
+			yesterday := taipei.In(now).AddDate(0, 0, -1)
+			for _, clock := range times {
+				if slot := at(yesterday, clock, location); closed(slot) {
+					end = &slot
+					break
+				}
+			}
+		}
 		for _, clock := range times {
+			if end != nil {
+				break
+			}
 			if slot := at(now, clock, location); !slot.After(now) {
 				end = &slot
-				break
 			}
 		}
 	} else if slots := slotsAfter(*last, now, location, times); len(slots) > 0 {

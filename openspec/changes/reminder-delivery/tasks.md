@@ -20,6 +20,6 @@
 
 ## 4. 合併後修正
 
-- [ ] 4.1 從沒跑過摘要時，前一天落在提醒時段外的摘要時刻，在時段開始時補跑，先於當天的時刻；有跑過摘要的行為不變。驗證：「First digest ever waits for the opening too」，以及時刻 22:00 與 07:00 並存、沒設時段、前一天時刻在時段內（不補跑）三種情況的表格測試。
-- [ ] 4.2 習慣提議：沒有訊息的待定提議，只要時段開著且 24 小時內提出就送，不再用現在的時段推斷提議當時；送失敗至少隔 10 分鐘再試；送出後記錄訊息失敗時，同一個行程內不重送。驗證：「Widened hours still send the kept proposals」「Failed send is tried again later」、超過 24 小時不送、記錄失敗不重送。
-- [ ] 4.3 [after: 4.1, 4.2] `make test`、`make linter` 全綠。
+- [x] 4.1 從沒跑過摘要時，前一天落在提醒時段外的摘要時刻，在時段開始時補跑，先於當天的時刻；有跑過摘要的行為不變。驗證：「First digest ever waits for the opening too」，以及時刻 22:00 與 07:00 並存、沒設時段、前一天時刻在時段內（不補跑）三種情況的表格測試。
+- [x] 4.2 習慣提議：沒有訊息的待定提議，只要時段開著且 24 小時內提出就送，不再用現在的時段推斷提議當時；送失敗至少隔 10 分鐘再試；送出後記錄訊息失敗時，同一個行程內不重送。驗證：「Widened hours still send the kept proposals」「Failed send is tried again later」、超過 24 小時不送、記錄失敗不重送。
+- [x] 4.3 [after: 4.1, 4.2] `make test`、`make linter` 全綠。

@@ -98,9 +98,22 @@ type HabitRunner struct {
 
 	attached sync.Mutex
 	chat     HabitChat
-	// messages is held while the proposals of a message and its text change together.
+	// messages is held while the proposals of a message and its text change together; it guards retryAt and
+	// delivered.
 	messages sync.Mutex
+	// retryAt is the earliest moment a failed send is tried again.
+	retryAt time.Time
+	// delivered holds the proposals whose message went out but could not be recorded; they are not sent again while the
+	// app runs.
+	delivered map[int64]bool
 }
+
+const (
+	// habitRetryAfter is how long a failed send of the proposals waits before it is tried again.
+	habitRetryAfter = 10 * time.Minute
+	// habitSendWithin is how long after it was proposed a proposal without a message is still sent.
+	habitSendWithin = 24 * time.Hour
+)
 
 // Attach sets the bot the proposals are sent through and returns the function that takes it away.
 func (runner *HabitRunner) Attach(chat HabitChat) (detach func()) {
@@ -122,7 +135,7 @@ func (runner *HabitRunner) bot() HabitChat {
 
 func habitDue(now time.Time) bool { return taipei.In(now).Hour() >= habitHour }
 
-// Tick sends the proposals stored outside the reminder hours once they are open, then does the daily run when it is
+// Tick sends the proposals that have no message yet while the reminder hours are open, then does the daily run when it is
 // due: at the first call of a Taiwan day from habitHour on, with the feature on, a home and a bot. The day is marked as
 // run first, so a failure is not retried. It ends the proposals still pending and, when the owner decided something
 // that day, has habits proposed and sends them to the home; outside the reminder hours they are stored and sent at the
@@ -223,28 +236,32 @@ func (runner *HabitRunner) send(ctx context.Context, chat HabitChat, config sett
 	return runner.sendStored(ctx, chat, config, stored, now)
 }
 
-// sendUnsent sends the pending proposals that were stored outside the reminder hours and have no message yet; a proposal
-// whose send failed inside the hours is not sent again.
+// sendUnsent sends the pending proposals that have no message yet and were proposed less than a day ago, when the
+// reminder hours are open now. A failed send is tried again after habitRetryAfter at the earliest.
 func (runner *HabitRunner) sendUnsent(ctx context.Context, chat HabitChat, config settingsdomain.Config, now time.Time) error {
 	runner.messages.Lock()
 	defer runner.messages.Unlock()
+	if now.Before(runner.retryAt) {
+		return nil
+	}
 	unsent, err := runner.Repo.Unsent(ctx)
 	if err != nil {
 		return err
 	}
-	held := make([]domain.HabitSuggestion, 0, len(unsent))
+	due := make([]domain.HabitSuggestion, 0, len(unsent))
 	for _, proposal := range unsent {
-		if !runner.Reminders.Open(config, proposal.ProposedAt) {
-			held = append(held, proposal.Suggestion)
+		if !runner.delivered[proposal.Suggestion.ID] && now.Sub(proposal.ProposedAt) < habitSendWithin {
+			due = append(due, proposal.Suggestion)
 		}
 	}
-	if len(held) == 0 {
+	if len(due) == 0 {
 		return nil
 	}
-	return runner.sendStored(ctx, chat, config, held, now)
+	return runner.sendStored(ctx, chat, config, due, now)
 }
 
-// sendStored sends stored proposals in one message to the home and records that message; the caller holds messages.
+// sendStored sends stored proposals in one message to the home and records that message; the caller holds messages. A
+// failed send holds the next try back; a message that went out but could not be recorded is not sent again.
 func (runner *HabitRunner) sendStored(ctx context.Context, chat HabitChat, config settingsdomain.Config, stored []domain.HabitSuggestion, now time.Time) error {
 	adopted, err := runner.Repo.Adopted(ctx, memory.Today(now))
 	if err != nil {
@@ -253,13 +270,23 @@ func (runner *HabitRunner) sendStored(ctx context.Context, chat HabitChat, confi
 	text, keyboard := habitMessage(stored, adopted)
 	messageID, err := chat.SendInlineKeyboard(ctx, config.Chat.GroupID, config.Chat.HomeThreadID, text, keyboard)
 	if err != nil {
+		runner.retryAt = now.Add(habitRetryAfter)
 		return fmt.Errorf("send the habit proposals: %w", err)
 	}
 	ids := make([]int64, len(stored))
 	for index, proposal := range stored {
 		ids[index] = proposal.ID
 	}
-	return runner.Repo.SetMessage(ctx, ids, config.Chat.GroupID, messageID)
+	if err := runner.Repo.SetMessage(ctx, ids, config.Chat.GroupID, messageID); err != nil {
+		if runner.delivered == nil {
+			runner.delivered = map[int64]bool{}
+		}
+		for _, id := range ids {
+			runner.delivered[id] = true
+		}
+		return err
+	}
+	return nil
 }
 
 // rewrite shows the message of the proposals as they stand now.

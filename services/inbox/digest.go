@@ -148,7 +148,7 @@ func (digest *Digest) Tick(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	window, err := domain.DueWindow(now, config.Inbox.DigestTimes, last)
+	window, err := domain.DueWindow(now, config.Inbox.DigestTimes, last, func(moment time.Time) bool { return !reminder.Open(config, moment) })
 	if err != nil {
 		return fmt.Errorf("compute the digest window: %w", err)
 	}

@@ -50,7 +50,7 @@ func Test_DueWindow_Table(t *testing.T) {
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
-			window, err := inbox.DueWindow(local(testCase.now), defaultTimes, testCase.last)
+			window, err := inbox.DueWindow(local(testCase.now), defaultTimes, testCase.last, nil)
 
 			if err != nil {
 				t.Fatal(err)
@@ -139,5 +139,52 @@ func Test_NextDigestTime(t *testing.T) {
 	}
 	if inbox.NextDigestTime(local("2026-11-22 09:00:00"), []string{"x"}) != nil {
 		t.Fatal("invalid configuration gave a next time")
+	}
+}
+
+// Feature: 收件匣 digest 視窗
+//
+//	Scenario: 從沒跑過摘要時，前一天落在提醒時段外的時刻在時段開始時補跑，先於當天的時刻；時段內的不補、沒設時段與有上次紀錄時不變（reminder-delivery: First digest ever waits for the opening too）
+//	  Given 提醒時段 08:00–21:00，各種摘要時刻與 now、沒跑過摘要
+//	  When 計算到期視窗
+//	  Then 如各列：最早的前一天時段外時刻先到期，視窗起點是它前一個時刻，先於當天已過的時刻
+//
+// spectra-scenario: reminder-delivery / First digest ever waits for the opening too
+func Test_DueWindow_FirstDigestEverWaitsForTheOpening_Table(t *testing.T) {
+	hours := func(moment time.Time) bool { return moment.In(taipei).Hour() < 8 || moment.In(taipei).Hour() >= 21 }
+	tests := []struct {
+		name      string
+		times     []string
+		now       string
+		last      *time.Time
+		closed    func(time.Time) bool
+		wantStart string
+		wantEnd   string
+		wantNone  bool
+	}{
+		{name: "the slot of yesterday outside the hours", times: []string{"22:00"}, now: "2026-11-22 08:00:00", closed: hours, wantStart: "2026-11-20 22:00:00", wantEnd: "2026-11-21 22:00:00"},
+		{name: "two slots of yesterday outside the hours, the earlier first", times: []string{"07:00", "22:00"}, now: "2026-11-22 08:00:00", closed: hours, wantStart: "2026-11-20 22:00:00", wantEnd: "2026-11-21 07:00:00"},
+		{name: "the slot of yesterday inside the hours is not caught up", times: []string{"12:30"}, now: "2026-11-22 09:00:00", closed: hours, wantNone: true},
+		{name: "no hours leave it as it was", times: []string{"22:00"}, now: "2026-11-22 08:00:00", wantNone: true},
+		{name: "the slot of yesterday comes before the slot of today that passed", times: []string{"07:00"}, now: "2026-11-22 08:00:00", closed: hours, wantStart: "2026-11-20 07:00:00", wantEnd: "2026-11-21 07:00:00"},
+		{name: "a last digest keeps the old way", times: []string{"22:00"}, now: "2026-11-22 08:00:00", last: localPointer("2026-11-21 08:30:00"), closed: hours, wantStart: "2026-11-21 08:30:00", wantEnd: "2026-11-21 22:00:00"},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			window, err := inbox.DueWindow(local(testCase.now), testCase.times, testCase.last, testCase.closed)
+
+			if err != nil {
+				t.Fatal(err)
+			}
+			if testCase.wantNone {
+				if window != nil {
+					t.Fatalf("window = %+v, want none", window)
+				}
+				return
+			}
+			if window == nil || !window.Start.Equal(local(testCase.wantStart)) || !window.End.Equal(local(testCase.wantEnd)) {
+				t.Fatalf("window = %+v, want %s → %s", window, testCase.wantStart, testCase.wantEnd)
+			}
+		})
 	}
 }
