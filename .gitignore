@@ -2,9 +2,6 @@
 .spectra/
 openspec/.vector-search.db*
 
-# Cursor hook runtime state
-.cursor/hooks/state/
-
 # Claude
 .claude/*
 !.claude/settings.json
