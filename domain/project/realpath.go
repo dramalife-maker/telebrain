@@ -11,8 +11,9 @@ import (
 const maxLinkHops = 32
 
 // RealPath is the final path of an absolute path: the deepest existing ancestor is resolved through symbolic links and
-// junctions and the rest follows it. A path with .. must exist; a path through more links than maxLinkHops, or through
-// a link to a volume without a drive letter, has none.
+// junctions and the rest follows it. A path with .. must exist; a path through a link to a volume without a drive
+// letter has none. Junctions are followed one at a time, so a path through more than maxLinkHops of them has none;
+// symbolic links are followed by filepath.EvalSymlinks, which gives up after 255 of them.
 func RealPath(path string) (string, bool) {
 	resolved, ok := evaluatePath(path)
 	for hops := 0; ok && hops <= maxLinkHops; hops++ {

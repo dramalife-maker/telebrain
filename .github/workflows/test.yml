@@ -1,5 +1,6 @@
 # 每次推上 main、每個 PR 都在 Linux 與 Windows 上跑單元測試和 linter（同 make test 與 make linter）。
 # 契約測試與 Playwright 需要建好的執行檔與瀏覽器，不在這裡跑。
+# action 固定到 commit SHA，後面註明版本；升級時 SHA 與註解一起改，標籤被移動也不會跑到別的程式碼。
 name: test
 
 on:
@@ -26,8 +27,8 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache-dependency-path: "**/go.sum"
@@ -44,18 +45,18 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache-dependency-path: "**/go.sum"
       - name: golangci-lint (root)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.14
           args: --timeout 5m
       - name: golangci-lint (pkg)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.14
           working-directory: pkg
