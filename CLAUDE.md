@@ -9,7 +9,7 @@ Comments state what the code is and the constraints it must satisfy — never wh
 
 ## Project
 
-telebrain 是 Go 實作（Rust 版已移除）。專案慣例與各子系統的現況寫在 `AGENTS.md`。
+telebrain 是 Go 實作（Rust 版已移除）。專案慣例寫在 `AGENTS.md`；各子系統的現況在 `docs/subsystems/`，索引在 `AGENTS.md`。
 
 - 執行：`go run . telebrain.db`；系統匣模式 `make build-desktop` 後點兩下 `telebrain-desktop.exe`（資料庫預設在 exe 旁）或 `telebrain-desktop.exe telebrain.db`。
 - 建置與檢查：`make build`、`make test`、`make linter`、`make wire`。建置用 go.work；只有跑 `contract-tests/` 時才設 `GOWORK=off`。
