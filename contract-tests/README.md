@@ -104,6 +104,7 @@ go test -count=1 ./...
 - MCP port 每次向 OS 取空閒 port；設定模式 URL 從執行檔輸出讀取。
 - 行程環境移除 `TELEBRAIN_*`、代理與使用者目錄變數，`APPDATA`、`HOME` 指向暫存目錄。
 - 只連 loopback：假 Bot API 與 MCP 都綁 `127.0.0.1`。
+- 提醒時段（`heartbeat.active_hours`）預設留空，也就是全天送提醒；要測時段外的行為就在測試裡自己設時段。
 
 ## 結構
 

@@ -1420,3 +1420,30 @@ func Test_FakeAgent_ReplaceScript_WaitsForAReader(t *testing.T) {
 		t.Fatalf("replaced after %v while the file was open", waited)
 	}
 }
+
+// Feature: 契約測試的設定
+//
+//	Scenario: 測試沒指定提醒時段時送提醒不受時段限制，有指定時照指定的
+//	  Given 帶產品預設時段 08:00-21:00 的範本設定
+//	  When fillConfig 之後，一份不改時段、一份套用指定 11:00-13:00 的 MutateConfig
+//	  Then 前者 active_hours 是空字串（全天），後者是 11:00-13:00
+func Test_FillConfig_RemindsAllDayUnlessTheTestSetsHours(t *testing.T) {
+	instance := &Instance{Port: 1, MCPToken: MCPToken}
+	template := func() map[string]any {
+		return map[string]any{"heartbeat": map[string]any{"enabled": true, "interval_minutes": 30, "active_hours": "08:00-21:00"}}
+	}
+	options := Options{ChatID: DefaultChatID, UserID: DefaultUserID, Agent: &FakeAgent{}}
+	unspecified, specified := template(), template()
+
+	instance.fillConfig(unspecified, options)
+	instance.fillConfig(specified, options)
+	EnableHeartbeat(1, "11:00-13:00")(specified)
+
+	got := unspecified["heartbeat"].(map[string]any)
+	if got["active_hours"] != "" || got["enabled"] != true || got["interval_minutes"] != 30 {
+		t.Fatalf("heartbeat without hours of its own = %v", got)
+	}
+	if hours := specified["heartbeat"].(map[string]any)["active_hours"]; hours != "11:00-13:00" {
+		t.Fatalf("specified hours = %v", hours)
+	}
+}
