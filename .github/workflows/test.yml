@@ -1,0 +1,62 @@
+# 每次推上 main、每個 PR 都在 Linux 與 Windows 上跑單元測試和 linter（同 make test 與 make linter）。
+# 契約測試與 Playwright 需要建好的執行檔與瀏覽器，不在這裡跑。
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# 同一個分支再推一次時，取消還在跑的上一輪
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: "**/go.sum"
+      - name: go test (root)
+        run: go test ./...
+      - name: go test (pkg)
+        working-directory: pkg
+        run: go test ./...
+
+  lint:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: "**/go.sum"
+      - name: golangci-lint (root)
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.14
+          args: --timeout 5m
+      - name: golangci-lint (pkg)
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.14
+          working-directory: pkg
+          args: --timeout 5m

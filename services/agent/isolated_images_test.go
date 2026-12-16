@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -95,17 +96,18 @@ func Test_IsolatedTurn_Images_GateAllowsOnlyThose_Table(t *testing.T) {
 	database := writeFile(t, filepath.Join(data, "telebrain.db"), "db")
 	neighbour := writeFile(t, filepath.Join(data, "inbox-media", "30", "506.jpg"), "jpeg 506")
 	folder := filepath.Dir(photo)
+	up := string(filepath.Separator) + ".." + string(filepath.Separator)
 	tests := []struct {
 		name string
 		ask  domain.PermissionAsk
 		want bool
 	}{
 		{name: "the photo", ask: read(photo), want: true},
-		{name: "the photo named twice with a detour", ask: read(photo, folder+`\..\30\505.jpg`), want: true},
+		{name: "the photo named twice with a detour", ask: read(photo, folder+up+filepath.Join("30", "505.jpg")), want: true},
 		{name: "another advice", ask: read(other)},
 		{name: "the database", ask: read(database)},
 		{name: "a file of the folder that is not a photo of the turn", ask: read(neighbour)},
-		{name: "climbing out", ask: read(folder + `\..\31\600.jpg`)},
+		{name: "climbing out", ask: read(folder + up + filepath.Join("31", "600.jpg"))},
 		{name: "the photo and another file", ask: read(photo, database)},
 		{name: "a relative path", ask: read("505.jpg")},
 		{name: "no path", ask: read()},
@@ -143,7 +145,7 @@ func Test_IsolatedTurn_Images_GateAllowsOnlyThose_Table(t *testing.T) {
 // Feature: 帶圖片的隔離回合閘門
 //
 //	Scenario: 建議資料夾被換成連到別處的連結時拒絕（inbox-advice-images: Analysis turns may read only the photos of their advice）
-//	  Given inbox-media/30 是連到別的資料夾的 junction，裡面有 505.jpg
+//	  Given inbox-media/30 是連到別的資料夾的連結（Windows 上是 junction），裡面有 505.jpg
 //	  When agent 要求讀 inbox-media/30/505.jpg
 //	  Then 拒絕
 func Test_IsolatedTurn_Images_GateRefusesALinkedFolder(t *testing.T) {
@@ -154,11 +156,7 @@ func Test_IsolatedTurn_Images_GateRefusesALinkedFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	link := filepath.Join(media, "30")
-	// junction 不需要建立符號連結的權限
-	if output, err := exec.Command("cmd", "/c", "mklink", "/J", link, filepath.Join(data, "elsewhere")).CombinedOutput(); err != nil {
-		t.Fatalf("mklink: %v %s", err, output)
-	}
-	t.Cleanup(func() { _ = os.Remove(link) })
+	linkFolder(t, filepath.Join(data, "elsewhere"), link)
 	photo := filepath.Join(link, "505.jpg")
 	probe := &turnProbe{}
 	allowed := true
@@ -219,4 +217,20 @@ func Test_IsolatedTurn_TellsTheBackendWhetherImagesAreRead(t *testing.T) {
 			t.Fatalf("%s: %v, options %+v", name, err, opened)
 		}
 	}
+}
+
+// linkFolder makes link lead to the folder target: a junction on Windows, which needs no privilege to make, else a
+// symbolic link.
+func linkFolder(t *testing.T, target, link string) {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if output, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
+		t.Fatalf("mklink: %v %s", err, output)
+	}
+	t.Cleanup(func() { _ = os.Remove(link) })
 }
