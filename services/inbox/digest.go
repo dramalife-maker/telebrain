@@ -12,7 +12,9 @@ import (
 	"unicode/utf8"
 
 	domain "telebrain/domain/inbox"
+	"telebrain/domain/reminder"
 	settingsdomain "telebrain/domain/settings"
+	reminders "telebrain/services/reminder"
 
 	"pkg/taipei"
 )
@@ -87,6 +89,9 @@ type Digest struct {
 	Notify func(ctx context.Context, text string) error
 	// Gate says whether the inbox is active.
 	Gate Gate
+	// Reminders keeps the scheduled digests inside the reminder hours and records the subjects of the lists; nil runs
+	// at any hour and records nothing.
+	Reminders *reminders.Delivery
 	// Now is the clock; time.Now in production.
 	Now func() time.Time
 
@@ -122,7 +127,8 @@ func (digest *Digest) Attach(confirm Confirmer, notify func(ctx context.Context,
 	}
 }
 
-// Tick runs the digest when a slot of the configured times is due.
+// Tick runs the digest when a slot of the configured times is due and the reminder hours are open; a slot due outside
+// them waits for the opening.
 func (digest *Digest) Tick(ctx context.Context) error {
 	digest.mutex.Lock()
 	defer digest.mutex.Unlock()
@@ -134,14 +140,15 @@ func (digest *Digest) Tick(ctx context.Context) error {
 		return nil
 	}
 	config := result.Config
-	if !digest.Gate.Active(config.Inbox) {
+	now := digest.Now()
+	if !digest.Gate.Active(config.Inbox) || !digest.Reminders.Open(config, now) {
 		return nil
 	}
 	last, err := digest.State.LastEnd(ctx)
 	if err != nil {
 		return err
 	}
-	window, err := domain.DueWindow(digest.Now(), config.Inbox.DigestTimes, last)
+	window, err := domain.DueWindow(now, config.Inbox.DigestTimes, last)
 	if err != nil {
 		return fmt.Errorf("compute the digest window: %w", err)
 	}
@@ -268,6 +275,8 @@ func (digest *Digest) run(ctx context.Context, window domain.DigestWindow, confi
 	if len(list.Entries) > 0 && digest.Confirm != nil {
 		if err := digest.Confirm.Send(ctx, list); err != nil {
 			slog.ErrorContext(ctx, "could not send the inbox confirmation list", "error", err)
+		} else {
+			digest.Reminders.Record(ctx, reminder.Digest, listSubjects(list), digest.Now())
 		}
 	}
 	if _, err := digest.Candidates.DeleteProcessedBefore(ctx, digest.Now().AddDate(0, 0, -int(config.Inbox.SummaryRetentionDays))); err != nil {
@@ -488,4 +497,13 @@ func newCandidate(selected selectedRecord, labels map[threadKey]resolvedLabels) 
 		found.MessageDate = &at
 	}
 	return found
+}
+
+// listSubjects is the reminder subjects of the entries of a confirmation list.
+func listSubjects(list domain.ConfirmList) []string {
+	subjects := make([]string, 0, len(list.Entries))
+	for _, entry := range list.Entries {
+		subjects = append(subjects, reminder.MessageSubject(entry.ChatID, ThreadKeyOf(entry.ThreadID), entry.MessageID))
+	}
+	return subjects
 }

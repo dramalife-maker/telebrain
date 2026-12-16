@@ -82,6 +82,7 @@ import (
 	onboardingdomain "telebrain/domain/onboarding"
 	projectdomain "telebrain/domain/project"
 	"telebrain/domain/relay"
+	reminderdomain "telebrain/domain/reminder"
 	runtimedomain "telebrain/domain/runtime"
 	scheduledomain "telebrain/domain/schedule"
 	"telebrain/domain/session"
@@ -100,6 +101,7 @@ import (
 	inboxservice "telebrain/services/inbox"
 	"telebrain/services/mcp"
 	onboardingservice "telebrain/services/onboarding"
+	reminderservice "telebrain/services/reminder"
 	"telebrain/services/scheduler"
 	"telebrain/services/supervisor"
 	"telebrain/services/telegram"
@@ -139,6 +141,9 @@ var (
 		wire.Bind(new(heartbeatdomain.NoticeStore), new(*repository.HeartbeatNoticeRepository)),
 		repository.NewHeartbeatSource,
 		wire.Bind(new(heartbeatdomain.Source), new(*repository.HeartbeatSource)),
+		repository.NewReminderNoticeRepository,
+		wire.Bind(new(reminderdomain.Store), new(*repository.ReminderNoticeRepository)),
+		reminderservice.NewDelivery,
 		repository.NewModelCatalogRepository,
 		wire.Bind(new(modelcatalogdomain.Repository), new(*repository.ModelCatalogRepository)),
 		wire.Bind(new(followupdomain.Repository), new(*repository.FollowupRepository)),

@@ -48,14 +48,15 @@ func (sender *autoSender) sent() []autoSend {
 }
 
 type autoNotice struct {
-	text  string
-	pause bool
+	text     string
+	pause    bool
+	subjects []string
 }
 
 type autoNotifier struct{ notices []autoNotice }
 
-func (notifier *autoNotifier) Notice(_ context.Context, text string, pause bool) {
-	notifier.notices = append(notifier.notices, autoNotice{text, pause})
+func (notifier *autoNotifier) Notice(_ context.Context, text string, pause bool, subjects []string) {
+	notifier.notices = append(notifier.notices, autoNotice{text, pause, subjects})
 }
 
 // goodDraft is the reply draft of the advice every fixture delivers.

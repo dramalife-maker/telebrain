@@ -76,6 +76,7 @@ import (
 	inboxservice "telebrain/services/inbox"
 	"telebrain/services/mcp"
 	"telebrain/services/mcpgateway"
+	reminderservice "telebrain/services/reminder"
 	scheduledraftservice "telebrain/services/scheduledraft"
 	"telebrain/services/scheduler"
 	"telebrain/services/supervisor"
@@ -277,8 +278,8 @@ func provideAdvicePhotos(options environment.Options) *inboxservice.PhotoStore {
 }
 
 // provideAdviceRunner assembles the proactive advice; the bot it delivers through is attached when the bot is connected.
-func provideAdviceRunner(advice *repository.InboxAdviceRepository, store *inboxservice.Store, analyzer inboxservice.AdviceAnalyzer, gate inboxservice.Gate, hub *userclientdomain.Hub, photos *inboxservice.PhotoStore, outbound inboxdomain.OutboundRepository, autoAsk *inboxservice.AutoAsker, todos *todocommand.CreateTodo, habits *inboxservice.OwnerHabits, now func() time.Time) *inboxservice.AdviceRunner {
-	return &inboxservice.AdviceRunner{Outbound: outbound, AutoAsk: autoAsk, Todos: todos, OwnerHabits: habits,
+func provideAdviceRunner(advice *repository.InboxAdviceRepository, store *inboxservice.Store, analyzer inboxservice.AdviceAnalyzer, gate inboxservice.Gate, hub *userclientdomain.Hub, photos *inboxservice.PhotoStore, outbound inboxdomain.OutboundRepository, autoAsk *inboxservice.AutoAsker, todos *todocommand.CreateTodo, habits *inboxservice.OwnerHabits, reminders *reminderservice.Delivery, now func() time.Time) *inboxservice.AdviceRunner {
+	return &inboxservice.AdviceRunner{Outbound: outbound, AutoAsk: autoAsk, Todos: todos, OwnerHabits: habits, Reminders: reminders,
 		Repo: advice, Store: store, Analyzer: analyzer, Gate: gate, Topics: userclientservice.TopicTitles{Hub: hub}, Chats: inboxservice.HubTitles{Hub: hub},
 		Photos: photos, Account: userclientservice.PhotoDownloads{Hub: hub}, Now: now,
 	}
@@ -301,8 +302,8 @@ func provideTestTicks(enabled TestTickTriggers, runner *inboxservice.AdviceRunne
 }
 
 // provideHeartbeatSetup is what the conversation service runs the heartbeat with.
-func provideHeartbeatSetup(settings settingsdomain.Repository, handle *heartbeat.Handle, source heartbeatdomain.Source, notices heartbeatdomain.NoticeStore, runs *mcp.RunRegistry) conversation.HeartbeatSetup {
-	return conversation.HeartbeatSetup{Settings: settings, Handle: handle, Source: source, Notices: notices, Runs: runs}
+func provideHeartbeatSetup(settings settingsdomain.Repository, handle *heartbeat.Handle, source heartbeatdomain.Source, notices heartbeatdomain.NoticeStore, runs *mcp.RunRegistry, reminders *reminderservice.Delivery) conversation.HeartbeatSetup {
+	return conversation.HeartbeatSetup{Settings: settings, Handle: handle, Source: source, Notices: notices, Runs: runs, Reminders: reminders}
 }
 
 // provideGeneralTools serves the datetime, project, send_file and heartbeat tools; the heartbeat checklist lives in the
@@ -365,11 +366,12 @@ func provideDigest(
 	classifier inboxservice.Classifier,
 	titles inboxservice.Titles,
 	gate inboxservice.Gate,
+	reminders *reminderservice.Delivery,
 	now func() time.Time,
 ) *inboxservice.Digest {
 	return &inboxservice.Digest{
 		Store: store, Root: root, Candidates: candidates, Processed: processed, State: state, Settings: settings,
-		Classifier: classifier, Surfaced: surfaced, Titles: titles, Gate: gate, Now: now,
+		Classifier: classifier, Surfaced: surfaced, Titles: titles, Gate: gate, Reminders: reminders, Now: now,
 	}
 }
 
@@ -380,8 +382,8 @@ func provideInboxService(digest *inboxservice.Digest, root inboxservice.Root, st
 }
 
 // provideHabitRunner assembles the daily habit run; the bot it sends through is attached when the bot is connected.
-func provideHabitRunner(habits *repository.InboxHabitRepository, analyzer *inboxservice.AgentAdviceAnalyzer, settings settingsdomain.Repository, publisher event.Publisher, now func() time.Time) *inboxservice.HabitRunner {
-	return &inboxservice.HabitRunner{Repo: habits, Analyzer: analyzer, Settings: settings, Publisher: publisher, Now: now}
+func provideHabitRunner(habits *repository.InboxHabitRepository, analyzer *inboxservice.AgentAdviceAnalyzer, settings settingsdomain.Repository, publisher event.Publisher, reminders *reminderservice.Delivery, now func() time.Time) *inboxservice.HabitRunner {
+	return &inboxservice.HabitRunner{Repo: habits, Analyzer: analyzer, Settings: settings, Publisher: publisher, Reminders: reminders, Now: now}
 }
 
 // provideInboxButtons answers the presses of the confirmation buttons.

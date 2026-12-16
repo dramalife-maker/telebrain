@@ -130,7 +130,7 @@ func (service *Service) Step(ctx context.Context) {
 }
 
 func (service *Service) habitStep(ctx context.Context, now time.Time) {
-	if service.Habits == nil || !habitDue(now) {
+	if service.Habits == nil {
 		return
 	}
 	result, err := service.Digest.Settings.Load(ctx)
