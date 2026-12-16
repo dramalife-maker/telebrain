@@ -2900,7 +2900,9 @@ async function check(name, body) {
       assert.equal(await select.inputValue(), '助手二號');
       assert.deepEqual(errors, []);
       await context.close();
-    });    await check('setup mode caused by a port conflict names the port and switches to a free one', async () => {
+    });
+
+    await check('setup mode caused by a port conflict names the port and switches to a free one', async () => {
       const status = () => ({ ok: true, mode: 'setup', reason: 'listen on 127.0.0.1:8765', occupied_port: 8765, version: 'fixture', uptime_seconds: 5, settings_pending_apply: false });
       let answer = { status: 409, body: { ok: false, error: '8765 到 8865 的 port 都被占用，請關掉占用它們的程式後再試' } };
       const write = route => route.fulfill({ status: answer.status, contentType: 'application/json', body: JSON.stringify(answer.body) });
@@ -8671,7 +8673,9 @@ async function check(name, body) {
       assert.deepEqual(calls.map(c => c.path), ['/settings/api/config', '/settings/api/apply']);
       assert.equal(await page.locator('[data-section="brain"] .settings-badge').isHidden(), true);
       await context.close();
-    });    await check('populated model catalog has accessible toggles', async () => {
+    });
+
+    await check('populated model catalog has accessible toggles', async () => {
       const { context, page } = await fixture(browser, { models: true });
       await page.locator('[data-section="models"]').click();
       await page.waitForSelector('[data-toggle-model]');
