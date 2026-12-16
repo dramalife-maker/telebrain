@@ -59,14 +59,24 @@ function todoStoreReplaceCompleted(rows) {
   todoStore.completedIds = rows.map(row => todoStoreFill(row).id);
 }
 
-// GET /api/calendar 的項目：待辦併進記錄（項目帶著待辦的全部欄位，title 是顯示用標題），只回傳位置 { kind, id, date, time }；
-// 排程項目照舊。
+// 月曆待辦項目的位置與期間 { kind, id, date, time, span_start, span_end, open_end, overdue_from, phase }；
+// 沒有期間欄位的項目以 date 為期間。
+function todoCalendarPosition(item) {
+  const { kind, id, date, time, span_start, span_end, open_end, overdue_from, phase } = item;
+  return {
+    kind, id, date, time,
+    span_start: span_start || date, span_end: span_end || date, open_end: !!open_end, overdue_from: overdue_from || null, phase: phase || 'due_only',
+  };
+}
+
+// GET /api/calendar 的項目：待辦併進記錄（項目帶著待辦的全部欄位，title 是顯示用標題），只回傳位置與期間
+// （todoCalendarPosition）；排程項目照舊。
 function todoStoreFillCalendar(items) {
   return items.map(item => {
     if (item.kind !== 'todo') return item;
-    const { kind, date, time, ...todo } = item;
+    const { kind, date, time, span_start, span_end, open_end, overdue_from, phase, ...todo } = item;
     todoStoreFill(todo);
-    return { kind, id: item.id, date, time };
+    return todoCalendarPosition(item);
   });
 }
 

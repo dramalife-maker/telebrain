@@ -94,7 +94,13 @@ async function fakeApi(state, route) {
 
   const todoId = (apiPath.match(/^\/todos\/(\d+)$/) || [])[1];
   if (method === 'GET' && apiPath.startsWith('/calendar')) {
-    const items = state.todos.filter(t => t.due_date && t.status !== 'done' || t.due_date && t.status === 'done' && t.completed_at).map(t => ({ ...t, kind: 'todo', title: t.title, date: t.due_date, time: t.due_time }));
+    // 帶 span 的待辦照 span 給期間（測試自己算好），沒有截止日也列出；from/to 只用在 span 上。
+    const from = url.searchParams.get('from');
+    const to = url.searchParams.get('to');
+    const spanned = t => t.span && t.status !== 'done' && t.status !== 'cancelled';
+    const items = state.todos
+      .filter(t => (spanned(t) ? t.span.span_start <= to && t.span.span_end >= from : t.due_date && t.status !== 'done' || t.due_date && t.status === 'done' && t.completed_at))
+      .map(t => ({ ...t, kind: 'todo', title: t.title, date: t.due_date || (t.span && t.span.span_start), time: t.due_time, ...(spanned(t) ? t.span : {}) }));
     return json(route, { ok: true, today: state.today || '2026-12-07', skipped_schedules: 0, items: [...items, ...state.schedules] });
   }
   if (method === 'GET' && apiPath === '/todos') return json(route, { ok: true, today: state.today || '2026-12-07', timezone: 'Asia/Taipei', todos: state.todos.filter(t => t.status === 'open' || t.status === 'doing') });
@@ -415,6 +421,83 @@ async function goto(page, hash) {
       await page.locator('#mini-body .row', { hasText: '無期限完成' }).click();
       await page.locator('#mini-sheet').waitFor({ state: 'visible' });
       assert.equal(await page.getByLabel('標題').inputValue(), '無期限完成', 'a done row still opens the edit sheet');
+      await context.close();
+    });
+
+    const spanTodo = (fields, span) => todoRow({ ...fields, span: { open_end: false, overdue_from: null, ...span } });
+    const progressTodos = () => [
+      spanTodo({ id: 51, title: 'A 提前開始', status: 'doing', start_at: '2026-12-15 09:00', start_date: '2026-12-15', start_time: '09:00', due_at: '2026-12-18' }, { span_start: '2026-12-15', span_end: '2026-12-18', phase: 'in_progress' }),
+      spanTodo({ id: 52, title: 'B 沒有截止', status: 'doing', start_at: '2026-12-14', start_date: '2026-12-14' }, { span_start: '2026-12-14', span_end: '2026-12-16', open_end: true, phase: 'in_progress' }),
+      spanTodo({ id: 53, title: 'C 逾期進行', status: 'doing', start_at: '2026-12-10', start_date: '2026-12-10', due_at: '2026-12-13' }, { span_start: '2026-12-10', span_end: '2026-12-16', overdue_from: '2026-12-14', phase: 'in_progress' }),
+      spanTodo({ id: 54, title: 'D 該開始了', status: 'open', start_at: '2026-12-15', start_date: '2026-12-15', due_at: '2026-12-18' }, { span_start: '2026-12-15', span_end: '2026-12-18', phase: 'should_start' }),
+      spanTodo({ id: 55, title: 'E 早該開始', status: 'open', start_at: '2026-12-08', start_date: '2026-12-08', due_at: '2026-12-12' }, { span_start: '2026-12-08', span_end: '2026-12-16', overdue_from: '2026-12-13', phase: 'should_start' }),
+      spanTodo({ id: 56, title: 'F 之後開始', status: 'open', start_at: '2026-12-17', start_date: '2026-12-17', due_at: '2026-12-19' }, { span_start: '2026-12-17', span_end: '2026-12-19', phase: 'planned' }),
+    ];
+    const progressRows = (page, heading) => page.locator('#mini-progress .sec-title', { hasText: heading }).locator('xpath=following-sibling::div[1]').locator('.row')
+      .evaluateAll(rows => rows.map(row => [Number(row.dataset.id), row.innerText.replace(/\s+/g, ' ').trim(), !!row.querySelector('.late')]));
+
+    // spectra-scenario: mini-app-ui / In-progress block counts the days
+    // spectra-scenario: mini-app-ui / Should-start list
+    await check('mini calendar shows today\'s in-progress todos with their day counts and the todos that should have started', async () => {
+      const today = new Date('2026-12-16T10:00:00+08:00');
+      const { context, page, state, errors } = await openMini(browser, { now: today, state: { today: '2026-12-16', todos: progressTodos(), schedules: [] } });
+      await goto(page, 'cal');
+      await page.locator('#mini-progress').waitFor();
+      assert.deepEqual(await progressRows(page, '進行中'), [
+        [53, 'C 逾期進行 第 7 天，逾期 3 天', true],
+        [52, 'B 沒有截止 第 3 天，沒有截止日', false],
+        [51, 'A 提前開始 第 2 天，還剩 2 天', false],
+      ]);
+      assert.deepEqual(await progressRows(page, '該開始了'), [
+        [55, 'E 早該開始 12/8 預定開始，逾期 4 天', true],
+        [54, 'D 該開始了 12/15 預定開始', false],
+      ]);
+      assert.equal(await page.locator('#mini-progress', { hasText: 'F 之後開始' }).count(), 0, 'a planned todo is not in the block');
+      const block = await page.locator('#mini-progress').boundingBox();
+      const grid = await page.locator('.cal').boundingBox();
+      assert(block.y + block.height <= grid.y, 'the block is above the grid');
+      await shot(page, 'calendar-progress');
+
+      // 選到別的日子，區塊仍以今天為準
+      await page.locator('.grid .d[data-date="2026-12-20"]').click();
+      assert.equal(await page.locator('#mini-progress .row').count(), 5);
+
+      // 換到下個月：今天不在格子裡時另外查今天
+      await page.locator('.calh .nav[aria-label="下個月"]').click();
+      await page.waitForFunction(() => document.querySelector('.calh b').textContent === '2027 年 1 月');
+      assert(apiCalls(state, 'GET', '/calendar').some(call => call.path === '/calendar?from=2026-12-16&to=2026-12-16'), 'today is read on its own');
+      assert.equal(await page.locator('#mini-progress .row').count(), 5);
+
+      await page.locator('#mini-progress .row[data-id="52"]').click();
+      await page.locator('#mini-sheet').waitFor({ state: 'visible' });
+      assert.equal(await page.getByLabel('標題').inputValue(), 'B 沒有截止', 'tapping a row opens its edit sheet');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: mini-app-ui / Selected day lists covering todos
+    await check('mini calendar lists a todo on every day of its span and marks only its start and due days', async () => {
+      const { context, page } = await openMini(browser, { now: new Date('2026-12-16T10:00:00+08:00'), state: { today: '2026-12-16', todos: [progressTodos()[0]], schedules: [] } });
+      await goto(page, 'cal');
+      await page.locator('.grid .d').first().waitFor();
+      for (const [date, marked] of [['2026-12-15', 1], ['2026-12-16', 0], ['2026-12-17', 0], ['2026-12-18', 1]]) {
+        assert.equal(await page.locator('.grid .d[data-date="' + date + '"] i').count(), marked, date + ' marked ' + marked);
+      }
+      const listed = date => page.locator('.grid .d[data-date="' + date + '"]').click()
+        .then(() => page.locator('#mini-body > .group .row').evaluateAll(rows => rows.map(row => row.innerText.replace(/\s+/g, ' ').trim())));
+      assert.deepEqual(await listed('2026-12-16'), ['全天 A 提前開始 進行中']);
+      assert.deepEqual(await listed('2026-12-18'), ['全天 A 提前開始 進行中'], 'a due date without a time is all day');
+      assert.deepEqual(await listed('2026-12-19'), ['這天沒有行程']);
+      await context.close();
+    });
+
+    // spectra-scenario: mini-app-ui / No block when nothing is in progress
+    await check('mini calendar shows no in-progress block when nothing is in progress or should have started', async () => {
+      const { context, page, errors } = await openMini(browser, { now: new Date('2026-12-16T10:00:00+08:00'), state: { today: '2026-12-16', todos: [progressTodos()[5]], schedules: [] } });
+      await goto(page, 'cal');
+      await page.locator('.grid .d').first().waitFor();
+      assert.equal(await page.locator('#mini-progress').count(), 0);
+      assert.deepEqual(errors, []);
       await context.close();
     });
 
