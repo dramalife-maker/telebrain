@@ -2,7 +2,7 @@
 
 ### Requirement: System reminders follow the reminder hours
 
-The system SHALL treat `heartbeat.active_hours` as the reminder hours of every system reminder, with the same window rules as the heartbeat (start inclusive, end exclusive, a later start crossing midnight, absent meaning all day), whether or not the heartbeat is enabled. System reminders are: the inbox Advice notification, the digest confirmation list, the notices and hourly summary of automatic asking, and the daily habit proposals. Outside the reminder hours the system SHALL NOT send a system reminder; it SHALL keep what it would have sent and send it at the first moment the window is open. Scheduled tasks, followups, coworker questions, the supervisor startup and session-lost notices, and replies to the owner's own messages SHALL NOT be held.
+The system SHALL treat `heartbeat.active_hours` as the reminder hours of every system reminder, with the same window rules as the heartbeat (start inclusive, end exclusive, a later start crossing midnight, absent meaning all day), whether or not the heartbeat is enabled. System reminders are: the inbox Advice notification, the digest confirmation list, the notices and hourly summary of automatic asking, and the daily habit proposals. Outside the reminder hours the system SHALL NOT send a system reminder; it SHALL keep what it would have sent and send it at the first moment the window is open. A change of the hours SHALL apply to what is already kept. When no digest has ever run, a digest slot of the previous Taiwan day that fell outside the reminder hours SHALL be due at the opening, before the slots of the day. Scheduled tasks, followups, coworker questions, the supervisor startup and session-lost notices, and replies to the owner's own messages SHALL NOT be held.
 
 #### Scenario: Advice found at night waits for the morning
 
@@ -17,11 +17,24 @@ The system SHALL treat `heartbeat.active_hours` as the reminder hours of every s
 - **WHEN** the digest runs on that day
 - **THEN** its confirmation list is sent once at 08:00 the next day
 
+#### Scenario: First digest ever waits for the opening too
+
+- **GIVEN** reminder hours `08:00-21:00`, the only digest time `22:00`, and no digest has ever run
+- **WHEN** the digest step runs at 22:00 and at 08:00 the next day
+- **THEN** nothing runs at 22:00
+- **AND** the digest of the 22:00 slot runs at 08:00
+
 #### Scenario: Habit proposals wait for the window
 
 - **GIVEN** reminder hours `08:00-21:00`
 - **WHEN** the daily habit run finds proposals at 21:00
 - **THEN** the proposals are stored at 21:00 and their message is sent at 08:00 the next day
+
+#### Scenario: Widened hours still send the kept proposals
+
+- **GIVEN** reminder hours `08:00-21:00` and proposals stored without a message at 21:01
+- **WHEN** the owner changes the hours to `08:00-22:00` at 21:05 and the step runs at 21:06
+- **THEN** the message of the proposals is sent at 21:06, once
 
 #### Scenario: Owner's own schedule is not held
 

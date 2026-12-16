@@ -40,7 +40,7 @@
 
 ## Impact
 
-- Affected specs: 新增 reminder-delivery；heartbeat（MODIFIED: Heartbeat reports each finding once per state）。
+- Affected specs: 新增 reminder-delivery；heartbeat（MODIFIED: Heartbeat reports each finding once per state）；habit-learning（MODIFIED: Daily habit proposals）。
 - Affected code:
   - 新增 `domain/reminder`（時段判斷、對象、過濾）、`database/repository/reminder_notice.go`、migration（`reminder_notices`、`held_notices`）。
   - `services/inbox/advice.go`（推播前查時段、送出後記錄）、`services/inbox/autoask.go`（通知與摘要改經投遞層、送出後記錄）、`services/inbox/digest.go`（確認時間遇時段外延後）、`services/inbox/habits.go`（提案訊息延後）、`domain/heartbeat/preset.go`（`Filter` 加跨管道過濾）、`services/brain/heartbeat.go`（送出後記錄）。
