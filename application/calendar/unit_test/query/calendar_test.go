@@ -184,3 +184,57 @@ func Test_GetCalendar_RejectsInvalidInput(t *testing.T) {
 		t.Fatalf("read failure: %v", readErr)
 	}
 }
+
+// Feature: 月曆
+//
+//	Scenario: 未完成待辦依期間與範圍有交集列出，帶期間的起訖、逾期起日與階段（daily-planning: Calendar API）
+//	  Given 現在台灣時間 2026-12-16 10:00；提前開始、跨過範圍起日、逾期、沒有截止日、預定開始、範圍之後才開始、只有期限、沒有日期的待辦
+//	  When 查 2026-12-13 到 2026-12-19
+//	  Then 各項只列一次，Date 是期限日（沒有期限給期間起日），Span 依規則算；期間與範圍沒有交集或沒有日期的不列
+func Test_GetCalendar_ListsTodosBySpan(t *testing.T) {
+	f := newFixture()
+	f.now = utc("2026-12-16 02:00")
+	f.todos.Seed(todo.Todo{Title: "early", Status: todo.StatusDoing, StartAt: when("2026-12-15 17:39"), DueAt: when("2026-12-18")})
+	f.todos.Seed(todo.Todo{Title: "crosses", Status: todo.StatusDoing, StartAt: when("2026-12-10"), DueAt: when("2026-12-14")})
+	f.todos.Seed(todo.Todo{Title: "overdue", Status: todo.StatusDoing, StartAt: when("2026-12-01"), DueAt: when("2026-12-05")})
+	f.todos.Seed(todo.Todo{Title: "no due", Status: todo.StatusDoing, StartAt: when("2026-12-14")})
+	f.todos.Seed(todo.Todo{Title: "planned", Status: todo.StatusOpen, StartAt: when("2026-12-17"), DueAt: when("2026-12-25")})
+	f.todos.Seed(todo.Todo{Title: "after range", Status: todo.StatusOpen, StartAt: when("2026-12-21"), DueAt: when("2026-12-24")})
+	f.todos.Seed(todo.Todo{Title: "overdue open", Status: todo.StatusOpen, StartAt: when("2026-12-01"), DueAt: when("2026-12-12")})
+	f.todos.Seed(todo.Todo{Title: "due only", Status: todo.StatusOpen, DueAt: when("2026-12-19 09:00")})
+	f.todos.Seed(todo.Todo{Title: "undated", Status: todo.StatusOpen})
+
+	calendar, err := f.query().Handle(t.Context(), "2026-12-13", "2026-12-19")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	type row struct {
+		title, date, start, end, overdue, phase string
+		openEnd                                 bool
+	}
+	var got []row
+	for _, item := range calendar.Items {
+		if item.Span == nil {
+			t.Fatalf("todo item without span: %+v", item)
+		}
+		got = append(got, row{item.Title, item.Date, item.Span.Start, item.Span.End, item.Span.OverdueFrom, item.Span.Phase, item.Span.OpenEnd})
+	}
+	want := []row{
+		{"overdue", "2026-12-05", "2026-12-01", "2026-12-16", "2026-12-06", todo.PhaseInProgress, false},
+		{"overdue open", "2026-12-12", "2026-12-01", "2026-12-16", "2026-12-13", todo.PhaseShouldStart, false},
+		{"crosses", "2026-12-14", "2026-12-10", "2026-12-16", "2026-12-15", todo.PhaseInProgress, false},
+		{"no due", "2026-12-14", "2026-12-14", "2026-12-16", "", todo.PhaseInProgress, true},
+		{"early", "2026-12-18", "2026-12-15", "2026-12-18", "", todo.PhaseInProgress, false},
+		{"due only", "2026-12-19", "2026-12-19", "2026-12-19", "", todo.PhaseDueOnly, false},
+		{"planned", "2026-12-25", "2026-12-17", "2026-12-25", "", todo.PhasePlanned, false},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("items %+v", got)
+	}
+	for index := range want {
+		if got[index] != want[index] {
+			t.Fatalf("item %d = %+v, want %+v", index, got[index], want[index])
+		}
+	}
+}
