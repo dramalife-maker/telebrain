@@ -6,4 +6,4 @@
 ## 2. 文件與整體驗證
 
 - [x] 2.1 [after: 1.2] `CHANGELOG.md` Changed 一句白話。
-- [ ] 2.2 [after: 2.1] `make test`、`make linter`、契約測試（`GOWORK=off`）在擁有者機器上全綠。
+- [x] 2.2 [after: 2.1] `make test`、`make linter`、契約測試（`GOWORK=off`）在擁有者機器上全綠。
