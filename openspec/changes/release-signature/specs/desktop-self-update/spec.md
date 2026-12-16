@@ -21,3 +21,19 @@ A build with a release public key SHALL take a release only when its executable 
 - **GIVEN** a build without a release public key and a newer release whose executable has a sidecar
 - **WHEN** the update is checked and downloaded
 - **THEN** the state is `available` and then `ready`
+
+### Requirement: The published build always wants the release key
+
+The release public key in the source SHALL NOT be blank, and the default update source of a build without the `updatetest` tag SHALL carry it; such a build SHALL NOT read any environment variable for a key. Only a build with the `updatetest` tag SHALL take another public key, from `TELEBRAIN_UPDATE_TEST_KEY`, and only while `TELEBRAIN_UPDATE_TEST_API` names a loopback address; with that key the update check and `telebrain release sign` SHALL use it instead of the release key. A malformed test key SHALL be an error and SHALL NOT fall back to accepting unsigned releases.
+
+#### Scenario: Normal build keeps the release key
+
+- **GIVEN** a build without the `updatetest` tag and both test variables set
+- **WHEN** its default update source is read
+- **THEN** its public key is the release public key of the source, which is not blank
+
+#### Scenario: Test build takes the test key on loopback only
+
+- **GIVEN** a build with the `updatetest` tag and `TELEBRAIN_UPDATE_TEST_KEY` set
+- **WHEN** `TELEBRAIN_UPDATE_TEST_API` is a loopback address, then blank
+- **THEN** the source wants the test key first, and the release key second
