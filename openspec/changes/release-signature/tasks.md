@@ -8,7 +8,7 @@
 ## 2. 驗證
 
 - [x] 2.1 Go 單元測試
-- [ ] 2.2 用 `-tags updatetest` 的端到端更新驗證（帶 `.sig`）
+- [x] 2.2 用 `-tags updatetest` 的端到端更新驗證（帶 `.sig`）
 
 ## 3. 合併後補強
 
