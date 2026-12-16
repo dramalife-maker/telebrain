@@ -18,6 +18,7 @@ Project-wide rules for agents working in this repo. What each subsystem does now
 
 - telebrain is a single-user Telegram agent gateway: a long-lived brain session plus per-run worker agents over ACP (`claude-agent-acp` today).
 - Build and checks: `make build`, `make test`, `make linter`, `make wire`. Builds use `go.work`; set `GOWORK=off` only to run `contract-tests/`.
+- `make test` and `make linter` pass on Linux and Windows; GitHub Actions (`.github/workflows/test.yml`) runs both on each. A test that needs Windows (cmd.exe, `.cmd` launchers, backslash paths, junctions) goes in a `_windows_test.go` file or branches on `runtime.GOOS`.
 - `telebrain.db` is real data: never read its contents. Tests always use a temporary database.
 - Folder layout and layering rules: `docs/design/go-structure.md`. System architecture: `docs/design/architecture.md`. Console front end: `docs/design/frontend.md`.
 - Behaviour is specified in `openspec/specs/` and `contract-tests/`.

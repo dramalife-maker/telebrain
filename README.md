@@ -521,6 +521,8 @@ make contract-test    # 建置後以黑箱契約測試驗證執行檔，見 cont
 
 提交前 `gofmt -l .` 必須沒有輸出（`.githooks/pre-commit` 會檢查；用 `git config core.hooksPath .githooks` 啟用）。
 
+推上 main 與每個 PR 都會由 GitHub Actions（`.github/workflows/test.yml`）在 Linux 與 Windows 上跑 `make test` 與 `make linter` 的內容；契約測試與 Playwright 仍在本機跑。Windows 專屬的測試放在 `_windows_test.go` 檔。
+
 架構見 [`docs/design/architecture.md`](docs/design/architecture.md)，資料夾結構與分層規則見
 [`docs/design/go-structure.md`](docs/design/go-structure.md)，**動核心架構之前先看**。
 需求與行為以 `openspec/specs/` 為準；已移除的 Rust 實作的設計紀錄留在

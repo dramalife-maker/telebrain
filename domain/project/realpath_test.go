@@ -58,12 +58,11 @@ func Test_RealPath_FollowsLinks(t *testing.T) {
 		previous = link
 	}
 
-	tests := []struct {
-		name string
-		path string
-		want string
-		ok   bool
-	}{
+	type realPathCase struct {
+		name, path, want string
+		ok               bool
+	}
+	tests := []realPathCase{
 		{"a plain file", filepath.Join(root, "docs", "a.txt"), filepath.Join(finalRoot, "docs", "a.txt"), true},
 		{"through a link out of the folder", filepath.Join(root, "shared", "deep", "a.txt"), filepath.Join(finalOutside, "deep", "a.txt"), true},
 		{"through a link inside the folder", filepath.Join(root, "alias", "a.txt"), filepath.Join(finalRoot, "docs", "a.txt"), true},
@@ -72,9 +71,13 @@ func Test_RealPath_FollowsLinks(t *testing.T) {
 		{"through a link to nowhere", filepath.Join(root, "gone", "a.txt"), filepath.Join(finalOutside, "missing", "a.txt"), true},
 		{"through links that lead to each other", filepath.Join(root, "loop-a", "a.txt"), "", false},
 		{"through a few links", filepath.Join(root, "hop-01", "a.txt"), filepath.Join(finalRoot, "docs", "a.txt"), true},
-		{"through more links than allowed", filepath.Join(root, "hop-39", "a.txt"), "", false},
 		{"a relative path", filepath.Join("docs", "a.txt"), "", false},
 		{"climbing out of a folder that does not exist", root + string(filepath.Separator) + "nope" + string(filepath.Separator) + ".." + string(filepath.Separator) + "a.txt", "", false},
+	}
+	// junctions are followed one at a time, at most maxLinkHops; elsewhere filepath.EvalSymlinks follows symbolic links
+	// itself, with its own limit of 255
+	if runtime.GOOS == "windows" {
+		tests = append(tests, realPathCase{"through more links than allowed", filepath.Join(root, "hop-39", "a.txt"), "", false})
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
