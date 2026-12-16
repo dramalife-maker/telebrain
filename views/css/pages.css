@@ -1302,7 +1302,9 @@
     display: grid;
     grid-template-columns: repeat(7, minmax(0, 1fr));
     grid-template-rows: 24px repeat(var(--cal-weeks, 6), minmax(0, 1fr));
-    gap: 6px;
+    --cal-gap: 6px;
+    --cal-cell-inset: 9px;
+    gap: var(--cal-gap);
     margin: 0;
   }
   .planning-calendar .cal-dow {
@@ -1414,7 +1416,17 @@
     padding-left: 6px;
     margin-top: 2px;
   }
-  .cal-bar[hidden], .cal-more[hidden] { display: none; }
+  .cal-bar[hidden], .cal-more[hidden], .cal-lane-gap[hidden] { display: none; }
+  .cal-lane-gap { flex: 0 0 18px; height: 18px; }
+  .planning-calendar .cal-bar.cal-span { width: auto; align-self: stretch; overflow: visible; text-overflow: clip; }
+  .cal-bar.cal-span:not(.span-start) { border-left-width: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+  .cal-bar.cal-span:not(.span-end) { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+  .cal-bar.cal-span.joins-prev { margin-left: calc(-1 * var(--cal-cell-inset)); }
+  .cal-bar.cal-span.joins-next { margin-right: calc(-1 * (var(--cal-cell-inset) + var(--cal-gap))); }
+  .cal-bar.cal-span.open-end { border-top-right-radius: 0; border-bottom-right-radius: 0; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent); }
+  .cal-span-label { position: relative; z-index: 1; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cal-bar-tag { font-weight: 600; color: var(--todo-open-bar); }
+  .cal-bar.overdue .cal-bar-tag { color: var(--todo-overdue-fg); }
   .calendar-legend {
     display: flex;
     gap: 8px;
@@ -1453,6 +1465,20 @@
   }
   .calendar-legend .legend-schedule {
     color: var(--subtle);
+  }
+  .calendar-legend .legend-span {
+    min-width: 44px;
+    border-radius: 4px 0 0 4px;
+  }
+  .calendar-legend .legend-span-doing {
+    background: var(--todo-doing-bg);
+    border-left: 3px solid var(--todo-doing-bar);
+    color: var(--todo-doing-fg);
+  }
+  .calendar-legend .legend-span-open {
+    background: var(--todo-open-bg);
+    border-left: 3px solid var(--todo-open-bar);
+    color: var(--todo-open-fg);
   }
   .planning-agenda { min-width: 0; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; scrollbar-color: var(--border) transparent; padding-left: 24px; border-left: 1px solid var(--border); }
   .planning-agenda .section-head { margin: 24px 0 12px; padding-top: 16px; border-top: 1px solid var(--border); }

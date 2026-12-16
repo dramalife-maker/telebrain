@@ -48,7 +48,7 @@ func get(t *testing.T, path string) (int, map[string]any) {
 
 // Feature: 月曆 API
 //
-//	Scenario: GET /api/calendar 的待辦項目帶完整待辦欄位加上 kind、title、date、time，排程項目只帶 kind、id、title、date、time；回應有 ok、today、skipped_schedules（go-console-apis: Console API parity）
+//	Scenario: GET /api/calendar 的待辦項目帶完整待辦欄位加上 kind、title、date、time 與期間欄位，排程項目只帶 kind、id、title、date、time；回應有 ok、today、skipped_schedules（go-console-apis: Console API parity）
 //	  Given 現在 2026-11-20 09:30（Asia/Taipei）；一筆 11-23 18:00 到期、title「寫報告」的待辦與一筆週間 07:00 的排程
 //	  When 查 2026-11-23 到 2026-11-23
 //	  Then 200、ok、today 2026-11-20、skipped_schedules 0；項目依序為排程（07:00，有 id 7）與待辦（18:00，title「寫報告」，status open，due_date 與 due_time 俱全）
@@ -66,6 +66,10 @@ func Test_Controller_Get_ShapesTodosAndSchedules(t *testing.T) {
 	if todoItem["kind"] != "todo" || todoItem["title"] != "寫報告" || todoItem["date"] != "2026-11-23" || todoItem["time"] != "18:00" ||
 		todoItem["status"] != "open" || todoItem["due_date"] != "2026-11-23" || todoItem["due_time"] != "18:00" || todoItem["content"] != "細節" {
 		t.Fatalf("todo item = %v", todoItem)
+	}
+	if todoItem["span_start"] != "2026-11-23" || todoItem["span_end"] != "2026-11-23" || todoItem["open_end"] != false ||
+		todoItem["overdue_from"] != nil || todoItem["phase"] != "due_only" {
+		t.Fatalf("todo item span = %v", todoItem)
 	}
 }
 

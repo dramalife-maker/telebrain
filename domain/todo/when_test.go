@@ -108,14 +108,17 @@ func Test_When_After_Table(t *testing.T) {
 
 // Feature: 轉為進行中自動填開始時間（go-time-model: Taiwan time only）
 //
-//	Scenario: 從其他狀態變成 doing 且開始時間為空時填入台灣時間的分鐘
+//	Scenario: 從其他狀態變成 doing 且開始時間為空或晚於現在時填入台灣時間的分鐘
 //	  Given 時刻 2026-11-05 17:00 UTC
 //	  When 呼叫 StartWhenBecomingDoing
-//	  Then 只有「變成 doing 且開始時間為空」時填 2026-11-06 01:00；其餘維持原值
+//	  Then 只有「變成 doing 且開始時間為空或晚於現在」時填 2026-11-06 01:00；其餘維持原值
 func Test_StartWhenBecomingDoing_Table(t *testing.T) {
 	now := time.Date(2026, 11, 5, 17, 0, 0, 0, time.UTC)
 	existing, _ := ParseWhen("2026-11-01")
 	earlier, _ := ParseWhen("2026-11-01 08:00")
+	sameDay, _ := ParseWhen("2026-11-06")
+	laterToday, _ := ParseWhen("2026-11-06 14:00")
+	tomorrow, _ := ParseWhen("2026-11-07")
 	tests := []struct {
 		name           string
 		previous, next string
@@ -125,6 +128,10 @@ func Test_StartWhenBecomingDoing_Table(t *testing.T) {
 		{name: "open to doing fills", previous: "open", next: "doing", want: "2026-11-06 01:00"},
 		{name: "already has a start", previous: "open", next: "doing", start: &existing, want: "2026-11-01"},
 		{name: "doing to doing keeps empty", previous: "doing", next: "doing"},
+		{name: "start of today without time is kept", previous: "open", next: "doing", start: &sameDay, want: "2026-11-06"},
+		{name: "start later today is replaced", previous: "open", next: "doing", start: &laterToday, want: "2026-11-06 01:00"},
+		{name: "start tomorrow is replaced", previous: "done", next: "doing", start: &tomorrow, want: "2026-11-06 01:00"},
+		{name: "doing to doing keeps a later start", previous: "doing", next: "doing", start: &tomorrow, want: "2026-11-07"},
 		{name: "leaving doing keeps the start", previous: "doing", next: "done", start: &earlier, want: "2026-11-01 08:00"},
 	}
 	for _, testCase := range tests {

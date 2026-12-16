@@ -110,11 +110,96 @@ function renderCalendarTypeFilters() {
   updateAllHiddenBanner(filterList);
 }
 
+function calendarTodoTypeId(todo) {
+  return (todo.type && todo.type.id) ? String(todo.type.id) : 'none';
+}
+
+// calendarSpanItems 是月格畫成跨日長條的待辦：期間跨兩天以上、未完成也未取消、類型沒有隱藏。
+function calendarSpanItems() {
+  return planningCalendarItems.filter(item => {
+    if (!calendarIsSpan(item)) return false;
+    const todo = todoRecord(item.id);
+    return !!todo && todo.status !== 'cancelled' && todo.status !== 'done' && !isTypeHidden(calendarTodoTypeId(todo));
+  });
+}
+
+// calendarWeekLanes 把一週（weekStart 到 weekEnd）內的長條排進列：裁到這週後先開始、較長、id 較小的在上，
+// 不重疊的共用一列。每筆是 { item, from, to, lane }。
+function calendarWeekLanes(weekStart, weekEnd, spans) {
+  const placed = spans
+    .filter(item => item.span_start <= weekEnd && item.span_end >= weekStart)
+    .map(item => ({
+      item,
+      from: item.span_start > weekStart ? item.span_start : weekStart,
+      to: item.span_end < weekEnd ? item.span_end : weekEnd,
+    }))
+    .sort((a, b) => a.from.localeCompare(b.from) || b.to.localeCompare(a.to) || a.item.id - b.item.id);
+  const laneEnds = [];
+  for (const entry of placed) {
+    let lane = laneEnds.findIndex(end => end < entry.from);
+    if (lane < 0) lane = laneEnds.length;
+    laneEnds[lane] = entry.to;
+    entry.lane = lane;
+  }
+  return placed;
+}
+
+// calendarSpanRange 是期間的 M/D–M/D，畫到今天的是 M/D 起。
+function calendarSpanRange(item) {
+  const short = date => {
+    const [, month, day] = date.split('-').map(Number);
+    return month + '/' + day;
+  };
+  return item.open_end ? short(item.span_start) + ' 起' : short(item.span_start) + '–' + short(item.span_end);
+}
+
+// calendarSpanFor 是待辦在月曆上跨兩天以上的期間項目，沒有時是 null。
+function calendarSpanFor(todoId) {
+  return planningCalendarItems.find(item => item.kind === 'todo' && item.id === todoId && calendarIsSpan(item)) || null;
+}
+
+// calendarSpanSegment 是長條在 dateText 那格的一段；這週第一段帶標記與標題。
+function calendarSpanSegment(entry, dateText) {
+  const { item } = entry;
+  const todo = todoRecord(item.id);
+  const title = todo ? todoDisplayTitle(todo) : '';
+  const bar = document.createElement('span');
+  bar.className = 'cal-bar cal-span';
+  bar.dataset.kind = 'todo';
+  bar.dataset.id = String(item.id);
+  bar.dataset.phase = item.phase;
+  const overdue = !!item.overdue_from && dateText >= item.overdue_from;
+  const status = overdue ? 'overdue' : (item.phase === 'in_progress' ? 'doing' : 'open');
+  bar.classList.add(status);
+  bar.dataset.status = status;
+  if (dateText === item.span_start) bar.classList.add('span-start');
+  if (dateText === item.span_end) bar.classList.add('span-end');
+  if (dateText > entry.from) bar.classList.add('joins-prev');
+  if (dateText < entry.to) bar.classList.add('joins-next');
+  if (item.open_end && dateText === item.span_end) bar.classList.add('open-end');
+  bar.title = title + ' ' + calendarSpanRange(item);
+  if (dateText === entry.from) {
+    bar.dataset.days = String(daysBetween(entry.from, entry.to) + 1);
+    const label = document.createElement('span');
+    label.className = 'cal-span-label';
+    label.append((item.phase === 'in_progress' ? '◐' : '○') + ' ' + title);
+    if (item.phase === 'should_start') {
+      const tag = document.createElement('span');
+      tag.className = 'cal-bar-tag';
+      tag.textContent = '該開始了';
+      label.append(' ', tag);
+    }
+    bar.appendChild(label);
+  }
+  return bar;
+}
+
+// itemsForDate 是這天的單日項目：期間只有一天的待辦（放在期間那天）、完成日是這天的已完成待辦與排程；
+// 跨日長條另外畫。
 function itemsForDate(dateText) {
   const items = [];
-  const addTodo = (todo, time) => {
-    const typeId = (todo.type && todo.type.id) ? String(todo.type.id) : 'none';
-    if (isTypeHidden(typeId)) return;
+  const addTodo = (todo, time, item) => {
+    if (isTypeHidden(calendarTodoTypeId(todo))) return;
     items.push({
       kind: 'todo',
       id: todo.id,
@@ -122,24 +207,50 @@ function itemsForDate(dateText) {
       date: dateText,
       time,
       status: todo.status,
-      type: todo.type
+      type: todo.type,
+      overdue_from: item ? item.overdue_from : null,
     });
   };
   for (const item of planningCalendarItems) {
-    if (item.date !== dateText) continue;
     if (item.kind === 'todo') {
+      if (calendarIsSpan(item) || (item.span_start || item.date) !== dateText) continue;
       const todo = todoRecord(item.id);
       if (!todo || todo.status === 'cancelled' || todo.status === 'done') continue;
-      addTodo(todo, item.time);
-    } else if (item.kind === 'schedule') {
+      addTodo(todo, item.time, item);
+    } else if (item.kind === 'schedule' && item.date === dateText) {
       items.push(item);
     }
   }
   for (const todo of calendarDoneTodos()) {
-    if (todo.completed_date === dateText) addTodo(todo, todo.completed_time || null);
+    if (todo.completed_date === dateText) addTodo(todo, todo.completed_time || null, null);
   }
   return items;
 }
+
+function calendarSingleBar(item, dateText) {
+  const bar = document.createElement('span');
+  bar.className = 'cal-bar';
+  if (item.kind === 'schedule') {
+    bar.classList.add('schedule');
+    bar.dataset.status = 'schedule';
+    bar.dataset.kind = 'schedule';
+    bar.textContent = '◷ ' + (item.time ? item.time + ' ' : '') + (item.title || '');
+    return bar;
+  }
+  bar.dataset.kind = 'todo';
+  bar.dataset.id = String(item.id);
+  const isOverdue = item.status !== 'done' && (item.overdue_from ? dateText >= item.overdue_from : dateText < planningToday);
+  const status = isOverdue ? 'overdue' : item.status;
+  bar.classList.add(status);
+  bar.dataset.status = status;
+  let mark = '○';
+  if (item.status === 'doing') mark = '◐';
+  else if (item.status === 'done') mark = '✓';
+  bar.textContent = mark + ' ' + (item.title || '');
+  return bar;
+}
+
+const CALENDAR_CELL_ROWS = 3;
 
 function renderMonthCal(target, monthDate, selectedDate, onSelect) {
   if (target.calendarResizeObserver) target.calendarResizeObserver.disconnect();
@@ -155,8 +266,14 @@ function renderMonthCal(target, monthDate, selectedDate, onSelect) {
   let cursor = monthGridStart(monthDate);
   const weeks = monthGridWeeks(monthDate);
   target.style.setProperty('--cal-weeks', weeks);
+  const spans = calendarSpanItems();
+  let weekLanes = [];
   for (let i = 0; i < weeks * 7; i++) {
     const dateText = ymd(cursor);
+    if (i % 7 === 0) {
+      const weekEnd = ymd(new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() + 6));
+      weekLanes = calendarWeekLanes(dateText, weekEnd, spans);
+    }
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'cal-cell';
@@ -173,35 +290,26 @@ function renderMonthCal(target, monthDate, selectedDate, onSelect) {
     header.appendChild(day);
     btn.appendChild(header);
 
-    const items = itemsForDate(dateText);
-    const displayItems = items.slice(0, 3);
-    for (const item of displayItems) {
-      const bar = document.createElement('span');
-      bar.className = 'cal-bar';
-      if (item.kind === 'schedule') {
-        bar.classList.add('schedule');
-        bar.dataset.status = 'schedule';
-        bar.dataset.kind = 'schedule';
-        bar.textContent = '◷ ' + (item.time ? item.time + ' ' : '') + (item.title || '');
+    const covering = weekLanes.filter(entry => entry.from <= dateText && dateText <= entry.to);
+    const laneCount = covering.reduce((count, entry) => Math.max(count, entry.lane + 1), 0);
+    const rows = [];
+    for (let lane = 0; lane < laneCount; lane++) {
+      const entry = covering.find(candidate => candidate.lane === lane);
+      if (entry) {
+        rows.push(calendarSpanSegment(entry, dateText));
       } else {
-        bar.dataset.kind = 'todo';
-        bar.dataset.id = String(item.id);
-        const isOverdue = item.status !== 'done' && dateText < planningToday;
-        if (isOverdue) {
-          bar.classList.add('overdue');
-          bar.dataset.status = 'overdue';
-        } else {
-          bar.classList.add(item.status);
-          bar.dataset.status = item.status;
-        }
-        let mark = '○';
-        if (item.status === 'doing') mark = '◐';
-        else if (item.status === 'done') mark = '✓';
-        bar.textContent = mark + ' ' + (item.title || '');
+        const gap = document.createElement('span');
+        gap.className = 'cal-lane-gap';
+        gap.setAttribute('aria-hidden', 'true');
+        rows.push(gap);
       }
-      btn.appendChild(bar);
     }
-    if (items.length) {
+    const singles = itemsForDate(dateText);
+    for (const item of singles) rows.push(calendarSingleBar(item, dateText));
+    const total = covering.length + singles.length;
+    const shown = rows.slice(0, CALENDAR_CELL_ROWS);
+    for (const row of shown) btn.appendChild(row);
+    if (total) {
       const more = document.createElement('span');
       more.className = 'cal-more';
       btn.appendChild(more);
@@ -211,13 +319,25 @@ function renderMonthCal(target, monthDate, selectedDate, onSelect) {
         const gap = parseFloat(style.rowGap) || 0;
         const available = btn.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
           - header.getBoundingClientRect().height - parseFloat(headerStyle.marginBottom);
-        const bars = [...btn.querySelectorAll('.cal-bar')];
-        const allFit = items.length <= bars.length && items.length * (18 + gap) <= available;
-        const count = allFit ? items.length : Math.max(0, Math.min(bars.length, Math.floor((available - 18 - gap - 2) / (18 + gap))));
-        bars.forEach((bar, index) => { bar.hidden = index >= count; });
-        more.hidden = count === items.length;
-        more.textContent = '還有 ' + (items.length - count) + ' 項';
+        const shownItems = shown.filter(row => row.classList.contains('cal-bar')).length;
+        const allFit = total <= shownItems && shown.length * (18 + gap) <= available;
+        const count = allFit ? shown.length : Math.max(0, Math.min(shown.length, Math.floor((available - 18 - gap - 2) / (18 + gap))));
+        shown.forEach((row, index) => { row.hidden = index >= count; });
+        const visible = shown.slice(0, count).filter(row => row.classList.contains('cal-bar')).length;
+        more.hidden = visible === total;
+        more.textContent = '還有 ' + (total - visible) + ' 項';
         more.title = more.textContent;
+        const columnGap = parseFloat(getComputedStyle(target).columnGap) || 0;
+        const cellWidth = btn.getBoundingClientRect().width;
+        for (const bar of btn.querySelectorAll('.cal-span[data-days]')) {
+          const label = bar.querySelector('.cal-span-label');
+          const barStyle = getComputedStyle(bar);
+          const days = Number(bar.dataset.days);
+          const inset = parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth);
+          const width = days * cellWidth + (days - 1) * columnGap - 2 * inset
+            - parseFloat(barStyle.paddingLeft) - parseFloat(barStyle.paddingRight) - parseFloat(barStyle.borderLeftWidth);
+          label.style.width = Math.max(0, width) + 'px';
+        }
       });
     }
 
@@ -276,11 +396,11 @@ function renderCalendarTodoRow(todo) {
     try {
       const changed = await changeTodoStatus(todoId, nextStatus);
       clearPlanningError(el('calendar-error'));
-      renderCalendarViews();
+      await renderCalendarAfterChange();
       if (nextStatus === 'done') {
         showTodoToast(`已完成「${todoDisplayTitle(changed)}」`, async () => {
           await changeTodoStatus(todoId, prevStatus);
-          renderCalendarViews();
+          await renderCalendarAfterChange();
         });
       }
     } catch (err) {
@@ -294,6 +414,8 @@ function renderCalendarTodoRow(todo) {
   appendTodoRowDetails(main, todo);
 
   const metaBits = [];
+  const span = curStatus === 'done' ? null : calendarSpanFor(todo.id);
+  if (span) metaBits.push(calendarSpanRange(span));
   if (todo.due_time) metaBits.push(todo.due_time);
   if (!todo.due_date && todo.due_at) metaBits.push(String(todo.due_at));
   if (metaBits.length) {
@@ -316,10 +438,10 @@ function renderCalendarTodoRow(todo) {
     try {
       const changed = await changeTodoStatus(todoId, 'cancelled');
       clearPlanningError(el('calendar-error'));
-      renderCalendarViews();
+      await renderCalendarAfterChange();
       showTodoToast(`已取消「${todoDisplayTitle(changed)}」`, async () => {
         await changeTodoStatus(todoId, prevStatus);
-        renderCalendarViews();
+        await renderCalendarAfterChange();
       });
     } catch (err) {
       showPlanningError(el('calendar-error'), err.message || '取消待辦失敗');
@@ -331,27 +453,47 @@ function renderCalendarTodoRow(todo) {
   return row;
 }
 
+// 待辦狀態改變後重讀這個月的月曆位置再重畫；待辦記錄已由寫入後的讀回更新，這裡只換位置與期間，
+// 記錄裡還沒有的待辦才併進記錄。
+async function renderCalendarAfterChange() {
+  try {
+    const range = monthRange(planningMonth);
+    const res = await fetch('/api/calendar?from=' + encodeURIComponent(range.from) + '&to=' + encodeURIComponent(range.to));
+    let body = {};
+    try { body = await res.json(); } catch (_) {}
+    if (!res.ok || !body.ok) throw new Error(body.error || '無法載入月曆');
+    planningCalendarItems = (body.items || []).map(item => {
+      if (item.kind !== 'todo' || !todoRecord(item.id)) return todoStoreFillCalendar([item])[0];
+      return todoCalendarPosition(item);
+    });
+  } catch (err) {
+    showPlanningError(el('calendar-error'), err.message || '無法載入月曆');
+  }
+  renderCalendarViews();
+}
+
 // 月曆與選定日明細一起重畫。
 function renderCalendarViews() {
   renderMonthCal(el('calendar-grid'), planningMonth, planningSelectedDate, selectCalendarDate);
   renderCalendarDetails();
 }
 
+// getDayTodos 是這天側欄的待辦：期間涵蓋這天的未完成待辦、還沒進月曆資料的到期日是這天的待辦、這天完成的待辦。
 function getDayTodos(day) {
   const seenIds = new Set();
   const result = [];
   const shown = (todo) => {
     if (!todo || seenIds.has(todo.id) || todo.status === 'cancelled') return;
-    const typeId = (todo.type && todo.type.id) ? String(todo.type.id) : 'none';
-    if (isTypeHidden(typeId)) return;
+    if (isTypeHidden(calendarTodoTypeId(todo))) return;
     seenIds.add(todo.id);
     result.push(todo);
   };
+  const calendarTodoIds = new Set(planningCalendarItems.filter(item => item.kind === 'todo').map(item => item.id));
   for (const todo of todoStoreListed()) {
-    if (todo.due_date === day && todo.status !== 'done') shown(todo);
+    if (todo.due_date === day && todo.status !== 'done' && !calendarTodoIds.has(todo.id)) shown(todo);
   }
   for (const item of planningCalendarItems) {
-    if (item.kind !== 'todo' || item.date !== day) continue;
+    if (item.kind !== 'todo' || !calendarSpanCovers(item, day)) continue;
     const todo = todoRecord(item.id);
     if (todo && todo.status !== 'done') shown(todo);
   }
@@ -406,11 +548,8 @@ function renderCalendarDetails() {
     row.addEventListener('click', () => openScheduleDetail(item.id));
     detail.appendChild(row);
   }
-  const undated = todoStoreListed().filter(t => !t.due_date && t.status !== 'cancelled' && t.status !== 'done');
-  const visibleUndated = undated.filter(t => {
-    const typeId = (t.type && t.type.id) ? String(t.type.id) : 'none';
-    return !isTypeHidden(typeId);
-  });
+  const undated = todoStoreListed().filter(t => !t.due_date && !t.start_date && t.status !== 'cancelled' && t.status !== 'done');
+  const visibleUndated = undated.filter(t => !isTypeHidden(calendarTodoTypeId(t)));
   el('calendar-undated-count').textContent = String(visibleUndated.length);
   if (!visibleUndated.length) {
     const empty = document.createElement('p');

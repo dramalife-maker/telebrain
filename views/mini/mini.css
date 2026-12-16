@@ -251,3 +251,6 @@ mark { background: color-mix(in srgb, var(--warn) 25%, transparent); color: inhe
 .trackcard .nudge .draft { margin: 4px 0 0; white-space: pre-line; overflow-wrap: anywhere; }
 .mainbtn .reasons.single { grid-template-columns: 1fr; }
 .kindbox .full + .full { margin-top: 8px; }
+.progress-block { margin-bottom: 12px; }
+.progress-block .sec-title:first-child { margin-top: 4px; }
+.row .sub.late, .row .sub .late { color: var(--danger); font-weight: 600; }
