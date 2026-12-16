@@ -31,6 +31,15 @@
         ],
         "createdAt": "2026-12-15T00:51:38.580Z",
         "reason": "Agent: false positive, .sendbox .quote is a blockquote marker (3px neutral --sep border on quoted text, not a colored card accent)"
+      },
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "views/css/pages.css"
+        ],
+        "createdAt": "2026-12-16T16:12:16.845Z",
+        "reason": "Agent: sanctioned by docs/design/console.md, todo status bars and their legend are a 3px left stripe on a tinted fill; the inbox next-step callout uses the same stripe"
       }
     ]
   }
