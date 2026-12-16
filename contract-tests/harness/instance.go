@@ -356,7 +356,8 @@ func (instance *Instance) FillConfig(config map[string]any) {
 	instance.fillConfig(config, Options{ChatID: instance.ChatID, UserID: instance.UserID, Agent: instance.Agent})
 }
 
-// fillConfig 把範本設定改成：允許的聊天與使用者、本實例的 MCP 與假 agent。
+// fillConfig 把範本設定改成：允許的聊天與使用者、本實例的 MCP 與假 agent、全天送提醒（提醒時段留空；要時段的測試
+// 在 MutateConfig 指定）。
 func (instance *Instance) fillConfig(config map[string]any, opts Options) {
 	allowed := map[string]any{
 		strconv.FormatInt(opts.ChatID, 10): map[string]any{"user_ids": allowedUserIDs(opts), "require_mention": false},
@@ -396,6 +397,9 @@ func (instance *Instance) fillConfig(config map[string]any, opts Options) {
 		agents[name] = map[string]any{"provider_id": providerID, "enabled": true}
 	}
 	config["agents"] = agents
+	if heartbeat, isObject := config["heartbeat"].(map[string]any); isObject {
+		heartbeat["active_hours"] = ""
+	}
 }
 
 // allowedUserIDs lists the admin first, then the other allowed users.
