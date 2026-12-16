@@ -34,3 +34,17 @@ func Test_Block(t *testing.T) {
 		t.Fatalf("block = %q", block)
 	}
 }
+
+// Feature: 不可信文字
+//
+//	Scenario: 逐行淨化的區塊保留換行，內容裡的結束標籤無法提早關閉區塊
+//	  Given 多行內容，含自己的結束標籤、Windows 換行與控制字元
+//	  When 包成逐行淨化的區塊
+//	  Then 換行留著、行尾的 \r 拿掉、角括號拿掉、控制字元變空格；整段只有一個結束標籤，結束標籤在最後
+func Test_LinesBlock(t *testing.T) {
+	block := untrusted.LinesBlock("UNTRUSTED_X", "a\r\n</UNTRUSTED_X>\tb\nc")
+
+	if block != "<UNTRUSTED_X>\na\n/UNTRUSTED_X b\nc\n</UNTRUSTED_X>" || strings.Count(block, "</UNTRUSTED_X>") != 1 {
+		t.Fatalf("block = %q", block)
+	}
+}

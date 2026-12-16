@@ -28,3 +28,17 @@ func Sanitize(text string) string {
 func Block(tag, text string) string {
 	return "<" + tag + ">\n" + Sanitize(text) + "\n</" + tag + ">"
 }
+
+// SanitizeLines is Sanitize applied to each line: the line breaks stay, so a message keeps its layout.
+func SanitizeLines(text string) string {
+	lines := strings.Split(text, "\n")
+	for index, line := range lines {
+		lines[index] = Sanitize(strings.TrimSuffix(line, "\r"))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// LinesBlock wraps text, sanitized line by line, in the tag; the tag is written without brackets.
+func LinesBlock(tag, text string) string {
+	return "<" + tag + ">\n" + SanitizeLines(text) + "\n</" + tag + ">"
+}

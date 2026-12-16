@@ -89,6 +89,12 @@ func (f *fixture) client(t *testing.T, name string) string {
 // status sends body to path with the Host header and the bearer token given; an empty token sends no header.
 func (f *fixture) status(t *testing.T, path, host, token, body string) int {
 	t.Helper()
+	return f.statusFrom(t, "", path, host, token, body)
+}
+
+// statusFrom is status with an Origin header, as a browser sends it; an empty origin sends none.
+func (f *fixture) statusFrom(t *testing.T, origin, path, host, token, body string) int {
+	t.Helper()
 	request, err := http.NewRequestWithContext(context.Background(), http.MethodPost, f.server.URL+path, strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
@@ -96,7 +102,9 @@ func (f *fixture) status(t *testing.T, path, host, token, body string) int {
 	request.Host = host
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "application/json, text/event-stream")
-	request.Header.Set("Origin", "https://claude.ai")
+	if origin != "" {
+		request.Header.Set("Origin", origin)
+	}
 	if token != "" {
 		request.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -112,9 +120,9 @@ func (f *fixture) status(t *testing.T, path, host, token, body string) int {
 
 // Feature: 外部 MCP 入口的檢查
 //
-//	Scenario: 路徑、Host、token 依序檢查，通過的 initialize 回 200 且 /mcp/ 不轉址（external-mcp-gateway: Gateway checks path, host, token, rate and size）
+//	Scenario: 路徑、Host、Origin、token 依序檢查，帶 Origin 的回 403，通過的 initialize 回 200 且 /mcp/ 不轉址（external-mcp-gateway: Gateway checks path, host, token, rate and size）
 //	  Given 一個啟用與一個停用的 client，允許 box.tail1.ts.net
-//	  When 依表中各列送出請求（都帶 Origin）
+//	  When 依表中各列送出請求
 //	  Then 狀態碼如表
 //
 // spectra-scenario: external-mcp-gateway / Gateway responses by request
@@ -123,24 +131,29 @@ func Test_Gateway_Table(t *testing.T) {
 	f := newFixture(t)
 	valid, disabled := f.client(t, "claude"), f.client(t, "muse")
 	f.disable(t, "muse")
+	const page = "https://claude.ai"
 	tests := []struct {
-		name, path, host, token string
-		want                    int
+		name, origin, path, host, token string
+		want                            int
 	}{
-		{"root", "/", allowedHost, valid, 404},
-		{"console api", "/api/status", allowedHost, valid, 404},
-		{"other host", "/mcp", "other.example", valid, 421},
-		{"no token", "/mcp", allowedHost, "", 401},
-		{"wrong token", "/mcp", allowedHost, mcpclient.TokenPrefix + "wrong", 401},
-		{"main mcp token", "/mcp", allowedHost, "mcp-token", 401},
-		{"run token", "/mcp", allowedHost, "telebrain-run-abc", 401},
-		{"disabled client", "/mcp", allowedHost, disabled, 401},
-		{"valid", "/mcp", allowedHost, valid, 200},
-		{"trailing slash", "/mcp/", allowedHost, valid, 200},
-		{"host case", "/mcp", "BOX.Tail1.TS.net", valid, 200},
+		{"root", "", "/", allowedHost, valid, 404},
+		{"console api", "", "/api/status", allowedHost, valid, 404},
+		{"other host", "", "/mcp", "other.example", valid, 421},
+		{"other host from a page", page, "/mcp", "other.example", valid, 421},
+		{"from a page", page, "/mcp", allowedHost, valid, 403},
+		{"from a page without token", page, "/mcp", allowedHost, "", 403},
+		{"from a null origin", "null", "/mcp", allowedHost, valid, 403},
+		{"no token", "", "/mcp", allowedHost, "", 401},
+		{"wrong token", "", "/mcp", allowedHost, mcpclient.TokenPrefix + "wrong", 401},
+		{"main mcp token", "", "/mcp", allowedHost, "mcp-token", 401},
+		{"run token", "", "/mcp", allowedHost, "telebrain-run-abc", 401},
+		{"disabled client", "", "/mcp", allowedHost, disabled, 401},
+		{"valid", "", "/mcp", allowedHost, valid, 200},
+		{"trailing slash", "", "/mcp/", allowedHost, valid, 200},
+		{"host case", "", "/mcp", "BOX.Tail1.TS.net", valid, 200},
 	}
 	for _, testCase := range tests {
-		if got := f.status(t, testCase.path, testCase.host, testCase.token, initialize); got != testCase.want {
+		if got := f.statusFrom(t, testCase.origin, testCase.path, testCase.host, testCase.token, initialize); got != testCase.want {
 			t.Errorf("%s: %d, want %d", testCase.name, got, testCase.want)
 		}
 	}
@@ -197,5 +210,25 @@ func Test_Gateway_LimitsRateAndSize(t *testing.T) {
 
 	if limited != 429 || other != 200 || recovered != 200 || large != 413 {
 		t.Fatalf("limited %d, other %d, recovered %d, large %d", limited, other, recovered, large)
+	}
+}
+
+// Feature: 外部 MCP 入口的檢查
+//
+//	Scenario: 瀏覽器網頁發出的請求被拒（external-mcp-gateway: Gateway checks path, host, token, rate and size）
+//	  Given 一個啟用的 client
+//	  When 用它的 token 送出帶 Origin 的 initialize
+//	  Then 403，client 的 last_used_at 沒有更新
+//
+// spectra-scenario: external-mcp-gateway / Request from a browser page is refused
+func Test_Gateway_RefusesARequestFromABrowserPage(t *testing.T) {
+	f := newFixture(t)
+	token := f.client(t, "claude")
+
+	status := f.statusFrom(t, "https://example.com", "/mcp", allowedHost, token, initialize)
+
+	listed, err := f.clients.List(context.Background())
+	if status != http.StatusForbidden || err != nil || listed[0].LastUsedAt != nil {
+		t.Fatalf("status %d, clients %+v, err %v", status, listed, err)
 	}
 }
