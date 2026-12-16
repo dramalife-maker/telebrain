@@ -436,11 +436,13 @@ func ParseAndValidateAdvice(raw string, allowedDuplicateIDs map[int64]struct{}) 
 	return parsed, nil
 }
 
-// draftPlaceholderRule tells every prompt that writes a reply draft to leave what the messages do not give as a
-// placeholder the owner fills in: it starts with PlaceholderMark and has no ] inside, which the console, the send and
-// the automatic asking recognise.
+// draftPlaceholderRule tells every prompt that writes a reply draft not to guess what the messages do not give: what
+// the owner has to supply becomes a placeholder the owner fills in, and what the draft asks the other side for is asked
+// without one. A placeholder starts with PlaceholderMark and has no ] inside, which the console, the send and the
+// automatic asking recognise.
 const draftPlaceholderRule = "In reply_draft, never guess information the messages do not give (a date, time, number, price, name or link): " +
-	"write it as a placeholder such as " + PlaceholderMark + "日期], which starts with " + PlaceholderMark + " and has no ] inside."
+	"when the owner is the one who has to supply it, write it as a placeholder such as " + PlaceholderMark + "日期], which starts with " + PlaceholderMark + " and has no ] inside. " +
+	"When the draft asks the other side for it, write the question only, without a placeholder: the answer comes from them, not from the owner."
 
 // advicePromptHead is the instruction part of the analysis prompt up to the open suggestion block.
 const advicePromptHead = `You are an inbox discussion advisor. Your task is to analyze the following discussion context from a Telegram chat/topic.
