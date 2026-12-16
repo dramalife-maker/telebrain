@@ -73,7 +73,7 @@ func (console syncConsole) send(t *testing.T, method, target, body string) (int,
 	request := httptest.NewRequest(method, target, strings.NewReader(body))
 	request.Host = "127.0.0.1:8765"
 	request.Header.Set("Content-Type", "application/json")
-	response, err := console.app.Test(request)
+	response, err := console.app.Test(request, fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"telebrain/controllers/handler"
 	statusctrl "telebrain/controllers/status"
@@ -20,7 +21,7 @@ func getStatus(t *testing.T, snapshot runtimedomain.Snapshot) (int, statusctrl.R
 	t.Helper()
 	app := fiber.New()
 	app.Get("/api/status", handler.ResponseHandler(statusctrl.NewController(fixedProvider{snapshot: snapshot}).Get))
-	response, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/status", nil))
+	response, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/status", nil), fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
 	if err != nil {
 		t.Fatal(err)
 	}

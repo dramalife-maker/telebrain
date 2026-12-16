@@ -60,7 +60,7 @@ func Test_Console_OnboardingDismiss_SameOriginOnly(t *testing.T) {
 				request.Header.Set("Origin", testCase.origin)
 			}
 
-			response, err := app.Test(request)
+			response, err := app.Test(request, fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
 			if err != nil {
 				t.Fatal(err)
 			}

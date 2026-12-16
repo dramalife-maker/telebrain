@@ -81,7 +81,7 @@ func send(t *testing.T, app *fiber.App, method, target, host, token string) (int
 	if token != "" {
 		request.Header.Set("Authorization", "Bearer "+token)
 	}
-	response, err := app.Test(request)
+	response, err := app.Test(request, fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
 	if err != nil {
 		t.Fatal(err)
 	}

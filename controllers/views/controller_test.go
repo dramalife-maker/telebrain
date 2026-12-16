@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	viewsctrl "telebrain/controllers/views"
 
@@ -34,7 +35,7 @@ type reply struct {
 
 func get(t *testing.T, app *fiber.App, target string) (reply, string) {
 	t.Helper()
-	response, err := app.Test(httptest.NewRequest(http.MethodGet, target, nil))
+	response, err := app.Test(httptest.NewRequest(http.MethodGet, target, nil), fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
 	if err != nil {
 		t.Fatal(err)
 	}

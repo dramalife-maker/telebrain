@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	mcpctrl "telebrain/controllers/mcp"
 
@@ -62,7 +63,7 @@ func Test_Controller_Serve_GuardsRequests_Table(t *testing.T) {
 				request.Header.Set(name, value)
 			}
 
-			response, err := newApp(testCase.provider).Test(request)
+			response, err := newApp(testCase.provider).Test(request, fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
 			if err != nil {
 				t.Fatal(err)
 			}

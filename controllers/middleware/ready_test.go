@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"telebrain/controllers/middleware"
 	runtimedomain "telebrain/domain/runtime"
@@ -45,7 +46,7 @@ func Test_RequireRunning_Table(t *testing.T) {
 				return ctx.SendString("handled")
 			})
 
-			response, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/todos", nil))
+			response, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/todos", nil), fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
 			if err != nil {
 				t.Fatal(err)
 			}

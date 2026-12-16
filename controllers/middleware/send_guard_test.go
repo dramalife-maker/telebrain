@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"telebrain/controllers/middleware"
 
@@ -52,7 +53,7 @@ func Test_RequireSendToken_RefusesWhatIsNotTheConsolePage(t *testing.T) {
 				request.Header.Set(middleware.SendTokenHeader, testCase.token)
 			}
 
-			response, err := app.Test(request)
+			response, err := app.Test(request, fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
 
 			if err != nil {
 				t.Fatal(err)
@@ -78,7 +79,7 @@ func Test_RequireSendToken_AnEmptyTokenAdmitsNothing(t *testing.T) {
 	request.Host = "127.0.0.1:8765"
 	request.Header.Set("Origin", "http://127.0.0.1:8765")
 
-	response, err := app.Test(request)
+	response, err := app.Test(request, fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
 
 	if err != nil {
 		t.Fatal(err)

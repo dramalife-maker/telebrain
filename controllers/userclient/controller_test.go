@@ -62,7 +62,7 @@ func (f *fixture) call(t *testing.T, method, path, body string) (int, map[string
 	t.Helper()
 	request := httptest.NewRequest(method, path, strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
-	response, err := f.app.Test(request)
+	response, err := f.app.Test(request, fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func Test_Status_FieldsAndNoSecrets(t *testing.T) {
 	f.hub.NoteStallReconnect()
 
 	request := httptest.NewRequest(http.MethodGet, "/settings/api/user-client/status", nil)
-	response, err := f.app.Test(request)
+	response, err := f.app.Test(request, fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"telebrain/controllers/middleware"
 
@@ -53,7 +54,7 @@ func Test_SameOrigin_Guards_HostAndOrigin_Table(t *testing.T) {
 				request.Header.Set("Origin", testCase.origin)
 			}
 
-			response, err := app.Test(request)
+			response, err := app.Test(request, fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
 			if err != nil {
 				t.Fatalf("Test: %v", err)
 			}
@@ -77,7 +78,7 @@ func Test_SameOrigin_Guards_UnknownRoute_ForeignHost(t *testing.T) {
 	request := httptest.NewRequest(http.MethodGet, "/missing", nil)
 	request.Host = "evil.example"
 
-	response, err := newGuardedApp().Test(request)
+	response, err := newGuardedApp().Test(request, fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
 	if err != nil {
 		t.Fatalf("Test: %v", err)
 	}

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"telebrain/controllers/handler"
 	"telebrain/controllers/middleware"
@@ -32,7 +33,7 @@ func Test_QueryHandler_PassesBoundQuery_ValidQuery(t *testing.T) {
 		return sampleBody{Name: req.Query.From, Age: 1}, nil
 	}))
 
-	response, err := app.Test(httptest.NewRequest(http.MethodGet, "/sample?from=2026-11-06&to=2026-11-07", nil))
+	response, err := app.Test(httptest.NewRequest(http.MethodGet, "/sample?from=2026-11-06&to=2026-11-07", nil), fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"telebrain/controllers/handler"
 	"telebrain/controllers/middleware"
@@ -61,7 +62,7 @@ func serve(t *testing.T, fake *updates, method, path, body, origin string) (int,
 	if origin != "" {
 		request.Header.Set("Origin", origin)
 	}
-	response, err := app.Test(request)
+	response, err := app.Test(request, fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
 	if err != nil {
 		t.Fatal(err)
 	}

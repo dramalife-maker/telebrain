@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"telebrain/application/settings/command"
 	"telebrain/application/settings/query"
@@ -50,7 +51,7 @@ func Test_Controller_StoreFailure_ShowsFixedMessage_Table(t *testing.T) {
 			request.Host = "127.0.0.1:8765"
 			request.Header.Set("Content-Type", "application/json")
 
-			response, err := app.Test(request)
+			response, err := app.Test(request, fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
 			if err != nil {
 				t.Fatal(err)
 			}

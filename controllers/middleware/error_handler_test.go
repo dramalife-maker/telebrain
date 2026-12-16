@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"telebrain/controllers/middleware"
 
@@ -34,7 +35,7 @@ func getFailure(t *testing.T, path string, failure error) (int, []byte) {
 	t.Helper()
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 	app.Get(path, func(fiber.Ctx) error { return failure })
-	response, err := app.Test(httptest.NewRequest(http.MethodGet, path, nil))
+	response, err := app.Test(httptest.NewRequest(http.MethodGet, path, nil), fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
 	if err != nil {
 		t.Fatal(err)
 	}

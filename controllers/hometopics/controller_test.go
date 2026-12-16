@@ -75,7 +75,7 @@ func (f fixture) addSession(t *testing.T, chatID string, threadID *string) {
 
 func (f fixture) list(t *testing.T) (int, string) {
 	t.Helper()
-	response, err := f.app.Test(httptest.NewRequest(http.MethodGet, "/settings/api/chat/home-threads", nil))
+	response, err := f.app.Test(httptest.NewRequest(http.MethodGet, "/settings/api/chat/home-threads", nil), fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
 	if err != nil {
 		t.Fatal(err)
 	}

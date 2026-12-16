@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"telebrain/application/session/query"
 	"telebrain/application/session/unit_test/fake"
@@ -29,7 +30,7 @@ func Test_Controller_List_StoreFailure_ShowsFixedMessage(t *testing.T) {
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 	app.Get("/api/sessions", handler.ResponseHandler(sessionctrl.NewController(query.NewListSessions(repository)).List))
 
-	response, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/sessions", nil))
+	response, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/sessions", nil), fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
 	if err != nil {
 		t.Fatal(err)
 	}

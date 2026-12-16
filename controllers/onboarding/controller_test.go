@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	onboardingcommand "telebrain/application/onboarding/command"
 	onboardingquery "telebrain/application/onboarding/query"
@@ -85,7 +86,7 @@ func call(t *testing.T, mode entity.Mode, state turns, store *dismissals, method
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 	app.Get("/api/onboarding", handler.ResponseHandler(controller.Get))
 	app.Post("/api/onboarding/dismiss", handler.ResponseHandler(controller.Dismiss))
-	response, err := app.Test(httptest.NewRequest(method, target, nil))
+	response, err := app.Test(httptest.NewRequest(method, target, nil), fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
 	if err != nil {
 		t.Fatal(err)
 	}
