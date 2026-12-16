@@ -139,6 +139,7 @@ function fillForm(config) {
   Object.keys(agents).forEach(name => addAgentRow(name, agents[name]));
   setBrainAgent(brainAgentName);
   setAnalysisAgent((config.inbox && config.inbox.analysis_agent) || '');
+  loadAnalysisKindSupport();
   if (typeof showAgentCreatedNote === 'function') showAgentCreatedNote('');
   if (typeof filterAgentRows === 'function') filterAgentRows();
   restoreAgentSelection();

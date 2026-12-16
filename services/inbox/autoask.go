@@ -14,6 +14,7 @@ import (
 	"pkg/taipei"
 	"telebrain/domain/entityref"
 	domain "telebrain/domain/inbox"
+	"telebrain/domain/reminder"
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/domain/userclient"
 )
@@ -32,9 +33,10 @@ const (
 	autoAskMaxStoredText = 4096
 )
 
-// AutoAskNotifier delivers a notice of automatic asking to the home; pause adds the button that pauses it.
+// AutoAskNotifier delivers a notice of automatic asking to the home; pause adds the button that pauses it, subjects are
+// the reminder subjects of the Advice it is about.
 type AutoAskNotifier interface {
-	Notice(ctx context.Context, text string, pause bool)
+	Notice(ctx context.Context, text string, pause bool, subjects []string)
 }
 
 // AutoAsker sends the reply draft of an advice the owner has left alone from the owner's account, in the chats that
@@ -209,7 +211,8 @@ func (asker *AutoAsker) reject(ctx context.Context, send domain.NewOutbound, tex
 		if !known {
 			reason = code
 		}
-		notifier.Notice(ctx, fmt.Sprintf(autoAskRejectedText, entityref.Format(entityref.Advice, send.AdviceID), reason), true)
+		notifier.Notice(ctx, fmt.Sprintf(autoAskRejectedText, entityref.Format(entityref.Advice, send.AdviceID), reason), true,
+			[]string{reminder.AdviceSubject(send.AdviceID)})
 	}
 	return nil
 }
@@ -259,12 +262,13 @@ func (asker *AutoAsker) send(ctx context.Context, send domain.NewOutbound, batch
 			slog.ErrorContext(ctx, "could not pause automatic asking", "error", err)
 		}
 		if notifier != nil {
-			notifier.Notice(ctx, fmt.Sprintf(autoAskLimitedText, limitText(sendErr)), false)
+			notifier.Notice(ctx, fmt.Sprintf(autoAskLimitedText, limitText(sendErr)), false, nil)
 		}
 		return nil
 	}
 	if notifier != nil {
-		notifier.Notice(ctx, fmt.Sprintf(autoAskFailedText, entityref.Format(entityref.Advice, batch.ID), failureWords(code)), true)
+		notifier.Notice(ctx, fmt.Sprintf(autoAskFailedText, entityref.Format(entityref.Advice, batch.ID), failureWords(code)), true,
+			[]string{reminder.AdviceSubject(batch.ID)})
 	}
 	return nil
 }
@@ -334,15 +338,19 @@ func (asker *AutoAsker) digest(ctx context.Context, now time.Time, notifier Auto
 		return
 	}
 	lines := []string{fmt.Sprintf(autoAskDigestHeader, hour.Add(-time.Hour).Format("15:04"), hour.Format("15:04"))}
+	var subjects []string
 	for _, send := range sends {
 		lines = append(lines, asker.digestLine(ctx, send))
+		if send.AdviceID != nil {
+			subjects = append(subjects, reminder.AdviceSubject(*send.AdviceID))
+		}
 	}
 	start := dayStart(now)
 	today, err := asker.Counts.AutoSentBetween(ctx, start, start.AddDate(0, 0, 1))
 	if err == nil {
 		lines = append(lines, "", fmt.Sprintf(autoAskDigestTotal, today, domain.AutoAskMaxPerDay))
 	}
-	notifier.Notice(ctx, strings.Join(lines, "\n"), true)
+	notifier.Notice(ctx, strings.Join(lines, "\n"), true, subjects)
 }
 
 func (asker *AutoAsker) digestLine(ctx context.Context, send domain.OutboundRecord) string {

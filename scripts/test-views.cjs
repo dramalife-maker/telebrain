@@ -2825,6 +2825,83 @@ async function check(name, body) {
       assert.deepEqual(errors, []);
       await context.close();
     });
+    // spectra-scenario: inbox-analysis-agent / An agent that cannot analyse is not selectable
+    // spectra-scenario: inbox-analysis-agent / A stored unsupported agent stays shown
+    // spectra-scenario: inbox-analysis-agent / Unknown support does not block
+    await check('inbox analysis agent dropdown disables agents that cannot analyse the inbox and keeps the stored one shown', async () => {
+      const agent = providerId => ({ provider_id: providerId, model: null, effort: null, enabled: true, good_at: '' });
+      const withInbox = analysisAgent => ({
+        ...config,
+        brain: { agent: 'main' },
+        agents: { main: agent(1), 'agy-bot': agent(3) },
+        inbox: { dm_whitelist: [], group_whitelist: [], advice_enabled: false, digest_times: ['12:30'], raw_retention_days: 30, summary_retention_days: 60, processed_retention_days: 7, user_client_configured: false, analysis_agent: analysisAgent },
+      });
+      const open = async fixtureOptions => {
+        const fx = await fixture(browser, fixtureOptions);
+        await fx.page.locator('[data-tool="settings"]').click();
+        await fx.page.locator('#view-settings [data-section="inbox"]').click();
+        const select = fx.page.locator('[id="f-inbox.analysis_agent"]');
+        await fx.page.waitForFunction(() => document.getElementById('f-inbox.analysis_agent').options.length > 1);
+        const options = () => select.locator('option').evaluateAll(nodes => nodes.map(node => [node.value, node.textContent, node.disabled]));
+        return { ...fx, select, options };
+      };
+
+      const stored = await open({ config: withInbox('') });
+      await stored.page.waitForFunction(() => document.getElementById('f-inbox.analysis_agent').options[2]?.disabled);
+      assert.deepEqual(await stored.options(), [['', '跟助理相同', false], ['main', 'main（Claude Code）', false], ['agy-bot', 'agy-bot（Antigravity） — 不能分析收件匣', true]]);
+      assert.equal(await stored.select.inputValue(), '', 'the default follows the assistant');
+      assert.deepEqual(await stored.page.locator('[id="f-brain.agent"] option').evaluateAll(nodes => nodes.map(node => [node.value, node.textContent, node.disabled])), [['main', 'main（Claude Code）', false], ['agy-bot', 'agy-bot（Antigravity）', false]], 'the brain dropdown is untouched');
+      assert.deepEqual(stored.errors, []);
+      await stored.context.close();
+
+      const keeps = await open({ config: withInbox('agy-bot') });
+      await keeps.page.waitForFunction(() => document.getElementById('f-inbox.analysis_agent').options[2]?.disabled);
+      assert.equal(await keeps.select.inputValue(), 'agy-bot');
+      assert.equal(await keeps.page.evaluate(() => document.getElementById('f-inbox.analysis_agent').selectedOptions[0].textContent), 'agy-bot（Antigravity） — 不能分析收件匣');
+      assert.equal(await keeps.page.locator('#settings-save-bar').isVisible(), false, 'showing the stored agent is not a change');
+      assert.equal(await keeps.page.evaluate(() => settingsDirty()), false);
+      await keeps.context.close();
+
+      for (const [name, brains] of [['the request fails', route => route.fulfill({ status: 500, contentType: 'application/json', body: '{"ok":false}' })], ['the kind is not listed', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, agents: brainList(['claude-code']).filter(item => item.profile !== 'agy') }) })]]) {
+        const unknown = await open({ config: withInbox(''), brains });
+        const answered = unknown.page.waitForResponse(response => response.url().endsWith('/settings/api/setup/agents'));
+        await unknown.page.evaluate(() => loadAnalysisKindSupport());
+        await answered;
+        assert.deepEqual((await unknown.options()).map(item => item[2]), [false, false, false], name);
+        await unknown.context.close();
+      }
+    });
+
+    await check('inbox analysis agent dropdown follows a renamed agent and a changed provider', async () => {
+      const agent = providerId => ({ provider_id: providerId, model: null, effort: null, enabled: true, good_at: '' });
+      const { context, page, errors } = await fixture(browser, { config: {
+        ...config,
+        brain: { agent: 'main' },
+        agents: { main: agent(1), helper: agent(1) },
+        inbox: { dm_whitelist: [], group_whitelist: [], advice_enabled: false, digest_times: ['12:30'], raw_retention_days: 30, summary_retention_days: 60, processed_retention_days: 7, user_client_configured: false, analysis_agent: 'helper' },
+      } });
+      await page.locator('[data-tool="settings"]').click();
+      await page.locator('#view-settings [data-section="inbox"]').click();
+      const select = page.locator('[id="f-inbox.analysis_agent"]');
+      await page.waitForFunction(() => document.getElementById('f-inbox.analysis_agent').options.length > 2);
+      assert.equal(await select.inputValue(), 'helper');
+
+      await page.evaluate(() => { document.querySelectorAll('#agent-rows [data-f="name"]')[1].dispatchEvent(new Event('focus')); });
+      await page.evaluate(() => { const input = document.querySelectorAll('#agent-rows [data-f="name"]')[1]; input.value = '助手二號'; input.dispatchEvent(new Event('input', { bubbles: true })); });
+      assert.equal(await select.inputValue(), '助手二號');
+      assert.deepEqual(await select.locator('option').evaluateAll(nodes => nodes.map(node => node.value)), ['', 'main', '助手二號']);
+
+      await page.evaluate(() => {
+        const provider = document.querySelectorAll('#agent-rows [data-f="provider"]')[1];
+        provider.value = '3';
+        provider.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      assert.deepEqual(await select.locator('option').evaluateAll(nodes => nodes.map(node => node.disabled)), [false, false, true]);
+      assert.equal(await select.inputValue(), '助手二號');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
     await check('setup mode caused by a port conflict names the port and switches to a free one', async () => {
       const status = () => ({ ok: true, mode: 'setup', reason: 'listen on 127.0.0.1:8765', occupied_port: 8765, version: 'fixture', uptime_seconds: 5, settings_pending_apply: false });
       let answer = { status: 409, body: { ok: false, error: '8765 到 8865 的 port 都被占用，請關掉占用它們的程式後再試' } };
@@ -8596,7 +8673,9 @@ async function check(name, body) {
       assert.deepEqual(calls.map(c => c.path), ['/settings/api/config', '/settings/api/apply']);
       assert.equal(await page.locator('[data-section="brain"] .settings-badge').isHidden(), true);
       await context.close();
-    });    await check('populated model catalog has accessible toggles', async () => {
+    });
+
+    await check('populated model catalog has accessible toggles', async () => {
       const { context, page } = await fixture(browser, { models: true });
       await page.locator('[data-section="models"]').click();
       await page.waitForSelector('[data-toggle-model]');

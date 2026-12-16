@@ -15,6 +15,7 @@ import (
 	domain "telebrain/domain/inbox"
 	"telebrain/domain/memory"
 	settingsdomain "telebrain/domain/settings"
+	reminders "telebrain/services/reminder"
 	"telebrain/services/telegram"
 
 	"pkg/taipei"
@@ -90,6 +91,8 @@ type HabitRunner struct {
 	Settings settingsdomain.Repository
 	// Publisher hears of every memory an adoption writes.
 	Publisher event.Publisher
+	// Reminders keeps the message of the proposals inside the reminder hours; nil sends at any hour.
+	Reminders *reminders.Delivery
 	// Now is the clock; time.Now in production.
 	Now func() time.Time
 
@@ -119,13 +122,24 @@ func (runner *HabitRunner) bot() HabitChat {
 
 func habitDue(now time.Time) bool { return taipei.In(now).Hour() >= habitHour }
 
-// Tick does the daily run when it is due: at the first call of a Taiwan day from habitHour on, with the feature on, a
-// home and a bot. The day is marked as run first, so a failure is not retried. It ends the proposals still pending and,
-// when the owner decided something that day, has habits proposed and sends them to the home.
+// Tick sends the proposals stored outside the reminder hours once they are open, then does the daily run when it is
+// due: at the first call of a Taiwan day from habitHour on, with the feature on, a home and a bot. The day is marked as
+// run first, so a failure is not retried. It ends the proposals still pending and, when the owner decided something
+// that day, has habits proposed and sends them to the home; outside the reminder hours they are stored and sent at the
+// opening.
 func (runner *HabitRunner) Tick(ctx context.Context, config settingsdomain.Config) error {
 	now := runner.Now()
 	chat := runner.bot()
-	if !config.Features.HabitLearning || !habitDue(now) || chat == nil || config.Chat.GroupID == 0 {
+	if !config.Features.HabitLearning || chat == nil || config.Chat.GroupID == 0 {
+		return nil
+	}
+	open := runner.Reminders.Open(config, now)
+	if open {
+		if err := runner.sendUnsent(ctx, chat, config, now); err != nil {
+			slog.ErrorContext(ctx, "could not send the habit proposals kept for the reminder hours", "error", err)
+		}
+	}
+	if !habitDue(now) {
 		return nil
 	}
 	today := memory.Today(now)
@@ -160,7 +174,7 @@ func (runner *HabitRunner) Tick(ctx context.Context, config settingsdomain.Confi
 	for index := range proposals {
 		proposals[index].RunDate = today
 	}
-	return runner.send(ctx, chat, config, proposals, now)
+	return runner.send(ctx, chat, config, proposals, open, now)
 }
 
 // input is what the turn of the day reads.
@@ -197,15 +211,42 @@ func (runner *HabitRunner) expire(ctx context.Context, chat HabitChat, today str
 	return nil
 }
 
-// send stores the proposals, sends them in one message to the home and records that message.
-func (runner *HabitRunner) send(ctx context.Context, chat HabitChat, config settingsdomain.Config, proposals []domain.HabitSuggestion, now time.Time) error {
+// send stores the proposals and, when the reminder hours are open, sends them in one message to the home and records
+// that message.
+func (runner *HabitRunner) send(ctx context.Context, chat HabitChat, config settingsdomain.Config, proposals []domain.HabitSuggestion, open bool, now time.Time) error {
 	runner.messages.Lock()
 	defer runner.messages.Unlock()
-	adopted, err := runner.Repo.Adopted(ctx, memory.Today(now))
+	stored, err := runner.Repo.Propose(ctx, proposals, now)
+	if err != nil || !open {
+		return err
+	}
+	return runner.sendStored(ctx, chat, config, stored, now)
+}
+
+// sendUnsent sends the pending proposals that were stored outside the reminder hours and have no message yet; a proposal
+// whose send failed inside the hours is not sent again.
+func (runner *HabitRunner) sendUnsent(ctx context.Context, chat HabitChat, config settingsdomain.Config, now time.Time) error {
+	runner.messages.Lock()
+	defer runner.messages.Unlock()
+	unsent, err := runner.Repo.Unsent(ctx)
 	if err != nil {
 		return err
 	}
-	stored, err := runner.Repo.Propose(ctx, proposals, now)
+	held := make([]domain.HabitSuggestion, 0, len(unsent))
+	for _, proposal := range unsent {
+		if !runner.Reminders.Open(config, proposal.ProposedAt) {
+			held = append(held, proposal.Suggestion)
+		}
+	}
+	if len(held) == 0 {
+		return nil
+	}
+	return runner.sendStored(ctx, chat, config, held, now)
+}
+
+// sendStored sends stored proposals in one message to the home and records that message; the caller holds messages.
+func (runner *HabitRunner) sendStored(ctx context.Context, chat HabitChat, config settingsdomain.Config, stored []domain.HabitSuggestion, now time.Time) error {
+	adopted, err := runner.Repo.Adopted(ctx, memory.Today(now))
 	if err != nil {
 		return err
 	}

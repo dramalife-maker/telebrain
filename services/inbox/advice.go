@@ -11,7 +11,9 @@ import (
 	"time"
 
 	domain "telebrain/domain/inbox"
+	"telebrain/domain/reminder"
 	settingsdomain "telebrain/domain/settings"
+	reminders "telebrain/services/reminder"
 	"telebrain/services/telegram"
 )
 
@@ -75,6 +77,9 @@ type AdviceRunner struct {
 	AutoAsk *AutoAsker
 	// OwnerHabits are the habits the analysis and the re-evaluations follow; nil gives none.
 	OwnerHabits *OwnerHabits
+	// Reminders keeps the notices to the home inside the reminder hours and records their subjects; nil sends at any
+	// hour and records nothing.
+	Reminders *reminders.Delivery
 	// Now is the clock; time.Now in production.
 	Now func() time.Time
 
@@ -139,10 +144,12 @@ type adviceSetup struct {
 	homeThreadID *int64
 	whitelist    []int64
 	inbox        settingsdomain.InboxConfig
+	// open is whether the reminder hours are open at the tick.
+	open bool
 }
 
 func setupOf(config settingsdomain.Config) adviceSetup {
-	setup := adviceSetup{homeChatID: config.Chat.GroupID, homeThreadID: config.Chat.HomeThreadID, inbox: config.Inbox}
+	setup := adviceSetup{homeChatID: config.Chat.GroupID, homeThreadID: config.Chat.HomeThreadID, inbox: config.Inbox, open: true}
 	for _, entry := range config.Inbox.DMWhitelist {
 		setup.whitelist = append(setup.whitelist, entry.ChatID)
 	}
@@ -160,11 +167,13 @@ func setupOf(config settingsdomain.Config) adviceSetup {
 func (runner *AdviceRunner) Tick(ctx context.Context, config settingsdomain.Config) (int, error) {
 	runner.mutex.Lock()
 	defer runner.mutex.Unlock()
+	setup := setupOf(config)
+	now := runner.Now()
+	setup.open = runner.Reminders.Open(config, now)
+	runner.releaseHeld(ctx, setup, now)
 	if !config.Inbox.AdviceEnabled || !runner.Gate.Active(config.Inbox) {
 		return 0, nil
 	}
-	setup := setupOf(config)
-	now := runner.Now()
 	rule := domain.AdviceExpiry{CreatedBefore: now.Add(-adviceWindow), HomeChatID: setup.homeChatID, HomeThreadID: setup.homeThreadID, WhitelistedChats: setup.whitelist}
 	if _, err := runner.Repo.ExpireStale(ctx, rule, now); err != nil {
 		return 0, err
@@ -199,18 +208,47 @@ type autoAskNotice struct {
 	setup  adviceSetup
 }
 
-// Notice implements AutoAskNotifier.
-func (notice autoAskNotice) Notice(ctx context.Context, text string, pause bool) {
+// Notice implements AutoAskNotifier. Outside the reminder hours the notice is held for the opening.
+func (notice autoAskNotice) Notice(ctx context.Context, text string, pause bool, subjects []string) {
 	chat := notice.runner.chat
 	if chat == nil {
 		return
 	}
+	now := notice.runner.Now()
+	if !notice.setup.open {
+		if err := notice.runner.Reminders.Hold(ctx, reminder.AutoAsk, subjects, text, pause, now); err != nil {
+			slog.WarnContext(ctx, "could not hold a notice of automatic asking", "error", err)
+		}
+		return
+	}
+	if _, err := chat.SendInlineKeyboard(ctx, notice.setup.homeChatID, notice.setup.homeThreadID, text, autoAskKeyboard(pause)); err != nil {
+		slog.WarnContext(ctx, "could not send a notice of automatic asking", "error", err)
+		return
+	}
+	notice.runner.Reminders.Record(ctx, reminder.AutoAsk, subjects, now)
+}
+
+// autoAskKeyboard is the keyboard of a notice of automatic asking: the pause button, or none.
+func autoAskKeyboard(pause bool) telegram.InlineKeyboardMarkup {
 	keyboard := telegram.InlineKeyboardMarkup{InlineKeyboard: [][]telegram.InlineKeyboardButton{}}
 	if pause {
 		keyboard.InlineKeyboard = [][]telegram.InlineKeyboardButton{{{Text: "⏸ 暫停自動詢問", CallbackData: PauseAutoAskData}}}
 	}
-	if _, err := chat.SendInlineKeyboard(ctx, notice.setup.homeChatID, notice.setup.homeThreadID, text, keyboard); err != nil {
-		slog.WarnContext(ctx, "could not send a notice of automatic asking", "error", err)
+	return keyboard
+}
+
+// releaseHeld sends the notices held outside the reminder hours once they are open and a bot is attached; a failure is
+// logged and they wait for the next tick.
+func (runner *AdviceRunner) releaseHeld(ctx context.Context, setup adviceSetup, now time.Time) {
+	if !setup.open || runner.chat == nil || setup.homeChatID == 0 {
+		return
+	}
+	err := runner.Reminders.Release(ctx, noticeLimit, now, func(ctx context.Context, text string, pause bool) error {
+		_, err := runner.chat.SendInlineKeyboard(ctx, setup.homeChatID, setup.homeThreadID, text, autoAskKeyboard(pause))
+		return err
+	})
+	if err != nil {
+		slog.WarnContext(ctx, "could not send the notices held outside the reminder hours", "error", err)
 	}
 }
 
@@ -346,8 +384,12 @@ func (runner *AdviceRunner) failAnalysis(ctx context.Context, id int64, cause er
 	return err
 }
 
-// deliver sends at most 3 ready batches to the home, one after the other.
+// deliver sends at most 3 ready batches to the home, one after the other; outside the reminder hours it sends none,
+// and they wait, oldest first, for the opening.
 func (runner *AdviceRunner) deliver(ctx context.Context, setup adviceSetup, now time.Time) (int, error) {
+	if !setup.open {
+		return 0, nil
+	}
 	ready, err := runner.Repo.LoadDueDelivery(ctx, now, domain.MaxBatchesPerTick)
 	if err != nil {
 		return 0, err
@@ -452,6 +494,7 @@ func (runner *AdviceRunner) deliverBatch(ctx context.Context, setup adviceSetup,
 		return false, recordErr
 	}
 	recorded, err := runner.Repo.RecordDeliverySuccess(ctx, batch.ID, messageID, runner.Now())
+	runner.Reminders.Record(ctx, reminder.Advice, []string{reminder.AdviceSubject(batch.ID)}, runner.Now())
 	return recorded, err
 }
 

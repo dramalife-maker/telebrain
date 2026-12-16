@@ -32,15 +32,13 @@ func isFromInbox(row todo.Todo) bool {
 	return row.SourceType != nil && (*row.SourceType == tododto.SourceInboxAdvice || *row.SourceType == tododto.SourceInboxCandidate)
 }
 
-// inboxMark goes before the title of a todo made from an inbox message.
-const inboxMark = "[收件匣] "
-
 // untrustedMark is the mark before the title of row and the tag of the block around its content, for the reader of ctx;
-// marked is false for a todo the reader may read as it is.
+// marked is false for a todo the reader may read as it is. A todo made from an inbox message has no mark before its
+// title, only the block.
 func (tools *TodoTools) untrustedMark(ctx context.Context, row todo.Todo, nameOf func(todo.Todo) string) (mark, tag string, marked bool) {
 	switch {
 	case isFromInbox(row):
-		return inboxMark, "inbox_todo", true
+		return "", "inbox_todo", true
 	case isUntrusted(ctx, row):
 		return outsideMark(nameOf(row)), "external_todo", true
 	default:
@@ -49,8 +47,8 @@ func (tools *TodoTools) untrustedMark(ctx context.Context, row todo.Todo, nameOf
 }
 
 // lineWriter writes the lines of the todos one answer lists. The line of a todo of an outside client starts with that
-// client, the line of a todo made from an inbox message starts with inboxMark, and either carries no angle brackets or
-// line breaks of its title.
+// client, and that line and the line of a todo made from an inbox message carry no angle brackets or line breaks of
+// their title.
 func (tools *TodoTools) lineWriter(ctx context.Context) func(todo.Todo) string {
 	nameOf := tools.outsideNamer(ctx)
 	return func(row todo.Todo) string {

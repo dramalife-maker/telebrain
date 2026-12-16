@@ -105,6 +105,12 @@ type HabitSuggestion struct {
 	MessageID        *int64
 }
 
+// UnsentHabit is a pending proposal that has no message yet and when it was proposed.
+type UnsentHabit struct {
+	Suggestion HabitSuggestion
+	ProposedAt time.Time
+}
+
 // Habit is an adopted habit: the memory that holds it. ChatID is the source chat it applies to, nil for every chat.
 type Habit struct {
 	MemoryID int64
@@ -136,6 +142,8 @@ type HabitRepository interface {
 	Propose(ctx context.Context, proposals []HabitSuggestion, now time.Time) ([]HabitSuggestion, error)
 	// SetMessage records the message that carries the buttons of the proposals.
 	SetMessage(ctx context.Context, ids []int64, chatID, messageID int64) error
+	// Unsent returns the pending proposals that have no message yet and when each was proposed, ordered by slot.
+	Unsent(ctx context.Context) ([]UnsentHabit, error)
 	// Suggestion returns the proposal, or ErrHabitNotFound.
 	Suggestion(ctx context.Context, id int64) (HabitSuggestion, error)
 	// OfMessage returns the proposals of a message, ordered by slot.

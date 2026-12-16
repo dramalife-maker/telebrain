@@ -12,7 +12,9 @@ import (
 	"time"
 
 	domain "telebrain/domain/heartbeat"
+	"telebrain/domain/reminder"
 	settingsdomain "telebrain/domain/settings"
+	reminders "telebrain/services/reminder"
 
 	"pkg/taipei"
 )
@@ -33,6 +35,8 @@ type Heartbeat struct {
 	// Source and Notices run the preset checks and remember what they reported; without either only the checklist runs.
 	Source  domain.Source
 	Notices domain.NoticeStore
+	// Reminders knows what the other reminders sent lately; nil skips nothing.
+	Reminders *reminders.Delivery
 
 	pruneMutex sync.Mutex
 	prunedOn   string
@@ -84,6 +88,7 @@ func (heartbeat *Heartbeat) record(ctx context.Context, outcome domain.Outcome, 
 		if err := heartbeat.Notices.RecordDelivery(ctx, listed, now); err != nil {
 			slog.WarnContext(ctx, "could not record the heartbeat delivery", "error", err)
 		}
+		heartbeat.Reminders.Record(ctx, reminder.Heartbeat, reminderSubjects(listed), now)
 		return
 	}
 	if outcome == domain.Busy || !turn.Briefing {
@@ -119,7 +124,35 @@ func (heartbeat *Heartbeat) findings(ctx context.Context, config settingsdomain.
 			found = append([]domain.Finding{briefing}, found...)
 		}
 	}
-	return domain.Filter(now, found, notices)
+	return heartbeat.skipRemindedElsewhere(ctx, domain.Filter(now, found, notices), now)
+}
+
+// skipRemindedElsewhere leaves out the findings whose subject another reminder sent within reminder.RepeatWithin; the
+// briefing stays.
+func (heartbeat *Heartbeat) skipRemindedElsewhere(ctx context.Context, found []domain.Finding, now time.Time) []domain.Finding {
+	recent := heartbeat.Reminders.RecentFromOthers(ctx, reminder.Heartbeat, now)
+	if len(recent) == 0 {
+		return found
+	}
+	kept := make([]domain.Finding, 0, len(found))
+	for _, finding := range found {
+		if finding.Kind != domain.Briefing && recent[finding.Subject] {
+			continue
+		}
+		kept = append(kept, finding)
+	}
+	return kept
+}
+
+// reminderSubjects are the subjects of the listed findings other than the briefing.
+func reminderSubjects(listed []domain.Finding) []string {
+	subjects := make([]string, 0, len(listed))
+	for _, finding := range listed {
+		if finding.Kind != domain.Briefing {
+			subjects = append(subjects, finding.Subject)
+		}
+	}
+	return subjects
 }
 
 // capReached reports whether DailyCap messages were delivered on the Taiwan day of now.

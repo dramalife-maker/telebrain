@@ -574,3 +574,29 @@ func Test_Digest_DoesNotAskAgainAfterAFailedRun(t *testing.T) {
 		t.Fatalf("failed %q (%d), ran %q, batches %q, pending %d", failed, len(failedPending), ran, batches, len(pending))
 	}
 }
+
+// withoutWatermark is a digest state that remembers no earlier run, so that every run reads the same window.
+type withoutWatermark struct{ domain.DigestStateRepository }
+
+func (withoutWatermark) LastEnd(context.Context) (*time.Time, error) { return nil, nil }
+
+// Feature: 收件匣 digest
+//
+//	Scenario: 摘要存好之後，已記下的分類答案就丟掉；同一則判為「不是待辦」的訊息下一輪會再問（inbox-digest: Classified messages are not asked again after a failed run）
+//	  Given 一則判為「不是待辦」的訊息，兩輪都讀到同一個時間窗
+//	  When 兩輪 digest 都成功
+//	  Then 兩輪分類器都被問到這則訊息
+//
+// spectra-scenario: inbox-digest / A failed run asks only the rest next time
+func Test_Digest_AsksAgainOnceTheDigestIsSaved(t *testing.T) {
+	fixture := newDigest(t)
+	fixture.digest.State = withoutWatermark{fixture.repository}
+	fixture.capture(t, domain.In, -100777, nil, 1, "2026-11-22T13:00:00+08:00", "閒聊一句")
+
+	first := fixture.digest.RunNow(t.Context())
+	second := fixture.digest.RunNow(t.Context())
+
+	if !strings.HasPrefix(first, "Ran ") || !strings.HasPrefix(second, "Ran ") || len(fixture.classifier.batches) != 2 {
+		t.Fatalf("first %q, second %q, batches %q", first, second, fixture.classifier.batches)
+	}
+}
