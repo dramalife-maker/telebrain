@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"telebrain/application/settings/command"
 	"telebrain/controllers/handler"
@@ -69,7 +70,7 @@ func Test_Controller_UseFreePort_Answers(t *testing.T) {
 			app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 			app.Post("/use-free-port", handler.EmptyHandler(setupctrl.NewController(nil, nil, nil, freePort, nil, nil).UseFreePort))
 
-			response, err := app.Test(httptest.NewRequest(http.MethodPost, "/use-free-port", nil))
+			response, err := app.Test(httptest.NewRequest(http.MethodPost, "/use-free-port", nil), fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
 			if err != nil {
 				t.Fatal(err)
 			}

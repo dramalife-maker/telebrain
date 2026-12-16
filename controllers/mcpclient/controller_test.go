@@ -62,7 +62,7 @@ func (f fixture) call(t *testing.T, method, url, body string) (int, string) {
 	t.Helper()
 	request := httptest.NewRequest(method, url, strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
-	response, err := f.app.Test(request)
+	response, err := f.app.Test(request, fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,7 +301,7 @@ func Test_Controller_RefusesAnotherOrigin(t *testing.T) {
 	request := httptest.NewRequest(http.MethodPost, base, strings.NewReader(`{"name":"claude"}`))
 	request.Header.Set("Origin", "https://evil.example.com")
 
-	response, err := f.app.Test(request)
+	response, err := f.app.Test(request, fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
 	if err != nil {
 		t.Fatal(err)
 	}

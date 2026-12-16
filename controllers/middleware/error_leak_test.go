@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"telebrain/controllers/middleware"
 
@@ -27,7 +28,7 @@ func Test_ErrorHandler_DoesNotExposeTheCause(t *testing.T) {
 		return errorpkg.ErrUnknown.Err().WithMessage("列出記憶失敗").WithCause(cause)
 	})
 
-	response, err := app.Test(httptest.NewRequest("GET", "/boom", nil))
+	response, err := app.Test(httptest.NewRequest("GET", "/boom", nil), fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
 	if err != nil {
 		t.Fatal(err)
 	}

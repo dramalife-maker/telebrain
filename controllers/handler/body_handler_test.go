@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"telebrain/controllers/handler"
 	"telebrain/controllers/middleware"
@@ -31,7 +32,7 @@ func post(t *testing.T, app *fiber.App, body string) (int, string) {
 	t.Helper()
 	request := httptest.NewRequest(http.MethodPost, "/sample", strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
-	response, err := app.Test(request)
+	response, err := app.Test(request, fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +145,7 @@ func Test_ResponseHandler_WritesResponseOrError_Table(t *testing.T) {
 			app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 			app.Get("/sample", handler.ResponseHandler(testCase.result))
 
-			response, err := app.Test(httptest.NewRequest(http.MethodGet, "/sample", nil))
+			response, err := app.Test(httptest.NewRequest(http.MethodGet, "/sample", nil), fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
 			if err != nil {
 				t.Fatal(err)
 			}

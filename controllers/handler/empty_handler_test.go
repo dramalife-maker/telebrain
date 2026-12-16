@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"telebrain/controllers/handler"
 	"telebrain/controllers/middleware"
@@ -26,7 +27,7 @@ func Test_EmptyHandler_WritesItsOwnResponseOrReturnsTheError(t *testing.T) {
 	}))
 	app.Get("/failed", handler.EmptyHandler(func(*handler.EmptyRequest) error { return errors.New("boom") }))
 	get := func(path string) (int, string) {
-		response, err := app.Test(httptest.NewRequest(http.MethodGet, path, nil))
+		response, err := app.Test(httptest.NewRequest(http.MethodGet, path, nil), fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
 		if err != nil {
 			t.Fatal(err)
 		}

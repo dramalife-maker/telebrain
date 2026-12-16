@@ -618,7 +618,7 @@ code:
 ---
 ### Requirement: Explicit Advice language and evidence boundaries
 
-The Advice prompt SHALL explicitly request Traditional Chinese for summary, facts, questions, and next_step. It SHALL request reply_draft in the original conversation language, preserve proper nouns, and retain the existing JSON schema and tool restrictions. It SHALL distinguish captured message text from unfetched linked documents and SHALL NOT claim to have read linked content absent from the input. The analysis prompt and both re-evaluation prompts SHALL tell the analyzer not to guess, in reply_draft, information the messages do not give (a date, time, number, price, name or link) and to write it as a placeholder that starts with `[請填入`, has no `]` inside and ends with `]`, giving `[請填入日期]` as the example.
+The Advice prompt SHALL explicitly request Traditional Chinese for summary, facts, questions, and next_step. It SHALL request reply_draft in the original conversation language, preserve proper nouns, and retain the existing JSON schema and tool restrictions. It SHALL distinguish captured message text from unfetched linked documents and SHALL NOT claim to have read linked content absent from the input. The analysis prompt and both re-evaluation prompts SHALL tell the analyzer not to guess, in reply_draft, information the messages do not give (a date, time, number, price, name or link) and to write it as a placeholder that starts with `[請填入`, has no `]` inside and ends with `]`, giving `[請填入日期]` as the example. They SHALL ask for a placeholder only where the owner is the one who has to supply the information, and SHALL say that a draft that asks the other side for it holds the question only, without a placeholder.
 
 #### Scenario: English conversation with a link
 
@@ -632,14 +632,24 @@ The Advice prompt SHALL explicitly request Traditional Chinese for summary, fact
 - **THEN** each tells the analyzer not to guess missing information in reply_draft and gives `[請填入日期]` as the placeholder
 - **AND** the example is one placeholder as the console counts them
 
+#### Scenario: Draft prompts keep placeholders to what the owner supplies
+
+- **WHEN** the analysis prompt, a single re-evaluation prompt and a topic group re-evaluation prompt are built
+- **THEN** each asks for a placeholder only when the owner has to supply the information
+- **AND** each says that a question to the other side is written without a placeholder
+
 
 <!-- @trace
-source: advice-draft-placeholder
-updated: 2026-12-12
+source: draft-placeholder-owner-only
+updated: 2026-12-16
 code:
-  - views/mini/sheet.js
-  - wails-update-1373256744/telebrain-desktop-v0.31.0-windows-amd64.exe
-  - views/mini/app.js
+  - CHANGELOG.md
+  - domain/inbox/advice_analysis.go
+  - domain/inbox/advice_discussion.go
+tests:
+  - domain/inbox/advice_analysis_test.go
+  - domain/inbox/advice_discussion_test.go
+  - domain/inbox/advice_draft_placeholder_test.go
 -->
 
 ---

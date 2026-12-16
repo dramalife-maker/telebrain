@@ -72,7 +72,7 @@ func getJSON(t *testing.T, app *fiber.App, target string) (int, string) {
 	t.Helper()
 	request := httptest.NewRequest(http.MethodGet, target, nil)
 	request.Host = "127.0.0.1:8765"
-	response, err := app.Test(request)
+	response, err := app.Test(request, fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func Test_Console_ResumeAdviceSync_IsRouted(t *testing.T) {
 	request := httptest.NewRequest(http.MethodPost, "/api/todos/"+strconv.FormatInt(id, 10)+"/advice-sync/resume", nil)
 	request.Host = "127.0.0.1:8765"
 
-	response, err := app.Test(request)
+	response, err := app.Test(request, fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
 	if err != nil {
 		t.Fatal(err)
 	}

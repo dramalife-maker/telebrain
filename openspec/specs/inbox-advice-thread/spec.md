@@ -242,7 +242,7 @@ code:
 ---
 ### Requirement: Discussion note explains how to propose a draft
 
-The external reference note given to the brain for an advice discussion message SHALL state that when the operator asks to change or update the reply draft, or answers a pending question, or when the discussion confirms new facts, changes the next step, resolves a question or raises a new one, the brain SHALL call `inbox_advice_propose` for that advice id with the new draft in `reply_draft`, the answers in `answers`, or the complete latest `summary`, `facts`, `next_step` and `questions`, recording answered points in `facts`, SHALL NOT claim the draft was updated unless the call succeeded, and after success SHALL tell the operator that the new draft is proposed and can be adopted in the console with `採用提議`. The note SHALL also tell the brain not to invent, in a draft, information that neither the source messages nor the discussion give (a date, time, number, price, name or link) and to write it as a placeholder that starts with `[請填入`, has no `]` inside, giving `[請填入日期]` as the example.
+The external reference note given to the brain for an advice discussion message SHALL state that when the operator asks to change or update the reply draft, or answers a pending question, or when the discussion confirms new facts, changes the next step, resolves a question or raises a new one, the brain SHALL call `inbox_advice_propose` for that advice id with the new draft in `reply_draft`, the answers in `answers`, or the complete latest `summary`, `facts`, `next_step` and `questions`, recording answered points in `facts`, SHALL NOT claim the draft was updated unless the call succeeded, and after success SHALL tell the operator that the new draft is proposed and can be adopted in the console with `採用提議`. The note SHALL also tell the brain not to invent, in a draft, information that neither the source messages nor the discussion give (a date, time, number, price, name or link) and to write it as a placeholder that starts with `[請填入`, has no `]` inside, giving `[請填入日期]` as the example, only where the operator is the one who has to supply it; a draft that asks the other side for it SHALL hold the question only, without a placeholder.
 
 #### Scenario: Note names the propose tool
 
@@ -259,15 +259,20 @@ The external reference note given to the brain for an advice discussion message 
 
 - **WHEN** the operator replies to the home notification of advice 184
 - **THEN** the external reference note asks for `[請填入日期]`-style placeholders instead of invented information in a draft
+- **AND** it says that a question to the other side is written without a placeholder
 
 
 <!-- @trace
-source: advice-draft-placeholder
-updated: 2026-12-12
+source: draft-placeholder-owner-only
+updated: 2026-12-16
 code:
-  - views/mini/sheet.js
-  - wails-update-1373256744/telebrain-desktop-v0.31.0-windows-amd64.exe
-  - views/mini/app.js
+  - CHANGELOG.md
+  - domain/inbox/advice_analysis.go
+  - domain/inbox/advice_discussion.go
+tests:
+  - domain/inbox/advice_analysis_test.go
+  - domain/inbox/advice_discussion_test.go
+  - domain/inbox/advice_draft_placeholder_test.go
 -->
 
 ---

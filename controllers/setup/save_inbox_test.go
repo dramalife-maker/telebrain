@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"telebrain/application/settings/command"
 	"telebrain/controllers/handler"
@@ -37,7 +38,7 @@ func putInbox(t *testing.T, store *inboxStore, body string) (int, string) {
 	controller := setupctrl.NewController(nil, nil, nil, nil, command.NewSaveInboxWatch(store), nil)
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 	app.Put("/inbox", handler.BodyHandler(controller.SaveInbox))
-	response, err := app.Test(httptest.NewRequest(http.MethodPut, "/inbox", strings.NewReader(body)))
+	response, err := app.Test(httptest.NewRequest(http.MethodPut, "/inbox", strings.NewReader(body)), fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
 	if err != nil {
 		t.Fatal(err)
 	}

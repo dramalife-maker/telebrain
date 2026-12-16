@@ -58,7 +58,7 @@ func Test_Console_ServesViews_SameOriginOnly(t *testing.T) {
 				request.Header.Set("Origin", testCase.origin)
 			}
 
-			response, err := newConsoleApp().Test(request)
+			response, err := newConsoleApp().Test(request, fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -84,8 +84,8 @@ func Test_Console_Logs_Route(t *testing.T) {
 	foreign.Host = "127.0.0.1:8765"
 	foreign.Header.Set("Origin", "http://evil.com")
 
-	localResponse, localErr := newConsoleApp().Test(local)
-	foreignResponse, foreignErr := newConsoleApp().Test(foreign)
+	localResponse, localErr := newConsoleApp().Test(local, fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
+	foreignResponse, foreignErr := newConsoleApp().Test(foreign, fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
 	if localErr != nil || foreignErr != nil {
 		t.Fatal(localErr, foreignErr)
 	}
@@ -110,7 +110,7 @@ func Test_Console_Projects_Unavailable_WhenNotRunning(t *testing.T) {
 	request := httptest.NewRequest(http.MethodGet, "/api/projects", nil)
 	request.Host = "127.0.0.1:8765"
 
-	response, err := newConsoleApp().Test(request)
+	response, err := newConsoleApp().Test(request, fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func Test_Console_Schedules_Unavailable_WhenNotRunning(t *testing.T) {
 	request := httptest.NewRequest(http.MethodGet, "/api/schedules", nil)
 	request.Host = "127.0.0.1:8765"
 
-	response, err := newConsoleApp().Test(request)
+	response, err := newConsoleApp().Test(request, fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func Test_Console_TodoDetail_Unavailable_WhenNotRunning(t *testing.T) {
 	request := httptest.NewRequest(http.MethodGet, "/api/todos/1", nil)
 	request.Host = "127.0.0.1:8765"
 
-	response, err := newConsoleApp().Test(request)
+	response, err := newConsoleApp().Test(request, fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
 	if err != nil {
 		t.Fatal(err)
 	}

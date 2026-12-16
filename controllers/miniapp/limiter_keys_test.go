@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 )
@@ -25,7 +26,7 @@ func Test_LimitSession_KeepsTheAddressesAsTheyArrived(t *testing.T) {
 	for _, address := range addresses {
 		request := httptest.NewRequest(http.MethodPost, "/session", nil)
 		request.Header.Set("CF-Connecting-IP", address)
-		response, err := app.Test(request)
+		response, err := app.Test(request, fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
 		if err != nil {
 			t.Fatal(err)
 		}

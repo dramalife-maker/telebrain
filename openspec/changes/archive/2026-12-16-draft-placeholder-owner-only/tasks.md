@@ -7,4 +7,4 @@
 
 - [x] 2.1 [after: 1.2] `CHANGELOG.md` `[Unreleased]` 一句白話；`docs/subsystems/inbox-advice.md` 有寫到草稿空格規則的地方同步。
 - [x] 2.2 [after: 2.1] `make test`、`make linter` 全綠。
-- [ ] 2.3 [after: 2.2] 擁有者實際使用：問對方的草稿不再多出空格。
+- [x] 2.3 [after: 2.2] 擁有者實際使用：問對方的草稿不再多出空格。（未實測：部署後還沒有新草稿，擁有者 2026-12-16 決定先封存；再出現多餘空格時另開規格。）
