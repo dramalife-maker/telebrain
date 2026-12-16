@@ -204,13 +204,16 @@ func stripLeadingMention(text, botUsername string) string {
 // forwardedBlock is the tag of the untrusted block that holds the text of a forwarded message.
 const forwardedBlock = "UNTRUSTED_FORWARDED_MESSAGE"
 
-// applyForwardPrefix puts the "[FYR | 來自 …]" line before a forwarded message and its text, sanitized line by line,
+// fullWidthBrackets keeps a source name from ending the FYR line early: its square brackets become full-width ones.
+var fullWidthBrackets = strings.NewReplacer("[", "［", "]", "］")
+
+// applyForwardPrefix puts the "[FYR | 來自 …]" line before a forwarded message and its text, quoted line by line,
 // inside the forwardedBlock block; a forward without text has only the line.
 func applyForwardPrefix(text string, origin *MessageOrigin) string {
 	if origin == nil {
 		return text
 	}
-	line := "[FYR | 來自 " + untrusted.Sanitize(originSource(origin)) + "]"
+	line := "[FYR | 來自 " + fullWidthBrackets.Replace(untrusted.Sanitize(originSource(origin))) + "]"
 	if strings.TrimSpace(text) == "" {
 		return line + "\n" + text
 	}
