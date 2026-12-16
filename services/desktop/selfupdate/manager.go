@@ -36,6 +36,7 @@ const (
 const (
 	CodeNetwork          = "network"
 	CodeReleaseInvalid   = "release_invalid"
+	CodeSignatureInvalid = "signature_invalid"
 	CodeChecksumMismatch = "checksum_mismatch"
 	CodeDownloadFailed   = "download_failed"
 	CodeHelperFailed     = "helper_failed"
@@ -45,6 +46,7 @@ const (
 var failureMessages = map[string]string{
 	CodeNetwork:          "無法連到 GitHub",
 	CodeReleaseInvalid:   "這個發布缺少可驗證的執行檔",
+	CodeSignatureInvalid: "這個發布沒有正確的簽章，可能不是你發布的，已拒絕更新",
 	CodeChecksumMismatch: "下載的檔案和發布的 SHA256 不符",
 	CodeDownloadFailed:   "下載失敗",
 	CodeHelperFailed:     "無法啟動更新程式",
@@ -206,6 +208,9 @@ func (manager *Manager) Check(ctx context.Context) error {
 		code := CodeNetwork
 		if strings.Contains(err.Error(), errUnverifiable.Error()) { // the updater joins the errors of the providers as text
 			code = CodeReleaseInvalid
+		}
+		if strings.Contains(err.Error(), errUnsigned.Error()) {
+			code = CodeSignatureInvalid
 		}
 		manager.failure = failureOf(code)
 		if manager.checkedAt == nil {
