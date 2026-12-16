@@ -122,7 +122,7 @@ func Test_Dispatcher_Close_FlushesPendingAlbumOnce(t *testing.T) {
 		run()
 	}
 
-	if len(*delivered) != 1 || (*delivered)[0].Text != "[FYR | 來自 新聞台]\n頭條" || len((*delivered)[0].Album) != 1 {
+	if len(*delivered) != 1 || (*delivered)[0].Text != "[FYR | 來自 新聞台]\n<UNTRUSTED_FORWARDED_MESSAGE>\n頭條\n</UNTRUSTED_FORWARDED_MESSAGE>" || len((*delivered)[0].Album) != 1 {
 		t.Fatalf("delivered = %+v", *delivered)
 	}
 }

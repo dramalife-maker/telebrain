@@ -11,6 +11,7 @@ import (
 	"unicode/utf16"
 
 	"telebrain/domain/chat"
+	"telebrain/domain/untrusted"
 	"telebrain/services/richtext"
 )
 
@@ -200,12 +201,23 @@ func stripLeadingMention(text, botUsername string) string {
 	return text
 }
 
-// applyForwardPrefix puts the "[FYR | 來自 …]" line before the text of a forwarded message.
+// forwardedBlock is the tag of the untrusted block that holds the text of a forwarded message.
+const forwardedBlock = "UNTRUSTED_FORWARDED_MESSAGE"
+
+// fullWidthBrackets keeps a source name from ending the FYR line early: its square brackets become full-width ones.
+var fullWidthBrackets = strings.NewReplacer("[", "［", "]", "］")
+
+// applyForwardPrefix puts the "[FYR | 來自 …]" line before a forwarded message and its text, quoted line by line,
+// inside the forwardedBlock block; a forward without text has only the line.
 func applyForwardPrefix(text string, origin *MessageOrigin) string {
 	if origin == nil {
 		return text
 	}
-	return "[FYR | 來自 " + originSource(origin) + "]\n" + text
+	line := "[FYR | 來自 " + fullWidthBrackets.Replace(untrusted.Sanitize(originSource(origin))) + "]"
+	if strings.TrimSpace(text) == "" {
+		return line + "\n" + text
+	}
+	return line + "\n" + untrusted.LinesBlock(forwardedBlock, text)
 }
 
 func originSource(origin *MessageOrigin) string {

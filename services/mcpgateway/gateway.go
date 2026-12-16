@@ -22,12 +22,12 @@ const (
 	RateWindow = time.Minute
 	// MaxBodyBytes is the longest request body.
 	MaxBodyBytes = 64 << 10
-	// refusalLines is how many refused requests (421 and 401) are logged within refusalWindow.
+	// refusalLines is how many refused requests (421, 403 and 401) are logged within refusalWindow.
 	refusalLines  = 20
 	refusalWindow = time.Minute
 )
 
-// Gateway checks the path, host, token, rate and size of a request and hands it to the tools with its client on the
+// Gateway checks the path, host, Origin, token, rate and size of a request and hands it to the tools with its client on the
 // context.
 type Gateway struct {
 	clients mcpclient.Repository
@@ -65,11 +65,17 @@ func (gateway *Gateway) ServeHTTP(response http.ResponseWriter, request *http.Re
 		refuse(response, http.StatusMisdirectedRequest)
 		return
 	}
+	// a browser names the page that sends a request; an AI client calling from its own server sends none
+	if origin := request.Header.Get("Origin"); origin != "" {
+		gateway.warnRefused(ctx, "external mcp request with an Origin header", "origin", origin)
+		refuse(response, http.StatusForbidden)
+		return
+	}
 
 	client, status := gateway.authenticate(request)
 	if status != http.StatusOK {
 		if status == http.StatusUnauthorized {
-			gateway.warnRefused(ctx, "external mcp request with no valid token", "has_origin", request.Header.Get("Origin") != "")
+			gateway.warnRefused(ctx, "external mcp request with no valid token")
 			response.Header().Set("WWW-Authenticate", "Bearer")
 		}
 		refuse(response, status)
@@ -91,10 +97,6 @@ func (gateway *Gateway) ServeHTTP(response http.ResponseWriter, request *http.Re
 	}
 	request.Body = io.NopCloser(bytes.NewReader(body))
 
-	// only a served request names its Origin: a refused one is counted by the cap on refusal lines
-	if origin := request.Header.Get("Origin"); origin != "" {
-		slog.WarnContext(ctx, "external mcp request carries an Origin header", "origin", origin)
-	}
 	slog.InfoContext(ctx, "external mcp request", "client", client.Name)
 	gateway.next.ServeHTTP(response, request.WithContext(mcp.WithExternalClient(ctx, client)))
 }

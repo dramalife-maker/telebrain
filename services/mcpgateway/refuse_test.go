@@ -14,11 +14,14 @@ import (
 )
 
 // exchange sends one HTTP/1.1 request that asks to keep the connection and returns the status of the response and whether
-// it announces the close of the connection; reader is left after the body.
-func (f *fixture) exchange(t *testing.T, connection net.Conn, reader *bufio.Reader, path, host, token, body string) (status int, closes bool) {
+// it announces the close of the connection; an empty origin or token sends no such header, and reader is left after the body.
+func (f *fixture) exchange(t *testing.T, connection net.Conn, reader *bufio.Reader, origin, path, host, token, body string) (status int, closes bool) {
 	t.Helper()
 	request := "POST " + path + " HTTP/1.1\r\nHost: " + host + "\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\n" +
 		"Content-Length: " + strconv.Itoa(len(body)) + "\r\n"
+	if origin != "" {
+		request += "Origin: " + origin + "\r\n"
+	}
 	if token != "" {
 		request += "Authorization: Bearer " + token + "\r\n"
 	}
@@ -62,20 +65,21 @@ func Test_Gateway_ClosesTheConnectionOfARefusedRequest_Table(t *testing.T) {
 		f.status(t, "/mcp", allowedHost, busy, initialize)
 	}
 	tests := []struct {
-		name, path, host, token, body string
-		want                          int
+		name, origin, path, host, token, body string
+		want                                  int
 	}{
-		{"path", "/api/status", allowedHost, valid, initialize, 404},
-		{"host", "/mcp", "other.example", valid, initialize, 421},
-		{"token", "/mcp", allowedHost, "", initialize, 401},
-		{"rate", "/mcp", allowedHost, busy, initialize, 429},
-		{"size", "/mcp", allowedHost, valid, strings.Repeat("x", mcpgateway.MaxBodyBytes+1), 413},
+		{"path", "", "/api/status", allowedHost, valid, initialize, 404},
+		{"host", "", "/mcp", "other.example", valid, initialize, 421},
+		{"origin", "https://example.com", "/mcp", allowedHost, valid, initialize, 403},
+		{"token", "", "/mcp", allowedHost, "", initialize, 401},
+		{"rate", "", "/mcp", allowedHost, busy, initialize, 429},
+		{"size", "", "/mcp", allowedHost, valid, strings.Repeat("x", mcpgateway.MaxBodyBytes+1), 413},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			connection, reader := f.dial(t)
 
-			status, closes := f.exchange(t, connection, reader, test.path, test.host, test.token, test.body)
+			status, closes := f.exchange(t, connection, reader, test.origin, test.path, test.host, test.token, test.body)
 			_, after := reader.ReadByte()
 
 			if status != test.want || !closes || after != io.EOF {
@@ -96,8 +100,8 @@ func Test_Gateway_KeepsTheConnectionOfAServedRequest(t *testing.T) {
 	token := f.client(t, "claude")
 	connection, reader := f.dial(t)
 
-	first, firstCloses := f.exchange(t, connection, reader, "/mcp", allowedHost, token, initialize)
-	second, secondCloses := f.exchange(t, connection, reader, "/mcp", allowedHost, token, initialize)
+	first, firstCloses := f.exchange(t, connection, reader, "", "/mcp", allowedHost, token, initialize)
+	second, secondCloses := f.exchange(t, connection, reader, "", "/mcp", allowedHost, token, initialize)
 
 	if first != http.StatusOK || firstCloses || second != http.StatusOK || secondCloses {
 		t.Fatalf("first %d close %v, second %d close %v", first, firstCloses, second, secondCloses)
