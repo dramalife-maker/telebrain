@@ -24,6 +24,7 @@
 | 2026-12-01 | [knowledge-gap: REMOVED delta placement](./2026-12-01/knowledge-gap.md) | 寫 REMOVED 前先 grep 主規格確認 requirement 所在的 capability |
 | 2026-12-03 | [powershell-backtick-escapes-in-docs](./2026-12-03/powershell-backtick-escapes-in-docs.md) | PowerShell 雙引號字串會把 Markdown 反引號當跳脫（`b `t `r 變控制字元）；用 Write/Edit 或單引號 here-string，驗收掃控制字元 |
 | 2026-12-14 | [knowledge-gap: new link table needs event topics](./2026-12-14/knowledge-gap.md) | 新增會同步寫入既有資料的表時，事件對應要涵蓋所有受影響畫面的主題；逐條拿掉主題跑測試 |
+| 2026-12-16 | [knowledge-gap: safety-check default must be pinned by test](./2026-12-16/knowledge-gap.md) | 安全檢查的預設值（如釘住的公鑰）要有測試直接斷言；變異要含清空設定、預設來源不帶設定、忽略錯誤 |
 
 ## 架構缺陷 (Architecture Defect)
 
@@ -47,6 +48,7 @@
 | 2026-11-21 | [requirement-misunderstanding: private path in public docs](./2026-11-21/requirement-misunderstanding.md) | repo 文件不寫使用者私人本機路徑或專案名，改用泛稱 |
 | 2026-12-07 | [home-thread-fallback-every-exit](./2026-12-07/home-thread-fallback-every-exit.md) | 家用群組無話題改送主場話題：domain 單一解析、執行開頭解析一次，followup 完成與通知路徑也要套用；0 與 NULL 同義 |
 | 2026-12-15 | [requirement-misunderstanding: advice-dismiss-reason](./2026-12-15/requirement-misunderstanding.md) | 「略過」分「已處理／不需要」兩種原因；狀態由略過／復原／記憶最新一筆決定，只有最新是略過才回傳原因 |
+| 2026-12-16 | [requirement-misunderstanding: first digest window skipped prior day](./2026-12-16/requirement-misunderstanding.md) | 首次執行的排程視窗遇時段外延後，會漏掉前一天的時刻；首次執行分支要測跨日，視窗測試要連續跑 |
 
 ## 競態條件 (Race Condition)
 
