@@ -5,9 +5,12 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"testing"
 
 	"telebrain/services/desktop/selfupdate"
+
+	"github.com/wailsapp/wails/v3/pkg/updater"
 )
 
 func newReleaseKey(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey) {
@@ -124,3 +127,20 @@ func Test_ReleaseKey_Parses(t *testing.T) {
 
 // base64Key is the public key as the release key setting writes it.
 func base64Key(key ed25519.PublicKey) string { return base64.StdEncoding.EncodeToString(key) }
+
+// Feature: 更新驗簽
+//
+//	Scenario: 讀不出金鑰的來源不能啟用更新，也不會退成只驗 SHA256（desktop-self-update: The published build always wants the release key）
+//	  Given 一個帶 Err 的 Source（例如測試金鑰格式錯誤），公鑰是空的
+//	  When 啟用自動更新並檢查
+//	  Then Enable 回那個錯誤，狀態仍是 disabled，檢查回 ErrDisabled
+func Test_Enable_RefusesASourceThatCannotBeRead(t *testing.T) {
+	unreadable := errors.New("the test key is malformed")
+	manager := selfupdate.New("0.1.0", &preferences{}, func() string { return "" })
+
+	err := manager.Enable(updater.New(host{}), selfupdate.Source{Err: unreadable}, "app.exe")
+
+	if !errors.Is(err, unreadable) || manager.Status(t.Context()).State != selfupdate.StateDisabled || !errors.Is(manager.Check(t.Context()), selfupdate.ErrDisabled) {
+		t.Fatalf("enable %v, state %s", err, manager.Status(t.Context()).State)
+	}
+}
