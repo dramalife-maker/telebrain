@@ -26,8 +26,8 @@
 
 ## 6. 合併後修正
 
-- [ ] 6.1 長條標題不攔截點擊。驗證：「Pressing a date under a bar title selects that date」，用 Playwright 的 `.click()` 或滑鼠座標點格子正中央，不可派送事件或 `force`。
-- [ ] 6.2 同一週的長條列數一致。驗證：「Bars are not cut within a week」，1280×720 與 1440×1000 各一次；每格最多 3 條的既有規則不變。
-- [ ] 6.3 改狀態後重讀月曆時若已換月份，舊月份的結果不蓋掉新月份。驗證：延遲舊月份回應、期間換月的測試。
-- [ ] 6.4 `CHANGELOG.md` 行事曆那句移到 `[Unreleased]`；`views/mini/mini.css` 黏在同一行的規則斷行。
-- [ ] 6.5 [after: 6.1, 6.2, 6.3, 6.4] `make test`、`make linter`、`test-views`、`test-mini` 整輪全綠。
+- [x] 6.1 長條標題不攔截點擊。驗證：「Pressing a date under a bar title selects that date」，用 Playwright 的 `.click()` 或滑鼠座標點格子正中央，不可派送事件或 `force`。
+- [x] 6.2 同一週的長條列數一致。驗證：「Bars are not cut within a week」，1280×720 與 1440×1000 各一次；每格最多 3 條的既有規則不變。
+- [x] 6.3 改狀態後重讀月曆時若已換月份，舊月份的結果不蓋掉新月份。驗證：延遲舊月份回應、期間換月的測試。
+- [x] 6.4 `CHANGELOG.md` 行事曆那句移到 `[Unreleased]`；`views/mini/mini.css` 黏在同一行的規則斷行。
+- [x] 6.5 [after: 6.1, 6.2, 6.3, 6.4] `make test`、`make linter`、`test-views`、`test-mini` 整輪全綠。

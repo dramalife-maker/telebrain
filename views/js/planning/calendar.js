@@ -252,6 +252,13 @@ function calendarSingleBar(item, dateText) {
 
 const CALENDAR_CELL_ROWS = 3;
 
+// 同一週的長條列數取那週各格放得下的最小值，長條整週都在或整週都不在；單日項目照各格自己的空間。
+function fitCalendarCells(cells) {
+  const weekLaneRows = [];
+  for (const cell of cells) weekLaneRows[cell.week] = Math.min(weekLaneRows[cell.week] ?? Infinity, cell.room());
+  for (const cell of cells) cell.fit(weekLaneRows[cell.week]);
+}
+
 function renderMonthCal(target, monthDate, selectedDate, onSelect) {
   if (target.calendarResizeObserver) target.calendarResizeObserver.disconnect();
   target.innerHTML = '';
@@ -307,37 +314,55 @@ function renderMonthCal(target, monthDate, selectedDate, onSelect) {
     const singles = itemsForDate(dateText);
     for (const item of singles) rows.push(calendarSingleBar(item, dateText));
     const total = covering.length + singles.length;
-    const shown = rows.slice(0, CALENDAR_CELL_ROWS);
+    const lanes = rows.slice(0, Math.min(laneCount, CALENDAR_CELL_ROWS));
+    const extras = rows.slice(laneCount, laneCount + CALENDAR_CELL_ROWS);
+    const shown = [...lanes, ...extras];
     for (const row of shown) btn.appendChild(row);
     if (total) {
       const more = document.createElement('span');
       more.className = 'cal-more';
       btn.appendChild(more);
-      fitCells.push(() => {
+      // measure 是這格放得下幾列：all 表示全部放得下、不需要「還有 n 項」，rows 是留一列給它之後的列數
+      const measure = () => {
         const style = getComputedStyle(btn);
         const headerStyle = getComputedStyle(header);
         const gap = parseFloat(style.rowGap) || 0;
         const available = btn.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
           - header.getBoundingClientRect().height - parseFloat(headerStyle.marginBottom);
-        const shownItems = shown.filter(row => row.classList.contains('cal-bar')).length;
-        const allFit = total <= shownItems && shown.length * (18 + gap) <= available;
-        const count = allFit ? shown.length : Math.max(0, Math.min(shown.length, Math.floor((available - 18 - gap - 2) / (18 + gap))));
-        shown.forEach((row, index) => { row.hidden = index >= count; });
-        const visible = shown.slice(0, count).filter(row => row.classList.contains('cal-bar')).length;
-        more.hidden = visible === total;
-        more.textContent = '還有 ' + (total - visible) + ' 項';
-        more.title = more.textContent;
-        const columnGap = parseFloat(getComputedStyle(target).columnGap) || 0;
-        const cellWidth = btn.getBoundingClientRect().width;
-        for (const bar of btn.querySelectorAll('.cal-span[data-days]')) {
-          const label = bar.querySelector('.cal-span-label');
-          const barStyle = getComputedStyle(bar);
-          const days = Number(bar.dataset.days);
-          const inset = parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth);
-          const width = days * cellWidth + (days - 1) * columnGap - 2 * inset
-            - parseFloat(barStyle.paddingLeft) - parseFloat(barStyle.paddingRight) - parseFloat(barStyle.borderLeftWidth);
-          label.style.width = Math.max(0, width) + 'px';
-        }
+        const needed = Math.min(rows.length, CALENDAR_CELL_ROWS);
+        const all = total === covering.length + extras.length && rows.length <= CALENDAR_CELL_ROWS && needed * (18 + gap) <= available;
+        const fitting = Math.max(0, Math.min(CALENDAR_CELL_ROWS, Math.floor((available - 18 - gap - 2) / (18 + gap))));
+        return { all, rows: fitting };
+      };
+      fitCells.push({
+        week: Math.floor(i / 7),
+        room: () => {
+          const fits = measure();
+          return fits.all ? Infinity : fits.rows;
+        },
+        fit: weekLaneRows => {
+          const fits = measure();
+          const laneRows = Math.min(lanes.length, weekLaneRows);
+          const capacity = fits.all && laneRows === lanes.length ? CALENDAR_CELL_ROWS : fits.rows;
+          lanes.forEach((row, index) => { row.hidden = index >= laneRows; });
+          extras.forEach((row, index) => { row.hidden = index >= capacity - laneRows; });
+          const visible = shown.filter(row => !row.hidden && row.classList.contains('cal-bar')).length;
+          more.hidden = visible === total;
+          more.textContent = '還有 ' + (total - visible) + ' 項';
+          more.title = more.textContent;
+          const style = getComputedStyle(btn);
+          const columnGap = parseFloat(getComputedStyle(target).columnGap) || 0;
+          const cellWidth = btn.getBoundingClientRect().width;
+          for (const bar of btn.querySelectorAll('.cal-span[data-days]')) {
+            const label = bar.querySelector('.cal-span-label');
+            const barStyle = getComputedStyle(bar);
+            const days = Number(bar.dataset.days);
+            const inset = parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth);
+            const width = days * cellWidth + (days - 1) * columnGap - 2 * inset
+              - parseFloat(barStyle.paddingLeft) - parseFloat(barStyle.paddingRight) - parseFloat(barStyle.borderLeftWidth);
+            label.style.width = Math.max(0, width) + 'px';
+          }
+        },
       });
     }
 
@@ -346,7 +371,7 @@ function renderMonthCal(target, monthDate, selectedDate, onSelect) {
     target.appendChild(btn);
     cursor = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() + 1);
   }
-  const fitItems = () => fitCells.forEach(fit => fit());
+  const fitItems = () => fitCalendarCells(fitCells);
   target.calendarResizeObserver = new ResizeObserver(fitItems);
   target.calendarResizeObserver.observe(target);
   fitItems();
@@ -456,18 +481,28 @@ function renderCalendarTodoRow(todo) {
 // 待辦狀態改變後重讀這個月的月曆位置再重畫；待辦記錄已由寫入後的讀回更新，這裡只換位置與期間，
 // 記錄裡還沒有的待辦才併進記錄。
 async function renderCalendarAfterChange() {
+  const month = ymd(planningMonth);
+  let items = null;
+  let failure = '';
   try {
     const range = monthRange(planningMonth);
     const res = await fetch('/api/calendar?from=' + encodeURIComponent(range.from) + '&to=' + encodeURIComponent(range.to));
     let body = {};
     try { body = await res.json(); } catch (_) {}
     if (!res.ok || !body.ok) throw new Error(body.error || '無法載入月曆');
-    planningCalendarItems = (body.items || []).map(item => {
+    items = body.items || [];
+  } catch (err) {
+    failure = err.message || '無法載入月曆';
+  }
+  // 等待期間換了月份時，這次的結果與失敗都屬於舊月份
+  if (ymd(planningMonth) !== month) return;
+  if (items) {
+    planningCalendarItems = items.map(item => {
       if (item.kind !== 'todo' || !todoRecord(item.id)) return todoStoreFillCalendar([item])[0];
       return todoCalendarPosition(item);
     });
-  } catch (err) {
-    showPlanningError(el('calendar-error'), err.message || '無法載入月曆');
+  } else {
+    showPlanningError(el('calendar-error'), failure);
   }
   renderCalendarViews();
 }

@@ -234,6 +234,7 @@ mark { background: color-mix(in srgb, var(--warn) 25%, transparent); color: inhe
 .todo-params-box .todo-params-error { color: var(--danger); font-size: 13px; margin: 0; }
 .todo-params-box[hidden] { display: none; }
 .todo-params-fold { display: grid; gap: 6px; margin-bottom: 10px; }
-.todo-params-fold-toggle { display: inline-flex; align-items: center; justify-content: flex-start; gap: 6px; width: 100%; min-height: 44px; border: 0; border-radius: 10px; background: var(--sec); color: var(--text); font: inherit; font-size: 14px; cursor: pointer; padding: 0 12px; }.progress-block { margin-bottom: 12px; }
+.todo-params-fold-toggle { display: inline-flex; align-items: center; justify-content: flex-start; gap: 6px; width: 100%; min-height: 44px; border: 0; border-radius: 10px; background: var(--sec); color: var(--text); font: inherit; font-size: 14px; cursor: pointer; padding: 0 12px; }
+.progress-block { margin-bottom: 12px; }
 .progress-block .sec-title:first-child { margin-top: 4px; }
 .row .sub.late, .row .sub .late { color: var(--danger); font-weight: 600; }
