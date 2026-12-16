@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"telebrain/application/inbox/command"
 	"telebrain/controllers/handler"
@@ -19,6 +20,9 @@ const (
 	textNudgeUnavail  = "服務未就緒，無法擬催促訊息"
 	textNudgeNotDrawn = "擬催促訊息失敗，請稍後再試"
 )
+
+// trackingFieldNames names the fields of an AdviceTracking.Clean error as the owner sees them.
+var trackingFieldNames = strings.NewReplacer("tracking.waiting_on", "等誰", "tracking.waiting_for", "等什麼", "tracking.due_date", "期限")
 
 // NudgeDrafter drafts the nudge of an open tracked advice: the prefixed text, or a domain.AutoDraftRefusal holding a
 // draft the automatic draft check refused.
@@ -85,7 +89,7 @@ func (controller *Controller) SaveTracking(req *handler.EmptyRequest) error {
 	case err == nil:
 		return ctx.JSON(fiber.Map{"ok": true, "tracking": trackingResponse(&saved)})
 	case errors.Is(err, domain.ErrAdviceTracking):
-		return refuse(ctx, fiber.StatusBadRequest, err.Error())
+		return refuse(ctx, fiber.StatusBadRequest, trackingFieldNames.Replace(strings.TrimPrefix(err.Error(), domain.ErrAdviceTracking.Error()+": ")))
 	case errors.Is(err, domain.ErrAdviceNotFound):
 		return refuse(ctx, fiber.StatusNotFound, textAdviceNotFound)
 	case errors.Is(err, domain.ErrAdviceInvalidState):

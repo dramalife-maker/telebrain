@@ -20,7 +20,7 @@ views/
 │   ├── todos.js        # 待辦頁籤與待辦編輯／新增面板；編輯面板的備註在類型下（至少 6 行、隨內容長高），備註下是預設收合的「參數（N）」區塊（必填連接器參數空白或存檔被參數錯誤擋下時展開），區塊下是來源行（來源是收件匣建議時讀 `GET /mini/api/inbox/advice/{id}` 取標題與連著的待辦，可點回該建議），區塊內是參數表格（shared/todo-params.js，定義讀 `GET /mini/api/todo-param-defs`，讀不到就只列已存的參數）
 │   ├── inbox.js        # 收件匣頁籤、建議詳情（記憶草稿、相關、提議、底部按鈕列）
 │   ├── thread.js       # 建議討論面板（開著才每 3 秒輪詢）；討論裡併入代發紀錄（你代發）
-│   ├── send.js         # 建議一鍵代發：回覆草稿旁的「送出」、每題的「代問」與從下方滑出的確認面板（`POST /mini/api/inbox/advice/{id}/send`，通行證即授權）
+│   ├── send.js         # 建議一鍵代發：回覆草稿旁的「送出」、每題的「代問」與從下方滑出的確認面板，催促草稿也用這個面板（可帶標題與提示；`POST /mini/api/inbox/advice/{id}/send`，通行證即授權）
 │   └── app.js          # 入口：頁籤、hash 路由、主題、回到前景時重抓
 └── js/
     ├── shared/         # 控制台與手機版共用的純邏輯：不讀頁面狀態，函式名稱與行為不變，最先載入
@@ -30,7 +30,7 @@ views/
     │   ├── todo-store.js # 待辦資料層：記錄、清單與日曆項目（todoRecord、todoStoreSet、todoStoreFillCalendar…）；不含讀 API 的 todoStoreReload（控制台在 planning/todo-store.js）
     │   ├── draft-diff.js # diffDraftProposal：兩段草稿的差異
     │   ├── entity-ref.js # 實體編號的顯示：formatEntityRef(kind, id) → T-42（待辦 T、排程 S、建議 A、followup F、記憶 M、專案 P）；表與 Go 的 domain/entityref 一致，entityRefTableText 與 entityref.Table() 比對
-    │   ├── advice-memo.js # isInformationalAdvice、adviceKindLabel、memoDraftOf（建議的記憶草稿預填）、adviceTodoIds／adviceHasTodo／adviceTodoLabel（建議連著的全部待辦，	odo_ids 優先、退回 	odo_ref）
+    │   ├── advice-memo.js # isInformationalAdvice、isTrackedAdvice、adviceKindLabel、ADVICE_KINDS／adviceOtherKinds（類型選單）、adviceDueLabel／adviceWaitedDays／adviceTrackingLine（追蹤中的第二行）、memoDraftOf（建議的記憶草稿預填）、adviceTodoIds／adviceHasTodo／adviceTodoLabel（建議連著的全部待辦，	odo_ids 優先、退回 	odo_ref）
     │   ├── advice-send.js # 建議一鍵代發的共用邏輯：advicePlaceholderCount、adviceSendProblem（空白、超過 4096 字、還有 [請填入…]）、newAdviceSendKey、adviceThreadEntries（討論與代發紀錄依時間合併）、adviceOutboundLabel、adviceSendTargetParts、adviceSendFailureText
     │   └── todo-params.js # 待辦的參數表格（key／value）：控制台的待辦編輯與手機版共用。renderTodoParamTable 畫表格（連接器定義的 key 固定、其他 key 可改名／刪除／新增、看 JSON），todoParamRows／todoParamValues／todoParamError（空白與重複的 key）／todoParamPatch（只含變更的 key，刪除或清空送空字串）讀 DOM 狀態
     ├── core/           # 基礎 DOM 工具、跨檔全域狀態、全域 banner、即時事件
@@ -61,10 +61,10 @@ views/
     │   ├── detail.js   # 排程右欄詳情、先讀後改欄位、草稿與儲存列、暫停/恢復/刪除操作
     │   └── create.js   # 一句話草稿、排程規則編輯與確認建立
     ├── inbox/          # 收件匣工具（URL `view=inbox`）
-    │   ├── list.js     # 收件匣左欄清單、分組（partitionInbox：待確認、建議、已轉待辦、原生 details 已過期）、摘要行與空狀態
+    │   ├── list.js     # 收件匣左欄清單、分組（partitionInbox：待確認、建議、追蹤中（第二行等誰與期限或已等天數）、已轉待辦、原生 details 已過期）、摘要行與空狀態
     │   ├── photos.js   # 建議詳情的圖片縮圖（GET /api/inbox/advice/{id}）與放大對話框（原生 dialog，Escape 關閉）
     │   ├── detail.js   # 候選詳情與加入待辦（處理中狀態）、建議詳情各段、草稿占位標示與複製、略過與復原
-    │   ├── memo.js     # 建議的知會／待辦標籤切換、記憶草稿卡（就地編輯、取代舊記憶、記下來）與詳情底部的相關區
+    │   ├── memo.js     # 建議的類型標籤選單（知會／待辦／追蹤，選另外兩種）、追蹤區（等誰、等什麼、期限的編輯，`POST /api/inbox/advice/{id}/tracking`）、催（`POST /api/inbox/advice/{id}/nudge` 的草稿放進送出框）與結案、記憶草稿卡（就地編輯、取代舊記憶、記下來）與詳情底部的相關區
     │   ├── thread.js   # 建議討論面板（和大腦討論）、輸入與送出、思考中狀態、草稿提議差異與採用/保留、已回答標示連動；討論裡併入代發紀錄（你代發、未送出：原因）
     │   └── send.js     # 建議一鍵代發：討論串帶 `send` 才在回覆草稿旁畫「送出」、每題旁畫「代問」；確認框（#advice-send-overlay，在 .shell 外）寫明聊天名稱與 chat id、話題與被回覆那句，可改字；送出前讀 `GET /api/inbox/send-token`，帶 `X-Telebrain-Send-Token` 與每次打開確認框換新的 idempotency_key
     ├── data/           # 情境工具（URL `view=data`）

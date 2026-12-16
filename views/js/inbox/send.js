@@ -67,12 +67,14 @@ function adviceSendDestination(send) {
   box.replaceChildren(...nodes.map(node => (typeof node === 'string' ? document.createTextNode(node) : node)));
 }
 
-function openAdviceSend({ kind, index, text, send, adviceId, trigger }) {
+// title 給了就取代確認框標題；notice 給了就先顯示在錯誤區（例如催促草稿沒通過自動檢查的原因）。
+function openAdviceSend({ kind, index, text, send, adviceId, trigger, title, notice }) {
   adviceSendDialog = { kind, index, adviceId, key: newAdviceSendKey(), busy: false, trigger };
-  el('advice-send-title').textContent = kind === 'question' ? '代問這一題' : '送出回覆';
+  el('advice-send-title').textContent = title || (kind === 'question' ? '代問這一題' : '送出回覆');
   adviceSendDestination(send);
   el('advice-send-text').value = text;
-  el('advice-send-error').hidden = true;
+  el('advice-send-error').textContent = notice || '';
+  el('advice-send-error').hidden = !notice;
   syncAdviceSendDialog();
   el('advice-send-overlay').hidden = false;
   const shell = document.querySelector('.shell');

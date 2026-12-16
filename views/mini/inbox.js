@@ -1,4 +1,4 @@
-// 收件匣頁籤與建議詳情頁。討論面板在 thread.js；知會／待辦種類、記憶草稿預填與草稿差異來自 shared/。
+// 收件匣頁籤與建議詳情頁。討論面板在 thread.js；知會／待辦／追蹤類型、記憶草稿預填與草稿差異來自 shared/。
 const miniInbox = {
   data: null,
   current: null,
@@ -10,6 +10,10 @@ const miniInbox = {
   // 已記下的記憶全文：記憶 id → GET /memories 的一列；null 是讀過但已不存在（被刪除），沒有這個 id 是還沒讀到
   savedRows: new Map(),
   busy: new Set(),
+  // 正在擬催促草稿的建議 id
+  nudging: new Set(),
+  // 建議 id → 擬好的催促草稿 { text, refusal }；送出面板關掉後可從追蹤卡再打開
+  nudgeDrafts: new Map(),
   closeDetail: null,
 };
 
@@ -41,11 +45,12 @@ function miniAdviceList() {
   return (miniInbox.data && miniInbox.data.advice) || [];
 }
 
-// miniInboxGroups 是清單的三組：待處理、已轉待辦、已過期。已轉待辦的建議不算待處理，也不會過期。
+// miniInboxGroups 是清單的四組：待處理、追蹤中、已轉待辦、已過期。追蹤中與已轉待辦的建議不算待處理，也不會過期。
 function miniInboxGroups(advice) {
-  const own = advice.filter(entry => !adviceHasTodo(entry));
+  const own = advice.filter(entry => !adviceHasTodo(entry) && !isTrackedAdvice(entry));
   return [
     { name: '待處理', items: own.filter(entry => !entry.expired) },
+    { name: '追蹤中', items: advice.filter(entry => !adviceHasTodo(entry) && isTrackedAdvice(entry)) },
     { name: '已轉待辦', items: advice.filter(entry => adviceHasTodo(entry)) },
     { name: '已過期', items: own.filter(entry => entry.expired) },
   ].filter(group => group.items.length > 0);
@@ -58,9 +63,14 @@ function miniAdviceSource(advice) {
   return parts.filter(Boolean).join(' · ');
 }
 
+// 類型標籤的樣式：知會 fyi、追蹤 track、待辦 todo。
+function miniKindClass(advice) {
+  if (isInformationalAdvice(advice)) return 'fyi';
+  return isTrackedAdvice(advice) ? 'track' : 'todo';
+}
+
 function miniKindPill(advice) {
-  const informational = isInformationalAdvice(advice);
-  return miniEl('span', 'pill ' + (informational ? 'fyi' : 'todo'), adviceKindLabel(advice.kind));
+  return miniEl('span', 'pill ' + miniKindClass(advice), adviceKindLabel(advice.kind));
 }
 
 function miniInboxBadge(count) {
@@ -122,7 +132,9 @@ function miniRenderInboxList() {
       row.setAttribute('role', 'button');
       row.dataset.id = String(advice.id);
       const text = miniEl('div', 't');
-      text.append(miniEl('div', 'ttl', adviceHeading(advice) || '建議 ' + formatEntityRef('advice', advice.id)), miniEl('div', 'sub', miniAdviceSource(advice)));
+      text.appendChild(miniEl('div', 'ttl', adviceHeading(advice) || '建議 ' + formatEntityRef('advice', advice.id)));
+      if (isTrackedAdvice(advice) && !adviceHasTodo(advice)) text.appendChild(miniEl('div', 'sub track', adviceTrackingLine(advice)));
+      text.appendChild(miniEl('div', 'sub', miniAdviceSource(advice)));
       if (advice.awaiting_owner) text.append(miniEl('div', 'waiting', ADVICE_WAITING_LABEL));
       row.append(text, adviceHasTodo(advice) ? miniEl('span', 'pill todo', adviceTodoLabel(advice)) : miniKindPill(advice));
       const open = () => miniInboxOpen(advice.id);
@@ -206,9 +218,10 @@ function miniDetailHead(advice) {
   back.prepend(iconSvg('chevron-left'));
   const card = miniEl('div', 'card');
   const meta = miniEl('div', 'meta');
-  const kind = miniButton(adviceKindLabel(advice.kind) + ' ⇄', 'pill ' + (isInformationalAdvice(advice) ? 'fyi' : 'todo'), () => miniToggleKind(advice));
+  const kind = miniButton(adviceKindLabel(advice.kind) + ' ⇄', 'pill ' + miniKindClass(advice), () => miniKindSheet(advice));
   kind.id = 'mini-kind';
-  kind.setAttribute('aria-label', '知會與待辦切換，目前是' + adviceKindLabel(advice.kind));
+  kind.setAttribute('aria-haspopup', 'dialog');
+  kind.setAttribute('aria-label', '類型是' + adviceKindLabel(advice.kind) + '，點一下改成' + adviceOtherKinds(advice.kind).map(adviceKindLabel).join('或'));
   const asked = advice.auto_ask_count > 0 ? [miniEl('span', 'pill asked', '已代回 ' + advice.auto_ask_count + '/3')] : [];
   const waiting = advice.awaiting_owner ? [miniEl('span', 'pill waiting', ADVICE_WAITING_LABEL)] : [];
   meta.append(kind, ...asked, ...waiting, miniEl('span', null, miniAdviceSource(advice)));
@@ -392,6 +405,8 @@ function miniMemoCards(advice) {
     const memories = [...saved].sort((a, b) => a.id - b.id);
     return memories.map((memory, index) => miniSavedCard(advice, memory, index === memories.length - 1));
   }
+  // 追蹤中的建議沒有「記下來」，草稿卡不畫
+  if (isTrackedAdvice(advice)) return [];
   const card = miniMemoCard(advice);
   return card ? [card] : [];
 }
@@ -483,6 +498,19 @@ function miniActionBar(advice) {
   const discuss = miniButton('', 'g', () => miniThreadOpen(advice));
   discuss.setAttribute('aria-label', '討論');
   discuss.appendChild(iconSvg('chat'));
+  // 追蹤中：主要是「催」、次要是「結案」（以已處理略過），上列只留「不需要」
+  if (isTrackedAdvice(advice) && !adviceHasTodo(advice)) {
+    const nudging = miniInbox.nudging.has(advice.id);
+    const nudge = miniButton(nudging ? '擬稿中…' : '催', 'p', () => miniNudgeAdvice(advice));
+    nudge.id = 'mini-nudge';
+    nudge.disabled = nudging;
+    const close = miniButton('結案', 'g', () => miniDismissAdvice(advice, 'handled', '已結案'));
+    close.id = 'mini-close';
+    handled.remove();
+    reasons.classList.add('single');
+    row.append(discuss, nudge, close);
+    return bar;
+  }
   const hasSaved = (advice.memories || []).length > 0;
   const memo = miniButton('記下來', '', () => miniMemoPrimary(advice));
   memo.id = 'mini-memo-save';
@@ -527,7 +555,7 @@ function miniRenderDetail() {
     photos.appendChild(image);
   }
   if (photos.children.length > 0) nodes.push(photos);
-  nodes.push(...[miniReplyDraft(advice), miniProposalBox(advice), ...miniMemoCards(advice), miniRelatedCard()].filter(Boolean));
+  nodes.push(...[miniTrackingCard(advice), miniReplyDraft(advice), miniProposalBox(advice), ...miniMemoCards(advice), miniRelatedCard()].filter(Boolean));
   nodes.push(miniActionBar(advice));
   page.replaceChildren(...nodes);
   page.scrollTop = scroll;
@@ -591,8 +619,24 @@ async function miniLoadRelated(advice) {
 
 // 動作 ------------------------------------------------------------------
 
-async function miniToggleKind(advice) {
-  const kind = isInformationalAdvice(advice) ? 'action' : 'fyi';
+// miniKindSheet 開類型選單：列出另外兩種類型，選了就改。
+function miniKindSheet(advice) {
+  const body = miniEl('div', 'kindbox');
+  adviceOtherKinds(advice.kind).forEach((kind, index) => {
+    const choice = miniButton('改成' + adviceKindLabel(kind), index === 0 ? 'full' : 'full quiet', () => {
+      close();
+      miniSetKind(advice, kind);
+    });
+    choice.id = 'mini-kind-' + kind;
+    body.appendChild(choice);
+  });
+  const close = miniOpenSheet('改成其他類型', body);
+  const first = body.querySelector('button');
+  if (first) first.focus();
+}
+
+// miniSetKind 改這則建議的類型；切進或切出追蹤時重讀收件匣，追蹤欄位與待處理數由伺服器給。
+async function miniSetKind(advice, kind) {
   const button = document.getElementById('mini-kind');
   if (button) button.disabled = true;
   try {
@@ -602,8 +646,155 @@ async function miniToggleKind(advice) {
     if (button) button.disabled = false;
     return;
   }
+  const reload = kind === 'track' || isTrackedAdvice(advice);
   advice.kind = kind;
+  if (reload) await miniInboxShow();
+  else miniRenderDetail();
+}
+
+// miniTrackingCard 是追蹤中建議的追蹤卡：等誰、等什麼、期限（可編輯），與擬好的催促草稿。
+function miniTrackingCard(advice) {
+  if (!isTrackedAdvice(advice) || adviceHasTodo(advice)) return null;
+  const tracking = advice.tracking || {};
+  const card = miniEl('div', 'trackcard');
+  card.id = 'mini-tracking';
+  const head = miniEl('div', 'hd');
+  head.appendChild(document.createTextNode('追蹤'));
+  const edit = miniButton('', 'ed', () => miniTrackingSheet(advice));
+  edit.id = 'mini-tracking-edit';
+  edit.setAttribute('aria-label', '編輯追蹤');
+  edit.appendChild(iconSvg('pencil'));
+  head.appendChild(edit);
+  const fields = miniEl('dl', 'tf');
+  const due = tracking.due_date ? memoryDayLabel(tracking.due_date) : '沒有期限';
+  for (const [label, value, name] of [['等誰', tracking.waiting_on || '', 'waiting_on'], ['等什麼', tracking.waiting_for || '', 'waiting_for'], ['期限', due + ' · 已等 ' + adviceWaitedDays(tracking.since) + ' 天', 'due_date']]) {
+    const detail = miniEl('dd', null, value);
+    detail.dataset.field = name;
+    fields.append(miniEl('dt', null, label), detail);
+  }
+  card.append(head, fields);
+  const draft = miniInbox.nudgeDrafts.get(advice.id);
+  if (draft) {
+    const box = miniEl('div', 'nudge');
+    box.id = 'mini-nudge-draft';
+    const top = miniEl('div', 'draft-head');
+    top.appendChild(miniEl('h4', null, '催促草稿'));
+    const actions = miniEl('div', 'draft-actions');
+    const copy = miniButton('複製', 'copy', async () => {
+      try {
+        await navigator.clipboard.writeText(draft.text);
+        copy.textContent = '已複製';
+      } catch (_) {
+        copy.textContent = '無法複製，請長按選取';
+      }
+    });
+    copy.prepend(iconSvg('copy'));
+    actions.appendChild(copy);
+    const send = miniSendTarget();
+    if (send) {
+      const again = miniButton('送出', 'askbtn go', () => miniNudgeSendSheet(advice, draft, send));
+      again.id = 'mini-nudge-open';
+      again.prepend(iconSvg('send'));
+      actions.appendChild(again);
+    }
+    top.appendChild(actions);
+    box.appendChild(top);
+    if (draft.refusal) {
+      const refusal = miniEl('p', 'note', draft.refusal);
+      refusal.id = 'mini-nudge-refusal';
+      box.appendChild(refusal);
+    }
+    box.appendChild(miniEl('p', 'draft', draft.text));
+    card.appendChild(box);
+  }
+  return card;
+}
+
+// miniTrackingSheet 開追蹤的編輯面板；存檔送 POST /inbox/advice/{id}/tracking，空白期限送 null。
+function miniTrackingSheet(advice) {
+  const tracking = advice.tracking || {};
+  const input = (type, value, maxLength) => {
+    const control = miniEl('input');
+    control.type = type;
+    control.value = value || '';
+    if (maxLength) control.maxLength = maxLength;
+    return control;
+  };
+  const waitingOn = input('text', tracking.waiting_on, 40);
+  waitingOn.id = 'mini-tracking-waiting-on';
+  const waitingFor = input('text', tracking.waiting_for, 100);
+  waitingFor.id = 'mini-tracking-waiting-for';
+  const due = input('date', tracking.due_date);
+  due.id = 'mini-tracking-due-date';
+  const quick = miniEl('div', 'quick');
+  const clear = miniButton('不設期限', 'chipbtn', () => { due.value = ''; });
+  clear.id = 'mini-tracking-clear-due';
+  quick.appendChild(clear);
+  const error = miniEl('p', 'form-error');
+  error.id = 'mini-tracking-error';
+  error.setAttribute('role', 'alert');
+  error.hidden = true;
+  const save = miniButton('儲存', 'full', async () => {
+    const body = { waiting_on: waitingOn.value.trim(), waiting_for: waitingFor.value.trim(), due_date: due.value || null };
+    if (!body.waiting_on || !body.waiting_for) {
+      error.textContent = body.waiting_on ? '等什麼不可空白' : '等誰不可空白';
+      error.hidden = false;
+      return;
+    }
+    save.disabled = true;
+    error.hidden = true;
+    let data;
+    try {
+      data = await miniApi('POST', '/inbox/advice/' + advice.id + '/tracking', body);
+    } catch (failure) {
+      error.textContent = failure.message;
+      error.hidden = false;
+      save.disabled = false;
+      return;
+    }
+    advice.tracking = data.tracking;
+    close();
+    miniHaptic();
+    miniToast('已更新追蹤');
+    if (miniInbox.current) miniRenderDetail();
+  });
+  save.id = 'mini-tracking-save';
+  const body = miniEl('div');
+  body.append(miniField('等誰', waitingOn), miniField('等什麼', waitingFor), miniField('期限', due), quick, error, save);
+  const close = miniOpenSheet('編輯追蹤', body);
+}
+
+function miniNudgeSendSheet(advice, draft, send) {
+  miniSendSheet({ advice, kind: 'draft', text: draft.text, send, title: '送出催促', notice: draft.refusal });
+}
+
+// miniNudgeAdvice 請伺服器擬催促草稿（一次 AI 分析，要幾秒）；拿到後記在追蹤卡，還在這則詳情時直接開送出面板。
+async function miniNudgeAdvice(advice) {
+  if (miniInbox.nudging.has(advice.id)) return;
+  miniInbox.nudging.add(advice.id);
   miniRenderDetail();
+  let data;
+  try {
+    data = await miniApi('POST', '/inbox/advice/' + advice.id + '/nudge');
+  } catch (error) {
+    miniInbox.nudging.delete(advice.id);
+    miniError(error);
+    if (miniInbox.current && miniInbox.current.id === advice.id) miniRenderDetail();
+    return;
+  }
+  const draft = { text: data.draft || '', refusal: data.refusal || '' };
+  miniInbox.nudgeDrafts.set(advice.id, draft);
+  miniInbox.nudging.delete(advice.id);
+  const here = miniInbox.current && miniInbox.current.id === advice.id;
+  if (!here) return;
+  if (!miniSendTarget()) await miniLoadDetailThread(advice);
+  miniRenderDetail();
+  const send = miniSendTarget();
+  if (!send) {
+    miniToast('找不到可以送出的對象，草稿放在追蹤卡，請複製後自己傳', null, true);
+    return;
+  }
+  miniNudgeSendSheet(advice, draft, send);
 }
 
 // miniLeaveAdvice 離開詳情、把這則從清單拿掉，並給「復原」。
@@ -611,7 +802,7 @@ function miniLeaveAdvice(advice, message) {
   const data = miniInbox.data;
   if (data) {
     data.advice = data.advice.filter(entry => entry.id !== advice.id);
-    if (!advice.expired && !adviceHasTodo(advice) && data.pending_count > 0) data.pending_count--;
+    if (!advice.expired && !adviceHasTodo(advice) && !isTrackedAdvice(advice) && data.pending_count > 0) data.pending_count--;
     miniInboxBadge(data.pending_count);
   }
   miniInboxClose();
@@ -621,15 +812,15 @@ function miniLeaveAdvice(advice, message) {
   });
 }
 
-// miniDismissAdvice 帶原因略過建議：reason 是 handled（已處理）或 not_needed（不需要）。
-async function miniDismissAdvice(advice, reason) {
+// miniDismissAdvice 帶原因略過建議：reason 是 handled（已處理）或 not_needed（不需要）；doneText 給了就取代提示文字。
+async function miniDismissAdvice(advice, reason, doneText) {
   try {
     await miniApi('POST', '/inbox/advice/' + advice.id + '/dismiss', { reason });
   } catch (error) {
     miniError(error);
     return;
   }
-  miniLeaveAdvice(advice, reason === 'handled' ? '已標為已處理' : '已標為不需要');
+  miniLeaveAdvice(advice, doneText || (reason === 'handled' ? '已標為已處理' : '已標為不需要'));
 }
 
 async function miniAcceptAdvice(advice) {

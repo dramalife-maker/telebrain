@@ -21,6 +21,8 @@
   --danger: #e5484d;
   --doing: #0e7490;
   --doingbg: #e0f7fa;
+  --track: #0f766e;
+  --trackbg: #e6f7f4;
 }
 :root[data-scheme="dark"] {
   --violet: #b79cff;
@@ -31,6 +33,8 @@
   --danger: #ff6b6b;
   --doing: #5eead4;
   --doingbg: #123a3f;
+  --track: #5eead4;
+  --trackbg: #133a35;
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; }
@@ -235,3 +239,15 @@ mark { background: color-mix(in srgb, var(--warn) 25%, transparent); color: inhe
 .todo-params-box[hidden] { display: none; }
 .todo-params-fold { display: grid; gap: 6px; margin-bottom: 10px; }
 .todo-params-fold-toggle { display: inline-flex; align-items: center; justify-content: flex-start; gap: 6px; width: 100%; min-height: 44px; border: 0; border-radius: 10px; background: var(--sec); color: var(--text); font: inherit; font-size: 14px; cursor: pointer; padding: 0 12px; }
+.pill.track { background: var(--trackbg); color: var(--track); }
+.row .sub.track { color: var(--track); font-weight: 600; }
+.trackcard { background: var(--trackbg); border-radius: 12px; padding: 12px; margin-bottom: 10px; }
+.trackcard .hd { display: flex; align-items: center; gap: 6px; color: var(--track); font-size: 12px; font-weight: 600; }
+.trackcard .hd .ed { margin-left: auto; border: 0; background: none; color: var(--track); cursor: pointer; }
+.trackcard .tf { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 6px 0 0; font-size: 13px; }
+.trackcard .tf dt { color: var(--hint); }
+.trackcard .tf dd { margin: 0; overflow-wrap: anywhere; }
+.trackcard .nudge { margin-top: 10px; padding-top: 8px; border-top: 1px dashed color-mix(in srgb, var(--track) 35%, transparent); }
+.trackcard .nudge .draft { margin: 4px 0 0; white-space: pre-line; overflow-wrap: anywhere; }
+.mainbtn .reasons.single { grid-template-columns: 1fr; }
+.kindbox .full + .full { margin-top: 8px; }

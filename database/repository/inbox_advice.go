@@ -569,8 +569,10 @@ const automaticallyAnswered = `EXISTS (SELECT 1 FROM inbox_advice_outbound o
 	WHERE o.advice_id = inbox_advice_batches.id AND o.origin = 'auto' AND o.status = 'sent')`
 
 // resolveByReeval applies a resolved decision of a re-evaluation, binding the resolution time and the time of the mark.
-// An automatically answered batch stays unresolved and gets awaiting_owner_since in result_json instead.
+// An automatically answered batch stays unresolved and gets awaiting_owner_since in result_json instead; a resolved
+// batch has no next tracking reminder.
 const resolveByReeval = `resolved_at = CASE WHEN ` + automaticallyAnswered + ` THEN NULL ELSE ? END,
+	track_next_remind_at = CASE WHEN ` + automaticallyAnswered + ` THEN track_next_remind_at ELSE NULL END,
 	resolved_by = CASE WHEN ` + automaticallyAnswered + ` THEN NULL ELSE 'reeval' END,
 	result_json = CASE WHEN ` + automaticallyAnswered + ` AND json_valid(result_json)
 		THEN json_set(result_json, '$.awaiting_owner_since', ?) ELSE result_json END`
@@ -835,7 +837,7 @@ func (repository *InboxAdviceRepository) Dismiss(ctx context.Context, id int64, 
 	at := stamp(now)
 	changed, err := repository.decided(ctx, id, inbox.DecisionDismiss, now, func(*gorm.DB) (any, error) {
 		return reasonDetail(reason), nil
-	}, `UPDATE inbox_advice_batches SET dismissed_at = ?, updated_at = ? WHERE id = ? AND `+openPredicate, at, at, id)
+	}, `UPDATE inbox_advice_batches SET dismissed_at = ?, track_next_remind_at = NULL, updated_at = ? WHERE id = ? AND `+openPredicate, at, at, id)
 	return repository.actionResult(ctx, id, changed, err)
 }
 

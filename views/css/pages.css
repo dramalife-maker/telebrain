@@ -3075,6 +3075,23 @@
   .inbox-kind-fyi { background: var(--memo-bg); color: var(--memo-text); }
   button.inbox-kind { min-height: 24px; cursor: pointer; }
   button.inbox-kind:hover { border-color: currentColor; background: var(--surface); color: var(--text); }
+  .inbox-kind-track { background: var(--track-bg); color: var(--track-text); }
+  button.inbox-kind { display: inline-flex; align-items: center; gap: 2px; }
+  button.inbox-kind .icon { width: 12px; height: 12px; }
+  .inbox-kind-wrap { position: relative; display: inline-flex; }
+  .inbox-kind-menu { position: absolute; top: calc(100% + 4px); left: 0; z-index: 40; display: flex; flex-direction: column; min-width: 120px; padding: 4px 0; border: 1px solid var(--border); border-radius: var(--radius-input); background: var(--surface); box-shadow: 0 4px 16px rgba(0, 0, 0, .12); }
+  .inbox-kind-menu[hidden] { display: none; }
+  .inbox-kind-menu-item { width: 100%; padding: 7px 14px; border: 0; background: transparent; color: var(--text); font: inherit; font-size: var(--font-secondary); text-align: left; white-space: nowrap; cursor: pointer; }
+  .inbox-kind-menu-item:hover, .inbox-kind-menu-item:focus-visible { background: var(--raised); outline: none; }
+  .inbox-item-tracking { font-size: 12px; font-weight: 600; color: var(--track-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .inbox-tracking { max-width: 760px; padding: 12px 16px; border: 1px solid var(--track-border); border-radius: var(--radius-panel); background: var(--track-bg); }
+  .inbox-tracking-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .inbox-tracking-head .inbox-section-title { color: var(--track-text); }
+  .inbox-tracking-fields { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; margin: 8px 0 0; font-size: var(--font-secondary); }
+  .inbox-tracking-fields dt { color: var(--subtle); }
+  .inbox-tracking-fields dd { margin: 0; overflow-wrap: anywhere; }
+  .inbox-tracking-form { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
+  .inbox-nudge-draft { margin-top: 10px; }
   .inbox-memo-card { display: flex; flex-direction: column; gap: 8px; max-width: 760px; padding: 14px 16px; border: 1px solid var(--memo-border); border-radius: var(--radius-panel); background: var(--memo-bg); }
   .inbox-memo-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 28px; font-size: var(--font-small); font-weight: 600; color: var(--memo-text); }
   .inbox-memo-warning { margin: 0; font-size: var(--font-small); color: var(--risk-text); }

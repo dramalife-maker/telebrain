@@ -92,13 +92,13 @@ Each advice tick SHALL, for every open Advice of kind `track` with `counterpart_
 
 ### Requirement: Tracking reminders repeat until closed
 
-An open Advice of kind `track` SHALL have a next reminder time: the day after its `due_date` at 09:00 Asia/Taipei when it has one, otherwise `since` plus 48 hours, and after each delivered reminder the delivery time plus 48 hours. A changed due date that has not passed yet SHALL move the next reminder to the day after it at 09:00. When the time is due the system SHALL send a reminder to the operator home through reminder delivery (held outside the active hours, subject `advice:<id>`), at most 3 per tick, and SHALL move the next reminder only after a successful send. Ending tracking (dismissal, resolution, a change of kind, linking a todo, deletion) SHALL clear the next reminder. The reminder text SHALL be `⏰ 追蹤提醒 #A<id> <title>`, then `你在等 <waiting_on>：<waiting_for>`, then `期限 <M/D> 已過` when the due date has passed or `已等 <n> 天` otherwise, with one row of buttons `催` (`track:nudge:<id>`), `再等` (`track:wait:<id>`) and `結案` (`track:close:<id>`), answered only for `chat.admin_id` on that reminder message.
+An open Advice of kind `track` SHALL have a next reminder time: the day after its `due_date` at 09:00 Asia/Taipei when it has one, otherwise `since` plus 48 hours, and after each delivered reminder the delivery time plus 48 hours. A changed due date that has not passed yet SHALL move the next reminder to the day after it at 09:00. When the time is due the system SHALL send a reminder to the operator home through reminder delivery (held outside the active hours, subject `advice:<id>`), at most 3 per tick, and SHALL move the next reminder only after a successful send. Ending tracking (dismissal, resolution, a change of kind, linking a todo, deletion) SHALL clear the next reminder. The reminder text SHALL be `⏰ 追蹤提醒 A-<id> <title>`, then `你在等 <waiting_on>：<waiting_for>`, then `期限 <M/D> 已過` when the due date has passed or `已等 <n> 天` otherwise, with one row of buttons `催` (`track:nudge:<id>`), `再等` (`track:wait:<id>`) and `結案` (`track:close:<id>`), answered only for `chat.admin_id` on that reminder message.
 
 #### Scenario: Reminder every two days without a deadline
 
 - **GIVEN** Advice 320 became tracked on 12/14 10:00 without a due date
 - **WHEN** the tick runs on 12/16 10:05 inside the active hours
-- **THEN** a reminder `⏰ 追蹤提醒 #A320 …` with `已等 2 天` is sent and the next reminder is 12/18 10:05
+- **THEN** a reminder `⏰ 追蹤提醒 A-320 …` with `已等 2 天` is sent and the next reminder is 12/18 10:05
 
 #### Scenario: Deadline reminder repeats
 

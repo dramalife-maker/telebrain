@@ -10177,6 +10177,8 @@ async function check(name, body) {
       assert.deepEqual(await actionRow(page), ['inbox-advice-memo-save primary', 'inbox-advice-accept', 'inbox-advice-handled', 'inbox-advice-not-needed']);
 
       await page.locator('#inbox-advice-kind').click();
+      assert.deepEqual(await page.locator('#inbox-advice-kind-menu [role="menuitem"]').allTextContents(), ['改成待辦', '改成追蹤']);
+      await page.locator('#inbox-advice-kind-action').click();
       await page.waitForFunction(() => document.getElementById('inbox-advice-kind').textContent === '待辦');
       assert.deepEqual(calls.at(-1), { path: '/api/inbox/advice/212/kind', method: 'POST', body: { kind: 'action' } });
       assert.deepEqual(await actionRow(page), ['inbox-advice-accept primary', 'inbox-advice-memo-save', 'inbox-advice-handled', 'inbox-advice-not-needed']);
@@ -10197,6 +10199,242 @@ async function check(name, body) {
       await page.locator('#inbox-advice-memo-save').click();
       await page.locator('.inbox-saved-card').waitFor();
       assert.equal(await page.locator('#inbox-list-items [data-section="advice-212"]').count(), 1);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // 追蹤中的建議：since 是三天前（以現在時間算，台灣日曆天差 3）
+    const threeDaysAgo = () => new Date(Date.now() - 3 * 86400000).toISOString();
+    const trackAdvice = (id, tracking, more) => memoAdvice(id, {
+      kind: 'track', memo: null, title: '等報價單 ' + id, summary: '對方說週五前給報價', next_step: '', reply_draft: null,
+      tracking: { waiting_on: '王小明', waiting_for: '報價單', due_date: null, since: threeDaysAgo(), ...tracking }, ...more,
+    });
+    const trackActionRow = page => page.locator('#inbox-advice-nudge').evaluate(node => [...node.parentElement.querySelectorAll('button')]
+      .map(child => child.id + (child.classList.contains('inbox-btn-primary') ? ' primary' : '')));
+    const openTracked = async (section, advice, extra = {}) => {
+      const inbox = { ok: true, enabled: true, pending_count: advice.filter(entry => entry.kind !== 'track').length, candidates: [], advice };
+      const fx = await fixture(browser, { inbox, ...extra });
+      await fx.page.goto('http://telebrain.test/?view=inbox&section=' + section);
+      await fx.page.locator('#inbox-advice-nudge').waitFor();
+      return { ...fx, inbox };
+    };
+
+    // spectra-scenario: inbox-console / Tracked advice has its own group
+    await check('tracked advice has its own group showing whom it waits on, and is neither a suggestion nor expired', async () => {
+      const advice = [
+        trackAdvice(301, { due_date: '2026-12-19' }),
+        memoAdvice(302, { kind: 'action', memo: null, next_step: '回覆' }),
+        trackAdvice(303, { waiting_on: '李四' }),
+        trackAdvice(304, { waiting_on: '陳五' }, { expired: true }),
+      ];
+      const inbox = { ok: true, enabled: true, pending_count: 1, candidates: [], advice };
+      const { context, page, errors } = await fixture(browser, { inbox });
+      await page.goto('http://telebrain.test/?view=overview');
+      await page.waitForFunction(() => document.getElementById('overview-inbox-summary').textContent.includes('則建議'));
+      assert.equal(await page.locator('#overview-inbox-summary').textContent(), '0 個待確認 · 1 則建議');
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-302');
+      await page.locator('#inbox-advice-accept').waitFor();
+      const layout = await page.locator('#inbox-list-items').evaluate(list => [...list.querySelectorAll('.inbox-group-header, button.inbox-item, summary')]
+        .map(node => (node.classList.contains('inbox-item') ? node.dataset.section : node.textContent)));
+      assert.deepEqual(layout, ['待確認 0', '建議 1', 'advice-302', '追蹤中 3', 'advice-301', 'advice-303', 'advice-304']);
+      assert.equal(await page.locator('#inbox-expired-details').count(), 0, 'tracked advice is never expired');
+      const row = id => page.locator(`#inbox-list-items [data-section="advice-${id}"]`);
+      assert.equal(await row(301).locator('.inbox-kind').textContent(), '追蹤');
+      assert.equal(await row(302).locator('.inbox-kind').count(), 0);
+      assert.deepEqual(await row(301).locator(':scope > span').evaluateAll(nodes => nodes.map(node => node.className)), ['inbox-item-title-row', 'inbox-item-tracking', 'inbox-item-source'], 'the tracking line is the second line');
+      assert.equal(await row(301).locator('.inbox-item-tracking').textContent(), '等 王小明 · 期限 12/19');
+      assert.equal(await row(303).locator('.inbox-item-tracking').textContent(), '等 李四 · 已等 3 天');
+      assert.equal(await page.evaluate(() => adviceKindLabel('track')), '追蹤');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: inbox-console / Owner turns an informational Advice into an action
+    await check('the kind label opens a menu of the other two kinds; switching to tracking reloads the tracking and the action row', async () => {
+      const advice = [memoAdvice(302, { kind: 'action', memo: null, next_step: '回覆', title: '等王小明的報價' })];
+      const inbox = { ok: true, enabled: true, pending_count: 1, candidates: [], advice };
+      const write = route => {
+        const body = route.request().postDataJSON();
+        if (route.request().url().endsWith('/302/kind')) {
+          advice[0] = { ...advice[0], kind: body.kind, tracking: body.kind === 'track' ? { waiting_on: '王小明', waiting_for: '等王小明的報價', due_date: null, since: threeDaysAgo() } : null };
+          inbox.pending_count = body.kind === 'track' ? 0 : 1;
+        }
+        return route.fulfill({ json: { ok: true } });
+      };
+      const { context, page, calls, errors } = await fixture(browser, { inbox, write });
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-302');
+      await page.locator('#inbox-advice-accept').waitFor();
+      const kind = page.locator('#inbox-advice-kind');
+      assert.equal(await kind.getAttribute('aria-haspopup'), 'menu');
+      assert.equal(await kind.getAttribute('aria-expanded'), 'false');
+
+      await kind.focus();
+      await page.keyboard.press('ArrowDown');
+      assert.equal(await kind.getAttribute('aria-expanded'), 'true');
+      assert.deepEqual(await page.locator('#inbox-advice-kind-menu [role="menuitem"]').allTextContents(), ['改成知會', '改成追蹤']);
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'inbox-advice-kind-fyi');
+      await page.keyboard.press('ArrowDown');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'inbox-advice-kind-track');
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('#inbox-advice-kind-menu').isHidden(), true);
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'inbox-advice-kind', 'focus goes back to the label');
+      assert.equal(calls.filter(call => call.path.endsWith('/kind')).length, 0, 'closing the menu changes nothing');
+
+      await kind.click();
+      await page.locator('#inbox-advice-kind-track').click();
+      await page.waitForFunction(() => document.getElementById('inbox-advice-kind').textContent === '追蹤');
+      assert.deepEqual(calls.filter(call => call.path.endsWith('/kind')), [{ path: '/api/inbox/advice/302/kind', method: 'POST', body: { kind: 'track' } }]);
+      await page.locator('#inbox-tracking').waitFor();
+      assert.deepEqual(await page.locator('#inbox-tracking dt').allTextContents(), ['等誰', '等什麼', '期限']);
+      assert.deepEqual(await page.locator('#inbox-tracking dd').allTextContents(), ['王小明', '等王小明的報價', '沒有期限 · 已等 3 天']);
+      assert.deepEqual(await trackActionRow(page), ['inbox-advice-nudge primary', 'inbox-advice-close', 'inbox-advice-not-needed']);
+      assert.equal(await page.locator('#inbox-advice-accept, #inbox-advice-memo-save').count(), 0);
+      assert.match(await page.locator('#inbox-group-tracked-title').textContent(), /^追蹤中 1$/);
+      assert.equal(await page.locator('#inbox-group-advice-title').textContent(), '建議 0');
+
+      await page.locator('#inbox-advice-kind').click();
+      assert.deepEqual(await page.locator('#inbox-advice-kind-menu [role="menuitem"]').allTextContents(), ['改成待辦', '改成知會']);
+      await page.locator('#inbox-advice-kind-action').click();
+      await page.waitForFunction(() => document.getElementById('inbox-advice-kind').textContent === '待辦');
+      assert.equal(await page.locator('#inbox-tracking').count(), 0);
+      await page.locator('#inbox-advice-accept').waitFor();
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: inbox-tracking / Owner sets a deadline
+    await check('editing the tracking posts whom and what is awaited and the due date, and shows a refused value', async () => {
+      const answers = [];
+      const write = route => {
+        const request = route.request();
+        if (!request.url().endsWith('/301/tracking')) return route.fulfill({ json: { ok: true } });
+        const answer = answers.shift();
+        if (answer) return route.fulfill({ status: answer.status, json: answer.body });
+        const body = request.postDataJSON();
+        return route.fulfill({ json: { ok: true, tracking: { ...body, since: '2026-12-10T15:00:00+08:00' } } });
+      };
+      const { context, page, calls, errors } = await openTracked('advice-301', [trackAdvice(301)], { write });
+      await page.locator('#inbox-tracking-edit').click();
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'inbox-tracking-waiting-on');
+      assert.equal(await page.locator('#inbox-tracking-waiting-on').inputValue(), '王小明');
+      assert.equal(await page.locator('#inbox-tracking-waiting-for').inputValue(), '報價單');
+      assert.equal(await page.locator('#inbox-tracking-due-date').inputValue(), '');
+
+      answers.push({ status: 400, body: { ok: false, error: '等誰最多 40 字' } });
+      await page.locator('#inbox-tracking-save').click();
+      await page.locator('#inbox-tracking-error').waitFor();
+      assert.equal(await page.locator('#inbox-tracking-error').textContent(), '等誰最多 40 字');
+
+      await page.locator('#inbox-tracking-waiting-on').fill('王大明');
+      await page.locator('#inbox-tracking-due-date').fill('2026-12-23');
+      await page.locator('#inbox-tracking-save').click();
+      await page.locator('#inbox-tracking-edit').waitFor();
+      assert.deepEqual(calls.filter(call => call.path.endsWith('/tracking')).map(call => call.body), [
+        { waiting_on: '王小明', waiting_for: '報價單', due_date: null },
+        { waiting_on: '王大明', waiting_for: '報價單', due_date: '2026-12-23' },
+      ]);
+      assert.equal(await page.locator('#inbox-tracking dd[data-field="waiting_on"]').textContent(), '王大明');
+      assert.match(await page.locator('#inbox-tracking dd[data-field="due_date"]').textContent(), /^(2026\/)?12\/23 · 已等 \d+ 天$/);
+      assert.equal(await page.locator('#inbox-list-items [data-section="advice-301"] .inbox-item-tracking').textContent(), '等 王大明 · 期限 12/23');
+
+      await page.locator('#inbox-tracking-edit').click();
+      await page.locator('#inbox-tracking-clear-due').click();
+      await page.locator('#inbox-tracking-save').click();
+      await page.locator('#inbox-tracking-edit').waitFor();
+      assert.equal(calls.filter(call => call.path.endsWith('/tracking')).at(-1).body.due_date, null, 'no due date is sent as null');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: inbox-console / Nudge fills the reply box
+    await check('nudge asks for a draft, shows a busy state, fills the send box and sends only on confirm', async () => {
+      const send = { chat_id: -100777, chat_title: '業務群', thread_title: null, reply_to_text: '我週五前給你報價' };
+      const thread = { messages: [], outbound: [], proposal: null, answers: {}, reply_draft: null, busy: false, send };
+      const nudges = [];
+      let release;
+      const write = async route => {
+        const request = route.request();
+        if (request.url().endsWith('/301/nudge')) {
+          const answer = nudges.shift();
+          if (answer.wait) await answer.wait;
+          return route.fulfill({ status: answer.status || 200, json: answer.body });
+        }
+        return route.fulfill({ json: { ok: true, message_id: 7001 } });
+      };
+      const { context, page, calls, errors } = await openTracked('advice-301', [trackAdvice(301)], { write, thread, sendToken: 'tok-1' });
+      nudges.push({ wait: new Promise(resolve => { release = resolve; }), body: { ok: true, draft: '（助理代問）想確認一下報價單的進度，謝謝！' } });
+      await page.locator('#inbox-advice-nudge').click();
+      await page.waitForFunction(() => document.getElementById('inbox-advice-nudge').disabled);
+      assert.equal(await page.locator('#inbox-advice-nudge').textContent(), '擬稿中…');
+      assert.equal(await page.locator('.inbox-actions-row .inbox-busy-hint').isVisible(), true);
+      release();
+      await page.locator('#advice-send-overlay').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#advice-send-title').textContent(), '送出催促');
+      assert.equal(await page.locator('#advice-send-text').inputValue(), '（助理代問）想確認一下報價單的進度，謝謝！');
+      assert.equal(await page.locator('#advice-send-error').isHidden(), true);
+      assert.equal(calls.filter(call => call.path.endsWith('/send')).length, 0, 'nothing is sent before the owner confirms');
+      assert.equal(calls.filter(call => call.path.endsWith('/nudge')).length, 1);
+
+      await page.locator('#advice-send-confirm').click();
+      await page.locator('#advice-send-overlay').waitFor({ state: 'hidden' });
+      const sent = calls.filter(call => call.path.endsWith('/send'));
+      assert.equal(sent.length, 1);
+      assert.equal(sent[0].body.text, '（助理代問）想確認一下報價單的進度，謝謝！');
+      assert.equal(sent[0].body.origin_kind, 'draft');
+      assert.equal(await page.locator('#inbox-nudge-draft .inbox-draft-body').textContent(), '（助理代問）想確認一下報價單的進度，謝謝！', 'the draft stays in the tracking section');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('a nudge draft that failed the automatic check still fills the send box with the reason, and a failed nudge shows its error', async () => {
+      const send = { chat_id: -100777, chat_title: '業務群', thread_title: null, reply_to_text: null };
+      const thread = { messages: [], outbound: [], proposal: null, answers: {}, reply_draft: null, busy: false, send };
+      const nudges = [
+        { status: 502, body: { ok: false, error: '擬催促訊息失敗，請稍後再試' } },
+        { body: { ok: true, draft: '（助理代問）請看 https://example.com', refusal: '催促草稿沒通過檢查：含有連結' } },
+      ];
+      const write = route => {
+        if (route.request().url().endsWith('/301/nudge')) {
+          const answer = nudges.shift();
+          return route.fulfill({ status: answer.status || 200, json: answer.body });
+        }
+        return route.fulfill({ json: { ok: true } });
+      };
+      const { context, page, calls, errors } = await openTracked('advice-301', [trackAdvice(301)], { write, thread });
+      await page.locator('#inbox-advice-nudge').click();
+      await page.locator('#inbox-advice-nudge-error').waitFor();
+      assert.equal(await page.locator('#inbox-advice-nudge-error').textContent(), '擬催促訊息失敗，請稍後再試');
+      assert.equal(await page.locator('#advice-send-overlay').isHidden(), true);
+
+      await page.locator('#inbox-advice-nudge').click();
+      await page.locator('#advice-send-overlay').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#advice-send-text').inputValue(), '（助理代問）請看 https://example.com');
+      assert.equal(await page.locator('#advice-send-error').textContent(), '催促草稿沒通過檢查：含有連結');
+      await page.locator('#advice-send-cancel').click();
+      await page.locator('#advice-send-overlay').waitFor({ state: 'hidden' });
+      assert.equal(await page.locator('#inbox-nudge-refusal').textContent(), '催促草稿沒通過檢查：含有連結');
+      await page.locator('#inbox-nudge-open').click();
+      await page.locator('#advice-send-overlay').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#advice-send-text').inputValue(), '（助理代問）請看 https://example.com', 'the kept draft opens again without another nudge');
+      assert.equal(calls.filter(call => call.path.endsWith('/nudge')).length, 2);
+      assert.equal(calls.filter(call => call.path.endsWith('/send')).length, 0);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('closing a tracked advice dismisses it as handled with an undo', async () => {
+      const write = route => route.fulfill({ json: { ok: true } });
+      const { context, page, calls, errors } = await openTracked('advice-301', [trackAdvice(301), memoAdvice(302, { kind: 'action', memo: null, next_step: '回覆' })], { write });
+      await page.locator('#inbox-advice-close').click();
+      await page.waitForFunction(() => !document.querySelector('#inbox-list-items [data-section="advice-301"]'));
+      assert.deepEqual(calls.at(-1), { path: '/api/inbox/advice/301/dismiss', method: 'POST', body: { reason: 'handled' } });
+      assert.equal(await page.locator('#todo-toast-text').textContent(), '已結案「等報價單 301」');
+      assert.equal(await page.locator('#inbox-badge').textContent(), '1', 'closing a tracked advice leaves the pending count');
+      await page.locator('#todo-toast-undo').click();
+      await page.locator('#inbox-list-items [data-section="advice-301"]').waitFor();
+      assert.equal(calls.at(-1).path, '/api/inbox/advice/301/restore');
+      assert.match(await page.locator('#inbox-group-tracked-title').textContent(), /^追蹤中 1$/);
+      assert.equal(await page.locator('#inbox-badge').textContent(), '1', 'restoring a tracked advice leaves the pending count');
       assert.deepEqual(errors, []);
       await context.close();
     });

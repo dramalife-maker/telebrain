@@ -44,7 +44,7 @@ func (repository *InboxAdviceRepository) SaveMemo(ctx context.Context, adviceID 
 		}
 		at := stamp(now)
 		saved.Dismissed = true
-		return tx.Exec(`UPDATE inbox_advice_batches SET dismissed_at = ?, updated_at = ? WHERE id = ? AND `+openPredicate, at, at, adviceID).Error
+		return tx.Exec(`UPDATE inbox_advice_batches SET dismissed_at = ?, track_next_remind_at = NULL, updated_at = ? WHERE id = ? AND `+openPredicate, at, at, adviceID).Error
 	})
 	if err != nil {
 		return inbox.SavedMemo{}, err
