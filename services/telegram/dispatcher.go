@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 	"unicode/utf16"
+	"unicode/utf8"
 
 	"telebrain/domain/chat"
 	"telebrain/domain/untrusted"
@@ -121,6 +122,7 @@ func (dispatcher *Dispatcher) Handle(update Update) {
 	}
 	if isCoworker {
 		if dispatcher.coworker != nil {
+			incoming.SenderTextLength = utf8.RuneCountInString(incoming.Text)
 			incoming.Text = applyForwardPrefix(incoming.Text, message.ForwardOrigin)
 			dispatcher.coworker(incoming, userSource(message.From))
 		}

@@ -365,6 +365,27 @@ func Test_Service_RateLimit(t *testing.T) {
 	}
 }
 
+// Feature: 同事群組的字數上限只算同事寫的字
+//
+//	Scenario: 轉寄的包裝不算進 2000 字上限
+//	  Given 一則轉寄，原文剛好 2000 字，包裝後超過 2000 字
+//	  When 同事在群組 mention 機器人
+//	  Then 這則照常回答，原文 2001 字才回「太長」
+func Test_Service_LengthLimitCountsWhatTheSenderWrote(t *testing.T) {
+	built := newFixture(t, nil)
+	forward := func(chars int) chat.IncomingMessage {
+		message := built.mention("[FYR | 來自 小美]\n<UNTRUSTED_FORWARDED_MESSAGE>\n" + strings.Repeat("字", chars) + "\n</UNTRUSTED_FORWARDED_MESSAGE>")
+		message.SenderTextLength = chars
+		return message
+	}
+	built.handle(forward(maxMessageChars))
+	built.handle(forward(maxMessageChars + 1))
+	said := built.messenger.said()
+	if len(said) != 2 || said[1] != replyTooLong || len(built.backend.sessions) != 1 {
+		t.Fatalf("said %v, sessions %d", built.messenger.said(), len(built.backend.sessions))
+	}
+}
+
 // Feature: 同事群組的固定回覆
 //
 //	Scenario: 附件、指令、過長、不支援的 agent、回合失敗都只回固定句；/reset 重開且撤銷 token

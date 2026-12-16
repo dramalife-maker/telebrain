@@ -156,6 +156,28 @@ func Test_Dispatcher_Handle_ForwardCannotLeaveTheBlock(t *testing.T) {
 
 // Feature: Telegram 收訊分派
 //
+//	Scenario: 同事群組的轉寄附上同事原文的字數，包裝不算在內
+//	  Given 同事群組 -300 列了使用者 5
+//	  When 使用者 5 轉寄一則四個字的訊息並 mention 機器人
+//	  Then 同事群組處理者收到包好的轉寄，原文字數是 4
+func Test_Dispatcher_Handle_CoworkerForwardKeepsTheSenderLength(t *testing.T) {
+	config := settingsdomain.ChatConfig{Allowed: map[int64]settingsdomain.ChatAccess{
+		-300: {UserIDs: []int64{5}, Kind: settingsdomain.ChatCoworker},
+	}}
+	var got []chat.IncomingMessage
+	dispatcher := telegram.NewDispatcher(telegram.NewAllowlist(config), "contract_bot", func(chat.IncomingMessage) {})
+	dispatcher.OnCoworker(func(message chat.IncomingMessage, _ string) { got = append(got, message) })
+
+	dispatcher.Handle(decodeUpdate(t, `{"update_id":1,"message":{"message_id":1,"chat":{"id":-300,"type":"supergroup"},"from":{"id":5,"first_name":"Paul"},"text":"@contract_bot 轉寄內容","entities":[{"type":"mention","offset":0,"length":13}],"forward_origin":{"type":"hidden_user","sender_user_name":"小美"}}}`))
+
+	want := "[FYR | 來自 小美]\n<UNTRUSTED_FORWARDED_MESSAGE>\n轉寄內容\n</UNTRUSTED_FORWARDED_MESSAGE>"
+	if len(got) != 1 || got[0].Text != want || got[0].SenderTextLength != 4 {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+// Feature: Telegram 收訊分派
+//
 //	Scenario: 同事群組名單內的訊息只交給同事群組的處理者，附上發問者名字；名單外、沒有處理者都丟棄
 //	  Given 同事群組 -300 只列使用者 5
 //	  When 使用者 5 與 6 在群組發言
