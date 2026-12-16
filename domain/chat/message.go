@@ -6,10 +6,13 @@ import "time"
 // IncomingMessage is a message an allowed sender wrote to the bot.
 // ConversationID is the platform chat id; a nil ThreadID is the main conversation of the chat.
 type IncomingMessage struct {
-	ConversationID   string
-	MessageID        string
-	SenderID         string
-	Text             string
+	ConversationID string
+	MessageID      string
+	SenderID       string
+	Text           string
+	// SenderTextLength is the length in characters of what the sender wrote, before the platform adapter put a label or
+	// block around it, as it does for a forwarded message; 0 means the length of Text.
+	SenderTextLength int
 	ThreadID         *string
 	ReplyToMessageID *string
 	// Mentioned reports whether the message mentions the bot by username.

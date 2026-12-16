@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	domain "telebrain/domain/agent"
 	"telebrain/domain/chat"
@@ -190,11 +191,19 @@ func (service *Service) Handle(ctx context.Context, message chat.IncomingMessage
 		service.say(ctx, message, replyOnlyReset)
 	case message.Attachment != nil || len(message.Album) > 0:
 		service.say(ctx, message, replyNoAttachment)
-	case len([]rune(message.Text)) > maxMessageChars:
+	case senderTextLength(message) > maxMessageChars:
 		service.say(ctx, message, replyTooLong)
 	case strings.TrimSpace(message.Text) != "":
 		service.answer(ctx, message, chatID, access, senderName)
 	}
+}
+
+// senderTextLength is how many characters the coworker wrote, without the label and block a forward is wrapped in.
+func senderTextLength(message chat.IncomingMessage) int {
+	if message.SenderTextLength > 0 {
+		return message.SenderTextLength
+	}
+	return utf8.RuneCountInString(message.Text)
 }
 
 func isListed(access settingsdomain.ChatAccess, senderID string) bool {
