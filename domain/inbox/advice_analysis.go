@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -154,7 +155,7 @@ func decodeAdvice(data []byte, forceSuggest bool) (AdviceAnalysisResult, error) 
 	if result.ReplyDraft, err = readOptional[string](fields, "reply_draft"); err != nil {
 		return AdviceAnalysisResult{}, err
 	}
-	if result.DuplicateOf, err = readOptional[int64](fields, "duplicate_of"); err != nil {
+	if result.DuplicateOf, err = readDuplicateOf(fields); err != nil {
 		return AdviceAnalysisResult{}, err
 	}
 	if result.Memo, err = readOptional[AdviceMemo](fields, "memo"); err != nil {
@@ -262,6 +263,20 @@ func readOptional[T any](fields map[string]json.RawMessage, name string) (*T, er
 		return nil, fmt.Errorf("field `%s`: %w", name, err)
 	}
 	return &value, nil
+}
+
+// readDuplicateOf reads duplicate_of: an integer, or a string of decimal digits only; absent and null are nil.
+func readDuplicateOf(fields map[string]json.RawMessage) (*int64, error) {
+	const name = "duplicate_of"
+	var text string
+	if raw, ok := fields[name]; ok && json.Unmarshal(raw, &text) == nil && text != "" && strings.Trim(text, "0123456789") == "" {
+		id, err := strconv.ParseInt(text, 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("field `%s`: %w", name, err)
+		}
+		return &id, nil
+	}
+	return readOptional[int64](fields, name)
 }
 
 // readStrings reads a list of strings that defaults to empty when absent and rejects null as list or item.
@@ -475,7 +490,7 @@ FIELD RULES:
 - For "skip" and "duplicate", set title to "".
 - For "skip" and "duplicate", set kind to "action"; kind only matters for "suggest".
 - For "skip", set summary and next_step to "", facts and questions to [], reply_draft to null, and duplicate_of to null.
-- For "duplicate", the discussion is the same matter as one open suggestion. duplicate_of must be that suggestion's id from the open suggestion list. Set summary and next_step to "", facts and questions to [], and reply_draft to null.
+- For "duplicate", the discussion is the same matter as one open suggestion. duplicate_of must be that suggestion's id from the open suggestion list, written as a JSON integer, for example 12. Set summary and next_step to "", facts and questions to [], and reply_draft to null.
 - For "skip" and "duplicate", set memo to null.
 - memo.title must be at most 60 characters, memo.content at most 1200 and memo.tag at most 30.
 - Lengths for the other fields: summary at most 150 characters, each fact at most 150, each question at most 100, next_step at most 150, reply_draft at most 800.
@@ -484,10 +499,10 @@ FIELD RULES:
 EXAMPLES (invented conversations that only show the shape; never copy their wording or facts):
 - An inbound message only says 「好的，收到，謝謝」:
 {"decision": "skip", "kind": "action", "memo": null, "duplicate_of": null, "title": "", "summary": "", "facts": [], "questions": [], "next_step": "", "reply_draft": null}
-- An inbound message marked （@你） says 「新同事 Amy 下週一加入前端組，之後設計稿的問題可以找她」:
-{"decision": "suggest", "kind": "fyi", "memo": {"title": "Amy 下週一加入前端組，之後負責設計稿問題", "content": "新同事 Amy 下週一加入前端組，之後設計稿的問題可以找她。", "tag": "前端組", "expires_at": null}, "duplicate_of": null, "title": "Amy 加入前端組", "summary": "同事通知新同事 Amy 下週一加入前端組，之後設計稿的問題可以找她。", "facts": ["Amy 下週一加入前端組", "設計稿的問題之後可以找 Amy"], "questions": [], "next_step": "", "reply_draft": null}
+- An inbound message marked （@你） says 「新同事 Amy 1/5加入前端組，之後設計稿的問題可以找她」:
+{"decision": "suggest", "kind": "fyi", "memo": {"title": "Amy 1/5加入前端組，之後負責設計稿問題", "content": "新同事 Amy 1/5加入前端組，之後設計稿的問題可以找她。", "tag": "前端組", "expires_at": null}, "duplicate_of": null, "title": "Amy 加入前端組", "summary": "同事通知新同事 Amy 1/5加入前端組，之後設計稿的問題可以找她。", "facts": ["Amy 1/5加入前端組", "設計稿的問題之後可以找 Amy"], "questions": [], "next_step": "", "reply_draft": null}
 - An inbound message asks the owner 「報價單最晚什麼時候要給你？」:
-{"decision": "suggest", "kind": "action", "memo": null, "duplicate_of": null, "title": "報價單截止日", "summary": "對方詢問報價單最晚要在什麼時候交給擁有者。", "facts": ["對方正在準備報價單"], "questions": [], "next_step": "回覆對方報價單的截止日期。", "reply_draft": "最晚 ` + PlaceholderMark + `日期] 前給我就可以，謝謝！"}
+{"decision": "suggest", "kind": "action", "memo": null, "duplicate_of": null, "title": "報價單截止日", "summary": "對方詢問報價單最晚要在什麼時候交給擁有者。", "facts": ["對方詢問報價單的交付期限"], "questions": [], "next_step": "回覆對方報價單的截止日期。", "reply_draft": "最晚 ` + PlaceholderMark + `日期] 前給我就可以，謝謝！"}
 
 OUTPUT FORMAT:
 - Return ONLY a JSON object (no markdown, no extra commentary) matching this schema:
@@ -495,7 +510,7 @@ OUTPUT FORMAT:
 "decision": "skip" | "suggest" | "duplicate",
 "kind": "action" | "fyi",
 "memo": {"title": "one sentence stating the point", "content": "what to remember", "tag": "project or topic, or null", "expires_at": "YYYY-MM-DD, or null"},
-"duplicate_of": "an id from the open suggestion list, or null",
+"duplicate_of": an id from the open suggestion list as a JSON integer without quotes, or null,
 "title": "short phrase naming the matter, at most 20 characters",
 "summary": "1-2 sentence overview of the discussion/request",
 "facts": ["known fact 1", "known fact 2"],

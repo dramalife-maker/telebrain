@@ -11,7 +11,7 @@
 
 ## 3. 合併後修正
 
-- [ ] 3.1 落實「A duplicate id written as text is read」：只含數字的字串當成編號，其他字串照舊報錯。驗證：規格表格每一列的單元測試。
-- [ ] 3.2 提示要求 `duplicate_of` 寫成不加引號的整數（schema 與欄位規則各一處）。驗證：`Test_BuildAdvicePrompt_FixedText`。
-- [ ] 3.3 修正範例：fyi 的「下週一」改成「1/5」；action 的 facts 改成訊息裡有的事。驗證：`Test_BuildAdvicePrompt_ExamplesAreValid` 加上範例不含相對日期的檢查；facts 是否都在對話裡由人看。
-- [ ] 3.4 [after: 3.1, 3.2, 3.3] `make test`、`make linter` 全綠。
+- [x] 3.1 落實「A duplicate id written as text is read」：只含數字的字串當成編號，其他字串照舊報錯。驗證：規格表格每一列的單元測試。
+- [x] 3.2 提示要求 `duplicate_of` 寫成不加引號的整數（schema 與欄位規則各一處）。驗證：`Test_BuildAdvicePrompt_FixedText`。
+- [x] 3.3 修正範例：fyi 的「下週一」改成「1/5」；action 的 facts 改成訊息裡有的事。驗證：`Test_BuildAdvicePrompt_ExamplesAreValid` 加上範例不含相對日期的檢查；facts 是否都在對話裡由人看。
+- [x] 3.4 [after: 3.1, 3.2, 3.3] `make test`、`make linter` 全綠。
