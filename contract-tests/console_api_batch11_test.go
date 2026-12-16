@@ -90,6 +90,62 @@ func Test_Calendar_API_TodosSchedulesAndLimits(t *testing.T) {
 		"/api/calendar?from=2026-12-01&to=2026-11-01", nil)
 }
 
+// Feature: daily-planning — Calendar API
+//
+//	Scenario: 未完成待辦帶期間：提前開始的從實際開始到截止；逾期的畫到今天並帶逾期起日；沒有截止日的畫到今天；預定開始在未來的是 planned
+//	  Given 今天與各種開始、截止日期的待辦，其中一筆預定明天開始、今天就改成進行中
+//	  When 查今天前後兩週
+//	  Then 各項的 span_start、span_end、open_end、overdue_from、phase 依規則；提前開始的那筆 span_start 是今天
+func Test_Calendar_API_TodoSpans(t *testing.T) {
+	verifies(t, "daily-planning", "Calendar API")
+	verifies(t, "todo-record", "Todo planned start")
+	ctx, inst := startInstance(t)
+
+	probe := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet,
+		"/api/calendar?from=2020-01-01&to=2020-01-01", nil).DecodeObject(t)
+	today := calendarToday(t, probe)
+	day := func(delta int) string {
+		t.Helper()
+		date, err := harness.AddDays(today, delta)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return date
+	}
+	startDoing := func(fields map[string]any) {
+		t.Helper()
+		id := createTodo(ctx, t, inst, fields)
+		inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPatch, "/api/todos/"+formatTodoID(id), map[string]any{"status": "doing"})
+	}
+	startDoing(map[string]any{"title": "期間 提前", "start_at": day(1), "due_at": day(3)})
+	startDoing(map[string]any{"title": "期間 逾期", "start_at": day(-6), "due_at": day(-3)})
+	startDoing(map[string]any{"title": "期間 無截止", "start_at": day(-2)})
+	createTodo(ctx, t, inst, map[string]any{"title": "期間 預定", "start_at": day(2), "due_at": day(4)})
+	createTodo(ctx, t, inst, map[string]any{"title": "期間 該開始", "start_at": day(-1), "due_at": day(1)})
+
+	body := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet,
+		"/api/calendar?from="+day(-13)+"&to="+day(13), nil).DecodeObject(t)
+	items := calendarItems(t, body)
+	tests := []struct {
+		title, spanStart, spanEnd, phase string
+		openEnd                          bool
+		overdueFrom                      any
+	}{
+		{"期間 提前", today, day(3), "in_progress", false, nil},
+		{"期間 逾期", day(-6), today, "in_progress", false, day(-2)},
+		{"期間 無截止", day(-2), today, "in_progress", true, nil},
+		{"期間 預定", day(2), day(4), "planned", false, nil},
+		{"期間 該開始", day(-1), day(1), "should_start", false, nil},
+	}
+	for _, testCase := range tests {
+		item := findCalendarItem(items, "todo", testCase.title)
+		if item == nil || item["span_start"] != testCase.spanStart || item["span_end"] != testCase.spanEnd ||
+			item["phase"] != testCase.phase || item["open_end"] != testCase.openEnd || item["overdue_from"] != testCase.overdueFrom {
+			t.Fatalf("%s = %v", testCase.title, item)
+		}
+	}
+}
+
 // Feature: daily-planning — Active agent work API
 func Test_Followups_API_OnlyActive(t *testing.T) {
 	verifies(t, "daily-planning", "Active agent work API")

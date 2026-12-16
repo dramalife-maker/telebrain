@@ -28,13 +28,34 @@ type Query struct {
 	To   string `query:"to"`
 }
 
-// TodoItem is a todo on its due day: the fields of the todo list plus where it falls.
+// TodoItem is a todo on the calendar: the fields of the todo list plus where it falls and the dates it covers.
 type TodoItem struct {
 	tododto.Todo
 	Kind  string  `json:"kind"`
 	Title string  `json:"title"`
 	Date  string  `json:"date"`
 	Time  *string `json:"time"`
+	// SpanStart and SpanEnd are the first and last date the todo covers, not cut to the requested range.
+	SpanStart string `json:"span_start"`
+	SpanEnd   string `json:"span_end"`
+	// OpenEnd is a span without a due date that runs to today.
+	OpenEnd bool `json:"open_end"`
+	// OverdueFrom is the first overdue date, null when the todo is not overdue.
+	OverdueFrom *string `json:"overdue_from"`
+	// Phase is in_progress, planned, should_start or due_only.
+	Phase string `json:"phase"`
+}
+
+func newTodoItem(item calendarquery.Item) TodoItem {
+	result := TodoItem{Todo: tododto.NewTodo(*item.Todo), Kind: item.Kind, Title: item.Title, Date: item.Date, Time: item.Time}
+	if item.Span != nil {
+		result.SpanStart, result.SpanEnd, result.OpenEnd, result.Phase = item.Span.Start, item.Span.End, item.Span.OpenEnd, item.Span.Phase
+		if item.Span.OverdueFrom != "" {
+			overdue := item.Span.OverdueFrom
+			result.OverdueFrom = &overdue
+		}
+	}
+	return result
 }
 
 // ScheduleItem is a run of a schedule on a day.
@@ -63,7 +84,7 @@ func (controller *Controller) Get(req *handler.QueryRequest[Query]) (Response, e
 	response := Response{OK: true, Today: calendar.Today, SkippedSchedules: calendar.SkippedSchedules, Items: make([]any, 0, len(calendar.Items))}
 	for _, item := range calendar.Items {
 		if item.Todo != nil {
-			response.Items = append(response.Items, TodoItem{Todo: tododto.NewTodo(*item.Todo), Kind: item.Kind, Title: item.Title, Date: item.Date, Time: item.Time})
+			response.Items = append(response.Items, newTodoItem(item))
 			continue
 		}
 		response.Items = append(response.Items, ScheduleItem{Kind: item.Kind, ID: item.ScheduleID, Title: item.Title, Date: item.Date, Time: item.Time})

@@ -98,9 +98,13 @@ func EqualWhen(left, right *When) bool {
 }
 
 // StartWhenBecomingDoing returns the start to store: the Taiwan minute of now when the todo becomes doing
-// from another status and has no start, otherwise start unchanged.
+// from another status and its start is empty or later than now (a start without a time is midnight of its date),
+// otherwise start unchanged.
 func StartWhenBecomingDoing(previousStatus, nextStatus string, start *When, now time.Time) *When {
-	if nextStatus == StatusDoing && previousStatus != StatusDoing && start == nil {
+	if nextStatus != StatusDoing || previousStatus == StatusDoing {
+		return start
+	}
+	if start == nil || start.Time().After(now) {
 		started := NewWhen(now, true)
 		return &started
 	}

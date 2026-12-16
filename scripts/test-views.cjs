@@ -5373,6 +5373,143 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: daily-planning / Bar spans from start to due
+    // spectra-scenario: daily-planning / Bar continues into the next week
+    // spectra-scenario: daily-planning / Should-start bar is gray and labelled
+    // spectra-scenario: daily-planning / Planned bar has no label
+    // spectra-scenario: daily-planning / Open-ended bar stops at today
+    // spectra-scenario: daily-planning / Overdue part is red
+    // spectra-scenario: daily-planning / Side column lists covering todos
+    await check('calendar draws todo spans as bars across dates and lists covering todos beside the month', async () => {
+      const { context, page, errors } = await fixture(browser, { planning: true });
+      let todos = [];
+      let items = [];
+      let completed = [];
+      const todo = (id, title, status, start, due) => fullTodo(id, { title, status, start_at: start, start_date: start, due_at: due, due_date: due });
+      const span = (row, span_start, span_end, phase, extra = {}) => ({
+        ...row, kind: 'todo', date: row.due_date || span_start, time: null,
+        span_start, span_end, open_end: false, overdue_from: null, phase, ...extra,
+      });
+      await context.route('**/api/todo-types**', route => route.fulfill({ json: { ok: true, types: [] } }));
+      await context.route('**/api/todos', route => route.fulfill({ json: { ok: true, today: '2026-12-16', timezone: 'Asia/Taipei', todos } }));
+      await context.route('**/api/todos/completed**', route => route.fulfill({ json: { ok: true, todos: completed } }));
+      await context.route('**/api/calendar**', route => route.fulfill({ json: { ok: true, today: '2026-12-16', skipped_schedules: 0, items } }));
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      const segments = id => page.locator(`#calendar-grid .cal-span[data-id="${id}"]`).evaluateAll(bars => bars.map(bar => ({
+        date: bar.closest('.cal-cell').getAttribute('aria-label'),
+        status: bar.dataset.status,
+        start: bar.classList.contains('span-start'),
+        end: bar.classList.contains('span-end'),
+        prev: bar.classList.contains('joins-prev'),
+        next: bar.classList.contains('joins-next'),
+        openEnd: bar.classList.contains('open-end'),
+        label: bar.querySelector('.cal-span-label')?.textContent || null,
+        left: bar.getBoundingClientRect().left,
+        right: bar.getBoundingClientRect().right,
+      })));
+      const show = async () => {
+        await page.goto('http://telebrain.test/?view=calendar');
+        await page.locator('#calendar-grid .cal-cell[aria-label="2026-12-16"]').waitFor();
+        await page.waitForFunction(() => document.querySelectorAll('#calendar-grid .cal-span').length > 0);
+      };
+
+      const early = todo(21, '提前開始', 'doing', '2026-12-15', '2026-12-18');
+      const openEnded = todo(25, '沒有截止', 'doing', '2026-12-14', null);
+      const late = todo(26, '逾期進行', 'doing', '2026-12-10', '2026-12-13');
+      todos = [early, openEnded, late];
+      items = [
+        span(early, '2026-12-15', '2026-12-18', 'in_progress'),
+        span(openEnded, '2026-12-14', '2026-12-16', 'in_progress', { open_end: true }),
+        span(late, '2026-12-10', '2026-12-16', 'in_progress', { overdue_from: '2026-12-14' }),
+      ];
+      await show();
+
+      // 一條進行中長條從 12/15 到 12/18，截止日那格沒有另一個項目
+      const earlyBars = await segments(21);
+      assert.deepEqual(earlyBars.map(bar => bar.date), ['2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18']);
+      assert(earlyBars.every(bar => bar.status === 'doing'), JSON.stringify(earlyBars));
+      assert.deepEqual(earlyBars.map(bar => [bar.start, bar.end, bar.prev, bar.next]), [
+        [true, false, false, true], [false, false, true, true], [false, false, true, true], [false, true, true, false],
+      ]);
+      assert.deepEqual(earlyBars.filter(bar => bar.label).map(bar => bar.date), ['2026-12-15']);
+      assert.match(earlyBars[0].label, /◐ 提前開始/);
+      for (let i = 1; i < earlyBars.length; i++) {
+        assert(Math.abs(earlyBars[i].left - earlyBars[i - 1].right) <= 1, 'segments join: ' + JSON.stringify(earlyBars));
+      }
+      assert.equal(await page.locator('#calendar-grid .cal-bar:not(.cal-span)[data-id="21"]').count(), 0);
+
+      // 沒有截止日的畫到今天，右端開放
+      const openBars = await segments(25);
+      assert.deepEqual(openBars.map(bar => bar.date), ['2026-12-14', '2026-12-15', '2026-12-16']);
+      assert.equal(openBars.at(-1).openEnd, true);
+      assert(openBars.slice(0, -1).every(bar => !bar.openEnd));
+
+      // 逾期的延伸到今天，逾期那段是逾期色
+      const lateBars = await segments(26);
+      assert.deepEqual(lateBars.map(bar => [bar.date, bar.status]), [
+        ['2026-12-10', 'doing'], ['2026-12-11', 'doing'], ['2026-12-12', 'doing'],
+        ['2026-12-13', 'doing'], ['2026-12-14', 'overdue'], ['2026-12-15', 'overdue'], ['2026-12-16', 'overdue'],
+      ]);
+      assert.deepEqual(lateBars.filter(bar => bar.label).map(bar => bar.date), ['2026-12-10', '2026-12-13']);
+
+      // 側欄列出期間涵蓋那天的待辦與期間
+      await page.locator('#calendar-grid .cal-cell[aria-label="2026-12-16"]').click();
+      await page.locator('#calendar-day-detail .todo-row[data-id="21"]').waitFor();
+      assert.deepEqual((await page.locator('#calendar-day-detail .todo-row[data-id]').evaluateAll(rows => rows.map(row => Number(row.dataset.id)))).sort(), [21, 25, 26]);
+      assert.match(await page.locator('#calendar-day-detail .todo-row[data-id="21"] .todo-meta').textContent(), /12\/15–12\/18/);
+      assert.match(await page.locator('#calendar-day-detail .todo-row[data-id="25"] .todo-meta').textContent(), /12\/14 起/);
+      assert.equal(await page.locator('#calendar-undated .todo-row[data-id="25"]').count(), 0, 'a started todo without a due date is not undated');
+      await page.screenshot({ path: path.join(output, 'calendar-spans-in-progress.png') });
+
+      const crossing = todo(22, '跨週進行', 'doing', '2026-12-17', '2026-12-22');
+      const shouldStart = todo(23, '該開始的', 'open', '2026-12-15', '2026-12-18');
+      const planned = todo(24, '之後開始', 'open', '2026-12-17', '2026-12-19');
+      const done = { ...todo(27, '已完成的', 'done', '2026-12-10', '2026-12-18'), completed_at: '2026-12-16 09:00:00+08:00', completed_date: '2026-12-16', completed_time: '09:00' };
+      todos = [crossing, shouldStart, planned];
+      completed = [done];
+      items = [
+        span(crossing, '2026-12-17', '2026-12-22', 'in_progress'),
+        span(shouldStart, '2026-12-15', '2026-12-18', 'should_start'),
+        span(planned, '2026-12-17', '2026-12-19', 'planned'),
+        span(done, '2026-12-18', '2026-12-18', 'due_only'),
+      ];
+      await show();
+
+      // 跨週的長條在兩列各一段，接續處是平的
+      const crossingBars = await segments(22);
+      assert.deepEqual(crossingBars.map(bar => bar.date), ['2026-12-17', '2026-12-18', '2026-12-19', '2026-12-20', '2026-12-21', '2026-12-22']);
+      assert.deepEqual(crossingBars.map(bar => [bar.start, bar.end, bar.prev, bar.next]), [
+        [true, false, false, true], [false, false, true, true], [false, false, true, false],
+        [false, false, false, true], [false, false, true, true], [false, true, true, false],
+      ]);
+      assert.deepEqual(crossingBars.filter(bar => bar.label).map(bar => bar.date), ['2026-12-17', '2026-12-20']);
+
+      // 該開始了：灰色並標示；預定之後開始：灰色不標示
+      const shouldBars = await segments(23);
+      assert(shouldBars.every(bar => bar.status === 'open'), JSON.stringify(shouldBars));
+      assert.match(shouldBars[0].label, /○ 該開始的 該開始了/);
+      const plannedBars = await segments(24);
+      assert.deepEqual(plannedBars.map(bar => bar.date), ['2026-12-17', '2026-12-18', '2026-12-19']);
+      assert(plannedBars.every(bar => bar.status === 'open'), JSON.stringify(plannedBars));
+      assert.doesNotMatch(plannedBars[0].label, /該開始了/);
+
+      // 已完成的沒有長條，放在完成日
+      assert.equal(await page.locator('#calendar-grid .cal-span[data-id="27"]').count(), 0);
+      assert.equal(await page.locator('#calendar-grid .cal-cell[aria-label="2026-12-16"] .cal-bar[data-id="27"]').count(), 1);
+      assert.equal(await page.locator('#calendar-grid .cal-cell[aria-label="2026-12-18"] .cal-bar[data-id="27"]').count(), 0);
+
+      // 期間跨過的格子把長條算進數量
+      const cell = page.locator('#calendar-grid .cal-cell[aria-label="2026-12-18"]');
+      const visible = await cell.locator('.cal-bar:not([hidden])').count();
+      const more = cell.locator('.cal-more');
+      const hidden = await more.isVisible() ? Number((await more.textContent()).match(/\d+/)[0]) : 0;
+      assert.equal(visible + hidden, 3, 'three spans cross 12/18');
+      await page.screenshot({ path: path.join(output, 'calendar-spans-planned.png') });
+
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
     // spectra-scenario: daily-planning / Finished early
     // spectra-scenario: daily-planning / Done without a due date
     // spectra-scenario: daily-planning / Same as the Overview

@@ -39,9 +39,12 @@ type Item struct {
 	// ScheduleID is set for a schedule item.
 	ScheduleID int64
 	Title      string
-	// Date is the local day; Time the local time of day (HH:MM), nil for a todo without one.
+	// Date is the local day: a todo's due date, or the start of its span without one. Time is the local time of
+	// day (HH:MM), nil for a todo without a due time.
 	Date string
 	Time *string
+	// Span is set for a todo item: the dates it covers.
+	Span *todo.Span
 }
 
 // id is what items of one day and time are ordered by.
@@ -78,7 +81,7 @@ func (err *ReadError) Error() string { return fmt.Sprintf("%s: %v", err.Message,
 // Unwrap returns the cause.
 func (err *ReadError) Unwrap() error { return err.Cause }
 
-// GetCalendar lists the todos due and the schedule runs of a range of days.
+// GetCalendar lists the todos and the schedule runs of a range of days.
 type GetCalendar struct {
 	todos     todo.Repository
 	schedules schedule.Repository
@@ -90,8 +93,8 @@ func NewGetCalendar(todos todo.Repository, schedules schedule.Repository, now fu
 	return &GetCalendar{todos: todos, schedules: schedules, now: now}
 }
 
-// Handle answers for the days from through to (YYYY-MM-DD, at most 42 days). An open or doing todo is listed on its
-// due day and a done one too when that day is in the range; a cancelled one never. An active, unpaused schedule is
+// Handle answers for the days from through to (YYYY-MM-DD, at most 42 days). An open or doing todo is listed once
+// when its span has a date in the range, and a done one when its due day is in the range; a cancelled one never. An active, unpaused schedule is
 // listed once for each day it still runs; one whose rule cannot be read is counted in SkippedSchedules. A range that
 // is not valid is a *RangeError and a failed read a *ReadError.
 func (query *GetCalendar) Handle(ctx context.Context, fromText, toText string) (Calendar, error) {
@@ -113,7 +116,7 @@ func (query *GetCalendar) Handle(ctx context.Context, fromText, toText string) (
 	calendar := Calendar{Today: taipei.In(now).Format(schedule.DateLayout)}
 	fromDay, toDay := from.Format(schedule.DateLayout), to.Format(schedule.DateLayout)
 
-	todos, err := query.todoItems(ctx, fromDay, toDay)
+	todos, err := query.todoItems(ctx, fromDay, toDay, now)
 	if err != nil {
 		return Calendar{}, err
 	}
@@ -146,7 +149,7 @@ func parseDay(text, name string) (time.Time, error) {
 	return day, nil
 }
 
-func (query *GetCalendar) todoItems(ctx context.Context, from, to string) ([]Item, error) {
+func (query *GetCalendar) todoItems(ctx context.Context, from, to string, now time.Time) ([]Item, error) {
 	active, err := query.todos.ListActive(ctx, ActiveTodoLimit)
 	if err != nil {
 		return nil, &ReadError{Message: "列出待辦失敗", Cause: err}
@@ -157,14 +160,15 @@ func (query *GetCalendar) todoItems(ctx context.Context, from, to string) ([]Ite
 	}
 	var items []Item
 	for _, row := range append(active, done...) {
-		if row.DueAt == nil {
+		span, ok := row.SpanAt(now)
+		if !ok || !span.Covers(from, to) {
 			continue
 		}
-		date := row.DueAt.Date()
-		if date < from || date > to {
-			continue
+		item := Item{Kind: KindTodo, Todo: &row, Title: row.DisplayTitle(), Date: span.Start, Span: &span}
+		if row.DueAt != nil {
+			item.Date, item.Time = row.DueAt.Date(), row.DueAt.Clock()
 		}
-		items = append(items, Item{Kind: KindTodo, Todo: &row, Title: row.DisplayTitle(), Date: date, Time: row.DueAt.Clock()})
+		items = append(items, item)
 	}
 	return items, nil
 }

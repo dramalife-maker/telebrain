@@ -10,6 +10,23 @@ function parseYmd(text) {
   if (!y || !m || !d) return null;
   return new Date(y, m - 1, d);
 }
+// daysBetween 是 to 減 from 的天數（YYYY-MM-DD，to 較早為負）。
+function daysBetween(from, to) {
+  const start = parseYmd(from);
+  const end = parseYmd(to);
+  if (!start || !end) return 0;
+  return Math.round((Date.UTC(end.getFullYear(), end.getMonth(), end.getDate()) - Date.UTC(start.getFullYear(), start.getMonth(), start.getDate())) / 86400000);
+}
+// calendarSpanCovers 是月曆項目的期間（span_start 到 span_end）是否包含 date；沒有期間的項目只看 date。
+function calendarSpanCovers(item, date) {
+  const start = item.span_start || item.date;
+  const end = item.span_end || item.date;
+  return !!start && start <= date && date <= end;
+}
+// calendarIsSpan 是跨兩天以上的待辦項目。
+function calendarIsSpan(item) {
+  return item.kind === 'todo' && !!item.span_start && !!item.span_end && item.span_start !== item.span_end;
+}
 function shiftMonth(base, delta) {
   return new Date(base.getFullYear(), base.getMonth() + delta, 1);
 }

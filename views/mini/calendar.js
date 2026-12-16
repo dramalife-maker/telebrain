@@ -1,8 +1,9 @@
-// 行事曆頁籤：月或週格、有行程的日子標點、下方列出選到那天的待辦與排程。
+// 行事曆頁籤：上方是今天的進行中區塊，接著月或週格、有行程的日子標點、下方列出選到那天的待辦與排程。
 const MINI_WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
 
 // completed 是這個日期範圍內完成的待辦（記錄 id）；待辦頁的已完成清單（todoStore.completedIds）另存，兩邊不互相覆蓋。
-const miniCalendar = { mode: 'month', selected: '', today: '', items: [], completed: [] };
+// now 是期間涵蓋今天的月曆項目，給進行中區塊用：今天在格子範圍內時就是 items，否則另外只查今天。
+const miniCalendar = { mode: 'month', selected: '', today: '', items: [], completed: [], now: [] };
 
 function miniCalendarStart() {
   if (miniCalendar.selected) return;
@@ -30,7 +31,10 @@ function miniCalendarRange() {
 async function miniCalendarShow() {
   miniCalendarStart();
   const range = miniCalendarRange();
-  const [calendar, completed] = await Promise.allSettled([
+  const today = miniCalendar.today;
+  const todayInRange = range.from <= today && today <= range.to;
+  const [now, calendar, completed] = await Promise.allSettled([
+    todayInRange ? null : miniApi('GET', '/calendar?from=' + today + '&to=' + today),
     miniApi('GET', '/calendar?from=' + range.from + '&to=' + range.to),
     miniApi('GET', '/todos/completed?from=' + range.from + '&to=' + range.to),
   ]);
@@ -40,6 +44,8 @@ async function miniCalendarShow() {
   } else {
     miniError(calendar.reason);
   }
+  if (todayInRange) miniCalendar.now = miniCalendar.items;
+  else miniCalendar.now = now.status === 'fulfilled' ? todoStoreFillCalendar(now.value.items || []) : [];
   if (completed.status === 'fulfilled') miniCalendar.completed = (completed.value.todos || []).map(row => todoStoreFill(row).id);
   else if (calendar.status === 'fulfilled') miniError(completed.reason);
   miniRenderCalendar();
@@ -63,7 +69,8 @@ function miniCalendarTitle(days) {
   return label(days[0]) + ' – ' + label(days[days.length - 1]);
 }
 
-// miniCalendarEntries 是行事曆上的全部項目：排程；還沒完成、沒取消的待辦在到期日；完成的待辦在完成日（時間是完成時間）。取消的待辦不出現。
+// miniCalendarEntries 是行事曆上的全部項目：排程；還沒完成、沒取消的待辦在期間（span_start 到 span_end）的每一天；
+// 完成的待辦在完成日（時間是完成時間）。取消的待辦不出現。
 function miniCalendarEntries() {
   const entries = [];
   for (const item of miniCalendar.items) {
@@ -81,9 +88,97 @@ function miniCalendarEntries() {
   return entries;
 }
 
+// miniCalendarItemsOn 是這天的項目；期間跨過這天但不是到期日的待辦時間是全天。
 function miniCalendarItemsOn(date) {
-  return miniCalendarEntries().filter(item => item.date === date)
+  return miniCalendarEntries()
+    .filter(item => (item.kind === 'todo' && !item.isDone ? calendarSpanCovers(item, date) : item.date === date))
+    .map(item => (item.kind === 'todo' && !item.isDone && item.date !== date ? { ...item, time: null } : item))
     .sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
+}
+
+// miniCalendarMarked 是要標點的日子：排程、完成日，以及未完成待辦的期間開始日與到期日。
+function miniCalendarMarked() {
+  const marked = new Set();
+  for (const item of miniCalendarEntries()) {
+    marked.add(item.date);
+    if (item.kind === 'todo' && !item.isDone && item.span_start) marked.add(item.span_start);
+  }
+  return marked;
+}
+
+// miniProgressText 是進行中待辦的天數：第 N 天（開始那天算第 1 天），加上還剩幾天、今天截止、逾期幾天或沒有截止日；
+// late 是有逾期。
+function miniProgressText(item, record, today) {
+  const day = '第 ' + (daysBetween(item.span_start, today) + 1) + ' 天，';
+  if (!record.due_date) return { text: day + '沒有截止日', late: false };
+  const left = daysBetween(today, record.due_date);
+  if (left > 0) return { text: day + '還剩 ' + left + ' 天', late: false };
+  if (left === 0) return { text: day + '今天截止', late: false };
+  return { text: day + '逾期 ' + -left + ' 天', late: true };
+}
+
+// miniShouldStartText 是該開始的待辦的預定開始日，到期日已過時加上逾期幾天。
+function miniShouldStartText(item, record, today) {
+  const [, month, date] = item.span_start.split('-').map(Number);
+  const late = !!record.due_date && record.due_date < today;
+  return { text: month + '/' + date + ' 預定開始', late: late ? '逾期 ' + daysBetween(record.due_date, today) + ' 天' : '' };
+}
+
+function miniProgressRow(item, record, sub, late) {
+  const row = miniEl('div', 'row tap progress-row');
+  row.dataset.id = String(item.id);
+  const text = miniEl('div', 't');
+  text.appendChild(miniEl('div', 'ttl', miniTodoTitle(record)));
+  const subLine = miniEl('div', 'sub');
+  if (late === true) subLine.classList.add('late');
+  subLine.append(sub);
+  if (typeof late === 'string' && late) {
+    subLine.append('，');
+    subLine.appendChild(miniEl('span', 'late', late));
+  }
+  text.appendChild(subLine);
+  row.appendChild(text);
+  row.tabIndex = 0;
+  row.setAttribute('role', 'button');
+  row.addEventListener('click', () => miniOpenTodo(item.id));
+  row.addEventListener('keydown', event => { if (event.key === 'Enter') miniOpenTodo(item.id); });
+  return row;
+}
+
+// miniProgressBlock 是以今天為準的進行中區塊：進行中的待辦（開始早的在前）與該開始了的待辦；兩邊都沒有時是 null。
+function miniProgressBlock() {
+  const today = miniCalendar.today;
+  const started = (a, b) => a.item.span_start.localeCompare(b.item.span_start)
+    || String(a.record.start_time || '').localeCompare(String(b.record.start_time || '')) || a.item.id - b.item.id;
+  const doing = [];
+  const due = [];
+  for (const item of miniCalendar.now) {
+    if (item.kind !== 'todo') continue;
+    const record = todoRecord(item.id);
+    if (!record) continue;
+    if (item.phase === 'in_progress' && record.status === 'doing') doing.push({ item, record });
+    else if (item.phase === 'should_start' && record.status === 'open') due.push({ item, record });
+  }
+  if (!doing.length && !due.length) return null;
+  const block = miniEl('div', 'progress-block');
+  block.id = 'mini-progress';
+  if (doing.length) {
+    const list = miniEl('div', 'group');
+    for (const { item, record } of doing.sort(started)) {
+      const { text, late } = miniProgressText(item, record, today);
+      list.appendChild(miniProgressRow(item, record, text, late));
+    }
+    block.append(miniEl('div', 'sec-title', '進行中'), list);
+  }
+  if (due.length) {
+    const list = miniEl('div', 'group');
+    for (const { item, record } of due.sort(started)) {
+      const { text, late } = miniShouldStartText(item, record, today);
+      list.appendChild(miniProgressRow(item, record, text, late));
+    }
+    block.append(miniEl('div', 'sec-title', '該開始了'), list);
+  }
+  return block;
 }
 const MINI_CALENDAR_STATUS_LABELS = { done: '已完成', late: '逾期', doing: '進行中', open: '未開始' };
 
@@ -122,7 +217,7 @@ function miniCalendarItemRow(item) {
 function miniRenderCalendar() {
   const days = miniCalendarDays();
   const selected = parseYmd(miniCalendar.selected);
-  const marked = new Set(miniCalendarEntries().map(item => item.date));
+  const marked = miniCalendarMarked();
 
   const segment = miniEl('div', 'seg');
   for (const [mode, label] of [['month', '月'], ['week', '週']]) {
@@ -162,5 +257,6 @@ function miniRenderCalendar() {
   if (items.length === 0) list.appendChild(miniEl('div', 'row', '這天沒有行程'));
   else list.append(...items.map(miniCalendarItemRow));
   const title = (selected.getMonth() + 1) + '/' + selected.getDate() + '（' + MINI_WEEKDAYS[selected.getDay()] + '）';
-  document.getElementById('mini-body').replaceChildren(segment, calendar, miniEl('div', 'sec-title', title), list);
+  const progress = miniProgressBlock();
+  document.getElementById('mini-body').replaceChildren(...[segment, progress, calendar, miniEl('div', 'sec-title', title), list].filter(Boolean));
 }
