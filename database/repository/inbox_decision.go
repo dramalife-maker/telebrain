@@ -64,10 +64,10 @@ func kindIn(tx *gorm.DB, adviceID int64) (inbox.AdviceKind, error) {
 	if err := tx.Raw(`SELECT result_json FROM inbox_advice_batches WHERE id = ?`, adviceID).Scan(&results).Error; err != nil {
 		return "", fmt.Errorf("read the kind of advice %d: %w", adviceID, err)
 	}
-	if len(results) > 0 && isInformational(results[0]) {
-		return inbox.KindFYI, nil
+	if len(results) == 0 {
+		return inbox.KindAction, nil
 	}
-	return inbox.KindAction, nil
+	return inbox.StoredKind(results[0]), nil
 }
 
 func recordKindChange(tx *gorm.DB, adviceID int64, from, to inbox.AdviceKind, at time.Time) error {

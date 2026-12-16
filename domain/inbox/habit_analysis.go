@@ -79,13 +79,21 @@ func decisionLine(decision OwnerDecision) string {
 	}
 	line := fmt.Sprintf("- %s | chat_id %d %s", decision.CreatedAt.In(taipei.Location).Format("15:04"), decision.SourceChatID, chat)
 	if decision.AdviceID != nil {
-		kind := "待辦"
-		if decision.Kind == KindFYI {
-			kind = "知會"
-		}
-		line += fmt.Sprintf(" | 建議 %s %s（目前分類：%s）", entityref.Format(entityref.Advice, *decision.AdviceID), sanitizeUntrustedField(decision.AdviceTitle), kind)
+		line += fmt.Sprintf(" | 建議 %s %s（目前分類：%s）", entityref.Format(entityref.Advice, *decision.AdviceID), sanitizeUntrustedField(decision.AdviceTitle), kindLabel(decision.Kind))
 	}
 	return line + " | " + decisionText(decision)
+}
+
+// kindLabel is the owner's word for a kind: 待辦 for action and any kind it does not know.
+func kindLabel(kind AdviceKind) string {
+	switch kind {
+	case KindFYI:
+		return "知會"
+	case KindTrack:
+		return "追蹤"
+	default:
+		return "待辦"
+	}
 }
 
 // decisionText says what the owner did, with the detail of the record.
@@ -98,12 +106,7 @@ func decisionText(decision OwnerDecision) string {
 		text, _ := detail[name].(string)
 		return sanitizeUntrustedField(text)
 	}
-	kindName := func(name string) string {
-		if AdviceKind(field(name)) == KindFYI {
-			return "知會"
-		}
-		return "待辦"
-	}
+	kindName := func(name string) string { return kindLabel(AdviceKind(field(name))) }
 	switch decision.Action {
 	case DecisionDismiss:
 		if DismissReason(field("reason")) == DismissNotNeeded {

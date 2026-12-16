@@ -269,7 +269,7 @@ func registerInboxTools(server *toolServer, tools *InboxTools) {
 					"title": stringSchema("一句話寫清楚重點的標題，最多 60 字。"), "content": stringSchema("要記住的內容，最多 1200 字。"),
 					"tag": stringSchema("分組標籤，最多 30 字；省略代表沒有。"), "expires_at": stringSchema("有效期限 YYYY-MM-DD；省略代表永久。"),
 				}}},
-			property{"kind", stringSchema("提議的卡片類型：action（待辦）或 fyi（知會）。")},
+			property{"kind", stringSchema("提議的卡片類型：action（待辦）、fyi（知會）或 track（追蹤：等對方回覆）。")},
 			property{"answers", &jsonschema.Schema{Type: "array", Description: "合併進已回答問題的回答清單。", Items: &jsonschema.Schema{
 				Type: "object", Required: []string{"index", "answer"},
 				Properties: map[string]*jsonschema.Schema{"index": integerSchema("從 0 起算的問題序號。"), "answer": stringSchema("回答。")},

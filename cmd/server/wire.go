@@ -441,6 +441,7 @@ var (
 		inboxcommand.NewAdoptAdviceDraft,
 		inboxcommand.NewSaveAdviceMemo,
 		inboxcommand.NewSetAdviceKind,
+		inboxcommand.NewSaveAdviceTracking,
 		wire.Bind(new(inboxdomain.MemoStore), new(*repository.InboxAdviceRepository)),
 		wire.Bind(new(inboxcommand.AdviceNotices), new(*inboxservice.AdviceRunner)),
 		wire.Bind(new(inboxcommand.AdviceKeyboards), new(*inboxservice.AdviceRunner)),

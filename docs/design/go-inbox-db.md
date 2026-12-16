@@ -313,5 +313,6 @@ migration `1796540000` 只加欄位（`ensureColumns`，重跑無變化）：
 - `inbox_whitelist.allow_auto_ask INTEGER NOT NULL DEFAULT 0 CHECK (allow_auto_ask IN (0, 1))`：該聊天是否允許自動詢問。
 - `inbox_advice_batches.auto_ask_fingerprint TEXT`：最近一次自動詢問嘗試時的 `ContentFingerprint`；等於目前內容的指紋就不再嘗試。
 - `inbox_advice_batches.owner_acted_at TEXT`（`+08:00`，可為空）：擁有者最近一次改種類、採用或保留提議的時間，只由 `SetKind`、`AdoptDraft`、`ClearProposal` 寫入；其他擁有者介入各有自己的資料列（討論的 user 訊息、`origin='manual'` 的 outbound、`todo_ref`、`memories.source_advice_id`）。
+- `inbox_advice_batches.track_next_remind_at TEXT`（`+08:00`，可為空）：kind 為 `track` 的開放建議下一次提醒的時間；不是追蹤或已結束的建議為 NULL。轉成追蹤時設定（有 `due_date` 為期限隔天 09:00，否則 `tracking.since` + 48 小時），每次提醒送出、再等或催送出後設為當下 + 48 小時，結束追蹤時清空。
 
 每張卡片的自動送出次數與各項上限都從 `inbox_advice_outbound`（`origin='auto' AND status='sent'`，走 `(origin, status, created_at)` 索引）算，不另存。`origin='auto'` 的 `rejected` 列存重寫結果與原因代碼（`digits`、`chars`、`numerals`、`question_mark`、`length`、`newline`、`rewrite_failed`、`paused`）。

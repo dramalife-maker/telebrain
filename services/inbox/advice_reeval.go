@@ -21,7 +21,8 @@ type dueReeval struct {
 	group   bool
 }
 
-// reevaluate re-evaluates the delivered advice that new messages of their topic may change, at most 3 per tick.
+// reevaluate re-evaluates the delivered advice that new messages of their topic may change, then the tracked advice
+// whose counterpart wrote elsewhere, at most 3 in all per tick.
 func (runner *AdviceRunner) reevaluate(ctx context.Context, whitelist []int64, now time.Time) error {
 	records, err := runner.Store.Window(now.Add(-adviceWindow), now)
 	if err != nil {
@@ -60,7 +61,8 @@ func (runner *AdviceRunner) reevaluate(ctx context.Context, whitelist []int64, n
 			due = append(due, job)
 		}
 	}
-	for _, job := range due[:min(len(due), domain.MaxReevalPerTick)] {
+	ran := due[:min(len(due), domain.MaxReevalPerTick)]
+	for _, job := range ran {
 		var err error
 		if job.group {
 			err = runner.runGroup(ctx, job.members, job.triggers, now)
@@ -71,7 +73,7 @@ func (runner *AdviceRunner) reevaluate(ctx context.Context, whitelist []int64, n
 			return err
 		}
 	}
-	return nil
+	return runner.checkCounterparts(ctx, open, whitelist, records, domain.MaxReevalPerTick-len(ran), now)
 }
 
 func highestOf(records []domain.Record) int64 {
@@ -268,15 +270,14 @@ func (runner *AdviceRunner) runGroup(ctx context.Context, members []domain.Advic
 			commit.Resolutions = append(commit.Resolutions, outcome.AdviceID)
 		case domain.GroupTodo:
 			todos = append(todos, outcome)
-		case domain.GroupUpdate:
+		case domain.GroupUpdate, domain.GroupTrack:
 			warnTrimmed(ctx, outcome.AdviceID, *outcome.Update)
 			member := members[slices.IndexFunc(members, func(member domain.AdviceBatch) bool { return member.ID == outcome.AdviceID })]
-			outcome.Update.KeepKindAndMemo(member.ResultJSON)
-			encoded, err := outcome.Update.JSON()
+			change, err := runner.contentChange(ctx, member, outcome.Update, triggers, now)
 			if err != nil {
 				return runner.failGroup(ctx, members, triggers, raw, err, now)
 			}
-			commit.Updates = append(commit.Updates, domain.GroupMemberUpdate{AdviceID: outcome.AdviceID, ResultJSON: string(encoded)})
+			commit.Updates = append(commit.Updates, domain.GroupMemberUpdate{AdviceID: outcome.AdviceID, ContentChange: change})
 			// the write keeps the stored title; the notice must show it too
 			changed[outcome.AdviceID] = outcome.Update.WithStoredTitle(member.ResultJSON)
 			pinged[outcome.AdviceID] = runner.assignedInbound(parsed.Assignments, triggers, outcome.AdviceID)
@@ -383,14 +384,13 @@ func (runner *AdviceRunner) runSingle(ctx context.Context, batch domain.AdviceBa
 			return err
 		}
 		runner.noticeResolved(ctx, batch, now)
-	case domain.ReevalUpdate:
+	case domain.ReevalUpdate, domain.ReevalTrackDecision:
 		warnTrimmed(ctx, batch.ID, *outcome.Update)
-		outcome.Update.KeepKindAndMemo(batch.ResultJSON)
-		encoded, err := outcome.Update.JSON()
+		change, err := runner.contentChange(ctx, batch, outcome.Update, triggers, now)
 		if err != nil {
 			return fail(err)
 		}
-		committed, err := runner.Repo.CommitReevalUpdate(ctx, batch.ID, string(encoded), highest, inbound, runner.Now())
+		committed, err := runner.Repo.CommitReevalChange(ctx, batch.ID, change, highest, inbound, runner.Now())
 		if err != nil || !committed {
 			return err
 		}
@@ -485,4 +485,65 @@ func truncateRunes(text string, limit int) string {
 		return text
 	}
 	return string(runes[:limit])
+}
+
+// contentChange is the write of a re-evaluation update of member at now; it applies domain.KeepKindAndMemo to update.
+// When the update carries a kind or a tracking, the kind, tracking and next reminder are written: a tracking that starts
+// gets since, the counterparts and its first reminder, a changed due date moves the reminder when it gives a later
+// time, and an advice that stops being tracked loses its reminder.
+func (runner *AdviceRunner) contentChange(ctx context.Context, member domain.AdviceBatch, update *domain.AdviceAnalysisResult, triggers []domain.Record, now time.Time) (domain.ContentChange, error) {
+	carried := update.Kind != "" || update.Tracking != nil
+	before := domain.StoredKind(member.ResultJSON)
+	update.KeepKindAndMemo(member.ResultJSON)
+	change := domain.ContentChange{KindAndTracking: carried}
+	if carried && update.Kind == domain.KindTrack && update.Tracking != nil {
+		switch {
+		case before != domain.KindTrack:
+			started := update.Tracking.Started(now, runner.counterparts(ctx, member, triggers))
+			update.Tracking = &started
+			remind := started.FirstRemind(now)
+			change.TrackNextRemindAt = &remind
+		default:
+			change.TrackNextRemindAt = member.TrackNextRemindAt
+			if remind, later := update.Tracking.RemindAfterDueChange(now); later {
+				change.TrackNextRemindAt = &remind
+			}
+		}
+	}
+	encoded, err := update.JSON()
+	if err != nil {
+		return domain.ContentChange{}, err
+	}
+	change.ResultJSON = string(encoded)
+	return change, nil
+}
+
+// counterparts are the Telegram user ids a tracking of the advice waits on: the senders of the inbound triggers, newest
+// first, then of the inbound messages the advice owns, newest first, then the source chat when it is a private chat.
+func (runner *AdviceRunner) counterparts(ctx context.Context, batch domain.AdviceBatch, triggers []domain.Record) []int64 {
+	var ids []int64
+	for index := len(triggers) - 1; index >= 0; index-- {
+		if triggers[index].Direction == domain.In && triggers[index].FromID > 0 {
+			ids = append(ids, triggers[index].FromID)
+		}
+	}
+	owned, err := runner.Repo.OwnedInbound(ctx, batch.ID)
+	if err != nil {
+		slog.WarnContext(ctx, "inbox advice tracking could not read its sources", "batch", batch.ID, "error", err)
+	}
+	for index := len(owned) - 1; index >= 0; index-- {
+		source := owned[index]
+		var thread *string
+		if source.ThreadKey != "" {
+			thread = &source.ThreadKey
+		}
+		record, found, err := runner.Store.Find(source.ChatID, thread, source.MessageID)
+		if err == nil && found && record.FromID > 0 {
+			ids = append(ids, record.FromID)
+		}
+	}
+	if batch.SourceChatID > 0 {
+		ids = append(ids, batch.SourceChatID)
+	}
+	return ids
 }

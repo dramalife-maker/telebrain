@@ -49,7 +49,7 @@ func Test_BuildReevalPrompt(t *testing.T) {
 		prompt := inbox.BuildReevalPrompt("改好了", inbox.ReevalWithReply, closeToday)
 		for _, want := range []string{
 			"You are re-evaluating an inbox suggestion after new messages arrived in the source topic. Those messages may be an owner reply or a follow-up from the other party.\n",
-			"Return ONLY JSON with decision \"unchanged\", \"update\", \"resolved\", \"todo\", or \"separate\".\nFor \"resolved\", the same matter is finished. Set summary and next_step to \"\", facts and questions to [], and reply_draft to null.\nFor \"todo\", add",
+			"Return ONLY JSON with decision \"unchanged\", \"update\", \"resolved\", \"todo\", \"track\", or \"separate\".\nFor \"resolved\", the same matter is finished. Set summary and next_step to \"\", facts and questions to [], and reply_draft to null.\nFor \"todo\", add",
 			"For \"separate\", the new messages are a different matter.",
 			"Do not keep the previous wording when the new reply changes the open question.\n\n<UNTRUSTED_INBOX_MESSAGES>\n改好了\n</UNTRUSTED_INBOX_MESSAGES>",
 		} {
@@ -112,10 +112,10 @@ func Test_ParseReevalOutput(t *testing.T) {
 		{name: "update in a fence", raw: "```json\n{\"decision\":\"update\"," + updateBody + "}\n```", want: inbox.ReevalUpdate},
 		{name: "update without next_step", raw: `{"decision":"update","summary":"s","questions":["q"]}`, wantErr: "suggest 必須具備非空 next_step"},
 		{name: "update with null summary", raw: `{"decision":"update","summary":null,"next_step":"n"}`, wantErr: "update 無法對應建議結果：", errPrefix: true},
-		{name: "unknown decision", raw: `{"decision":"nope"}`, allowResolved: true, wantErr: "再判斷 decision 必須是 unchanged、update、resolved、todo 或 separate"},
-		{name: "missing decision", raw: `{}`, wantErr: "再判斷 decision 必須是 unchanged、update、resolved、todo 或 separate"},
-		{name: "non-string decision", raw: `{"decision":1}`, wantErr: "再判斷 decision 必須是 unchanged、update、resolved、todo 或 separate"},
-		{name: "not an object", raw: `[]`, wantErr: "再判斷 decision 必須是 unchanged、update、resolved、todo 或 separate"},
+		{name: "unknown decision", raw: `{"decision":"nope"}`, allowResolved: true, wantErr: "再判斷 decision 必須是 unchanged、update、resolved、todo、track 或 separate"},
+		{name: "missing decision", raw: `{}`, wantErr: "再判斷 decision 必須是 unchanged、update、resolved、todo、track 或 separate"},
+		{name: "non-string decision", raw: `{"decision":1}`, wantErr: "再判斷 decision 必須是 unchanged、update、resolved、todo、track 或 separate"},
+		{name: "not an object", raw: `[]`, wantErr: "再判斷 decision 必須是 unchanged、update、resolved、todo、track 或 separate"},
 		{name: "not json", raw: `oops`, wantErr: "無效的 JSON 輸出：", errPrefix: true},
 	}
 	for _, testCase := range tests {

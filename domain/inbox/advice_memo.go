@@ -20,8 +20,8 @@ const (
 	KindFYI AdviceKind = "fyi"
 )
 
-// Valid reports whether the kind is one of the two.
-func (kind AdviceKind) Valid() bool { return kind == KindAction || kind == KindFYI }
+// Valid reports whether the kind is action, fyi or track.
+func (kind AdviceKind) Valid() bool { return kind == KindAction || kind == KindFYI || kind == KindTrack }
 
 // AdviceMemo is the long-term memory an advice proposes to keep; nothing is remembered until the operator saves it.
 type AdviceMemo struct {
@@ -52,12 +52,29 @@ func (batch AdviceBatch) MemoTag() string {
 	return ""
 }
 
-// KeepKindAndMemo takes the kind and memo of the stored resultJSON, which a re-evaluation never changes.
+// KeepKindAndMemo takes the kind, memo and tracking of the stored resultJSON, except a kind or tracking the result
+// already carries: a re-evaluation changes the kind only to or from track, and the tracking only of a tracked advice.
+// System fields of the stored tracking stay on a tracking the result carries; a result of another kind than track
+// keeps no tracking.
 func (r *AdviceAnalysisResult) KeepKindAndMemo(resultJSON *string) {
-	r.Kind, r.Memo = "", nil
+	kind, tracking := r.Kind, r.Tracking
+	r.Kind, r.Memo, r.Tracking = "", nil, nil
 	var stored AdviceAnalysisResult
 	if resultJSON != nil && json.Unmarshal([]byte(*resultJSON), &stored) == nil {
-		r.Kind, r.Memo = stored.Kind, stored.Memo
+		r.Kind, r.Memo, r.Tracking = stored.Kind, stored.Memo, stored.Tracking
+	}
+	if kind != "" {
+		r.Kind = kind
+	}
+	if tracking != nil {
+		merged := *tracking
+		if r.Tracking != nil {
+			merged.Since, merged.CounterpartIDs, merged.Seen = r.Tracking.Since, r.Tracking.CounterpartIDs, r.Tracking.Seen
+		}
+		r.Tracking = &merged
+	}
+	if r.Kind != KindTrack {
+		r.Tracking = nil
 	}
 }
 

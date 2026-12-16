@@ -57,6 +57,8 @@ type adviceScript struct {
 	habits [][]string
 	// photos are the photos of every turn, in order.
 	photos [][]domain.PromptPhoto
+	// nudge answers a nudge draft turn; nil fails it.
+	nudge func(ctx context.Context, input string) (string, error)
 }
 
 func (script *adviceScript) Analyze(ctx context.Context, snapshot string, open, skipped []domain.OpenSuggestion, photos []domain.PromptPhoto, habits ...string) (string, error) {
@@ -97,6 +99,16 @@ func (script *adviceScript) ReevaluateGroup(ctx context.Context, input string, l
 	call := script.group
 	script.mutex.Unlock()
 	return call(ctx, input, allowResolved)
+}
+
+func (script *adviceScript) DraftNudge(ctx context.Context, input string) (string, error) {
+	script.mutex.Lock()
+	call := script.nudge
+	script.mutex.Unlock()
+	if call == nil {
+		return "", errors.New("no nudge scripted")
+	}
+	return call(ctx, input)
 }
 
 func (script *adviceScript) counts() (analyzed, grouped, singled int) {

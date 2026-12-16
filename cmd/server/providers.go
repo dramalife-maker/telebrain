@@ -387,8 +387,9 @@ func provideHabitRunner(habits *repository.InboxHabitRepository, analyzer *inbox
 }
 
 // provideInboxButtons answers the presses of the confirmation buttons.
-func provideInboxButtons(add *inboxcommand.AddCandidate, dismiss *inboxcommand.DismissCandidate, accept *inboxcommand.AcceptAdvice, dismissAdvice *inboxcommand.DismissAdvice, advice inboxdomain.AdviceRepository, autoAsk *inboxservice.AutoAsker, habits *inboxservice.HabitRunner) *inboxservice.Buttons {
-	return &inboxservice.Buttons{Add: add, Dismiss: dismiss, Advice: advice, AdviceAccept: accept, AdviceDismiss: dismissAdvice, AutoAsk: autoAsk, Habits: habits}
+func provideInboxButtons(add *inboxcommand.AddCandidate, dismiss *inboxcommand.DismissCandidate, accept *inboxcommand.AcceptAdvice, dismissAdvice *inboxcommand.DismissAdvice, advice inboxdomain.AdviceRepository, autoAsk *inboxservice.AutoAsker, habits *inboxservice.HabitRunner, runner *inboxservice.AdviceRunner, send *inboxcommand.SendAdviceOutbound) *inboxservice.Buttons {
+	return &inboxservice.Buttons{Add: add, Dismiss: dismiss, Advice: advice, AdviceAccept: accept, AdviceDismiss: dismissAdvice, AutoAsk: autoAsk, Habits: habits,
+		Tracking: runner, TrackingSend: send}
 }
 
 // SendToken is the per-launch token the console page carries to send from the owner's account.
@@ -405,16 +406,17 @@ func provideOwnerSender(hub *userclientdomain.Hub) userclientdomain.Sender {
 	return userclientservice.Sender{Hub: hub}
 }
 
-// provideInboxController serves the inbox routes, with the send from the owner's account.
+// provideInboxController serves the inbox routes, with the send from the owner's account and the tracking routes.
 func provideInboxController(
 	list *inboxquery.ListInbox,
 	add *inboxcommand.AddCandidate, dismiss *inboxcommand.DismissCandidate, restore *inboxcommand.RestoreCandidate,
 	acceptAdvice *inboxcommand.AcceptAdvice, dismissAdvice *inboxcommand.DismissAdvice, restoreAdvice *inboxcommand.RestoreAdvice,
 	thread *inboxcommand.GetAdviceThread, send *inboxcommand.SendAdviceMessage, adopt *inboxcommand.AdoptAdviceDraft, discard *inboxcommand.DiscardAdviceProposal,
 	reset *inboxcommand.ResetAdviceSession, photos *inboxquery.AdvicePhotos, saveMemo *inboxcommand.SaveAdviceMemo, setKind *inboxcommand.SetAdviceKind, related *inboxquery.RelatedAdvice, runtime runtimedomain.StatusProvider,
-	sendAsOwner *inboxcommand.SendAdviceOutbound,
+	sendAsOwner *inboxcommand.SendAdviceOutbound, saveTracking *inboxcommand.SaveAdviceTracking, runner *inboxservice.AdviceRunner,
 ) *inboxctrl.Controller {
-	return inboxctrl.NewController(list, add, dismiss, restore, acceptAdvice, dismissAdvice, restoreAdvice, thread, send, adopt, discard, reset, photos, saveMemo, setKind, related, runtime).WithAdviceSend(sendAsOwner)
+	return inboxctrl.NewController(list, add, dismiss, restore, acceptAdvice, dismissAdvice, restoreAdvice, thread, send, adopt, discard, reset, photos, saveMemo, setKind, related, runtime).
+		WithAdviceSend(sendAsOwner).WithTracking(saveTracking, runner)
 }
 
 // provideUserClientService creates the receive task of the user account: over MTProto, or over the inbox test feed when

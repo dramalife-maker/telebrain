@@ -87,10 +87,7 @@ func (repository *InboxHabitRepository) DecisionsSince(ctx context.Context, sinc
 		}
 		if row.ResultJSON != nil {
 			decision.AdviceTitle = inbox.HeadingOf(inbox.AdviceBatch{ResultJSON: row.ResultJSON})
-			decision.Kind = inbox.KindAction
-			if isInformational(row.ResultJSON) {
-				decision.Kind = inbox.KindFYI
-			}
+			decision.Kind = inbox.StoredKind(row.ResultJSON)
 		}
 		decisions = append(decisions, decision)
 	}

@@ -12,8 +12,10 @@ var (
 	ErrAdviceNotFound = errors.New("advice not found")
 	// ErrAdviceInvalidState is an action on an advice that is not delivered, or already dismissed or resolved.
 	ErrAdviceInvalidState = errors.New("advice is not open")
-	// ErrAdviceKind is a kind that is neither action nor fyi.
+	// ErrAdviceKind is a kind that is not action, fyi or track.
 	ErrAdviceKind = errors.New("unknown advice kind")
+	// ErrAdviceTracking is a tracking the owner edited that does not pass AdviceTracking.Clean.
+	ErrAdviceTracking = errors.New("invalid advice tracking")
 )
 
 // NewAdviceBatch is the advice batch a run creates; its Sources own the messages the batch covers.
@@ -43,8 +45,18 @@ type AdviceExpiry struct {
 
 // GroupMemberUpdate is the new result of one member of a topic group.
 type GroupMemberUpdate struct {
-	AdviceID   int64
-	ResultJSON string
+	AdviceID int64
+	ContentChange
+}
+
+// ContentChange is the new content a re-evaluation writes over an open advice. The stored memo, awaiting_owner_since and
+// own_chat_draft always stay, and so does the stored title when ResultJSON has none. Without KindAndTracking the stored
+// kind, tracking and next reminder stay too; with it the kind and tracking of ResultJSON are written, and
+// TrackNextRemindAt with them, nil clearing it.
+type ContentChange struct {
+	ResultJSON        string
+	KindAndTracking   bool
+	TrackNextRemindAt *time.Time
 }
 
 // GroupCommit is the outcome of a topic group re-evaluation, written in one transaction.
@@ -125,12 +137,13 @@ type AdviceRepository interface {
 	Expire(ctx context.Context, id int64, reason string, now time.Time) (bool, error)
 	// ExpireStale ends every undelivered batch the rule makes obsolete and returns how many.
 	ExpireStale(ctx context.Context, rule AdviceExpiry, now time.Time) (int64, error)
-	// Prune deletes the finished batches last updated at or before cutoff.
+	// Prune deletes the finished batches last updated at or before cutoff; an open tracked advice is kept.
 	Prune(ctx context.Context, cutoff time.Time) (int64, error)
 
 	LoadDueAnalysis(ctx context.Context, now time.Time, limit int) ([]AdviceBatch, error)
 	LoadDueDelivery(ctx context.Context, now time.Time, limit int) ([]AdviceBatch, error)
-	// ListTopicGroup returns the open batches of a topic delivered in the 24 hours before now, newest first, at most 5.
+	// ListTopicGroup returns the open batches of a topic delivered in the 24 hours before now or tracked, newest first, at
+	// most 5.
 	ListTopicGroup(ctx context.Context, chatID int64, threadKey string, now time.Time) ([]AdviceBatch, error)
 	// ListOpenSuggestions returns at most 10 batches an analysis may refer to; onlyChat, when not nil, is the one source
 	// chat they come from.
@@ -159,6 +172,8 @@ type AdviceRepository interface {
 	// AwaitingOwner.
 	CommitReevalResolved(ctx context.Context, id int64, resolvedAt time.Time, watermark int64, inbound []SourceRef) (bool, error)
 	CommitReevalUpdate(ctx context.Context, id int64, resultJSON string, watermark int64, inbound []SourceRef, now time.Time) (bool, error)
+	// CommitReevalChange is CommitReevalUpdate with the whole content change.
+	CommitReevalChange(ctx context.Context, id int64, change ContentChange, watermark int64, inbound []SourceRef, now time.Time) (bool, error)
 	CommitReevalSeparate(ctx context.Context, id int64, watermark int64, now time.Time) (bool, error)
 	// CommitReevalUnchanged moves the watermark of an open batch and claims the inbound messages, leaving the content.
 	CommitReevalUnchanged(ctx context.Context, id int64, watermark int64, inbound []SourceRef, now time.Time) (bool, error)
@@ -186,6 +201,19 @@ type AdviceRepository interface {
 	Restore(ctx context.Context, id int64, now time.Time) error
 	// SetKind changes the kind of an open advice and nothing else of it; ErrAdviceNotFound or ErrAdviceInvalidState.
 	SetKind(ctx context.Context, id int64, kind AdviceKind, now time.Time) error
+	// StartTracking makes an open advice of another kind tracked with the tracking and the next reminder, as an owner's
+	// change of kind; ErrAdviceNotFound or ErrAdviceInvalidState.
+	StartTracking(ctx context.Context, id int64, tracking AdviceTracking, remindAt time.Time, now time.Time) error
+	// SaveTracking replaces the tracking of an open tracked advice, and its next reminder when remindAt is set; false
+	// when the advice is not an open tracked one.
+	SaveTracking(ctx context.Context, id int64, tracking AdviceTracking, remindAt *time.Time, now time.Time) (bool, error)
+	// SetTrackRemind sets the next reminder of an open tracked advice; false when it is not one.
+	SetTrackRemind(ctx context.Context, id int64, remindAt time.Time, now time.Time) (bool, error)
+	// DueTrackReminders returns the open tracked advice whose next reminder is at or before now, earliest first, at most
+	// limit.
+	DueTrackReminders(ctx context.Context, now time.Time, limit int) ([]AdviceBatch, error)
+	// OwnedInbound returns the inbound messages a batch owns, by message id ascending.
+	OwnedInbound(ctx context.Context, id int64) ([]SourceRef, error)
 	// RecordDiscussionMessage appends a message to the discussion of an advice; a message with a Telegram message id that
 	// the chat already has is not recorded again and recorded is false.
 	RecordDiscussionMessage(ctx context.Context, message AdviceDiscussionMessage, now time.Time) (recorded bool, err error)

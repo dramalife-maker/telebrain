@@ -90,6 +90,8 @@ type AdviceRunner struct {
 	noticeChat AdviceChat
 	// delivering is held from the moment a notice is sent until the delivery is recorded.
 	delivering sync.Mutex
+	// drafts are the nudge drafts offered in Telegram.
+	drafts TrackingDrafts
 }
 
 // AwaitDelivery returns once no notice is between its send and the record of its delivery; a reply to a notice must not
@@ -190,6 +192,9 @@ func (runner *AdviceRunner) Tick(ctx context.Context, config settingsdomain.Conf
 		return delivered, err
 	}
 	if err := runner.reevaluate(ctx, setup.whitelist, now); err != nil {
+		return delivered, err
+	}
+	if err := runner.remindTracking(ctx, setup, now); err != nil {
 		return delivered, err
 	}
 	if runner.AutoAsk != nil {
@@ -360,6 +365,10 @@ func (runner *AdviceRunner) analyzeBatch(ctx context.Context, batch domain.Advic
 	if ownChatOnly {
 		parsed.OwnChatDraft = domain.OwnChatDraftValue
 	}
+	if parsed.Kind == domain.KindTrack && parsed.Tracking != nil {
+		started := parsed.Tracking.Started(now, runner.counterparts(ctx, batch, nil))
+		parsed.Tracking = &started
+	}
 	encoded, err := parsed.JSON()
 	if err != nil {
 		return runner.failAnalysis(ctx, batch.ID, err)
@@ -495,6 +504,15 @@ func (runner *AdviceRunner) deliverBatch(ctx context.Context, setup adviceSetup,
 	}
 	recorded, err := runner.Repo.RecordDeliverySuccess(ctx, batch.ID, messageID, runner.Now())
 	runner.Reminders.Record(ctx, reminder.Advice, []string{reminder.AdviceSubject(batch.ID)}, runner.Now())
+	if err == nil && recorded && suggestion.Kind == domain.KindTrack && suggestion.Tracking != nil {
+		since, known := suggestion.Tracking.SinceTime()
+		if !known {
+			since = now
+		}
+		if _, err := runner.Repo.SetTrackRemind(ctx, batch.ID, suggestion.Tracking.FirstRemind(since), runner.Now()); err != nil {
+			slog.WarnContext(ctx, "inbox advice tracking reminder could not be set", "batch", batch.ID, "error", err)
+		}
+	}
 	return recorded, err
 }
 

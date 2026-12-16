@@ -150,6 +150,8 @@ func (console *Console) registerInboxRoutes(router fiber.Router, sendGuards ...f
 	router.Post("/inbox/advice/:id/session/reset", handler.EmptyHandler(console.inbox.ResetSession))
 	router.Post("/inbox/advice/:id/memo", handler.EmptyHandler(console.inbox.SaveMemo))
 	router.Post("/inbox/advice/:id/kind", handler.EmptyHandler(console.inbox.SetKind))
+	router.Post("/inbox/advice/:id/tracking", handler.EmptyHandler(console.inbox.SaveTracking))
+	router.Post("/inbox/advice/:id/nudge", handler.EmptyHandler(console.inbox.Nudge))
 	router.Get("/inbox/advice/:id/related", handler.EmptyHandler(console.inbox.Related))
 }
 

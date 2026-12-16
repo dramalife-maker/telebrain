@@ -124,6 +124,8 @@ func Test_MiniApp_RoutesAreExactlyTheAllowlist(t *testing.T) {
 		"POST /mini/api/inbox/advice/:id/restore",
 		"POST /mini/api/inbox/advice/:id/memo",
 		"POST /mini/api/inbox/advice/:id/kind",
+		"POST /mini/api/inbox/advice/:id/nudge",
+		"POST /mini/api/inbox/advice/:id/tracking",
 		"POST /mini/api/inbox/advice/:id/messages",
 		"POST /mini/api/inbox/advice/:id/proposal/adopt",
 		"POST /mini/api/inbox/advice/:id/proposal/discard",

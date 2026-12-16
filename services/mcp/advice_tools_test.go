@@ -132,7 +132,7 @@ func Test_AdviceTools_ProposeMemoAndKind(t *testing.T) {
 	}{
 		{memory.ErrTitleTooLong, "錯誤：標題最多 60 字。"},
 		{memory.ErrExpiryFormat, "錯誤：有效期格式錯誤，請用 YYYY-MM-DD。"},
-		{inbox.ErrAdviceKind, "錯誤：kind 只能是 action 或 fyi。"},
+		{inbox.ErrAdviceKind, "錯誤：kind 只能是 action、fyi 或 track。"},
 	} {
 		if got := (&mcp.AdviceTools{Propose: &proposerFake{err: failure.err}}).AdvicePropose(t.Context(), arguments); got != failure.want {
 			t.Errorf("%v: %q, want %q", failure.err, got, failure.want)

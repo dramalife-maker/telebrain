@@ -48,6 +48,9 @@ func sourceLabel(batch AdviceBatch) string {
 // informationalLabel starts the notification of an advice of kind fyi.
 const informationalLabel = "【知會】"
 
+// trackingLabel starts the notification of an advice of kind track.
+const trackingLabel = "【追蹤】"
+
 // FormatInboxAdviceNotification is the home notification of an advice, at most maxLen runes. A text that is too long
 // keeps its header and footer and has its body cut and followed by " [TRUNCATED]"; when header and footer alone do not
 // fit, the first maxLen runes of the whole text.
@@ -71,14 +74,21 @@ func FormatInboxAdviceNotification(batch AdviceBatch, suggestion AdviceAnalysisR
 		first += " " + title
 	}
 	header := fmt.Sprintf("%s\n來源：%s\n\n", first, sourceLabel(batch))
-	if suggestion.Kind == KindFYI {
+	tracking := ""
+	switch suggestion.Kind {
+	case KindFYI:
 		header = informationalLabel + header
+	case KindTrack:
+		header = trackingLabel + header
+		if suggestion.Tracking != nil {
+			tracking = suggestion.Tracking.NoticeLines()
+		}
 	}
 	nextStep := ""
 	if !blank(suggestion.NextStep) {
 		nextStep = "\n\n下一步建議：" + suggestion.NextStep
 	}
-	body := "摘要：" + suggestion.Summary + nextStep + questions + draft
+	body := "摘要：" + suggestion.Summary + tracking + nextStep + questions + draft
 	full := header + body + noticeFooter
 	if runeCount(full) <= maxLen {
 		return full

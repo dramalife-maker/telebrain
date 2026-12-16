@@ -112,11 +112,11 @@ func Test_BuildAdvicePrompt_DescribesInformationalResults(t *testing.T) {
 	prompt := inbox.BuildAdvicePrompt("snapshot", nil, nil)
 
 	for _, want := range []string{
-		"\"kind\": \"action\" | \"fyi\",\n",
+		"\"kind\": \"action\" | \"fyi\" | \"track\",\n",
 		"\"memo\": {\"title\": \"one sentence stating the point\", \"content\": \"what to remember\", \"tag\": \"project or topic, or null\", \"expires_at\": \"YYYY-MM-DD, or null\"},\n",
 		"- Information shared with the owner (mentioning or addressing the owner) that needs no response or action is a \"suggest\" of kind \"fyi\".",
 		"- For kind \"fyi\", summary and memo (title and content) must be non-empty; next_step may be \"\", questions [] and reply_draft null.",
-		"- For \"skip\" and \"duplicate\", set memo to null.",
+		"- For \"skip\" and \"duplicate\", set memo and tracking to null.",
 		"memo.title must be at most 60 characters, memo.content at most 1200 and memo.tag at most 30.",
 	} {
 		if !strings.Contains(prompt, want) {

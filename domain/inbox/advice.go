@@ -60,8 +60,10 @@ type AdviceBatch struct {
 	// owner last changed the kind of the advice or adopted or kept a proposal.
 	AutoAskFingerprint *string
 	OwnerActedAt       *time.Time
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
+	// TrackNextRemindAt is the next reminder of the advice, read only while it is open and of kind track.
+	TrackNextRemindAt *time.Time
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
 	// PhotoPaths are the files of the photos the advice holds. They are no column: only the advice a discussion turn is
 	// given carries them.
 	PhotoPaths []string

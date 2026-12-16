@@ -38,7 +38,7 @@ func newProposeFixture(t *testing.T) *proposeFixture {
 	return &proposeFixture{
 		t: t, ctx: ctx, advice: advice, id: sentWithQuestions(ctx, t, advice), notices: notices,
 		propose: command.NewProposeAdvice(advice, adviceClock),
-		adopt:   command.NewAdoptAdviceDraft(advice, notices, adviceClock),
+		adopt:   command.NewAdoptAdviceDraft(advice, nil, notices, adviceClock),
 		thread:  command.NewGetAdviceThread(advice, &portFake{}),
 	}
 }

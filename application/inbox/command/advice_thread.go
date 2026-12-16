@@ -32,7 +32,7 @@ type ProposeAdviceInput struct {
 	NextStep  *string
 	Questions *[]string
 	Answers   []QuestionAnswer
-	// Memo replaces the whole memo of the advice; Kind is action or fyi.
+	// Memo replaces the whole memo of the advice; Kind is action, fyi or track.
 	Memo *inbox.AdviceMemo
 	Kind *inbox.AdviceKind
 }
@@ -218,16 +218,18 @@ type AdviceNotices interface {
 // delivered notice.
 type AdoptAdviceDraft struct {
 	advice  inbox.AdviceRepository
+	records inbox.RecordFinder
 	notices AdviceNotices
 	now     func() time.Time
 }
 
 // NewAdoptAdviceDraft creates the command.
-func NewAdoptAdviceDraft(advice inbox.AdviceRepository, notices AdviceNotices, now func() time.Time) *AdoptAdviceDraft {
-	return &AdoptAdviceDraft{advice: advice, notices: notices, now: now}
+func NewAdoptAdviceDraft(advice inbox.AdviceRepository, records inbox.RecordFinder, notices AdviceNotices, now func() time.Time) *AdoptAdviceDraft {
+	return &AdoptAdviceDraft{advice: advice, records: records, notices: notices, now: now}
 }
 
-// Handle adopts the proposal; fields it does not carry stay as they currently are. The errors are
+// Handle adopts the proposal; fields it does not carry stay as they currently are. A proposed kind track makes an open
+// advice tracked as SetAdviceKind does. The errors are
 // inbox.ErrAdviceNotFound, *inbox.NotSentError, inbox.ErrNoProposal, inbox.ErrProposalFormat,
 // inbox.ErrProposalNoDraft (a proposal without any field) and database errors.
 func (command *AdoptAdviceDraft) Handle(ctx context.Context, id int64) error {
@@ -248,6 +250,10 @@ func (command *AdoptAdviceDraft) Handle(ctx context.Context, id int64) error {
 	if !proposal.HasContent() {
 		return inbox.ErrProposalNoDraft
 	}
+	track := proposal.Kind != nil && *proposal.Kind == inbox.KindTrack
+	if track {
+		proposal.Kind = nil
+	}
 	result := map[string]any{}
 	if batch.ResultJSON != nil {
 		_ = json.Unmarshal([]byte(*batch.ResultJSON), &result)
@@ -267,8 +273,27 @@ func (command *AdoptAdviceDraft) Handle(ctx context.Context, id int64) error {
 		return inbox.ErrNoProposal
 	}
 	// an ended advice keeps the notice that says so
+	if batch.DismissedAt != nil || batch.ResolvedAt != nil {
+		return nil
+	}
+	if track {
+		adopted, err := command.advice.Get(ctx, id)
+		if err != nil {
+			return err
+		}
+		if err := startTracking(ctx, command.advice, command.records, adopted, command.now()); err != nil {
+			return err
+		}
+		if batch, err = command.advice.Get(ctx, id); err != nil {
+			return err
+		}
+		encoded = ""
+		if batch.ResultJSON != nil {
+			encoded = *batch.ResultJSON
+		}
+	}
 	var suggestion inbox.AdviceAnalysisResult
-	if batch.DismissedAt == nil && batch.ResolvedAt == nil && json.Unmarshal([]byte(encoded), &suggestion) == nil {
+	if json.Unmarshal([]byte(encoded), &suggestion) == nil {
 		command.notices.RewriteNotice(context.WithoutCancel(ctx), batch, suggestion)
 	}
 	return nil

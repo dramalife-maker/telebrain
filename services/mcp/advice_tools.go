@@ -208,7 +208,7 @@ func adviceFailure(id int64, err error) string {
 		return fmt.Sprintf("錯誤：找不到建議 %s。", entityref.Format(entityref.Advice, id))
 	}
 	if errors.Is(err, inbox.ErrAdviceKind) {
-		return "錯誤：kind 只能是 action 或 fyi。"
+		return "錯誤：kind 只能是 action、fyi 或 track。"
 	}
 	if text, isRefusal := memory.FailureText(err, "memory_remove"); isRefusal {
 		return text
