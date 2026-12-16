@@ -8,3 +8,6 @@ func (manager *Manager) SetRestartForTest(restart func(context.Context) error) {
 	defer manager.mutex.Unlock()
 	manager.restart = restart
 }
+
+// ReleasePublicKeyForTest is the release public key written in the source.
+const ReleasePublicKeyForTest = releasePublicKey

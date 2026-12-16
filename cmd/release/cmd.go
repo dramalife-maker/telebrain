@@ -54,7 +54,7 @@ var signCommand = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		pinned, err := selfupdate.ReleaseKey()
+		pinned, err := selfupdate.PinnedKey()
 		if err != nil {
 			return err
 		}

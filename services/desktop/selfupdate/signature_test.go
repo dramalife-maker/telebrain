@@ -121,3 +121,6 @@ func Test_ReleaseKey_Parses(t *testing.T) {
 		}
 	}
 }
+
+// base64Key is the public key as the release key setting writes it.
+func base64Key(key ed25519.PublicKey) string { return base64.StdEncoding.EncodeToString(key) }

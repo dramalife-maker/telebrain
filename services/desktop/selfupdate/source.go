@@ -43,6 +43,8 @@ type Source struct {
 	BaseURL string
 	// PublicKey is the key whose signature the executable of a release must carry; nil accepts its checksum alone.
 	PublicKey ed25519.PublicKey
+	// Err, when set, refuses the source; it is how a source says that the key it was asked for cannot be read.
+	Err error
 }
 
 // releases is the GitHub provider of the updater that counts only a stable release with a verifiable executable, and
@@ -63,6 +65,9 @@ type releases struct {
 }
 
 func newReleases(source Source, progress func(written, total int64), failed func()) (*releases, error) {
+	if source.Err != nil {
+		return nil, source.Err
+	}
 	if source.Repository == "" {
 		source.Repository = Repository
 	}

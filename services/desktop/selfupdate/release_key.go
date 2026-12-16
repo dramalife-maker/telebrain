@@ -2,8 +2,9 @@ package selfupdate
 
 import "crypto/ed25519"
 
-// releasePublicKey is the base64 public key whose signature a release must carry; blank accepts a release with only
-// its checksum. `telebrain release keygen` writes a key pair and prints this value.
+// releasePublicKey is the base64 public key whose signature a release must carry. It is never blank: the default
+// source of a build without the updatetest tag carries it. `telebrain release keygen` writes a key pair and prints
+// this value.
 const releasePublicKey = "LiWXTjJJnDPUC4Bw2u/MfuU7utvilVw+svAAknrTqLA="
 
 // ReleaseKey is the public key of releasePublicKey, nil when it is blank.
