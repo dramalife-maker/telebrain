@@ -1,0 +1,39 @@
+## 0. 前置
+
+- [ ] 0.1 PR #19（`ai-usage-page`）合併後才開始實作；本分支先 rebase 到合併後的 main。
+
+## 1. 資料與領域
+
+- [ ] 1.1 落實「Studio records」：`domain/studio` 的工作室、session、事件型別與欄位限制；`ST-` id 前綴。驗證：名稱長度、重複名稱、狀態值的表格測試。
+- [ ] 1.2 [after: 1.1] migration 建 `studios`、`studio_sessions`、`studio_events`；`database/repository` 的 repository。驗證：暫存資料庫的 repository 測試。
+- [ ] 1.3 [after: 1.1] `services/agenthome` 建工作室資料夾 `<agent home>/studios/<id>/`。驗證：建立工作室後資料夾存在的測試。
+- [ ] 1.4 [after: 1.3] 實測 claude-code 開在工作室資料夾時會載入 `.claude/skills/<名稱>/SKILL.md`；沒有就改在 `SystemPrompt` 指出 skill 位置，並更新 design。驗證：本機用 claude-code 開一次窗口，看 skill 是否列出。
+
+## 2. Session 與工具
+
+- [ ] 2.1 [after: 1.2] 落實「Assigning a task opens a fresh window」：`services/studio` 指派、開窗口、開場 prompt、`assigned`／`started` 事件。驗證：假 agent 的服務測試。
+- [ ] 2.2 [after: 2.1] 落實「Studio tools by role」：`RunRegistry.BeginStudioWindow`／`BeginStudioWorker`，工具依角色授權，結束即撤銷。驗證：`services/mcp` 測試（worker 呼叫 spawn、窗口呼叫 send_message 都被拒）。
+- [ ] 2.3 [after: 2.2] 落實「Window opens workers」：`studio_spawn` 與模型、強度檢查（`ModelLister.ReadModels("claude-code")`）。驗證：允許與拒絕的表格測試。
+- [ ] 2.4 [after: 2.3] 落實「Worker events reach the window by push」：自動事件、`studio_event`、窗口佇列與不可信區塊。驗證：忙碌時事件依序送達的測試。
+- [ ] 2.5 [after: 2.4] 落實「Window report goes to the coordinator」：`studio_report` 驗證、`report` 事件、結束窗口、送進 home session、重送與 `delivered_at`。驗證：超長欄位被拒、送不出去後重送的測試。
+
+## 3. 停止、上限與清理
+
+- [ ] 3.1 [after: 2.2] 落實「Owner stops a studio session」：停止 API、取消、關閉、撤銷 token、通知窗口。驗證：服務測試。
+- [ ] 3.2 [after: 2.3] 落實「Studio limits」：全部 2 個 session、每工作室 1 個 worker、60 分鐘逾時。驗證：第三個被拒、第二個 worker 被拒、逾時處理的測試（假時鐘）。
+- [ ] 3.3 [after: 1.2] 落實「Studio events are kept for 90 days」。驗證：清理測試。
+- [ ] 3.4 [after: 0.1, 2.1] 落實「Studio turns are recorded as usage」：RunKind `studio_window`、`studio_worker`、`studio_result` 帶工作室 id 與名稱；用量頁顯示用途名稱。驗證：`ai_runs` 寫入測試。
+
+## 4. API 與控制台
+
+- [ ] 4.1 [after: 2.1, 3.1] `/api/studios` 路由：清單、新增、指派、回報已讀、停止；Origin 檢查照其他寫入路由。驗證：`controllers` 測試與契約測試。
+- [ ] 4.2 [after: 4.1] 落實「Studios tool in the control panel」與「Top navigation bar」：`views/js/studios/`、SSE topic `studios`、URL 狀態。驗證：`scripts/test-views.cjs`。
+
+## 5. 驗證與文件
+
+- [ ] 5.1 [after: 2.5, 3.2] 契約測試（假 agent）：指派 → 窗口 spawn → worker done → 窗口 report → 資料庫有回報、home session 收到一則不可信區塊。
+- [ ] 5.2 [after: 3.1] 契約測試：停止後 session 被取消、token 失效、事件 `stopped`。
+- [ ] 5.3 [after: 3.2] 契約測試：第三個 session 被上限擋下。
+- [ ] 5.4 [after: 4.2] 新檔 `docs/subsystems/studios.md` 與 `AGENTS.md` 表格一列；`CHANGELOG.md` `[Unreleased]` 白話說明。
+- [ ] 5.5 [after: 5.4] `make test`、`make linter` 全綠；Windows 上跑契約測試。
+- [ ] 5.6 [after: 5.5] 擁有者實際跑一次：讓工作室整理某個專案的 TODO 清單，看回報在 500 字內、控制台狀態跟著變。
