@@ -72,7 +72,7 @@ func (current *turn) handle(line []byte) {
 	case "turn.completed":
 		current.completed = true
 		if usage := event.Usage; usage != nil {
-			current.usage = &domain.Usage{InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, CacheReadTokens: usage.CachedInputTokens}
+			current.usage = &domain.Usage{InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, CacheReadTokens: usage.CachedInputTokens, InputIncludesCache: true}
 		}
 	case "turn.failed":
 		if event.Error != nil {

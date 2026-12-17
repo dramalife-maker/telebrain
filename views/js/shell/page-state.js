@@ -4,6 +4,7 @@ const TOOL_DISPLAY_NAMES = {
   inbox: '收件匣',
   schedule: '自動化',
   data: '情境',
+  usage: '用量',
   settings: '設定',
 };
 

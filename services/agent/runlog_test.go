@@ -64,6 +64,13 @@ func (session *loggedImageFakeSession) PromptWithImages(ctx context.Context, tex
 // captureRunLines is the "ai run" lines written while act runs; it swaps the default logger, so no parallel tests.
 func captureRunLines(t *testing.T, act func()) []map[string]any {
 	t.Helper()
+	return captureLines(t, "ai run", act)
+}
+
+// captureLines is the lines with message written while act runs, every line when message is empty; it swaps the default
+// logger, so no parallel tests.
+func captureLines(t *testing.T, message string, act func()) []map[string]any {
+	t.Helper()
 	var buffer bytes.Buffer
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&buffer, nil)))
@@ -72,7 +79,7 @@ func captureRunLines(t *testing.T, act func()) []map[string]any {
 	var lines []map[string]any
 	for _, line := range strings.Split(strings.TrimSpace(buffer.String()), "\n") {
 		var decoded map[string]any
-		if json.Unmarshal([]byte(line), &decoded) == nil && decoded["msg"] == "ai run" {
+		if json.Unmarshal([]byte(line), &decoded) == nil && (message == "" || decoded["msg"] == message) {
 			lines = append(lines, decoded)
 		}
 	}
@@ -106,7 +113,7 @@ func Test_Logged_WritesOneLineForEveryTurn_Table(t *testing.T) {
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
-			session, err := agent.Logged(test.fake, "worker").Open(t.Context(), domain.OpenOptions{Model: &model, Effort: &effort})
+			session, err := agent.Logged(test.fake, "worker", nil).Open(t.Context(), domain.OpenOptions{Model: &model, Effort: &effort})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -147,7 +154,7 @@ func Test_Logged_WritesOneLineForEveryTurn_Table(t *testing.T) {
 //	  Then 前兩個各一行 kind=unknown、model=default；開不起來的沒有行
 func Test_Logged_DefaultsImagesAndOpenFailure(t *testing.T) {
 	fake := &loggedImageFake{}
-	backend := agent.Logged(fake, "worker")
+	backend := agent.Logged(fake, "worker", nil)
 	session, err := backend.Resume(t.Context(), "id", domain.OpenOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -160,7 +167,7 @@ func Test_Logged_DefaultsImagesAndOpenFailure(t *testing.T) {
 	lines := captureRunLines(t, func() {
 		_, _ = images.Prompt(t.Context(), "a")
 		_, _ = images.PromptWithImages(t.Context(), "b", []string{"x.png"})
-		_, _ = agent.Logged(&loggedFake{openErr: errors.New("no cli")}, "worker").Open(t.Context(), domain.OpenOptions{})
+		_, _ = agent.Logged(&loggedFake{openErr: errors.New("no cli")}, "worker", nil).Open(t.Context(), domain.OpenOptions{})
 	})
 
 	if len(lines) != 2 {
@@ -180,8 +187,8 @@ func Test_Logged_DefaultsImagesAndOpenFailure(t *testing.T) {
 //	  When 用 RequireGated 與 RequireAnalysis 檢查包上後的 backend
 //	  Then 結果與原 backend 相同
 func Test_Logged_KeepsTheGateAnswers(t *testing.T) {
-	gated := domain.Resolved{Backend: agent.Logged(&loggedFake{gated: true}, "a")}
-	open := domain.Resolved{Backend: agent.Logged(&loggedFake{}, "a")}
+	gated := domain.Resolved{Backend: agent.Logged(&loggedFake{gated: true}, "a", nil)}
+	open := domain.Resolved{Backend: agent.Logged(&loggedFake{}, "a", nil)}
 
 	if domain.RequireGated("a", gated) != nil || domain.RequireAnalysis("a", gated) != nil || !domain.AsksBeforeEveryTool(gated) {
 		t.Fatal("a gated backend lost its answers")

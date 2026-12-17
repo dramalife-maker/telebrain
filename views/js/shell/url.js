@@ -13,7 +13,7 @@ function resolveView(name, section) {
     session: ['data', 'sessions'], template: ['schedule', null],
   };
   if (Object.hasOwn(legacy, name)) [name, section] = legacy[name];
-  if (!['overview', 'calendar', 'inbox', 'schedule', 'data', 'settings'].includes(name)) {
+  if (!['overview', 'calendar', 'inbox', 'schedule', 'data', 'usage', 'settings'].includes(name)) {
     name = location.pathname.endsWith('/settings') ? 'settings' : 'overview';
   }
   if (name === 'inbox') {
@@ -21,6 +21,7 @@ function resolveView(name, section) {
     return { tool: name, section: sec };
   }
   if (name === 'data') return { tool: name, section: resolveDataSection(section) };
+  if (name === 'usage') return { tool: name, section: ['today', '7d', '30d'].includes(section) ? section : '7d' };
   if (name === 'schedule') {
     const sec = (section && /^(\d+|followups|sync|heartbeat)$/.test(String(section))) ? String(section) : null;
     return { tool: name, section: sec };
@@ -40,6 +41,7 @@ function writeView() {
   const url = new URL(location.href);
   url.searchParams.set('view', activeTool);
   let section = activeTool === 'data' ? dataSection
+    : activeTool === 'usage' ? usageRange
     : activeTool === 'settings' ? settingsSection
     : (activeTool === 'schedule' && automationSection !== 'schedule' ? automationSection
     : (activeTool === 'schedule' && selectedScheduleId != null ? String(selectedScheduleId)

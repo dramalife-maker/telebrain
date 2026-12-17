@@ -92,6 +92,8 @@ function showTool(name, section) {
     }
   } else if (name === 'data') {
     showDataSection(resolved.section);
+  } else if (name === 'usage') {
+    showUsageRange(resolved.section);
   } else if (name === 'settings') {
     if (savedBaseline === null) {
       withToolLoading('settings', () => load()).catch(err => toolLoadFailure('settings', err));

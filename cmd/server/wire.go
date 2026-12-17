@@ -47,6 +47,7 @@ import (
 	todosyncquery "telebrain/application/todosync/query"
 	todotypecommand "telebrain/application/todotype/command"
 	todotypequery "telebrain/application/todotype/query"
+	usagequery "telebrain/application/usage/query"
 	userclientcommand "telebrain/application/userclient/command"
 	userclientquery "telebrain/application/userclient/query"
 	brainctrl "telebrain/controllers/brain"
@@ -67,6 +68,7 @@ import (
 	todoctrl "telebrain/controllers/todo"
 	todosyncctrl "telebrain/controllers/todosync"
 	todotypectrl "telebrain/controllers/todotype"
+	usagectrl "telebrain/controllers/usage"
 	userclientctrl "telebrain/controllers/userclient"
 	"telebrain/database/repository"
 	domainagent "telebrain/domain/agent"
@@ -89,6 +91,7 @@ import (
 	settingsdomain "telebrain/domain/settings"
 	tododomain "telebrain/domain/todo"
 	todosyncdomain "telebrain/domain/todosync"
+	usagedomain "telebrain/domain/usage"
 	userclientdomain "telebrain/domain/userclient"
 	"telebrain/environment"
 	"telebrain/routers"
@@ -106,6 +109,7 @@ import (
 	"telebrain/services/supervisor"
 	"telebrain/services/telegram"
 	todosyncservice "telebrain/services/todosync"
+	usageservice "telebrain/services/usage"
 	userclientservice "telebrain/services/userclient"
 
 	"github.com/google/wire"
@@ -160,6 +164,11 @@ var (
 		wire.Bind(new(projectdomain.Repository), new(*repository.ProjectRepository)),
 		repository.NewSessionRepository,
 		wire.Bind(new(session.Repository), new(*repository.SessionRepository)),
+		repository.NewAIRunRepository,
+		wire.Bind(new(usagedomain.Repository), new(*repository.AIRunRepository)),
+		usageservice.NewWriter,
+		wire.Bind(new(usagedomain.Recorder), new(*usageservice.Writer)),
+		usageservice.NewPruner,
 	)
 
 	// MemorySet provides the long-term memory use cases and their controller.
@@ -539,6 +548,8 @@ var (
 		mcpclientquery.NewListClients,
 		provideManageMCPClients,
 		mcpclientctrl.NewController,
+		usagequery.NewGetUsage,
+		usagectrl.NewController,
 		provideConsoleExtras,
 	)
 

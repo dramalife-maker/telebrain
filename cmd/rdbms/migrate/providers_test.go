@@ -257,7 +257,7 @@ func Test_Migrate_GroupsAgentsIntoProviders_KeepsEveryCommandLine(t *testing.T) 
 	if err != nil || loaded.State != settingsdomain.LoadStateLoaded || len(loaded.Config.Agents) != len(legacyAgents) {
 		t.Fatalf("Load = %+v %v", loaded, err)
 	}
-	resolver := agentservice.NewResolver(settings)
+	resolver := agentservice.NewResolver(settings, nil)
 	for _, want := range legacyAgents {
 		agent := loaded.Config.Agents[want.name]
 		provider, found := loaded.Config.Provider(agent.ProviderID)
