@@ -83,7 +83,7 @@ Non-Goals：見 proposal。
 
 ### 用量 API
 
-`GET /api/usage?range=today|7d|30d`（沒給或不認得就是 `7d`），時區用 `scheduler.timezone`：
+`GET /api/usage?range=today|7d|30d`（沒給或不認得就是 `7d`），一律用台灣時間（UTC+8）：
 
 - `today`：今天 00:00 到現在；`7d`：今天加前 6 天；`30d`：今天加前 29 天。
 - 回應：
@@ -114,7 +114,7 @@ Non-Goals：見 proposal。
 - `first_recorded_at` 是整張表最早一筆的時間（沒有紀錄時 `null`），畫面用它說明從什麼時候開始記。
 - `by_source` 依 `runs` 由多到少；`key` 是 `kind`，排程是 `schedule:<id>`。排程的 `label` 用該排程在期間內最新一筆的 `schedule_title`。
 - `series`：`today` 每小時一格（`bucket` 是 `HH:00`），從 `00:00` 列到現在這一小時；其餘每天一格（`YYYY-MM-DD`），列到今天。沒有呼叫的格子也列出、數字為 0。
-- 期間與分格都先把 `ended_at` 換成 `scheduler.timezone` 的時間再算，不直接切存的字串。
+- 期間與分格都先把 `ended_at` 換成台灣時間再算，不直接切存的字串。
 - `avg_duration_ms` 只平均成功的回合（`ok = 1`），失敗與逾時不算；沒有成功的回合時是 `null`。
 - `by_backend` 依 `runs` 由多到少。
 
