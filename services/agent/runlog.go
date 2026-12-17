@@ -18,9 +18,10 @@ const runLogMessage = "ai run"
 // Logged returns backend whose sessions write one Info line when a turn ends, in success, failure or time-out: the kind
 // of domain.RunKindOf(ctx), agentName, the model and effort the session was opened with, the duration, ok and the token
 // counts the backend reports. The line carries no prompt, answer or chat. Each turn is also given to recorder as a
-// usage.Run with the tool calls the backend streamed during it and, for a schedule turn, domain.ScheduleRefOf(ctx), on a
-// context that ignores the turn's cancellation; a recorder error is a Warn line and never fails the turn. A nil recorder stores nothing. The returned backend answers the
-// questions domain.RequireGated and domain.RequireAnalysis ask as backend does.
+// usage.Run with the tool calls the backend streamed during it (those streamed before the turn, as a resumed session
+// replays its history, do not count) and, for a schedule turn, domain.ScheduleRefOf(ctx), on a context that ignores the
+// turn's cancellation; a recorder error is a Warn line and never fails the turn. A nil recorder stores nothing. The
+// returned backend answers the questions domain.RequireGated and domain.RequireAnalysis ask as backend does.
 func Logged(backend domain.Backend, agentName string, recorder usage.Recorder) domain.Backend {
 	return &loggedBackend{backend: backend, agent: agentName, recorder: recorder}
 }
@@ -110,6 +111,7 @@ type loggedSession struct {
 
 // Prompt implements domain.Session.
 func (logged *loggedSession) Prompt(ctx context.Context, text string) (domain.Finished, error) {
+	logged.tools.Store(0)
 	started := time.Now()
 	finished, err := logged.Session.Prompt(ctx, text)
 	logged.record(ctx, started, finished, err)
@@ -169,6 +171,7 @@ var _ domain.ImageSession = (*loggedImageSession)(nil)
 
 // PromptWithImages implements domain.ImageSession.
 func (logged *loggedImageSession) PromptWithImages(ctx context.Context, text string, images []string) (domain.Finished, error) {
+	logged.tools.Store(0)
 	started := time.Now()
 	finished, err := logged.images.PromptWithImages(ctx, text, images)
 	logged.record(ctx, started, finished, err)

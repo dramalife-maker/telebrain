@@ -25,9 +25,10 @@
 
 ## 5. 合併前修正
 
-- [ ] 5.1 沒有選到用量時 `#view-usage` 不佔版面。驗證：「Usage takes no space on other tools」逐一檢查其他六個工具；`scripts/test-views.cjs` 既有的月曆格高測試恢復綠燈，不改該測試。
-- [ ] 5.2 工具計數在每回合開始時歸零。驗證：「Replayed tool calls are not counted」，`Resume` 期間送出工具事件的假後端測試。
-- [ ] 5.3 migration 1797800000 拿掉 `(kind, ended_at)` 索引（尚未部署，直接改原檔）。驗證：migration 測試確認只有 `ended_at` 索引。
-- [ ] 5.4 390px 寬的用途欄與長條圖標籤。驗證：「Labels at phone width」與用途欄寬度的畫面測試。
-- [ ] 5.5 後端回報負數 token 時該欄當作沒回報，其他欄照存。驗證：`NormalizedUsage` 表格測試。
-- [ ] 5.6 [after: 5.1, 5.2, 5.3, 5.4, 5.5] `docs/subsystems/foundation.md` 同步；`make test`、`make linter`、`test-views`、契約測試全綠。
+- [x] 5.1 沒有選到用量時 `#view-usage` 不佔版面。驗證：「Usage takes no space on other tools」逐一檢查其他六個工具；`scripts/test-views.cjs` 既有的月曆格高測試恢復綠燈，不改該測試。
+- [x] 5.2 工具計數在每回合開始時歸零。驗證：「Replayed tool calls are not counted」，`Resume` 期間送出工具事件的假後端測試。
+- [x] 5.3 migration 1797800000 拿掉 `(kind, ended_at)` 索引（尚未部署，直接改原檔）。驗證：migration 測試確認只有 `ended_at` 索引。
+- [x] 5.4 390px 寬的用途欄與長條圖標籤。驗證：「Labels at phone width」與用途欄寬度的畫面測試。
+- [x] 5.5 後端回報負數 token 時該欄當作沒回報，其他欄照存。驗證：`NormalizedUsage` 表格測試。
+- [x] 5.6 [after: 5.1, 5.2, 5.3, 5.4, 5.5] `docs/subsystems/foundation.md` 同步；`make test`、`make linter`、`test-views`、契約測試全綠。
+- [x] 5.7 token 卡片加「其中快取讀取 n」一行（擁有者 2026-12-17 決定）。驗證：「Token card names the cache reads」，含 390px 寬不溢出。

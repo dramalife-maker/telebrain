@@ -156,3 +156,58 @@ func Test_Logged_StoreFailureNeverFailsTheTurn(t *testing.T) {
 		t.Errorf("no recorder: %v", err)
 	}
 }
+
+// replayFake is toolFake whose Resume replays replayed tool starts to the sink, as session/load does with history.
+type replayFake struct {
+	toolFake
+	replayed int
+	images   bool
+}
+
+func (fake *replayFake) Resume(ctx context.Context, id string, options domain.OpenOptions) (domain.Session, error) {
+	for range fake.replayed {
+		options.OnEvent(domain.Event{Kind: domain.EventTool, ToolTitle: "old"})
+	}
+	session, err := fake.Open(ctx, options)
+	if err != nil || !fake.images {
+		return session, err
+	}
+	return &imageFakeSession{session.(*toolFakeSession)}, nil
+}
+
+type imageFakeSession struct{ *toolFakeSession }
+
+func (session *imageFakeSession) PromptWithImages(ctx context.Context, text string, _ []string) (domain.Finished, error) {
+	return session.Prompt(ctx, text)
+}
+
+// Feature: AI 用量
+//
+//	Scenario: 接回對話時重播的工具呼叫不算進第一回合
+//	  Given 接回時重播 5 次工具呼叫的後端，文字回合與帶圖片的回合
+//	  When 接回後第一回合用 1 次工具
+//	  Then 那一筆工具次數是 1
+//
+// spectra-scenario: ai-usage / Replayed tool calls are not counted
+func Test_Logged_DoesNotCountReplayedTools(t *testing.T) {
+	for name, images := range map[string]bool{"text": false, "images": true} {
+		t.Run(name, func(t *testing.T) {
+			recorder := &recorderFake{}
+			fake := &replayFake{toolFake: toolFake{tools: 1}, replayed: 5, images: images}
+			session, err := agent.Logged(fake, "cursor", recorder).Resume(t.Context(), "s", domain.OpenOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if imageSession, ok := session.(domain.ImageSession); ok && images {
+				_, _ = imageSession.PromptWithImages(t.Context(), "a", nil)
+			} else {
+				_, _ = session.Prompt(t.Context(), "a")
+			}
+
+			if len(recorder.runs) != 1 || recorder.runs[0].ToolCalls != 1 {
+				t.Fatalf("runs %+v", recorder.runs)
+			}
+		})
+	}
+}

@@ -41,18 +41,26 @@ func (run Run) Tokens() Tokens {
 	return tokens
 }
 
-// NormalizedUsage is the token counts of usage as a Run stores them: the cache-read tokens are taken out of an input
-// that includes them, never below 0.
+// NormalizedUsage is the token counts of usage as a Run stores them: a negative count reads as not reported, and the
+// cache-read tokens are taken out of an input that includes them, never below 0.
 func NormalizedUsage(usage *agentdomain.Usage) (input, output, cacheRead, cacheWrite *int64) {
 	if usage == nil {
 		return nil, nil, nil, nil
 	}
-	input = usage.InputTokens
-	if usage.InputIncludesCache && usage.InputTokens != nil && usage.CacheReadTokens != nil {
-		uncached := max(*usage.InputTokens-*usage.CacheReadTokens, 0)
+	input, cacheRead = countOf(usage.InputTokens), countOf(usage.CacheReadTokens)
+	if usage.InputIncludesCache && input != nil && cacheRead != nil {
+		uncached := max(*input-*cacheRead, 0)
 		input = &uncached
 	}
-	return input, usage.OutputTokens, usage.CacheReadTokens, usage.CacheWriteTokens
+	return input, countOf(usage.OutputTokens), cacheRead, countOf(usage.CacheWriteTokens)
+}
+
+// countOf is count, nil for a negative one.
+func countOf(count *int64) *int64 {
+	if count == nil || *count < 0 {
+		return nil
+	}
+	return count
 }
 
 // Recorder stores the run of every AI turn.

@@ -39,7 +39,6 @@ func (*Migrate1797800000) Up(db *gorm.DB) error {
 				tool_calls INTEGER NOT NULL DEFAULT 0 CHECK (tool_calls >= 0)
 			)`,
 			`CREATE INDEX IF NOT EXISTS idx_ai_runs_ended_at ON ai_runs (ended_at)`,
-			`CREATE INDEX IF NOT EXISTS idx_ai_runs_kind_ended_at ON ai_runs (kind, ended_at)`,
 		} {
 			if err := tx.Exec(statement).Error; err != nil {
 				return fmt.Errorf("create ai_runs: %w", err)

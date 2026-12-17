@@ -196,3 +196,36 @@ func Test_ParseRange_FallsBackToSevenDays(t *testing.T) {
 		t.Errorf("30d start %v", start)
 	}
 }
+
+// Feature: AI 用量
+//
+//	Scenario: 後端回報的負數 token 當作沒回報，其他欄照存
+//	  Given 四個欄位各有一次是負數的回報，Codex 的快取是負數
+//	  When 換成存的口徑
+//	  Then 負數欄是 nil，其他欄原值；快取是負數時 Codex 的輸入原樣
+func Test_NormalizedUsage_ReadsANegativeCountAsUnreported_Table(t *testing.T) {
+	cases := []struct {
+		name  string
+		usage agentdomain.Usage
+		want  [4]*int64
+	}{
+		{"input", agentdomain.Usage{InputTokens: count(-1), OutputTokens: count(2), CacheReadTokens: count(3), CacheWriteTokens: count(4)}, [4]*int64{nil, count(2), count(3), count(4)}},
+		{"output", agentdomain.Usage{InputTokens: count(1), OutputTokens: count(-2), CacheReadTokens: count(3), CacheWriteTokens: count(4)}, [4]*int64{count(1), nil, count(3), count(4)}},
+		{"cache read", agentdomain.Usage{InputTokens: count(1), OutputTokens: count(2), CacheReadTokens: count(-3), CacheWriteTokens: count(4)}, [4]*int64{count(1), count(2), nil, count(4)}},
+		{"cache write", agentdomain.Usage{InputTokens: count(1), OutputTokens: count(2), CacheReadTokens: count(3), CacheWriteTokens: count(-4)}, [4]*int64{count(1), count(2), count(3), nil}},
+		{"codex cache read", agentdomain.Usage{InputTokens: count(10), CacheReadTokens: count(-3), InputIncludesCache: true}, [4]*int64{count(10), nil, nil, nil}},
+		{"codex input", agentdomain.Usage{InputTokens: count(-10), CacheReadTokens: count(3), InputIncludesCache: true}, [4]*int64{nil, nil, count(3), nil}},
+		{"zero", agentdomain.Usage{InputTokens: count(0), OutputTokens: count(0)}, [4]*int64{count(0), count(0), nil, nil}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			input, output, cacheRead, cacheWrite := usage.NormalizedUsage(&tc.usage)
+			for index, got := range []*int64{input, output, cacheRead, cacheWrite} {
+				want := tc.want[index]
+				if (got == nil) != (want == nil) || (got != nil && *got != *want) {
+					t.Errorf("count %d = %v, want %v", index, got, want)
+				}
+			}
+		})
+	}
+}

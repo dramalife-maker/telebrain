@@ -3812,7 +3812,7 @@ button[data-tip-align="start"]:hover::after, button[data-tip-align="start"]:focu
   .external-note { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--pending-bg); color: var(--pending-text); font-size: var(--font-secondary); }
   /* 用量工具：單欄，由上到下是標題與期間、四張卡、依用途、後端與模型、趨勢 */
   #view-usage { flex: 1; padding: 24px 28px; overflow: auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 20px; }
-  #view-usage [hidden] { display: none; }
+  #view-usage[hidden], #view-usage [hidden] { display: none; }
   .usage-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
   .usage-head h1 { margin: 0; font-size: var(--font-column); font-weight: 600; }
   .usage-ranges { display: flex; gap: 4px; }
@@ -3831,6 +3831,8 @@ button[data-tip-align="start"]:hover::after, button[data-tip-align="start"]:focu
   .usage-table th, .usage-table td { padding: 8px 12px; text-align: right; white-space: nowrap; border-top: 1px solid var(--divider); }
   .usage-table thead th { border-top: 0; font-weight: 500; color: var(--subtle); }
   .usage-table th[scope="row"], .usage-table thead th:first-child { text-align: left; font-weight: 400; white-space: normal; }
+  /* 表格儲存格的 min-width 含左右內距 */
+  .usage-table th[scope="row"] { min-width: calc(8em + 24px); }
   .usage-table .usage-unreported { color: var(--subtle); }
   .usage-backends { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-panel); background: var(--surface); }
   .usage-backends li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding: 8px 12px; font-size: var(--font-secondary); }

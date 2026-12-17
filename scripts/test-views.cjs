@@ -7340,6 +7340,115 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: ai-usage / Usage takes no space on other tools
+    await check('usage tool: takes no space while another tool is active', async () => {
+      const { context, page, errors } = await fixture(browser);
+      await page.goto('http://telebrain.test/?view=usage');
+      await page.locator('#usage-empty').waitFor();
+      for (const tool of ['overview', 'calendar', 'inbox', 'schedule', 'data', 'settings']) {
+        await page.locator(`nav.tools [data-tool="${tool}"]`).click();
+        await page.locator(`nav.tools [data-tool="${tool}"][aria-current="page"]`).waitFor();
+        assert.equal(await page.locator('#view-usage').isVisible(), false, `the usage tool shows under ${tool}`);
+      }
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: ai-usage / Labels at phone width
+    await check('usage tool at phone width: the name column stays readable and the bar labels do not overlap', async () => {
+      const series = range => (range === 'today'
+        ? Array.from({ length: 24 }, (_, hour) => ({ bucket: String(hour).padStart(2, '0') + ':00', runs: hour % 7, tokens_total: 1000, unreported_runs: 0 }))
+        : Array.from({ length: 30 }, (_, day) => ({ bucket: new Date(Date.UTC(2026, 10, 18 + day)).toISOString().slice(0, 10), runs: (day * 7) % 23, tokens_total: 5000, unreported_runs: 0 })));
+      const usage = range => ({
+        range, since: '2026-11-18T00:00:00+08:00', first_recorded_at: '2026-11-18T09:00:00+08:00',
+        totals: { runs: 412, failed: 6, tool_calls: 1290, avg_duration_ms: 18400, tokens: { input: 120000, output: 45000, cache_read: 900000, cache_write: 30000, total: 1095000 }, unreported_runs: 37 },
+        by_source: [
+          { key: 'schedule:12', kind: 'schedule', label: '排程 S-12（每天早上整理昨天的收件匣與行事曆重點）', runs: 30, failed: 0, tool_calls: 400, avg_duration_ms: 52000, tokens_total: 210000, unreported_runs: 5 },
+          { key: 'chat', kind: 'chat', label: '主對話', runs: 300, failed: 4, tool_calls: 890, avg_duration_ms: 16000, tokens_total: 885000, unreported_runs: 32 },
+        ],
+        by_backend: [{ agent: 'claude-code', model: 'default', runs: 412, failed: 6, avg_duration_ms: 18400, tokens_total: 1095000, unreported_runs: 37 }],
+        series: series(range),
+      });
+      const { context, page, errors } = await fixture(browser, { usage });
+      // the labels under the bars that can be seen, and whether any two of them overlap
+      const labels = () => page.locator('#usage-chart small').evaluateAll(nodes => {
+        const boxes = nodes.filter(node => getComputedStyle(node).visibility === 'visible').map(node => node.getBoundingClientRect());
+        return { shown: boxes.length, overlapping: boxes.filter((box, index) => index > 0 && box.left < boxes[index - 1].right).length };
+      });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto('http://telebrain.test/?view=usage&section=30d');
+      await page.locator('#usage-body').waitFor();
+      await settleLayout(page);
+      const column = await page.locator('#usage-sources th').first().evaluate(cell => {
+        const style = getComputedStyle(cell);
+        return (cell.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)) / parseFloat(style.fontSize);
+      });
+      assert(column >= 8, `the name column holds ${column} characters`);
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the page overflows at 390');
+      const narrow = await labels();
+      assert(narrow.shown >= 2 && narrow.overlapping === 0, `30d at 390: ${JSON.stringify(narrow)}`);
+      assert.equal(await page.locator('#usage-chart .usage-bar[aria-label*="："][title]').count(), 30);
+      await page.screenshot({ path: path.join(output, 'usage-30d-390.png'), fullPage: true });
+      await page.locator('#usage-chart').screenshot({ path: path.join(output, 'usage-30d-390-chart.png') });
+
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await settleLayout(page);
+      assert.deepEqual(await labels(), { shown: 30, overlapping: 0 }, 'every day is labelled when there is room');
+      await page.screenshot({ path: path.join(output, 'usage-30d-1440.png'), fullPage: true });
+
+      await page.locator('nav.tools [data-tool="overview"]').click();
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.locator('nav.tools [data-tool="usage"]').click();
+      await page.locator('#usage-body').waitFor();
+      await settleLayout(page);
+      assert.equal((await labels()).overlapping, 0, 'resized while hidden');
+      await page.locator('#usage-ranges [data-usage-range="today"]').click();
+      await page.waitForFunction(() => document.querySelector('#usage-chart .usage-bar')?.getAttribute('aria-label').startsWith('00:00'));
+      await settleLayout(page);
+      const hours = await labels();
+      assert(hours.shown >= 2 && hours.overlapping === 0, `today at 390: ${JSON.stringify(hours)}`);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: ai-usage / Token card names the cache reads
+    await check('usage tool: the token card names the cache reads on their own line', async () => {
+      const tokens = { total: 41800000, cache_read: 38000000, unreported: 212 };
+      const usage = range => ({
+        range, since: '2026-12-11T00:00:00+08:00', first_recorded_at: '2026-12-10T09:00:00+08:00',
+        totals: { runs: 412, failed: 6, tool_calls: 1290, avg_duration_ms: 18400, tokens: { input: 1000, output: 1000, cache_read: tokens.cache_read, cache_write: 0, total: tokens.total }, unreported_runs: tokens.unreported },
+        by_source: [], by_backend: [], series: [{ bucket: '2026-12-17', runs: 412, tokens_total: tokens.total, unreported_runs: tokens.unreported }],
+      });
+      const { context, page, errors } = await fixture(browser, { usage });
+      const card = page.locator('.usage-card').filter({ has: page.locator('#usage-tokens') });
+      const lines = async () => (await card.innerText()).split('\n').map(line => line.trim()).filter(Boolean);
+      const show = async range => {
+        await page.locator(`#usage-ranges [data-usage-range="${range}"]`).click();
+        await page.waitForResponse(response => response.url().includes('range=' + range));
+        await settleLayout(page);
+      };
+      await page.goto('http://telebrain.test/?view=usage&section=7d');
+      await page.locator('#usage-body').waitFor();
+      assert.deepEqual(await lines(), ['token', '41.8M', '其中快取讀取 38M', '另有 212 次未回報']);
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        await settleLayout(page);
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `the page overflows at ${width}`);
+        assert(await card.evaluate(node => node.scrollWidth <= node.clientWidth), `the token card overflows at ${width}`);
+        await page.screenshot({ path: path.join(output, `usage-cache-${width}.png`), fullPage: true });
+      }
+
+      Object.assign(tokens, { cache_read: 0 });
+      await show('30d');
+      assert.deepEqual(await lines(), ['token', '41.8M', '另有 212 次未回報']);
+
+      Object.assign(tokens, { total: 0, unreported: 412 });
+      await show('today');
+      assert.deepEqual(await lines(), ['token', '未回報', '另有 412 次未回報']);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
     await check('usage tool: empty states before the first record and for an empty range', async () => {
       let first = null;
       const { context, page, errors } = await fixture(browser, {
@@ -8230,7 +8339,7 @@ async function check(name, body) {
 
     await check('settings remain usable at desktop, tablet and narrow widths', async () => {
       const { context, page, errors } = await fixture(browser);
-      assert.equal(await page.locator('nav.tools [data-tool]').count(), 6);
+      assert.equal(await page.locator('nav.tools [data-tool]').count(), 7);
       assert.equal(await page.locator('#save').isVisible(), false);
       for (const width of [1440, 1024, 390]) {
         await page.setViewportSize({ width, height: 800 });
@@ -8243,7 +8352,7 @@ async function check(name, body) {
         await page.screenshot({ path: path.join(output, `settings-${width}.png`), fullPage: true });
       }
       await page.setViewportSize({ width: 1280, height: 800 });
-      assert.deepEqual(await page.locator('nav.tools [data-tool]').evaluateAll(nodes => nodes.map(e => e.dataset.tool)), ['overview', 'calendar', 'inbox', 'schedule', 'data', 'settings']);
+      assert.deepEqual(await page.locator('nav.tools [data-tool]').evaluateAll(nodes => nodes.map(e => e.dataset.tool)), ['overview', 'calendar', 'inbox', 'schedule', 'data', 'usage', 'settings']);
       assert.deepEqual(await page.locator('#view-settings [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['ai-overview', 'models', 'agents', 'brain', 'external-ai', 'chat', 'inbox', 'miniapp', 'todo-types', 'system', 'scheduler', 'logs', 'features', 'updates']);
       for (const section of ['ai-overview', 'models', 'agents', 'brain', 'external-ai', 'chat', 'inbox', 'miniapp', 'todo-types', 'system', 'scheduler', 'logs', 'features', 'updates']) {
         await page.locator(`[data-section="${section}"]`).click();
@@ -8793,7 +8902,7 @@ async function check(name, body) {
       await page.locator('#setup-brain-list input:checked').waitFor();
       const tabs = () => page.locator('nav.tools [data-tool]').evaluateAll(buttons => buttons.map(b => [b.disabled, b.title, getComputedStyle(b).opacity]));
       const locked = await tabs();
-      assert.equal(locked.length, 6);
+      assert.equal(locked.length, 7);
       for (const [disabled, title, opacity] of locked) {
         assert.equal(disabled, true);
         assert.equal(title, '完成設定後可用');
@@ -8807,12 +8916,12 @@ async function check(name, body) {
         assert.equal(await page.locator('[data-tool-panel]:visible').evaluateAll(panels => panels.map(p => p.dataset.toolPanel).join()), 'settings', where);
         assert.equal(new URL(page.url()).searchParams.get('view'), 'settings', where);
       };
-      for (const tool of ['overview', 'calendar', 'inbox', 'schedule', 'data']) {
+      for (const tool of ['overview', 'calendar', 'inbox', 'schedule', 'data', 'usage']) {
         await page.locator(`[data-tool="${tool}"]`).evaluate(button => button.click());
         await page.evaluate(name => showTool(name), tool);
         await assertInWizard(`after asking for ${tool}`);
       }
-      for (const query of ['?view=overview', '?view=calendar', '?view=inbox&section=advice-1', '?view=schedule', '?view=data&section=memories', '?view=settings&section=brain', '?view=status', '?view=logs']) {
+      for (const query of ['?view=overview', '?view=calendar', '?view=inbox&section=advice-1', '?view=schedule', '?view=data&section=memories', '?view=usage&section=30d', '?view=settings&section=brain', '?view=status', '?view=logs']) {
         await page.goto('http://telebrain.test/' + query);
         await page.locator('#setup-brain-list input:checked').waitFor();
         await assertInWizard(query);
@@ -8843,7 +8952,7 @@ async function check(name, body) {
     await check('the top tabs work once the first setup is saved', async () => {
       const { context, page, errors } = await fixture(browser);
       const tabs = await page.locator('nav.tools [data-tool]').evaluateAll(buttons => buttons.map(b => [b.disabled, b.title]));
-      assert.deepEqual(tabs, Array(6).fill([false, '']));
+      assert.deepEqual(tabs, Array(7).fill([false, '']));
       assert.deepEqual(await page.locator('#brain-indicator').evaluate(b => [b.disabled, b.title]), [false, '']);
       await page.locator('[data-tool="calendar"]').click();
       await page.locator('#view-calendar').waitFor();

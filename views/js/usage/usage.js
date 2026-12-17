@@ -79,6 +79,9 @@ function renderUsage(usage) {
   el('usage-runs').textContent = usageCount(totals.runs);
   el('usage-failed').textContent = `失敗 ${totals.failed || 0} 次`;
   el('usage-tokens').textContent = reported > 0 ? usageCount(tokens.total || 0) : '未回報';
+  const cacheRead = el('usage-cache-read');
+  cacheRead.hidden = !(reported > 0 && tokens.cache_read > 0);
+  cacheRead.textContent = cacheRead.hidden ? '' : `其中快取讀取 ${usageCount(tokens.cache_read)}`;
   el('usage-unreported').textContent = totals.unreported_runs > 0 ? `另有 ${totals.unreported_runs} 次未回報` : '';
   el('usage-tools').textContent = usageCount(totals.tool_calls || 0);
   el('usage-duration').textContent = usageSeconds(totals.avg_duration_ms);
@@ -137,7 +140,21 @@ function renderUsageChart(series) {
     column.append(fill, caption);
     chart.appendChild(column);
   }
+  thinUsageLabels();
 }
+
+// thinUsageLabels 讓長條下的日期不重疊：放不下時每隔幾格顯示一個。隱藏的標籤仍佔版面，每條長條的日期在提示與 aria-label。
+function thinUsageLabels() {
+  const captions = [...el('usage-chart').querySelectorAll('small')];
+  if (captions.length < 2) return;
+  const pitch = captions[1].parentElement.offsetLeft - captions[0].parentElement.offsetLeft;
+  if (pitch <= 0) return; // 圖沒有版面
+  const step = Math.ceil((Math.max(...captions.map(caption => caption.offsetWidth)) + 4) / pitch);
+  captions.forEach((caption, index) => { caption.style.visibility = index % step ? 'hidden' : ''; });
+}
+
+// 圖的寬度改變或重新顯示時重排標籤
+new ResizeObserver(thinUsageLabels).observe(el('usage-chart'));
 
 for (const button of document.querySelectorAll('#usage-ranges [data-usage-range]')) {
   button.addEventListener('click', () => {
