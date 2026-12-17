@@ -22,7 +22,7 @@ func levelsOf(level inbox.ReevalLevel, ids ...int64) map[int64]inbox.ReevalLevel
 //	Scenario: 擁有者這一輪回覆時，兩種 prompt 都說明 outbound 是擁有者、帶今天日期、列出五條標準與 todo 的格式
 //	  Given 這一輪含擁有者新回覆，今天 2026-12-07
 //	  When 組群組與單則 prompt
-//	  Then 含 outbound／inbound 說明、日期、五條標準、可用 unchanged／update／resolved／todo（單則另有 separate）與 todo 欄位說明
+//	  Then 含 outbound／inbound 說明、日期、五條標準、可用 unchanged／update／resolved／todo／track（單則另有 separate）與 todo 欄位說明
 //
 // spectra-scenario: inbox-proactive-advice / Owner answer closes the matter
 // spectra-scenario: inbox-proactive-advice / Operator reply can still close the matter
@@ -47,10 +47,10 @@ func Test_ReevalPrompts_StateWhoIsWhoTheDateAndTheCriteria(t *testing.T) {
 			}
 		}
 	}
-	if !strings.Contains(group, `Allowed member decisions: "unchanged", "update", "resolved", or "todo".`) {
+	if !strings.Contains(group, `Allowed member decisions: "unchanged", "update", "resolved", "todo", or "track".`) {
 		t.Errorf("group decisions:\n%s", group)
 	}
-	if !strings.Contains(single, `Return ONLY JSON with decision "unchanged", "update", "resolved", "todo", or "separate".`) {
+	if !strings.Contains(single, `Return ONLY JSON with decision "unchanged", "update", "resolved", "todo", "track", or "separate".`) {
 		t.Errorf("single decisions:\n%s", single)
 	}
 }
@@ -70,7 +70,7 @@ func Test_ReevalPrompts_ListTheDecisionsEachMemberMayTake(t *testing.T) {
 	singleAfter := inbox.BuildReevalPrompt("好的，謝謝", inbox.ReevalAfterReply, closeToday)
 
 	want := "Allowed decisions per member:\n" +
-		`- advice 20: "unchanged", "update", "resolved", "todo"` + "\n" +
+		`- advice 20: "unchanged", "update", "resolved", "todo", "track"` + "\n" +
 		`- advice 21: "unchanged", "update", "resolved" (only when the other party merely closes the matter: thanks, OK, received)` + "\n" +
 		`- advice 22: "unchanged", "update"` + "\n"
 	if !strings.Contains(mixed, want) {

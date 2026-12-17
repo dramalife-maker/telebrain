@@ -24,14 +24,15 @@ function formatInboxSource(chatTitle, topicTitle, dateUtc, tz) {
   return parts.join(' · ');
 }
 
-// partitionInbox 把清單分成四組。加入待辦的建議（連著待辦的）自成一組，不算待處理，也不會過期。
+// partitionInbox 把清單分成五組。追蹤中的建議與加入待辦的建議（連著待辦的）各自成一組，不算待處理，也不會過期；連著待辦的追蹤建議歸已轉待辦。
 function partitionInbox(data) {
   const candidates = (data && data.candidates) || [];
   const advice = (data && data.advice) || [];
-  const own = advice.filter(a => !adviceHasTodo(a));
+  const own = advice.filter(a => !adviceHasTodo(a) && !isTrackedAdvice(a));
   return {
     activeCand: candidates.filter(c => !c.expired),
     activeAdv: own.filter(a => !a.expired),
+    tracked: advice.filter(a => !adviceHasTodo(a) && isTrackedAdvice(a)),
     followed: advice.filter(a => adviceHasTodo(a)),
     expItems: [
       ...candidates.filter(c => c.expired).map(c => ({ ...c, kind: 'candidate' })),
@@ -40,10 +41,11 @@ function partitionInbox(data) {
   };
 }
 
-function inboxSections({ activeCand, activeAdv, followed, expItems }) {
+function inboxSections({ activeCand, activeAdv, tracked, followed, expItems }) {
   return [
     ...activeCand.map(c => 'candidate-' + c.id),
     ...activeAdv.map(a => 'advice-' + a.id),
+    ...tracked.map(a => 'advice-' + a.id),
     ...followed.map(a => 'advice-' + a.id),
     ...expItems.map(x => (x.kind === 'candidate' ? 'candidate-' : 'advice-') + x.id),
   ];
@@ -231,17 +233,26 @@ function markWaitingItem(button, advice) {
   return button;
 }
 
-// 知會建議在標題旁標「知會」。
-function markInformationalItem(button, advice) {
-  if (advice.kind !== 'fyi') return button;
+// 知會與追蹤建議在標題旁標類型；待辦建議不標。
+function markKindItem(button, advice) {
+  if (!isInformationalAdvice(advice) && !isTrackedAdvice(advice)) return button;
   const label = document.createElement('span');
-  label.className = 'inbox-kind inbox-kind-fyi';
-  label.textContent = '知會';
+  label.className = 'inbox-kind inbox-kind-' + advice.kind;
+  label.textContent = adviceKindLabel(advice.kind);
   button.querySelector('.inbox-item-title-row').appendChild(label);
   return button;
 }
 
-function renderInboxList({ activeCand, activeAdv, followed, expItems }, selected, tz) {
+// 追蹤中建議的第二行：等誰與期限或已等幾天，來源移到下一行。
+function markTrackingItem(button, advice) {
+  const line = document.createElement('span');
+  line.className = 'inbox-item-tracking';
+  line.textContent = adviceTrackingLine(advice);
+  button.querySelector('.inbox-item-source').before(line);
+  return button;
+}
+
+function renderInboxList({ activeCand, activeAdv, tracked, followed, expItems }, selected, tz) {
   const isSelectedExpired = expItems.some(x => (x.kind === 'candidate' ? 'candidate-' : 'advice-') + x.id === selected);
   const container = el('inbox-list-items');
   if (!container) return;
@@ -285,11 +296,26 @@ function renderInboxList({ activeCand, activeAdv, followed, expItems }, selected
       const sec = 'advice-' + a.id;
       const src = formatInboxSource(a.chat_title, a.thread_title, a.sent_at, tz);
       const title = formatEntityRef('advice', a.id) + ' ' + adviceHeading(a);
-      container.appendChild(markWaitingItem(markInformationalItem(createInboxItemButton(sec, title, src, selected === sec, false), a), a));
+      container.appendChild(markWaitingItem(markKindItem(createInboxItemButton(sec, title, src, selected === sec, false), a), a));
     }
   }
 
-  // 3. 已轉待辦；沒有時不顯示。
+  // 3. 追蹤中；沒有時不顯示。
+  if (tracked.length > 0) {
+    const head = document.createElement('div');
+    head.className = 'inbox-group-header';
+    head.id = 'inbox-group-tracked-title';
+    head.textContent = '追蹤中 ' + tracked.length;
+    container.appendChild(head);
+    for (const a of tracked) {
+      const sec = 'advice-' + a.id;
+      const src = formatInboxSource(a.chat_title, a.thread_title, a.sent_at, tz);
+      const item = createInboxItemButton(sec, formatEntityRef('advice', a.id) + ' ' + adviceHeading(a), src, selected === sec, false);
+      container.appendChild(markWaitingItem(markTrackingItem(markKindItem(item, a), a), a));
+    }
+  }
+
+  // 4. 已轉待辦；沒有時不顯示。
   if (followed.length > 0) {
     const head = document.createElement('div');
     head.className = 'inbox-group-header';
@@ -304,11 +330,11 @@ function renderInboxList({ activeCand, activeAdv, followed, expItems }, selected
       todo.className = 'inbox-item-todo';
       todo.textContent = adviceTodoLabel(a);
       item.querySelector('.inbox-item-title-row').appendChild(todo);
-      container.appendChild(markInformationalItem(item, a));
+      container.appendChild(markKindItem(item, a));
     }
   }
 
-  // 4. 原生 details 的已過期分組；沒有過期項目時不顯示。
+  // 5. 原生 details 的已過期分組；沒有過期項目時不顯示。
   if (expItems.length === 0) return;
   const details = document.createElement('details');
   details.id = 'inbox-expired-details';
@@ -342,7 +368,7 @@ function renderInboxList({ activeCand, activeAdv, followed, expItems }, selected
     const src = formatInboxSource(x.chat_title, x.thread_title, isCand ? x.message_date : x.sent_at, tz);
     const busy = isCand && inboxBusyItems.has(x.id);
     const item = createInboxItemButton(sec, title, src, selected === sec, busy);
-    expList.appendChild(isCand ? item : markWaitingItem(markInformationalItem(item, x), x));
+    expList.appendChild(isCand ? item : markWaitingItem(markKindItem(item, x), x));
   }
 
   details.appendChild(expList);

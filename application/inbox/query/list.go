@@ -20,7 +20,7 @@ type ListedCandidate struct {
 }
 
 // ListedAdvice is a delivered advice that is neither dismissed nor resolved, with its suggestion and whether it is old
-// enough to count as expired.
+// enough to count as expired; a tracked advice never is.
 type ListedAdvice struct {
 	inbox.AdviceBatch
 	// Suggestion is the structured suggestion; the zero value when the stored result cannot be read.
@@ -45,7 +45,8 @@ type Listing struct {
 	Enabled      bool
 	LastDigestAt *time.Time
 	NextDigestAt *time.Time
-	// PendingCount counts the listed candidates and advice that are not expired, without the advice added to todos.
+	// PendingCount counts the listed candidates and advice that are not expired, without the advice added to todos and
+	// the tracked advice.
 	PendingCount int
 	// Candidates are the pending candidates no advice owns.
 	Candidates []ListedCandidate
@@ -130,9 +131,13 @@ func (query *ListInbox) Handle(ctx context.Context) (Listing, error) {
 				listed.Suggestion = inbox.AdviceAnalysisResult{}
 			}
 		}
+		tracked := listed.Suggestion.Kind == inbox.KindTrack
+		if tracked {
+			listed.Expired = false
+		}
 		listing.Advice = append(listing.Advice, listed)
-		// an advice added to todos is followed by its todo
-		if !listed.Expired && !batch.HasTodo() {
+		// an advice added to todos is followed by its todo; a tracked advice waits on someone else
+		if !listed.Expired && !batch.HasTodo() && !tracked {
 			listing.PendingCount++
 		}
 	}

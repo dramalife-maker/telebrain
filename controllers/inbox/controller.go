@@ -63,6 +63,8 @@ type Controller struct {
 	setKind       *command.SetAdviceKind
 	related       *query.RelatedAdvice
 	sendAs        *command.SendAdviceOutbound
+	saveTracking  *command.SaveAdviceTracking
+	nudges        NudgeDrafter
 	runtime       runtimedomain.StatusProvider
 	// AcceptTimeout bounds an accept; zero is DefaultAcceptTimeout.
 	AcceptTimeout time.Duration
@@ -100,13 +102,15 @@ type AdviceResponse struct {
 	TodoRef *string `json:"todo_ref"`
 	TodoIDs []int64 `json:"todo_ids"`
 	Expired bool    `json:"expired"`
-	// Kind is action or fyi; Memo is null when the advice proposes none; MemoTag is the tag a memo of the advice takes
+	// Kind is action, fyi or track; Memo is null when the advice proposes none; MemoTag is the tag a memo of the advice takes
 	// when it has none.
 	Kind    domain.AdviceKind  `json:"kind"`
 	Memo    *domain.AdviceMemo `json:"memo"`
 	MemoTag string             `json:"memo_tag"`
 	// Memories are the long-term memories saved from the advice.
 	Memories []SavedMemoryResponse `json:"memories"`
+	// Tracking is what a tracked advice waits for, null for another kind.
+	Tracking *TrackingResponse `json:"tracking"`
 	// AutoAskCount is how many automatic questions were sent for the advice.
 	AutoAskCount int `json:"auto_ask_count"`
 	// AwaitingOwner is true while the other party has replied to automatic sends and the owner has not acted since.
@@ -133,7 +137,16 @@ func adviceResponse(listed query.ListedAdvice) AdviceResponse {
 		Facts: nonNil(listed.Suggestion.Facts), NextStep: listed.Suggestion.NextStep, Questions: nonNil(listed.Suggestion.Questions),
 		ReplyDraft: listed.Suggestion.ReplyDraft, SentAt: optionalUTC(listed.SentAt), TodoRef: latestTodoRef(listed.TodoIDs), TodoIDs: nonNilIDs(listed.TodoIDs), Expired: listed.Expired,
 		Kind: cmp.Or(listed.Suggestion.Kind, domain.KindAction), Memo: listed.Suggestion.Memo, MemoTag: listed.MemoTag(), Memories: memories, AutoAskCount: listed.AutoAsked, AwaitingOwner: listed.Waiting,
+		Tracking: listedTracking(listed.Suggestion),
 	}
+}
+
+// listedTracking is the tracking of a tracked suggestion, nil for another kind.
+func listedTracking(suggestion domain.AdviceAnalysisResult) *TrackingResponse {
+	if suggestion.Kind != domain.KindTrack {
+		return nil
+	}
+	return trackingResponse(suggestion.Tracking)
 }
 
 // latestTodoRef is the newest linked todo as text, nil without one.
@@ -678,7 +691,7 @@ func (controller *Controller) SaveMemo(req *handler.EmptyRequest) error {
 	}
 }
 
-// SetKind is POST /api/inbox/advice/{id}/kind: an open advice becomes an action or information.
+// SetKind is POST /api/inbox/advice/{id}/kind: an open advice becomes an action, information or tracked.
 func (controller *Controller) SetKind(req *handler.EmptyRequest) error {
 	ctx := req.Ctx
 	if ok, err := controller.ready(ctx); !ok {

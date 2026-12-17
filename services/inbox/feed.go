@@ -60,6 +60,7 @@ type feedMessage struct {
 	IsGroup           bool    `json:"is_group"`
 	Outgoing          bool    `json:"outgoing"`
 	From              *string `json:"from"`
+	FromID            int64   `json:"from_id"`
 	Date              string  `json:"date"`
 	ChatTitle         *string `json:"chat_title"`
 	ThreadID          *int32  `json:"thread_id"`
@@ -74,7 +75,7 @@ type feedMessage struct {
 
 func (message feedMessage) observed() userclient.Observed {
 	return userclient.Observed{
-		MessageID: message.MessageID, ChatID: message.ChatID, IsGroup: message.IsGroup, Outgoing: message.Outgoing, From: message.From,
+		MessageID: message.MessageID, ChatID: message.ChatID, IsGroup: message.IsGroup, Outgoing: message.Outgoing, From: message.From, FromID: message.FromID,
 		Date: message.Date, ChatTitle: message.ChatTitle, ThreadID: message.ThreadID, ThreadTitle: message.ThreadTitle, Text: message.Text,
 		MediaKind: message.MediaKind, MediaFileName: message.MediaFileName, ReplyTo: message.ReplyTo,
 		MentionsOperator: message.MentionsOperator, RepliesToOperator: message.RepliesToOperator,

@@ -2,7 +2,9 @@ package command
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -197,23 +199,141 @@ func (command *DismissAdvice) sourceAdding(ctx context.Context, id int64, now ti
 	return candidate.Adding(now), nil
 }
 
-// SetAdviceKind changes whether an open advice is an action or information.
+// SetAdviceKind changes whether an open advice is an action, information or tracked.
 type SetAdviceKind struct {
-	advice inbox.AdviceRepository
-	now    func() time.Time
+	advice  inbox.AdviceRepository
+	records inbox.RecordFinder
+	now     func() time.Time
 }
 
 // NewSetAdviceKind creates the command.
-func NewSetAdviceKind(advice inbox.AdviceRepository, now func() time.Time) *SetAdviceKind {
-	return &SetAdviceKind{advice: advice, now: now}
+func NewSetAdviceKind(advice inbox.AdviceRepository, records inbox.RecordFinder, now func() time.Time) *SetAdviceKind {
+	return &SetAdviceKind{advice: advice, records: records, now: now}
 }
 
-// Handle sets the kind; inbox.ErrAdviceKind, inbox.ErrAdviceNotFound or inbox.ErrAdviceInvalidState otherwise.
+// Handle sets the kind; inbox.ErrAdviceKind, inbox.ErrAdviceNotFound or inbox.ErrAdviceInvalidState otherwise. An
+// advice made tracked waits on the sender of its newest owned inbound message for its title, unless it carries a
+// tracking already; an advice that is tracked already is left as it is.
 func (command *SetAdviceKind) Handle(ctx context.Context, id int64, kind inbox.AdviceKind) error {
 	if !kind.Valid() {
 		return inbox.ErrAdviceKind
 	}
-	return command.advice.SetKind(ctx, id, kind, command.now())
+	now := command.now()
+	if kind != inbox.KindTrack {
+		return command.advice.SetKind(ctx, id, kind, now)
+	}
+	batch, err := command.advice.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	return startTracking(ctx, command.advice, command.records, batch, now)
+}
+
+// startTracking makes an advice tracked: waiting on the sender of its newest owned inbound message, for its title,
+// unless it carries a tracking already; the first reminder is FirstRemind of now. An advice that is tracked already is
+// left as it is; one that is not open is inbox.ErrAdviceInvalidState. Without records the waiting on is DefaultTracking's.
+func startTracking(ctx context.Context, advice inbox.AdviceRepository, records inbox.RecordFinder, batch inbox.AdviceBatch, now time.Time) (err error) {
+	if !batch.Open() {
+		return inbox.ErrAdviceInvalidState
+	}
+	if inbox.StoredKind(batch.ResultJSON) == inbox.KindTrack {
+		return nil
+	}
+	var owned []inbox.SourceRef
+	if records != nil {
+		if owned, err = advice.OwnedInbound(ctx, batch.ID); err != nil {
+			return err
+		}
+	}
+	var counterparts []int64
+	sender := ""
+	for index := len(owned) - 1; index >= 0; index-- {
+		source := owned[index]
+		var thread *string
+		if source.ThreadKey != "" {
+			thread = &source.ThreadKey
+		}
+		record, found, err := records.Find(source.ChatID, thread, source.MessageID)
+		if err != nil || !found {
+			continue
+		}
+		if sender == "" && record.From != nil {
+			sender = *record.From
+		}
+		counterparts = append(counterparts, record.FromID)
+	}
+	if batch.SourceChatID > 0 {
+		counterparts = append(counterparts, batch.SourceChatID)
+	}
+	tracking := inbox.DefaultTracking(sender, adviceHeading(batch.ResultJSON))
+	if stored := inbox.StoredTracking(batch.ResultJSON); stored != nil {
+		if cleaned, err := stored.Clean(); err == nil {
+			tracking = cleaned
+		}
+	}
+	started := tracking.Started(now, counterparts)
+	return advice.StartTracking(ctx, batch.ID, started, started.FirstRemind(now), now)
+}
+
+// adviceHeading is the title of a stored result_json, else its summary; empty when it cannot be read.
+func adviceHeading(resultJSON *string) string {
+	var stored inbox.AdviceAnalysisResult
+	if resultJSON == nil || json.Unmarshal([]byte(*resultJSON), &stored) != nil {
+		return ""
+	}
+	return stored.Heading()
+}
+
+// SaveAdviceTracking changes whom and what an open tracked advice waits for, and its due date.
+type SaveAdviceTracking struct {
+	advice inbox.AdviceRepository
+	now    func() time.Time
+}
+
+// NewSaveAdviceTracking creates the command.
+func NewSaveAdviceTracking(advice inbox.AdviceRepository, now func() time.Time) *SaveAdviceTracking {
+	return &SaveAdviceTracking{advice: advice, now: now}
+}
+
+// AdviceTrackingInput is what the owner edits of a tracking; DueDate is YYYY-MM-DD or empty.
+type AdviceTrackingInput struct {
+	WaitingOn  string
+	WaitingFor string
+	DueDate    string
+}
+
+// Handle saves the tracking; a due date that changed and lies ahead moves the next reminder to the day after it. The
+// errors are inbox.ErrAdviceTracking, inbox.ErrAdviceNotFound, inbox.ErrAdviceInvalidState and database errors.
+func (command *SaveAdviceTracking) Handle(ctx context.Context, id int64, input AdviceTrackingInput) (inbox.AdviceTracking, error) {
+	batch, err := command.advice.Get(ctx, id)
+	if err != nil {
+		return inbox.AdviceTracking{}, err
+	}
+	stored := inbox.StoredTracking(batch.ResultJSON)
+	if !batch.Open() || inbox.StoredKind(batch.ResultJSON) != inbox.KindTrack || stored == nil {
+		return inbox.AdviceTracking{}, inbox.ErrAdviceInvalidState
+	}
+	edited := *stored
+	edited.WaitingOn, edited.WaitingFor, edited.DueDate = input.WaitingOn, input.WaitingFor, input.DueDate
+	cleaned, err := edited.Clean()
+	if err != nil {
+		return inbox.AdviceTracking{}, fmt.Errorf("%w: %s", inbox.ErrAdviceTracking, err.Error())
+	}
+	now := command.now()
+	var remind *time.Time
+	if cleaned.DueDate != stored.DueDate {
+		if next, later := cleaned.RemindAfterDueChange(now); later {
+			remind = &next
+		}
+	}
+	saved, err := command.advice.SaveTracking(ctx, id, cleaned, remind, now)
+	if err != nil {
+		return inbox.AdviceTracking{}, err
+	}
+	if !saved {
+		return inbox.AdviceTracking{}, inbox.ErrAdviceInvalidState
+	}
+	return cleaned, nil
 }
 
 // RestoreAdvice brings a dismissed advice back.

@@ -105,6 +105,9 @@ func observe(message *tg.Message, entities tg.Entities, operator userclient.Oper
 		}
 	} else {
 		observed.From = optional(senderName)
+		if senderID > 0 {
+			observed.FromID = senderID
+		}
 	}
 	said, rich, isRich := textOf(message)
 	if text := strings.TrimSpace(said); text != "" {

@@ -27,15 +27,17 @@ type Record struct {
 	MessageID int64 `json:"message_id"`
 	ChatID    int64 `json:"chat_id"`
 	// ThreadID is the forum topic as a decimal string; null for a direct chat, a group without topics and the General topic.
-	ThreadID    *string   `json:"thread_id"`
-	Direction   Direction `json:"direction"`
-	From        *string   `json:"from,omitempty"`
-	Date        string    `json:"date"`
-	ChatTitle   *string   `json:"chat_title,omitempty"`
-	ThreadTitle *string   `json:"thread_title,omitempty"`
-	Text        *string   `json:"text,omitempty"`
-	Media       *Media    `json:"media,omitempty"`
-	ReplyTo     *int64    `json:"reply_to,omitempty"`
+	ThreadID  *string   `json:"thread_id"`
+	Direction Direction `json:"direction"`
+	From      *string   `json:"from,omitempty"`
+	// FromID is the Telegram user id of the sender; absent on records captured without it.
+	FromID      int64   `json:"from_id,omitempty"`
+	Date        string  `json:"date"`
+	ChatTitle   *string `json:"chat_title,omitempty"`
+	ThreadTitle *string `json:"thread_title,omitempty"`
+	Text        *string `json:"text,omitempty"`
+	Media       *Media  `json:"media,omitempty"`
+	ReplyTo     *int64  `json:"reply_to,omitempty"`
 	// ToOwner is how a message of someone else is addressed to the owner; nil when it is not.
 	ToOwner *ToOwner `json:"to_owner,omitempty"`
 }
@@ -93,7 +95,7 @@ func FromObserved(message userclient.Observed) (Record, bool) {
 	}
 	return Record{
 		MessageID: message.MessageID, ChatID: message.ChatID, ThreadID: NormalizeThreadID(message.ThreadID), Direction: direction,
-		From: message.From, Date: message.Date, ChatTitle: message.ChatTitle, ThreadTitle: message.ThreadTitle, Text: text, Media: media,
+		From: message.From, FromID: message.FromID, Date: message.Date, ChatTitle: message.ChatTitle, ThreadTitle: message.ThreadTitle, Text: text, Media: media,
 		ReplyTo: message.ReplyTo,
 	}, true
 }

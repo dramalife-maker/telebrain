@@ -62,6 +62,8 @@ type AdviceAnalysisResult struct {
 	Kind AdviceKind `json:"kind,omitempty"`
 	// Memo is omitted from the JSON while nil.
 	Memo *AdviceMemo `json:"memo,omitempty"`
+	// Tracking is what a tracked advice waits on; kept, unread, after the kind changes. Omitted from the JSON while nil.
+	Tracking *AdviceTracking `json:"tracking,omitempty"`
 	// OwnChatDraft is set on the result of an analysis limited to its own source chat; decoding never reads it, so the
 	// model output cannot set it. See AdviceBatch.OwnChatDraft.
 	OwnChatDraft string `json:"own_chat_draft,omitempty"`
@@ -164,6 +166,9 @@ func decodeAdvice(data []byte, forceSuggest bool) (AdviceAnalysisResult, error) 
 	if result.Kind, err = readKind(fields, result.Decision); err != nil {
 		return AdviceAnalysisResult{}, err
 	}
+	if result.Tracking, err = readOptional[AdviceTracking](fields, "tracking"); err != nil {
+		return AdviceAnalysisResult{}, err
+	}
 	return result, nil
 }
 
@@ -204,7 +209,7 @@ func readKind(fields map[string]json.RawMessage, decision AdviceDecision) (Advic
 	case text == nil:
 		return KindAction, nil
 	case !text.Valid():
-		return "", fmt.Errorf("unknown variant `%s`, expected `action` or `fyi`", *text)
+		return "", fmt.Errorf("unknown variant `%s`, expected `action`, `fyi` or `track`", *text)
 	}
 	return *text, nil
 }
@@ -385,6 +390,15 @@ func (r AdviceAnalysisResult) Validate() error {
 			}
 			return nil
 		}
+		if r.Kind == KindTrack {
+			if r.Tracking == nil {
+				return errors.New("track 必須具備 tracking")
+			}
+			if _, err := r.Tracking.Clean(); err != nil {
+				return err
+			}
+			return nil
+		}
 		if blank(r.NextStep) {
 			return errors.New("suggest 必須具備非空 next_step")
 		}
@@ -438,6 +452,9 @@ func ParseAndValidateAdvice(raw string, allowedDuplicateIDs map[int64]struct{}) 
 		}
 		parsed.Memo = &cleaned
 	}
+	if err := parsed.analyzedTracking(); err != nil {
+		return AdviceAnalysisResult{}, err
+	}
 	if parsed.Decision == DecisionDuplicate {
 		if parsed.DuplicateOf == nil {
 			return AdviceAnalysisResult{}, errors.New("duplicate 必須具備 duplicate_of")
@@ -449,6 +466,22 @@ func ParseAndValidateAdvice(raw string, allowedDuplicateIDs map[int64]struct{}) 
 		return AdviceAnalysisResult{}, errors.New("只有 duplicate 可以帶 duplicate_of")
 	}
 	return parsed, nil
+}
+
+// analyzedTracking keeps the cleaned tracking of a track suggestion without the fields only the system sets, and drops
+// the tracking of any other result.
+func (r *AdviceAnalysisResult) analyzedTracking() error {
+	if r.Kind != KindTrack || r.Tracking == nil {
+		r.Tracking = nil
+		return nil
+	}
+	cleaned, err := r.Tracking.Clean()
+	if err != nil {
+		return err
+	}
+	cleaned = cleaned.analyzed()
+	r.Tracking = &cleaned
+	return nil
 }
 
 // draftPlaceholderRule tells every prompt that writes a reply draft not to guess what the messages do not give: what
@@ -475,6 +508,7 @@ SECURITY RULES:
 HOW TO DECIDE:
 - Determine if there are incoming requests, proposals, or decisions that genuinely require the owner's clarification, decision, or response. Such a matter is a "suggest" of kind "action".
 - Information shared with the owner (mentioning or addressing the owner) that needs no response or action is a "suggest" of kind "fyi". Put what is worth remembering in memo, state the point in one sentence in memo.title, and set memo.expires_at when the information stops mattering on a known date.
+- When the other party commits to reply or deliver later (e.g. 「我晚點回你」, 「週五前給報價」) and the owner has to wait for it to move on, it is a "suggest" of kind "track". Put whom the owner waits on in tracking.waiting_on, what the owner waits for in tracking.waiting_for, and the promised day in tracking.due_date (null when no date is named). Notifications and announcements that reach the owner by themselves are not tracked.
 - Skip routine acknowledgements (e.g. "ok", "received", greetings) and already resolved conversations: decide "skip".
 - When the discussion is the same matter as one open suggestion, decide "duplicate".
 
@@ -487,29 +521,33 @@ FIELD RULES:
 - For "suggest" of kind "action", summary and next_step must be non-empty, and either questions must have >=1 item or reply_draft must be non-null and non-empty. duplicate_of must be null.
 - A "suggest" of kind "action" may carry a memo only when the messages hold a fact worth remembering long term; otherwise set memo to null.
 - For kind "fyi", summary and memo (title and content) must be non-empty; next_step may be "", questions [] and reply_draft null.
+- For kind "track", summary and tracking (waiting_on and waiting_for) must be non-empty; next_step may be "", questions [] and reply_draft null. tracking.waiting_on is at most 40 characters and tracking.waiting_for at most 100, both in Traditional Chinese (繁體中文) keeping names as written. For any other kind, set tracking to null.
 - For "skip" and "duplicate", set title to "".
 - For "skip" and "duplicate", set kind to "action"; kind only matters for "suggest".
 - For "skip", set summary and next_step to "", facts and questions to [], reply_draft to null, and duplicate_of to null.
 - For "duplicate", the discussion is the same matter as one open suggestion. duplicate_of must be that suggestion's id from the open suggestion list, written as a JSON integer, for example 12. Set summary and next_step to "", facts and questions to [], and reply_draft to null.
-- For "skip" and "duplicate", set memo to null.
+- For "skip" and "duplicate", set memo and tracking to null.
 - memo.title must be at most 60 characters, memo.content at most 1200 and memo.tag at most 30.
 - Lengths for the other fields: summary at most 150 characters, each fact at most 150, each question at most 100, next_step at most 150, reply_draft at most 800.
 - facts must have at most 5 items and questions must have at most 5 items. If there are more, keep only the 5 most important.
 
 EXAMPLES (invented conversations that only show the shape; never copy their wording or facts):
 - An inbound message only says 「好的，收到，謝謝」:
-{"decision": "skip", "kind": "action", "memo": null, "duplicate_of": null, "title": "", "summary": "", "facts": [], "questions": [], "next_step": "", "reply_draft": null}
+{"decision": "skip", "kind": "action", "memo": null, "tracking": null, "duplicate_of": null, "title": "", "summary": "", "facts": [], "questions": [], "next_step": "", "reply_draft": null}
 - An inbound message marked （@你） says 「新同事 Amy 1/5加入前端組，之後設計稿的問題可以找她」:
-{"decision": "suggest", "kind": "fyi", "memo": {"title": "Amy 1/5加入前端組，之後負責設計稿問題", "content": "新同事 Amy 1/5加入前端組，之後設計稿的問題可以找她。", "tag": "前端組", "expires_at": null}, "duplicate_of": null, "title": "Amy 加入前端組", "summary": "同事通知新同事 Amy 1/5加入前端組，之後設計稿的問題可以找她。", "facts": ["Amy 1/5加入前端組", "設計稿的問題之後可以找 Amy"], "questions": [], "next_step": "", "reply_draft": null}
+{"decision": "suggest", "kind": "fyi", "memo": {"title": "Amy 1/5加入前端組，之後負責設計稿問題", "content": "新同事 Amy 1/5加入前端組，之後設計稿的問題可以找她。", "tag": "前端組", "expires_at": null}, "tracking": null, "duplicate_of": null, "title": "Amy 加入前端組", "summary": "同事通知新同事 Amy 1/5加入前端組，之後設計稿的問題可以找她。", "facts": ["Amy 1/5加入前端組", "設計稿的問題之後可以找 Amy"], "questions": [], "next_step": "", "reply_draft": null}
 - An inbound message asks the owner 「報價單最晚什麼時候要給你？」:
-{"decision": "suggest", "kind": "action", "memo": null, "duplicate_of": null, "title": "報價單截止日", "summary": "對方詢問報價單最晚要在什麼時候交給擁有者。", "facts": ["對方詢問報價單的交付期限"], "questions": [], "next_step": "回覆對方報價單的截止日期。", "reply_draft": "最晚 ` + PlaceholderMark + `日期] 前給我就可以，謝謝！"}
+{"decision": "suggest", "kind": "action", "memo": null, "tracking": null, "duplicate_of": null, "title": "報價單截止日", "summary": "對方詢問報價單最晚要在什麼時候交給擁有者。", "facts": ["對方詢問報價單的交付期限"], "questions": [], "next_step": "回覆對方報價單的截止日期。", "reply_draft": "最晚 ` + PlaceholderMark + `日期] 前給我就可以，謝謝！"}
+- An inbound message from 王小明 replies to the owner's request 「我這邊確認一下，週五前給你報價」 (Friday is 2026-12-18):
+{"decision": "suggest", "kind": "track", "memo": null, "tracking": {"waiting_on": "王小明", "waiting_for": "報價單", "due_date": "2026-12-18"}, "duplicate_of": null, "title": "等王小明報價", "summary": "王小明答應週五前提供報價。", "facts": ["王小明答應 12/18 前給報價"], "questions": [], "next_step": "", "reply_draft": null}
 
 OUTPUT FORMAT:
 - Return ONLY a JSON object (no markdown, no extra commentary) matching this schema:
 {
 "decision": "skip" | "suggest" | "duplicate",
-"kind": "action" | "fyi",
+"kind": "action" | "fyi" | "track",
 "memo": {"title": "one sentence stating the point", "content": "what to remember", "tag": "project or topic, or null", "expires_at": "YYYY-MM-DD, or null"},
+"tracking": {"waiting_on": "whom the owner waits on", "waiting_for": "what the owner waits for", "due_date": "YYYY-MM-DD, or null"}, or null,
 "duplicate_of": an id from the open suggestion list as a JSON integer without quotes, or null,
 "title": "short phrase naming the matter, at most 20 characters",
 "summary": "1-2 sentence overview of the discussion/request",

@@ -1,0 +1,124 @@
+package inbox
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+
+	"telebrain/application/inbox/command"
+	domain "telebrain/domain/inbox"
+	"telebrain/services/telegram"
+)
+
+// TrackingPresser runs the tracking buttons; *AdviceRunner implements it.
+type TrackingPresser interface {
+	WaitLonger(ctx context.Context, id int64) (answer string, ok bool, err error)
+	OfferNudge(ctx context.Context, id int64)
+	TakeNudge(id int64, draftID string) (string, bool)
+	NudgeSent(ctx context.Context, id int64)
+}
+
+// AdviceSender sends a message the owner confirmed for an advice; *command.SendAdviceOutbound implements it.
+type AdviceSender interface {
+	Handle(ctx context.Context, input command.SendAdviceInput) (int64, error)
+}
+
+var _ TrackingPresser = (*AdviceRunner)(nil)
+
+// handleTracking answers a press of a button under a tracking reminder or a nudge draft.
+func (buttons *Buttons) handleTracking(ctx context.Context, bot BotAnswerer, query telegram.CallbackQuery, press TrackingPress) {
+	if buttons.Tracking == nil || buttons.Advice == nil {
+		answer(ctx, bot, query.ID, answerNotRunning, false)
+		return
+	}
+	clear := func() {
+		if err := bot.EditReplyMarkup(ctx, query.Message.Chat.ID, query.Message.MessageID, telegram.InlineKeyboardMarkup{InlineKeyboard: [][]telegram.InlineKeyboardButton{}}); err != nil {
+			slog.WarnContext(ctx, "could not update the tracking keyboard", "advice", press.AdviceID, "error", err)
+		}
+	}
+	switch press.Action {
+	case "cancel":
+		buttons.Tracking.TakeNudge(press.AdviceID, press.DraftID)
+		answer(ctx, bot, query.ID, answerNudgeCanceled, false)
+		clear()
+		return
+	case "send":
+		buttons.sendNudge(ctx, bot, query, press, clear)
+		return
+	case "wait":
+		text, ok, err := buttons.Tracking.WaitLonger(ctx, press.AdviceID)
+		if err != nil {
+			reply := adviceFailure(ctx, press.AdviceID, err)
+			answer(ctx, bot, query.ID, reply.text, reply.alert)
+			return
+		}
+		answer(ctx, bot, query.ID, text, false)
+		if ok {
+			clear()
+		}
+		return
+	}
+	batch, err := buttons.Advice.Get(ctx, press.AdviceID)
+	if err != nil && !errors.Is(err, domain.ErrAdviceNotFound) {
+		reply := adviceFailure(ctx, press.AdviceID, err)
+		answer(ctx, bot, query.ID, reply.text, reply.alert)
+		return
+	}
+	if err != nil || !batch.Open() || domain.StoredKind(batch.ResultJSON) != domain.KindTrack {
+		answer(ctx, bot, query.ID, answerTrackingEnded, false)
+		clear()
+		return
+	}
+	switch press.Action {
+	case "nudge":
+		answer(ctx, bot, query.ID, answerNudgeDrafting, false)
+		buttons.Tracking.OfferNudge(ctx, press.AdviceID)
+	case "close":
+		if buttons.AdviceDismiss == nil {
+			answer(ctx, bot, query.ID, answerNotRunning, false)
+			return
+		}
+		handled := domain.DismissHandled
+		switch err := buttons.AdviceDismiss.Handle(ctx, press.AdviceID, &handled); {
+		case err == nil:
+			answer(ctx, bot, query.ID, "已結案", false)
+			clear()
+		case errors.Is(err, domain.ErrAdviceNotFound), errors.Is(err, domain.ErrAdviceInvalidState):
+			answer(ctx, bot, query.ID, answerTrackingEnded, false)
+			clear()
+		case errors.Is(err, domain.ErrProcessing):
+			answer(ctx, bot, query.ID, answerAdding, false)
+		default:
+			reply := adviceFailure(ctx, press.AdviceID, err)
+			answer(ctx, bot, query.ID, reply.text, reply.alert)
+		}
+	}
+}
+
+// sendNudge sends the held nudge draft from the owner's account as a manual send of the advice.
+func (buttons *Buttons) sendNudge(ctx context.Context, bot BotAnswerer, query telegram.CallbackQuery, press TrackingPress, clear func()) {
+	if buttons.TrackingSend == nil {
+		answer(ctx, bot, query.ID, answerNotRunning, false)
+		return
+	}
+	text, found := buttons.Tracking.TakeNudge(press.AdviceID, press.DraftID)
+	if !found {
+		answer(ctx, bot, query.ID, answerNudgeExpired, true)
+		clear()
+		return
+	}
+	_, err := buttons.TrackingSend.Handle(ctx, command.SendAdviceInput{AdviceID: press.AdviceID, Text: text, Kind: domain.OutboundDraft})
+	switch {
+	case err == nil:
+		buttons.Tracking.NudgeSent(ctx, press.AdviceID)
+		answer(ctx, bot, query.ID, answerNudgeSent, false)
+		clear()
+	case errors.Is(err, domain.ErrAdviceNotFound), errors.Is(err, domain.ErrAdviceInvalidState):
+		answer(ctx, bot, query.ID, answerTrackingEnded, false)
+		clear()
+	default:
+		slog.WarnContext(ctx, "inbox advice nudge was not sent", "advice", press.AdviceID, "error", err)
+		answer(ctx, bot, query.ID, "沒送出，請到主控台再試一次", true)
+		clear()
+	}
+}

@@ -22,6 +22,8 @@ type AdviceAnalyzer interface {
 	Reevaluate(ctx context.Context, input string, level domain.ReevalLevel, today string, photos []domain.PromptPhoto, habits ...string) (string, error)
 	// ReevaluateGroup judges the new messages of a topic against its group of delivered advice.
 	ReevaluateGroup(ctx context.Context, input string, levels map[int64]domain.ReevalLevel, today string, photos []domain.PromptPhoto, habits ...string) (string, error)
+	// DraftNudge drafts the nudge of a tracked advice from its re-evaluation input.
+	DraftNudge(ctx context.Context, input string) (string, error)
 }
 
 // AgentAdviceAnalyzer runs every turn as an isolated session of the analysis agent of the inbox: a new session in a
@@ -74,6 +76,11 @@ func (analyzer *AgentAdviceAnalyzer) Reevaluate(ctx context.Context, input strin
 // ReevaluateGroup implements AdviceAnalyzer.
 func (analyzer *AgentAdviceAnalyzer) ReevaluateGroup(ctx context.Context, input string, levels map[int64]domain.ReevalLevel, today string, photos []domain.PromptPhoto, habits ...string) (string, error) {
 	return analyzer.run(ctx, agent.RunAdviceReeval, domain.WithOwnerHabits(analyzer.withOwner(ctx, domain.BuildGroupReevalPrompt(input, levels, today), "", false), habits), photos)
+}
+
+// DraftNudge implements AdviceAnalyzer.
+func (analyzer *AgentAdviceAnalyzer) DraftNudge(ctx context.Context, input string) (string, error) {
+	return analyzer.run(ctx, agent.RunAdviceReeval, analyzer.withOwner(ctx, domain.BuildNudgePrompt(input), "", false), nil)
 }
 
 // ProposeHabits implements HabitAnalyzer.

@@ -72,7 +72,7 @@ func Test_AdviceProposal_ProposeThenAdopt(t *testing.T) {
 	id := sentWithQuestions(ctx, t, advice)
 	port := &portFake{}
 	propose := command.NewProposeAdvice(advice, adviceClock)
-	adopt := command.NewAdoptAdviceDraft(advice, &noticesFake{}, adviceClock)
+	adopt := command.NewAdoptAdviceDraft(advice, nil, &noticesFake{}, adviceClock)
 	thread := command.NewGetAdviceThread(advice, port)
 
 	proposeErr := propose.Handle(ctx, command.ProposeAdviceInput{AdviceID: id, ReplyDraft: textOf(" B "), Answers: []command.QuestionAnswer{{Index: 1, Answer: "週五"}}})
@@ -137,7 +137,7 @@ func Test_AdviceProposal_Errors(t *testing.T) {
 	badIndex := propose.Handle(ctx, command.ProposeAdviceInput{AdviceID: id, Answers: []command.QuestionAnswer{{Index: 5, Answer: "x"}}})
 	missing := propose.Handle(ctx, command.ProposeAdviceInput{AdviceID: 999, ReplyDraft: textOf("B")})
 	notSent := propose.Handle(ctx, command.ProposeAdviceInput{AdviceID: ready, ReplyDraft: textOf("B")})
-	adoptNothing := command.NewAdoptAdviceDraft(advice, &noticesFake{}, adviceClock).Handle(ctx, id)
+	adoptNothing := command.NewAdoptAdviceDraft(advice, nil, &noticesFake{}, adviceClock).Handle(ctx, id)
 	discardNothing := command.NewDiscardAdviceProposal(advice, adviceClock).Handle(ctx, id)
 
 	var indexErr *inbox.QuestionIndexError

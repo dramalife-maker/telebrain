@@ -434,7 +434,7 @@ func Test_BuildAdvicePrompt_FixedText(t *testing.T) {
 		"duplicate_of must be that suggestion's id from the open suggestion list, written as a JSON integer, for example 12. Set summary",
 		"- Lengths for the other fields: summary at most 150 characters, each fact at most 150, each question at most 100, next_step at most 150, reply_draft at most 800.\n",
 		"- facts must have at most 5 items and questions must have at most 5 items. If there are more, keep only the 5 most important.\n",
-		"OUTPUT FORMAT:\n- Return ONLY a JSON object (no markdown, no extra commentary) matching this schema:\n{\n\"decision\": \"skip\" | \"suggest\" | \"duplicate\",\n\"kind\": \"action\" | \"fyi\",\n\"memo\": {\"title\": \"one sentence stating the point\", \"content\": \"what to remember\", \"tag\": \"project or topic, or null\", \"expires_at\": \"YYYY-MM-DD, or null\"},\n\"duplicate_of\": an id from the open suggestion list as a JSON integer without quotes, or null,\n\"title\": \"short phrase naming the matter, at most 20 characters\",\n\"summary\": \"1-2 sentence overview of the discussion/request\",\n\"facts\": [\"known fact 1\", \"known fact 2\"],\n\"questions\": [\"clarification question 1\"],\n\"next_step\": \"concrete recommended next step for the owner\",\n\"reply_draft\": \"optional suggested clarification reply draft, or null\"\n}\n\n<UNTRUSTED_INBOX_MESSAGES>\nfake input\n</UNTRUSTED_INBOX_MESSAGES>",
+		"OUTPUT FORMAT:\n- Return ONLY a JSON object (no markdown, no extra commentary) matching this schema:\n{\n\"decision\": \"skip\" | \"suggest\" | \"duplicate\",\n\"kind\": \"action\" | \"fyi\" | \"track\",\n\"memo\": {\"title\": \"one sentence stating the point\", \"content\": \"what to remember\", \"tag\": \"project or topic, or null\", \"expires_at\": \"YYYY-MM-DD, or null\"},\n\"tracking\": {\"waiting_on\": \"whom the owner waits on\", \"waiting_for\": \"what the owner waits for\", \"due_date\": \"YYYY-MM-DD, or null\"}, or null,\n\"duplicate_of\": an id from the open suggestion list as a JSON integer without quotes, or null,\n\"title\": \"short phrase naming the matter, at most 20 characters\",\n\"summary\": \"1-2 sentence overview of the discussion/request\",\n\"facts\": [\"known fact 1\", \"known fact 2\"],\n\"questions\": [\"clarification question 1\"],\n\"next_step\": \"concrete recommended next step for the owner\",\n\"reply_draft\": \"optional suggested clarification reply draft, or null\"\n}\n\n<UNTRUSTED_INBOX_MESSAGES>\nfake input\n</UNTRUSTED_INBOX_MESSAGES>",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("prompt lacks %q", want)
@@ -461,7 +461,7 @@ func Test_BuildAdvicePrompt_FixedText(t *testing.T) {
 //	Scenario: 範例本身是合格的結果
 //	  Given BuildAdvicePrompt 的範例段
 //	  When 逐一交給 ParseAndValidateAdvice
-//	  Then 三個範例都通過驗證，依序是 skip、fyi、action；action 範例的草稿用擁有者要填的空格；各欄位不超過提示寫的長度；範例段沒有相對日期
+//	  Then 四個範例都通過驗證，依序是 skip、fyi、action、track；action 範例的草稿用擁有者要填的空格；各欄位不超過提示寫的長度；範例段沒有相對日期
 //
 // spectra-scenario: inbox-proactive-advice / Examples are valid results
 func Test_BuildAdvicePrompt_ExamplesAreValid(t *testing.T) {
@@ -483,8 +483,11 @@ func Test_BuildAdvicePrompt_ExamplesAreValid(t *testing.T) {
 		}
 		results = append(results, result)
 	}
-	if len(results) != 3 || results[0].Decision != inbox.DecisionSkip || results[1].Kind != inbox.KindFYI || results[2].Kind != inbox.KindAction {
-		t.Fatalf("examples = %+v, want skip, fyi and action", results)
+	if len(results) != 4 || results[0].Decision != inbox.DecisionSkip || results[1].Kind != inbox.KindFYI || results[2].Kind != inbox.KindAction || results[3].Kind != inbox.KindTrack {
+		t.Fatalf("examples = %+v, want skip, fyi, action and track", results)
+	}
+	if tracking := results[3].Tracking; tracking == nil || tracking.WaitingOn == "" || tracking.WaitingFor == "" || tracking.DueDate == "" {
+		t.Fatalf("track example tracking = %+v, want whom, what and a due date", tracking)
 	}
 	if results[2].ReplyDraft == nil || !strings.Contains(*results[2].ReplyDraft, inbox.PlaceholderMark+"日期]") {
 		t.Fatalf("action example draft = %v, want an owner placeholder", results[2].ReplyDraft)

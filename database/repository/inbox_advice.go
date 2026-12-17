@@ -66,6 +66,7 @@ func adviceOf(row models.InboxAdviceBatch) inbox.AdviceBatch {
 		ReevalNextAttemptAt: optional(row.ReevalNextAttemptAt), ProposalJSON: nonBlankText(row.ProposalJSON),
 		AnswersJSON: nonBlankText(row.AnswersJSON), TodoRef: nonBlankText(row.TodoRef), CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time,
 		AutoAskFingerprint: nonBlankText(row.AutoAskFingerprint), OwnerActedAt: optional(row.OwnerActedAt),
+		TrackNextRemindAt: optional(row.TrackNextRemindAt),
 	}
 }
 
@@ -313,7 +314,7 @@ func (repository *InboxAdviceRepository) Prune(ctx context.Context, cutoff time.
 			return err
 		}
 		result := tx.Exec(`DELETE FROM inbox_advice_batches
-			WHERE status IN ('ignored', 'sent', 'failed', 'expired') AND updated_at <= ?`, at)
+			WHERE status IN ('ignored', 'sent', 'failed', 'expired') AND updated_at <= ? AND NOT (`+openPredicate+` AND `+isTracked+`)`, at)
 		pruned = result.RowsAffected
 		return result.Error
 	})
@@ -346,7 +347,7 @@ func (repository *InboxAdviceRepository) LoadDueDelivery(ctx context.Context, no
 func (repository *InboxAdviceRepository) ListTopicGroup(ctx context.Context, chatID int64, threadKey string, now time.Time) ([]inbox.AdviceBatch, error) {
 	return repository.list(ctx, `SELECT * FROM inbox_advice_batches
 		WHERE source_chat_id = ? AND source_thread_key = ? AND `+openPredicate+`
-		  AND reeval_watermark IS NOT NULL AND sent_at IS NOT NULL AND sent_at >= ? AND sent_at <= ?
+		  AND reeval_watermark IS NOT NULL AND sent_at IS NOT NULL AND (sent_at >= ? AND sent_at <= ? OR `+isTracked+`)
 		ORDER BY sent_at DESC, id DESC LIMIT ?`, chatID, threadKey, stamp(now.Add(-groupWindow)), stamp(now), topicGroupSize)
 }
 
@@ -568,27 +569,53 @@ const automaticallyAnswered = `EXISTS (SELECT 1 FROM inbox_advice_outbound o
 	WHERE o.advice_id = inbox_advice_batches.id AND o.origin = 'auto' AND o.status = 'sent')`
 
 // resolveByReeval applies a resolved decision of a re-evaluation, binding the resolution time and the time of the mark.
-// An automatically answered batch stays unresolved and gets awaiting_owner_since in result_json instead.
+// An automatically answered batch stays unresolved and gets awaiting_owner_since in result_json instead; a resolved
+// batch has no next tracking reminder.
 const resolveByReeval = `resolved_at = CASE WHEN ` + automaticallyAnswered + ` THEN NULL ELSE ? END,
+	track_next_remind_at = CASE WHEN ` + automaticallyAnswered + ` THEN track_next_remind_at ELSE NULL END,
 	resolved_by = CASE WHEN ` + automaticallyAnswered + ` THEN NULL ELSE 'reeval' END,
 	result_json = CASE WHEN ` + automaticallyAnswered + ` AND json_valid(result_json)
 		THEN json_set(result_json, '$.awaiting_owner_since', ?) ELSE result_json END`
 
-// replaceContent writes a new result_json, bound twice, over the stored one while keeping the stored kind, memo,
+// replaceContent writes a new result_json, bound twice, over the stored one while keeping the stored kind, tracking, memo,
 // awaiting_owner_since and own_chat_draft as they are at the time of the write, and the stored title when the new one
 // has none.
 const replaceContent = `result_json = CASE WHEN json_valid(result_json)
 	THEN json_patch(json_patch(json_patch('{}', json_object('title', json_extract(result_json, '$.title'))), ?),
-		json_object('kind', json_extract(result_json, '$.kind'), 'memo', json_extract(result_json, '$.memo'),
+		json_object('kind', json_extract(result_json, '$.kind'), 'tracking', json_extract(result_json, '$.tracking'),
+			'memo', json_extract(result_json, '$.memo'),
 			'awaiting_owner_since', json_extract(result_json, '$.awaiting_owner_since'),
 			'own_chat_draft', json_extract(result_json, '$.own_chat_draft')))
 	ELSE ? END`
 
+// replaceContentAndKind is replaceContent that takes the kind and tracking of the new result_json, followed by the next
+// reminder of a tracked advice, bound once.
+const replaceContentAndKind = `result_json = CASE WHEN json_valid(result_json)
+	THEN json_patch(json_patch(json_patch('{}', json_object('title', json_extract(result_json, '$.title'))), ?),
+		json_object('memo', json_extract(result_json, '$.memo'),
+			'awaiting_owner_since', json_extract(result_json, '$.awaiting_owner_since'),
+			'own_chat_draft', json_extract(result_json, '$.own_chat_draft')))
+	ELSE ? END, track_next_remind_at = ?`
+
+// contentWrite is the SET clause of a content change and its arguments.
+func contentWrite(change inbox.ContentChange) (string, []any) {
+	if change.KindAndTracking {
+		return replaceContentAndKind, []any{change.ResultJSON, change.ResultJSON, optionalStamp(change.TrackNextRemindAt)}
+	}
+	return replaceContent, []any{change.ResultJSON, change.ResultJSON}
+}
+
 // CommitReevalUpdate implements inbox.AdviceRepository.
 func (repository *InboxAdviceRepository) CommitReevalUpdate(ctx context.Context, id int64, resultJSON string, watermark int64, inbound []inbox.SourceRef, now time.Time) (bool, error) {
+	return repository.CommitReevalChange(ctx, id, inbox.ContentChange{ResultJSON: resultJSON}, watermark, inbound, now)
+}
+
+// CommitReevalChange implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) CommitReevalChange(ctx context.Context, id int64, change inbox.ContentChange, watermark int64, inbound []inbox.SourceRef, now time.Time) (bool, error) {
+	content, arguments := contentWrite(change)
 	return repository.commitOpenThen(ctx, id, inbound, now, func(tx *gorm.DB) error { return followAdvice(tx, id, now) }, `UPDATE inbox_advice_batches
-		SET `+replaceContent+`, reeval_watermark = ?, reeval_attempts = 0, reeval_next_attempt_at = NULL, last_error = NULL, updated_at = ?
-		WHERE id = ? AND `+openPredicate, resultJSON, resultJSON, watermark, stamp(now), id)
+		SET `+content+`, reeval_watermark = ?, reeval_attempts = 0, reeval_next_attempt_at = NULL, last_error = NULL, updated_at = ?
+		WHERE id = ? AND `+openPredicate, append(arguments, watermark, stamp(now), id)...)
 }
 
 // CommitReevalSeparate implements inbox.AdviceRepository.
@@ -666,7 +693,8 @@ func (repository *InboxAdviceRepository) writeGroup(tx *gorm.DB, commit inbox.Gr
 	}
 	touched := map[int64]bool{}
 	for _, update := range commit.Updates {
-		if err := touch(`UPDATE inbox_advice_batches SET `+replaceContent+`, `+memberWatermark+` WHERE id = ?`, update.ResultJSON, update.ResultJSON, commit.Watermark, at, update.AdviceID); err != nil {
+		content, arguments := contentWrite(update.ContentChange)
+		if err := touch(`UPDATE inbox_advice_batches SET `+content+`, `+memberWatermark+` WHERE id = ?`, append(arguments, commit.Watermark, at, update.AdviceID)...); err != nil {
 			return err
 		}
 		if err := followAdvice(tx, update.AdviceID, now); err != nil {
@@ -809,7 +837,7 @@ func (repository *InboxAdviceRepository) Dismiss(ctx context.Context, id int64, 
 	at := stamp(now)
 	changed, err := repository.decided(ctx, id, inbox.DecisionDismiss, now, func(*gorm.DB) (any, error) {
 		return reasonDetail(reason), nil
-	}, `UPDATE inbox_advice_batches SET dismissed_at = ?, updated_at = ? WHERE id = ? AND `+openPredicate, at, at, id)
+	}, `UPDATE inbox_advice_batches SET dismissed_at = ?, track_next_remind_at = NULL, updated_at = ? WHERE id = ? AND `+openPredicate, at, at, id)
 	return repository.actionResult(ctx, id, changed, err)
 }
 
@@ -837,8 +865,9 @@ func (repository *InboxAdviceRepository) Restore(ctx context.Context, id int64, 
 	changed, err := repository.decided(ctx, id, inbox.DecisionRestore, now, func(tx *gorm.DB) (any, error) {
 		reason, err := dismissedReason(tx, id)
 		return reasonDetail(reason), err
-	}, `UPDATE inbox_advice_batches SET dismissed_at = NULL, updated_at = ?
-		WHERE id = ? AND status = 'sent' AND dismissed_at IS NOT NULL AND resolved_at IS NULL`, stamp(now), id)
+	}, `UPDATE inbox_advice_batches SET dismissed_at = NULL, updated_at = ?,
+		track_next_remind_at = CASE WHEN `+isTracked+` THEN ? ELSE track_next_remind_at END
+		WHERE id = ? AND status = 'sent' AND dismissed_at IS NOT NULL AND resolved_at IS NULL`, stamp(now), stamp(now.Add(inbox.TrackRemindInterval)), id)
 	return repository.actionResult(ctx, id, changed, err)
 }
 

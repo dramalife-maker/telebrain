@@ -29,6 +29,7 @@ type InboxAdviceBatch struct {
 	TodoRef             *string // 加入待辦後的 ref
 	AutoAskFingerprint  *string // 最近一次自動詢問嘗試時的內容指紋
 	OwnerActedAt        *Time   // 擁有者最近一次改種類、採用或保留提議的時間
+	TrackNextRemindAt   *Time   // 追蹤中的建議下一次提醒的時間；其他建議為空
 	CreatedAt           Time    // 建立時間
 	UpdatedAt           Time    // 最近更新
 }

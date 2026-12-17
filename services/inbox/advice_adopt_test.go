@@ -27,7 +27,7 @@ func Test_AdviceRunner_AdoptRewritesTheNotice(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			err := command.NewAdoptAdviceDraft(fixture.repository, fixture.runner, now).Handle(t.Context(), advice.ID)
+			err := command.NewAdoptAdviceDraft(fixture.repository, nil, fixture.runner, now).Handle(t.Context(), advice.ID)
 
 			stored, getErr := fixture.repository.Get(t.Context(), advice.ID)
 			if err != nil || getErr != nil || stored.ProposalJSON != nil || !strings.Contains(*stored.ResultJSON, next) {

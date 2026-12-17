@@ -292,7 +292,7 @@ func Test_ProposeAndAdoptMemo(t *testing.T) {
 	fixture := newMemoFixture(t)
 	advice := fixture.sent(t, 1, fyiResultJSON)
 	propose := command.NewProposeAdvice(fixture.advice, func() time.Time { return adviceNow })
-	adopt := command.NewAdoptAdviceDraft(fixture.advice, noNotices{}, func() time.Time { return adviceNow })
+	adopt := command.NewAdoptAdviceDraft(fixture.advice, nil, noNotices{}, func() time.Time { return adviceNow })
 	action, unknown := inbox.KindAction, inbox.AdviceKind("todo")
 
 	proposeErr := propose.Handle(fixture.ctx, command.ProposeAdviceInput{AdviceID: advice, Kind: &action, Memo: &inbox.AdviceMemo{Title: " 新標題 ", Content: "新內容", ExpiresAt: "2026-12-13"}})

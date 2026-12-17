@@ -22,7 +22,7 @@ func Test_BuildGroupReevalPrompt(t *testing.T) {
 		for _, want := range []string{
 			"You are re-evaluating a topic group of inbox suggestions after new messages arrived in the source topic.\n",
 			"Greetings, acknowledgements, scheduling and logistics replies, and other messages continuing an existing matter MUST be assigned to a group member.\nWhen uncertain, assign the message to the most relevant member.\nUse null assignment only for a clearly new request or question.\n",
-			"Allowed member decisions: \"unchanged\", \"update\", \"resolved\", or \"todo\".\nFor \"resolved\", the same matter is finished.",
+			"Allowed member decisions: \"unchanged\", \"update\", \"resolved\", \"todo\", or \"track\".\nFor \"resolved\", the same matter is finished.",
 			"Return ONLY JSON with:\n- \"assignments\": a list that names every triggering inbound message_id exactly once, each with \"advice_id\" set to a group member id or null\n- \"suggestions\": at most one entry per group member with \"advice_id\" and \"decision\"; members omitted are unchanged\n\n<UNTRUSTED_INBOX_MESSAGES>\nmembers and triggers\n</UNTRUSTED_INBOX_MESSAGES>",
 		} {
 			if !strings.Contains(prompt, want) {
@@ -155,8 +155,8 @@ func Test_ParseGroupReevalOutput_Rejects(t *testing.T) {
 			raw:  `{"assignments":[],"suggestions":[{"advice_id":96,"decision":"unchanged"},{"advice_id":96,"decision":"unchanged"}]}`,
 			want: "suggestion advice_id 96 重複",
 		},
-		{name: "unknown decision", raw: `{"assignments":[],"suggestions":[{"advice_id":96,"decision":"separate"}]}`, want: "群組再判斷 decision 必須是 unchanged、update、resolved 或 todo"},
-		{name: "missing decision", raw: `{"assignments":[],"suggestions":[{"advice_id":96}]}`, want: "群組再判斷 decision 必須是 unchanged、update、resolved 或 todo"},
+		{name: "unknown decision", raw: `{"assignments":[],"suggestions":[{"advice_id":96,"decision":"separate"}]}`, want: "群組再判斷 decision 必須是 unchanged、update、resolved、todo 或 track"},
+		{name: "missing decision", raw: `{"assignments":[],"suggestions":[{"advice_id":96}]}`, want: "群組再判斷 decision 必須是 unchanged、update、resolved、todo 或 track"},
 		{
 			name: "resolved without operator reply",
 			raw:  `{"assignments":[{"message_id":710,"advice_id":96}],"suggestions":[{"advice_id":96,"decision":"resolved"}]}`, triggers: []int64{710},

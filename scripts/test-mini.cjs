@@ -67,7 +67,7 @@ function json(route, body, status = 200) {
 }
 
 function inboxBody(state) {
-  return { ok: true, last_digest_at: null, next_digest_at: null, pending_count: state.advice.filter(a => !a.todo_ref && !a.expired).length, candidates: [], advice: state.advice };
+  return { ok: true, last_digest_at: null, next_digest_at: null, pending_count: state.advice.filter(a => !a.todo_ref && !a.expired && a.kind !== 'track').length, candidates: [], advice: state.advice };
 }
 
 // fakeApi 是 /mini/api 的假伺服器；每個請求記在 state.calls（方法、路徑、本文、通行證）。
@@ -148,7 +148,23 @@ async function fakeApi(state, route) {
     if (method === 'GET' && action.startsWith('/images/')) return route.fulfill({ status: 200, contentType: 'image/png', body: PNG });
     if (method === 'GET' && action === '/thread') return json(route, { ok: true, ...state.thread });
     if (method === 'GET' && action === '/related') return json(route, { ok: true, ...state.related });
-    if (method === 'POST' && action === '/kind') { item.kind = body.kind; return json(route, { ok: true }); }
+    if (method === 'POST' && action === '/kind') {
+      item.kind = body.kind;
+      if (body.kind === 'track' && !item.tracking) item.tracking = { waiting_on: 'Ben', waiting_for: item.title || item.summary, due_date: null, since: '2026-12-07T10:00:00+08:00' };
+      if (body.kind !== 'track') item.tracking = null;
+      return json(route, { ok: true });
+    }
+    if (method === 'POST' && action === '/tracking') {
+      const answer = (state.trackingAnswers || []).shift();
+      if (answer) return json(route, answer.body, answer.status);
+      item.tracking = { waiting_on: body.waiting_on, waiting_for: body.waiting_for, due_date: body.due_date || null, since: item.tracking.since };
+      return json(route, { ok: true, tracking: item.tracking });
+    }
+    if (method === 'POST' && action === '/nudge') {
+      const answer = (state.nudgeAnswers || []).shift() || { status: 200, body: { ok: true, draft: '（助理代問）想確認一下報價單的進度，謝謝！' } };
+      if (answer.wait) await answer.wait;
+      return json(route, answer.body, answer.status || 200);
+    }
     if (method === 'POST' && action === '/memo') {
       if (item.kind === 'fyi') { state.advice = state.advice.filter(a => a.id !== id); state.dismissed = item; return json(route, { ok: true, memory_id: 231, dismissed: true }); }
       const memoryId = Math.max(231, ...item.memories.map(memory => memory.id)) + 1;
@@ -934,12 +950,157 @@ async function goto(page, hash) {
       await page.locator('#mini-actions').waitFor();
       assert.equal(await page.locator('#mini-actions .p').innerText(), '記下來');
       await page.locator('#mini-kind').click();
+      await page.locator('#mini-kind-action').click();
       await page.waitForFunction(() => document.querySelector('#mini-actions .p').textContent === '加入待辦');
       assert.deepEqual(apiCalls(state, 'POST', '/inbox/advice/212/kind').map(call => call.body), [{ kind: 'action' }]);
       assert.equal(await page.locator('#mini-memo-save').innerText(), '記下來');
       await page.locator('#mini-accept').click();
       await page.locator('#mini-todo-ref').waitFor();
       assert.equal(await page.locator('#mini-todo-ref').innerText(), '已加入待辦 T-58');
+      await context.close();
+    });
+
+    // 追蹤中的建議：開始等的時間是 12/4，凍結時鐘在 12/7，已等 3 天
+    const trackedAdvice = (id, tracking, more) => ({
+      id, chat_title: '業務群', thread_title: null, title: '等 Ben 的報價單', summary: 'Ben 說週五前給報價', facts: [], next_step: '', questions: [], reply_draft: null,
+      sent_at: '2026-12-04 02:00:00', todo_ref: null, expired: false, kind: 'track', memo: null, memo_tag: '', memories: [],
+      tracking: { waiting_on: '王小明', waiting_for: '報價單', due_date: null, since: '2026-12-04T10:00:00+08:00', ...tracking }, ...more,
+    });
+    const trackedState = more => {
+      const state = initialState();
+      return { advice: [...state.advice, trackedAdvice(301, { due_date: '2026-12-19' }), trackedAdvice(302, { waiting_on: '李四' })], ...more };
+    };
+
+    // spectra-scenario: mini-app-ui / Tracked Advice on the phone
+    await check('mini lists tracked advice between pending and added-to-todo with whom it waits on, not counted as pending', async () => {
+      const { context, page, errors } = await openMini(browser, { state: trackedState() });
+      await goto(page, 'inbox');
+      await page.locator('#mini-body .row').first().waitFor();
+      assert.deepEqual(await page.locator('.sec-title').allInnerTexts(), ['待處理 · 2', '追蹤中 · 2', '已轉待辦 · 1']);
+      const row = id => page.locator(`#mini-body .row[data-id="${id}"]`);
+      assert.equal(await row(301).locator('.pill').innerText(), '追蹤');
+      assert.equal(await row(301).locator('.sub.track').innerText(), '等 王小明 · 期限 12/19');
+      assert.equal(await row(302).locator('.sub.track').innerText(), '等 李四 · 已等 3 天');
+      assert.equal(await row(301).locator('.t > div').nth(1).evaluate(node => node.classList.contains('track')), true, 'the tracking line is the second line');
+      assert.equal(await page.locator('.tabs [data-tab="inbox"] .badge').innerText(), '2');
+      await shot(page, 'tracked-list');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('mini tracked detail shows the tracking with an edit sheet and a bottom bar with nudge and close', async () => {
+      const { context, page, state, errors } = await openMini(browser, { state: trackedState({ trackingAnswers: [{ status: 400, body: { ok: false, error: '等誰最多 40 字' } }] }) });
+      await goto(page, 'inbox/301');
+      await page.locator('#mini-tracking').waitFor();
+      assert.deepEqual(await page.locator('#mini-tracking dt').allInnerTexts(), ['等誰', '等什麼', '期限']);
+      assert.deepEqual(await page.locator('#mini-tracking dd').allInnerTexts(), ['王小明', '報價單', '12/19 · 已等 3 天']);
+      assert.equal(await page.locator('#mini-actions .p').innerText(), '催');
+      assert.equal(await page.locator('#mini-close').innerText(), '結案');
+      assert.deepEqual(await page.locator('#mini-dismiss-row button').allInnerTexts(), ['不需要']);
+      assert.equal(await page.locator('#mini-memo-save, #mini-accept').count(), 0, 'no 記下來 or 加入待辦');
+      assert.equal(await page.locator('#mini-kind').innerText(), '追蹤 ⇄');
+      await shot(page, 'tracked-detail');
+
+      await page.locator('#mini-tracking-edit').click();
+      await page.locator('#mini-sheet').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#mini-sheet-title').innerText(), '編輯追蹤');
+      assert.equal(await page.locator('#mini-tracking-waiting-on').inputValue(), '王小明');
+      assert.equal(await page.locator('#mini-tracking-due-date').inputValue(), '2026-12-19');
+      await page.locator('#mini-tracking-save').click();
+      await page.locator('#mini-tracking-error').waitFor();
+      assert.equal(await page.locator('#mini-tracking-error').innerText(), '等誰最多 40 字');
+      await page.locator('#mini-tracking-waiting-on').fill('王大明');
+      await page.locator('#mini-tracking-waiting-for').fill('新版報價單');
+      await page.locator('#mini-tracking-clear-due').click();
+      await page.locator('#mini-tracking-save').click();
+      await page.locator('#mini-sheet').waitFor({ state: 'hidden' });
+      assert.deepEqual(apiCalls(state, 'POST', '/inbox/advice/301/tracking').map(call => call.body), [
+        { waiting_on: '王小明', waiting_for: '報價單', due_date: '2026-12-19' },
+        { waiting_on: '王大明', waiting_for: '新版報價單', due_date: null },
+      ]);
+      assert.deepEqual(await page.locator('#mini-tracking dd').allInnerTexts(), ['王大明', '新版報價單', '沒有期限 · 已等 3 天']);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('mini nudge shows a busy state, fills the send sheet with the draft and sends only on confirm', async () => {
+      let release;
+      const send = { chat_id: -100777, chat_title: '業務群', thread_title: null, reply_to_text: '我週五前給你報價' };
+      const fixtureState = trackedState({
+        thread: { messages: [], outbound: [], send, proposal: null, answers: null, reply_draft: null, busy: false },
+        nudgeAnswers: [
+          { wait: new Promise(resolve => { release = resolve; }), body: { ok: true, draft: '（助理代問）想確認一下報價單的進度，謝謝！' } },
+          { body: { ok: true, draft: '（助理代問）請看 https://example.com', refusal: '催促草稿沒通過檢查：含有連結' } },
+        ],
+      });
+      const { context, page, state, errors } = await openMini(browser, { state: fixtureState });
+      await goto(page, 'inbox/301');
+      await page.locator('#mini-nudge').waitFor();
+      await page.locator('#mini-nudge').click();
+      await page.waitForFunction(() => document.getElementById('mini-nudge').disabled);
+      assert.equal(await page.locator('#mini-nudge').innerText(), '擬稿中…');
+      release();
+      await page.locator('#mini-sheet').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#mini-sheet-title').innerText(), '送出催促');
+      assert.equal(await page.locator('#mini-send-text').inputValue(), '（助理代問）想確認一下報價單的進度，謝謝！');
+      assert.equal(await page.locator('#mini-send-error').isHidden(), true);
+      assert.equal(apiCalls(state, 'POST', '/inbox/advice/301/send').length, 0, 'nothing is sent before the owner confirms');
+      await page.locator('#mini-send-confirm').click();
+      await page.locator('#mini-sheet').waitFor({ state: 'hidden' });
+      const sent = apiCalls(state, 'POST', '/inbox/advice/301/send').map(call => call.body);
+      assert.equal(sent.length, 1);
+      assert.equal(sent[0].text, '（助理代問）想確認一下報價單的進度，謝謝！');
+      assert.equal(sent[0].origin_kind, 'draft');
+
+      await page.locator('#mini-nudge').click();
+      await page.locator('#mini-sheet').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#mini-send-text').inputValue(), '（助理代問）請看 https://example.com');
+      assert.equal(await page.locator('#mini-send-error').innerText(), '催促草稿沒通過檢查：含有連結');
+      await page.locator('#mini-scrim').click({ position: { x: 10, y: 10 } });
+      await page.locator('#mini-sheet').waitFor({ state: 'hidden' });
+      assert.equal(await page.locator('#mini-nudge-refusal').innerText(), '催促草稿沒通過檢查：含有連結');
+      assert.equal(apiCalls(state, 'POST', '/inbox/advice/301/nudge').length, 2);
+      assert.equal(apiCalls(state, 'POST', '/inbox/advice/301/send').length, 1);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('mini closes a tracked advice as handled with an undo', async () => {
+      const { context, page, state, errors } = await openMini(browser, { state: trackedState() });
+      await goto(page, 'inbox/301');
+      await page.locator('#mini-close').click();
+      await page.locator('#mini-toast-text', { hasText: '已結案' }).waitFor();
+      assert.deepEqual(apiCalls(state, 'POST', '/inbox/advice/301/dismiss').map(call => call.body), [{ reason: 'handled' }]);
+      assert.equal(await page.locator('#mini-detail').isVisible(), false, 'back on the list');
+      assert.equal(await page.locator('.tabs [data-tab="inbox"] .badge').innerText(), '2', 'closing a tracked advice leaves the pending count');
+      await page.locator('#mini-toast-undo').click();
+      await page.locator('#mini-body .row[data-id="301"]').waitFor();
+      assert.equal(apiCalls(state, 'POST', '/inbox/advice/301/restore').length, 1);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('mini kind label offers the other two kinds and switching to tracking shows the tracking and the nudge bar', async () => {
+      const { context, page, state, errors } = await openMini(browser);
+      await goto(page, 'inbox/213');
+      await page.locator('#mini-actions').waitFor();
+      await page.locator('#mini-kind').click();
+      await page.locator('#mini-sheet').waitFor({ state: 'visible' });
+      assert.deepEqual(await page.locator('#mini-sheet-body button').allInnerTexts(), ['改成知會', '改成追蹤']);
+      await page.locator('#mini-kind-track').click();
+      await page.locator('#mini-tracking').waitFor();
+      assert.deepEqual(apiCalls(state, 'POST', '/inbox/advice/213/kind').map(call => call.body), [{ kind: 'track' }]);
+      assert.equal(await page.locator('#mini-kind').innerText(), '追蹤 ⇄');
+      assert.deepEqual(await page.locator('#mini-tracking dd').allInnerTexts(), ['Ben', '回覆 Ben 報價單', '沒有期限 · 已等 0 天']);
+      assert.equal(await page.locator('#mini-actions .p').innerText(), '催');
+      assert.equal(await page.locator('.tabs [data-tab="inbox"] .badge').innerText(), '1', 'the tracked advice leaves the pending count');
+
+      await page.locator('#mini-kind').click();
+      assert.deepEqual(await page.locator('#mini-sheet-body button').allInnerTexts(), ['改成待辦', '改成知會']);
+      await page.locator('#mini-kind-action').click();
+      await page.waitForFunction(() => document.querySelector('#mini-actions .p').textContent === '加入待辦');
+      assert.equal(await page.locator('#mini-tracking').count(), 0);
+      assert.deepEqual(errors, []);
       await context.close();
     });
 

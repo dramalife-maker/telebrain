@@ -128,6 +128,10 @@ type Buttons struct {
 	AutoAsk AutoAskPauser
 	// Habits answers the buttons of the habit proposals; without it those presses are answered as not running.
 	Habits HabitPresser
+	// Tracking answers the buttons of the tracking reminders and nudge drafts, and TrackingSend sends a nudge; without
+	// them those presses are answered as not running.
+	Tracking     TrackingPresser
+	TrackingSend AdviceSender
 }
 
 // HabitPresser decides a habit proposal for the owner; *HabitRunner implements it.
@@ -170,6 +174,14 @@ func (buttons *Buttons) Handle(ctx context.Context, bot BotAnswerer, allowlist *
 	}
 	if strings.HasPrefix(query.Data, habitDataPrefix) {
 		buttons.handleHabit(ctx, bot, query)
+		return
+	}
+	if strings.HasPrefix(query.Data, trackDataPrefix) {
+		if press, valid := ParseTrackingData(query.Data); valid {
+			buttons.handleTracking(ctx, bot, query, press)
+			return
+		}
+		answer(ctx, bot, query.ID, "", false)
 		return
 	}
 	if strings.HasPrefix(query.Data, adviceDataPrefix) {

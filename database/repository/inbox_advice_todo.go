@@ -18,8 +18,10 @@ import (
 // never read to decide anything. Each statement that changes an advice must start with UPDATE inbox_advice_batches,
 // which the write observer reads the table from. All of them run inside the transaction of the change they follow.
 
-// setResultKind sets the kind, bound once, in a readable result_json and leaves any other as it is.
-const setResultKind = `result_json = CASE WHEN json_valid(result_json) THEN json_set(result_json, '$.kind', ?) ELSE result_json END`
+// setResultKind sets the kind, bound once and never track, in a readable result_json, leaving any other as it is, and
+// clears the next tracking reminder; a stored tracking stays, read only while the kind is track.
+const setResultKind = `result_json = CASE WHEN json_valid(result_json) THEN json_set(result_json, '$.kind', ?) ELSE result_json END,
+	track_next_remind_at = NULL`
 
 // closedTodoStatuses lists the statuses todo.IsClosedStatus accepts, as an SQL list.
 const closedTodoStatuses = `('` + todo.StatusDone + `', '` + todo.StatusCancelled + `')`

@@ -23,6 +23,10 @@ function adviceDismissButtons(advice) {
 }
 
 function renderAdviceTodoAction(advice, mainCol) {
+  if (isTrackedAdvice(advice) && !adviceHasTodo(advice)) {
+    renderAdviceTrackActions(advice, mainCol);
+    return;
+  }
   const wrap = document.createElement('div');
   wrap.className = 'inbox-actions-row';
   const dismissBtns = adviceDismissButtons(advice);
@@ -139,8 +143,8 @@ function announceInboxMessage(msg) {
 
 const adviceDismissReasonLabels = { handled: '已處理', not_needed: '不需要' };
 
-// handleDismissItem 略過一則候選或建議；建議帶 reason（handled／not_needed），候選不帶。
-async function handleDismissItem(kind, id, title, reason) {
+// handleDismissItem 略過一則候選或建議；建議帶 reason（handled／not_needed），候選不帶。doneText 給了就取代提示開頭的「已標為…」。
+async function handleDismissItem(kind, id, title, reason, doneText) {
   const isCand = kind === 'candidate';
   const sec = (isCand ? 'candidate-' : 'advice-') + id;
   const dismissUrl = isCand ? `/api/inbox/candidates/${id}/dismiss` : `/api/inbox/advice/${id}/dismiss`;
@@ -172,7 +176,8 @@ async function handleDismissItem(kind, id, title, reason) {
   }
 
   const label = reason ? adviceDismissReasonLabels[reason] : '';
-  finishDismiss(kind, id, stashedItem, label ? '已標為' + label + '「' + title + '」' : '已略過「' + title + '」');
+  const done = doneText || (label ? '已標為' + label : '已略過');
+  finishDismiss(kind, id, stashedItem, done + '「' + title + '」');
 }
 
 // finishDismiss 收掉已在伺服器略過的項目、選下一個，並提供復原的提示。
@@ -219,9 +224,9 @@ function finishDismiss(kind, id, stashedItem, message) {
   }
 }
 
-// isPendingInboxItem 是算進待處理數字的項目：沒過期，也沒加入待辦的建議。
+// isPendingInboxItem 是算進待處理數字的項目：沒過期、沒加入待辦，也不在追蹤中的建議。
 function isPendingInboxItem(item) {
-  return !item.expired && !adviceHasTodo(item);
+  return !item.expired && !adviceHasTodo(item) && !isTrackedAdvice(item);
 }
 
 function inboxItemSection(entry) {
@@ -727,6 +732,7 @@ function adviceWaitingPill() {
 
 function renderAdviceDetail(advice, container, tz) {
   const restoreMemoFocus = currentAdviceId === advice.id ? holdMemoFocus() : () => {};
+  const restoreTrackingFocus = currentAdviceId === advice.id ? holdTrackingFocus() : () => {};
   currentAdviceId = advice.id;
   currentAdviceItem = advice;
 
@@ -794,6 +800,7 @@ function renderAdviceDetail(advice, container, tz) {
   sumP.textContent = advice.summary || '';
   summarySec.append(sumH3, sumP);
   mainCol.appendChild(summarySec);
+  if (isTrackedAdvice(advice) && !adviceHasTodo(advice)) mainCol.appendChild(adviceTrackingSection(advice));
   mainCol.appendChild(advicePhotoSection(advice.id));
 
   // 3. 事實（有才顯示）
@@ -925,6 +932,7 @@ function renderAdviceDetail(advice, container, tz) {
   loadAdviceRelated(advice);
   loadSavedMemories(advice);
   restoreMemoFocus();
+  restoreTrackingFocus();
 
   copyBtn.addEventListener('click', async () => {
     const statusEl = el('inbox-copy-status');

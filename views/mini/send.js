@@ -35,7 +35,8 @@ function miniDraftSendControls(advice, draft, send) {
   return { button, hint: problem ? miniEl('p', 'note', problem) : null };
 }
 
-function miniSendSheet({ advice, kind, index, text, send }) {
+// title 給了就取代面板標題；notice 給了就先顯示在錯誤區（例如催促草稿沒通過自動檢查的原因）。
+function miniSendSheet({ advice, kind, index, text, send, title, notice }) {
   const state = { key: newAdviceSendKey(), busy: false };
   const input = miniEl('textarea');
   input.id = 'mini-send-text';
@@ -46,7 +47,8 @@ function miniSendSheet({ advice, kind, index, text, send }) {
   problem.id = 'mini-send-problem';
   const error = miniEl('p', 'form-error');
   error.id = 'mini-send-error';
-  error.hidden = true;
+  error.textContent = notice || '';
+  error.hidden = !notice;
   error.setAttribute('role', 'alert');
 
   const confirm = miniButton('確認送出', 'full', async () => {
@@ -84,6 +86,6 @@ function miniSendSheet({ advice, kind, index, text, send }) {
 
   const body = miniEl('div', 'sendbox');
   body.append(miniSendDestination(send), input, problem, error, confirm);
-  const close = miniOpenSheet(kind === 'question' ? '代問這一題' : '送出回覆', body);
+  const close = miniOpenSheet(title || (kind === 'question' ? '代問這一題' : '送出回覆'), body);
   sync();
 }

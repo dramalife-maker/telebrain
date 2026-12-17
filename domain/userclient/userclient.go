@@ -77,6 +77,8 @@ type Observed struct {
 	IsGroup   bool
 	Outgoing  bool
 	From      *string
+	// FromID is the Telegram user id of the sender of an incoming message; 0 when unknown.
+	FromID int64
 	// Date is RFC 3339 with a numeric offset.
 	Date          string
 	ChatTitle     *string
