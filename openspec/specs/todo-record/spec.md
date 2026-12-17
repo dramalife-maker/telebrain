@@ -65,7 +65,7 @@ code:
 ---
 ### Requirement: Todo planned start
 
-A todo MAY have `start_at` in the same formats as `due_at` (`YYYY-MM-DD` or `YYYY-MM-DD HH:MM` of a real date). When a request explicitly sets `start_at` and `due_at` is also set, `start_at` SHALL NOT be later than `due_at`; when either has no time, the comparison SHALL use dates only. When a todo's status changes to `doing` through any path and its `start_at` is empty, the system SHALL set `start_at` to the current local time formatted `YYYY-MM-DD HH:MM` in `scheduler.timezone`; this automatic value SHALL NOT be rejected for being later than `due_at`. A todo that already has `start_at` SHALL keep it when it changes to `doing`, and changing a todo away from `doing` SHALL keep its `start_at`. `start_at` SHALL NOT change whether or where a todo is listed.
+A todo MAY have `start_at` in the same formats as `due_at` (`YYYY-MM-DD` or `YYYY-MM-DD HH:MM` of a real date). When a request explicitly sets `start_at` and `due_at` is also set, `start_at` SHALL NOT be later than `due_at`; when either has no time, the comparison SHALL use dates only. When a todo's status changes to `doing` from another status through any path and its resulting `start_at` is empty or later than the current instant (a start without a time counts as 00:00 of its date), the system SHALL set `start_at` to the current local time formatted `YYYY-MM-DD HH:MM` in `scheduler.timezone`, replacing the planned start; this automatic value SHALL NOT be rejected for being later than `due_at`. A todo whose `start_at` is not later than the current instant SHALL keep it when it changes to `doing`, and changing a todo away from `doing` SHALL keep its `start_at`. `start_at` SHALL NOT change whether or where a todo is listed in todo lists; the calendar places todos by their start as its own requirements say.
 
 #### Scenario: Start after due is rejected
 
@@ -86,8 +86,20 @@ A todo MAY have `start_at` in the same formats as `due_at` (`YYYY-MM-DD` or `YYY
 #### Scenario: Existing start is kept
 
 - **GIVEN** an open todo with `start_at` `2026-11-10`
-- **WHEN** it changes to `doing`
+- **WHEN** it changes to `doing` on `2026-11-18`
 - **THEN** its `start_at` is still `2026-11-10`
+
+#### Scenario: Starting early replaces a later planned start
+
+- **GIVEN** `scheduler.timezone` is `Asia/Taipei`, the current instant is `2026-12-16T01:00:00Z`, and open todos A with `start_at` `2026-12-18` and B with `start_at` `2026-12-16 14:00`
+- **WHEN** both change to `doing`
+- **THEN** the `start_at` of both is `2026-12-16 09:00`
+
+#### Scenario: Start of today without time is kept
+
+- **GIVEN** the current local time is `2026-12-16 09:00` and an open todo with `start_at` `2026-12-16`
+- **WHEN** it changes to `doing`
+- **THEN** its `start_at` is still `2026-12-16`
 
 #### Scenario: Overdue todo is still filled
 
@@ -101,20 +113,37 @@ A todo MAY have `start_at` in the same formats as `due_at` (`YYYY-MM-DD` or `YYY
 - **WHEN** it changes to `open`
 - **THEN** its `start_at` is still `2026-11-18 10:30`
 
+#### Scenario: Doing todo keeps a later start until it starts again
+
+- **GIVEN** a todo already `doing` with `start_at` `2026-12-20`, stored before this rule
+- **WHEN** its title is edited
+- **THEN** its `start_at` is still `2026-12-20`
+
 
 <!-- @trace
-source: todo-auto-start
-updated: 2026-11-18
+source: calendar-todo-span
+updated: 2026-12-17
 code:
-  - src/db/userdata.rs
-  - src/todo_sync/engine.rs
-  - src/mcp/tools.rs
-  - src/static/index.html
-  - src/schedules.rs
-  - scripts/test-control-panel.cjs
-  - src/static/css/pages.css
-  - src/settings/tests.rs
-  - src/settings/handlers.rs
+  - application/calendar/query/calendar.go
+  - controllers/calendar/controller.go
+  - domain/todo/span.go
+  - domain/todo/when.go
+  - views/css/pages.css
+  - views/index.html
+  - views/js/planning/calendar.js
+  - views/js/shared/date.js
+  - views/js/shared/todo-store.js
+  - views/mini/calendar.js
+  - views/mini/mini.css
+tests:
+  - application/calendar/unit_test/query/calendar_test.go
+  - application/todo/unit_test/command/update_todo_test.go
+  - contract-tests/console_api_batch11_test.go
+  - controllers/calendar/controller_test.go
+  - domain/todo/span_test.go
+  - domain/todo/when_test.go
+  - scripts/test-mini.cjs
+  - scripts/test-views.cjs
 -->
 
 ---
