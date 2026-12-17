@@ -115,7 +115,7 @@ func Test_AutoAskFacts_AdoptingOrKeepingAProposalIsOwnerAction(t *testing.T) {
 	}
 
 	before, err := advice.ListAutoAskFacts(ctx)
-	adopted, adoptErr := advice.AdoptDraft(ctx, proposed, `{"decision":"suggest","summary":"s","reply_draft":"新"}`, false, adviceNow.Add(time.Hour))
+	adopted, adoptErr := advice.AdoptDraft(ctx, proposed, `{"decision":"suggest","summary":"s","reply_draft":"新"}`, false, nil, adviceNow.Add(time.Hour))
 	cleared, clearErr := advice.ClearProposal(ctx, other, adviceNow.Add(2*time.Hour))
 	after, afterErr := advice.ListAutoAskFacts(ctx)
 
@@ -184,13 +184,13 @@ func Test_ReevalResolved_AnAutomaticallyAnsweredAdviceStaysOpenForTheOwner(t *te
 		ids := []int64{sent, quiet, failedOnly}
 
 		if grouped {
-			committed, err := advice.CommitGroupReeval(ctx, inbox.GroupCommit{MemberIDs: ids, Watermark: 50, Resolutions: ids, ResolvedAt: at}, at)
+			_, committed, err := advice.CommitGroupReeval(ctx, inbox.GroupCommit{MemberIDs: ids, Watermark: 50, Resolutions: ids, ResolvedAt: at}, at)
 			if err != nil || !committed {
 				t.Fatalf("group: %v %v", committed, err)
 			}
 		} else {
 			for _, id := range ids {
-				if committed, err := advice.CommitReevalResolved(ctx, id, at, 50, nil); err != nil || !committed {
+				if committed, err := advice.CommitReevalResolved(ctx, id, inbox.AdviceState{}, at, 50, nil); err != nil || !committed {
 					t.Fatalf("single: %v %v", committed, err)
 				}
 			}
@@ -205,7 +205,7 @@ func Test_ReevalResolved_AnAutomaticallyAnsweredAdviceStaysOpenForTheOwner(t *te
 				t.Fatalf("grouped %v: advice %d resolved %v, awaiting %v", grouped, id, other.ResolvedAt, other.AwaitingOwner())
 			}
 		}
-		committed, err := advice.CommitReevalUpdate(ctx, sent, `{"decision":"suggest","summary":"s","reply_draft":"新的？"}`, 60, nil, at.Add(time.Minute))
+		committed, err := advice.CommitReevalUpdate(ctx, sent, inbox.AdviceState{}, `{"decision":"suggest","summary":"s","reply_draft":"新的？"}`, 60, nil, at.Add(time.Minute))
 		listed, listErr := advice.ListAwaitingOwner(ctx, ids)
 		if err != nil || !committed || listErr != nil || !statusOf(ctx, t, advice, sent).AwaitingOwner() || len(listed) != 1 || !listed[sent] {
 			t.Fatalf("grouped %v: after update %v %v, listed %v (%v)", grouped, committed, err, listed, listErr)
@@ -229,7 +229,7 @@ func Test_ListAwaitingOwner_EndsWithWhatTheOwnerDoesNext(t *testing.T) {
 		id := sentBatch(ctx, t, advice, index, 899+index)
 		_, _ = advice.RecordDiscussionMessage(ctx, discussion(id, "user", "之前", "console", 1000+index, nil, nil), adviceNow)
 		sendAuto(t, outbound, id, -100, adviceNow, index)
-		if committed, err := advice.CommitReevalResolved(ctx, id, adviceNow.Add(time.Hour), 50, nil); err != nil || !committed {
+		if committed, err := advice.CommitReevalResolved(ctx, id, inbox.AdviceState{}, adviceNow.Add(time.Hour), 50, nil); err != nil || !committed {
 			t.Fatalf("resolve: %v %v", committed, err)
 		}
 		ids = append(ids, id)

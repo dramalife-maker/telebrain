@@ -149,6 +149,7 @@ async function fakeApi(state, route) {
     if (method === 'GET' && action === '/thread') return json(route, { ok: true, ...state.thread });
     if (method === 'GET' && action === '/related') return json(route, { ok: true, ...state.related });
     if (method === 'POST' && action === '/kind') {
+      if (state.kindAnswer) return json(route, state.kindAnswer.body, state.kindAnswer.status);
       item.kind = body.kind;
       if (body.kind === 'track' && !item.tracking) item.tracking = { waiting_on: 'Ben', waiting_for: item.title || item.summary, due_date: null, since: '2026-12-07T10:00:00+08:00' };
       if (body.kind !== 'track') item.tracking = null;
@@ -1076,6 +1077,22 @@ async function goto(page, hash) {
       await page.locator('#mini-toast-undo').click();
       await page.locator('#mini-body .row[data-id="301"]').waitFor();
       assert.equal(apiCalls(state, 'POST', '/inbox/advice/301/restore').length, 1);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: inbox-tracking / Switching an Advice with a todo is refused
+    await check('mini shows why an advice with a todo cannot be tracked and keeps its kind', async () => {
+      const refused = { status: 400, body: { ok: false, error: '這則已轉待辦，請在待辦裡處理' } };
+      const { context, page, state, errors } = await openMini(browser, { state: { kindAnswer: refused } });
+      await goto(page, 'inbox/213');
+      await page.locator('#mini-actions').waitFor();
+      await page.locator('#mini-kind').click();
+      await page.locator('#mini-kind-track').click();
+      await page.locator('#mini-toast-text', { hasText: '這則已轉待辦，請在待辦裡處理' }).waitFor();
+      assert.equal(apiCalls(state, 'POST', '/inbox/advice/213/kind').length, 1);
+      assert.equal(await page.locator('#mini-tracking').count(), 0);
+      assert(!(await page.locator('#mini-kind').innerText()).includes('追蹤'));
       assert.deepEqual(errors, []);
       await context.close();
     });

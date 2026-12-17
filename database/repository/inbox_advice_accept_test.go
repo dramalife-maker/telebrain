@@ -39,7 +39,7 @@ func newAcceptFixture(t *testing.T) *adviceAcceptFixture {
 			return advice.RecordSuccess(ctx, id, `{"decision":"suggest","summary":"s"}`, adviceNow)
 		},
 		func() (bool, error) { return advice.ReserveDelivery(ctx, id, adviceNow, 3, 10*time.Minute) },
-		func() (bool, error) { return advice.RecordDeliverySuccess(ctx, id, 900, adviceNow) },
+		func() (bool, error) { return advice.RecordDeliverySuccess(ctx, id, 900, nil, adviceNow) },
 	} {
 		if ok, err := step(); err != nil || !ok {
 			t.Fatalf("prepare: %v %v", ok, err)
@@ -122,7 +122,7 @@ func Test_AcceptAdvice_Outcomes(t *testing.T) {
 	stillOpen, _ := failing.advice.Get(failing.ctx, failing.id)
 
 	closed := newAcceptFixture(t)
-	_, _ = closed.advice.CommitReevalResolved(closed.ctx, closed.id, adviceNow, 9, nil)
+	_, _ = closed.advice.CommitReevalResolved(closed.ctx, closed.id, inbox.AdviceState{}, adviceNow, 9, nil)
 	closedResult, _ := closed.accept.Handle(closed.ctx, closed.id)
 	missing, _ := closed.accept.Handle(closed.ctx, 999)
 

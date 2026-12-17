@@ -596,6 +596,8 @@ func (controller *Controller) proposalAction(req *handler.EmptyRequest, act func
 		return refuse(ctx, fiber.StatusBadRequest, textBadProposal)
 	case errors.Is(err, domain.ErrProposalNoDraft):
 		return refuse(ctx, fiber.StatusBadRequest, textNoDraft)
+	case errors.Is(err, domain.ErrAdviceHasTodo):
+		return refuse(ctx, fiber.StatusBadRequest, domain.ErrAdviceHasTodo.Error())
 	default:
 		return refuse(ctx, fiber.StatusInternalServerError, err.Error())
 	}
@@ -716,6 +718,8 @@ func (controller *Controller) SetKind(req *handler.EmptyRequest) error {
 		return refuse(ctx, fiber.StatusNotFound, textAdviceNotFound)
 	case errors.Is(err, domain.ErrAdviceInvalidState):
 		return refuse(ctx, fiber.StatusBadRequest, textHandled)
+	case errors.Is(err, domain.ErrAdviceHasTodo):
+		return refuse(ctx, fiber.StatusBadRequest, domain.ErrAdviceHasTodo.Error())
 	default:
 		return refuse(ctx, fiber.StatusInternalServerError, err.Error())
 	}

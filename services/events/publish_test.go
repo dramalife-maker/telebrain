@@ -100,7 +100,7 @@ func Test_Publish_AdviceBatchWrites_PublishInbox(t *testing.T) {
 	reserving := recorded.take()
 	ready, readyErr := advice.RecordSuccess(ctx, id, `{"decision":"suggest","summary":"s"}`, publishNow)
 	analysed := recorded.take()
-	sent, sentErr := advice.RecordDeliverySuccess(ctx, id, 900, publishNow)
+	sent, sentErr := advice.RecordDeliverySuccess(ctx, id, 900, nil, publishNow)
 	delivered := recorded.take()
 
 	if err != nil || !created || reserveErr != nil || !reserved || readyErr != nil || !ready || sentErr != nil || !sent {

@@ -10564,6 +10564,23 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: inbox-tracking / Switching an Advice with a todo is refused
+    await check('switching an advice that has a todo to tracking shows why and keeps its kind', async () => {
+      const advice = [memoAdvice(302, { kind: 'action', memo: null, next_step: '回覆', title: '已轉待辦的建議', todo_ref: '88', todo_ids: [88] })];
+      const inbox = { ok: true, enabled: true, pending_count: 0, candidates: [], advice };
+      const write = route => route.fulfill({ status: 400, json: { ok: false, error: '這則已轉待辦，請在待辦裡處理' } });
+      const { context, page, calls, errors } = await fixture(browser, { inbox, write });
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-302');
+      await page.locator('#inbox-advice-kind').click();
+      await page.locator('#inbox-advice-kind-track').click();
+      await page.locator('#todo-toast', { hasText: '這則已轉待辦，請在待辦裡處理' }).waitFor();
+      assert.equal(await page.locator('#inbox-advice-kind').textContent(), '待辦');
+      assert.equal(await page.locator('#inbox-tracking').count(), 0);
+      assert.equal(calls.filter(call => call.path.endsWith('/302/kind')).length, 1);
+      assert.deepEqual(errors.filter(error => !error.includes('400')), []);
+      await context.close();
+    });
+
     // spectra-scenario: inbox-tracking / Owner sets a deadline
     await check('editing the tracking posts whom and what is awaited and the due date, and shows a refused value', async () => {
       const answers = [];

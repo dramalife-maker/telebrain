@@ -29,7 +29,7 @@ func followFixture(t *testing.T) (*adviceFixture, int64, int64) {
 
 func (fixture *adviceFixture) updateAdvice(t *testing.T, adviceID int64, result string) {
 	t.Helper()
-	if updated, err := fixture.repository.CommitReevalUpdate(t.Context(), adviceID, result, 600, nil, fixture.now); err != nil || !updated {
+	if updated, err := fixture.repository.CommitReevalUpdate(t.Context(), adviceID, domain.AdviceState{}, result, 600, nil, fixture.now); err != nil || !updated {
 		t.Fatalf("update: %v %v", updated, err)
 	}
 }
@@ -80,7 +80,7 @@ func Test_AdviceChanges_RewriteTheFollowingTodo_Table(t *testing.T) {
 		}},
 		{"group re-evaluation", next, func(t *testing.T, fixture *adviceFixture, adviceID int64) {
 			commit := domain.GroupCommit{MemberIDs: []int64{adviceID}, Watermark: 600, Updates: []domain.GroupMemberUpdate{{AdviceID: adviceID, ResultJSON: changedJSON}}}
-			if written, err := fixture.repository.CommitGroupReeval(t.Context(), commit, fixture.now); err != nil || !written {
+			if _, written, err := fixture.repository.CommitGroupReeval(t.Context(), commit, fixture.now); err != nil || !written {
 				t.Fatalf("group: %v %v", written, err)
 			}
 		}},
@@ -89,7 +89,7 @@ func Test_AdviceChanges_RewriteTheFollowingTodo_Table(t *testing.T) {
 			if written, err := fixture.repository.SetProposal(t.Context(), adviceID, &proposal, nil, fixture.now); err != nil || !written {
 				t.Fatalf("propose: %v %v", written, err)
 			}
-			if adopted, err := fixture.repository.AdoptDraft(t.Context(), adviceID, changedJSON, false, fixture.now); err != nil || !adopted {
+			if adopted, err := fixture.repository.AdoptDraft(t.Context(), adviceID, changedJSON, false, nil, fixture.now); err != nil || !adopted {
 				t.Fatalf("adopt: %v %v", adopted, err)
 			}
 		}},

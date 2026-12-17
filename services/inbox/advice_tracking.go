@@ -27,6 +27,8 @@ const (
 	MaxTrackRemindersPerTick = 3
 	// nudgeDraftTTL is how long a nudge draft offered in Telegram can be sent.
 	nudgeDraftTTL = 30 * time.Minute
+	// trackRemindRetry is how long a tracking reminder that could not be sent waits.
+	trackRemindRetry = time.Hour
 	// trackDataPrefix opens the callback data of the tracking buttons.
 	trackDataPrefix = "track:"
 
@@ -150,7 +152,8 @@ func (runner *AdviceRunner) tracked(ctx context.Context, id int64) (domain.Advic
 }
 
 // remindTracking sends the due tracking reminders to the home, at most MaxTrackRemindersPerTick, inside the reminder
-// hours; a reminder moves the next one TrackRemindInterval past its send, and a failed send leaves it due.
+// hours; a reminder moves the next one TrackRemindInterval past its send, and a failed send trackRemindRetry past the
+// failure. A failure with one advice does not stop the others.
 func (runner *AdviceRunner) remindTracking(ctx context.Context, setup adviceSetup, now time.Time) error {
 	if !setup.open || runner.chat == nil || setup.homeChatID == 0 {
 		return nil
@@ -165,22 +168,25 @@ func (runner *AdviceRunner) remindTracking(ctx context.Context, setup adviceSetu
 			continue
 		}
 		text := domain.FormatTrackingReminder(batch, *tracking, now, noticeLimit)
-		if _, err := runner.chat.SendInlineKeyboard(ctx, setup.homeChatID, setup.homeThreadID, text, trackingKeyboard(batch.ID)); err != nil {
-			slog.WarnContext(ctx, "inbox advice tracking reminder failed", "batch", batch.ID, "error", err)
-			continue
+		_, sendErr := runner.chat.SendInlineKeyboard(ctx, setup.homeChatID, setup.homeThreadID, text, trackingKeyboard(batch.ID))
+		at, wait := runner.Now(), domain.TrackRemindInterval
+		if sendErr != nil {
+			slog.WarnContext(ctx, "inbox advice tracking reminder failed", "batch", batch.ID, "error", sendErr)
+			wait = trackRemindRetry
 		}
-		sent := runner.Now()
-		if _, err := runner.Repo.SetTrackRemind(ctx, batch.ID, sent.Add(domain.TrackRemindInterval), sent); err != nil {
-			return err
+		if _, err := runner.Repo.SetTrackRemind(ctx, batch.ID, at.Add(wait), at); err != nil {
+			slog.WarnContext(ctx, "inbox advice tracking reminder could not be moved", "batch", batch.ID, "error", err)
 		}
-		runner.Reminders.Record(ctx, reminder.Advice, []string{reminder.AdviceSubject(batch.ID)}, sent)
+		if sendErr == nil {
+			runner.Reminders.Record(ctx, reminder.Advice, []string{reminder.AdviceSubject(batch.ID)}, at)
+		}
 	}
 	return nil
 }
 
 // checkCounterparts re-evaluates tracked advice by the messages whom they wait on sent outside their topic: inbound,
-// analyzable, from a counterpart, after the tracking started and not seen yet. It runs at most budget re-evaluations and
-// returns how many it ran. The messages are marked seen whatever the outcome and stay unowned.
+// analyzable, from a counterpart, after the tracking started and not seen yet. It runs at most budget re-evaluations. The
+// messages stay unowned.
 func (runner *AdviceRunner) checkCounterparts(ctx context.Context, open []domain.AdviceBatch, whitelist []int64, records []domain.Record, budget int, now time.Time) error {
 	for _, batch := range open {
 		if budget <= 0 {
@@ -210,66 +216,62 @@ func (runner *AdviceRunner) checkCounterparts(ctx context.Context, open []domain
 			continue
 		}
 		budget--
-		if err := runner.runCounterpart(ctx, batch, *tracking, replies, now); err != nil {
+		if err := runner.runCounterpart(ctx, batch.ID, replies, now); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// runCounterpart has a tracked advice re-evaluated by its counterpart's messages from elsewhere and writes the outcome;
-// the watermark of the advice stays.
-func (runner *AdviceRunner) runCounterpart(ctx context.Context, batch domain.AdviceBatch, tracking domain.AdviceTracking, replies []domain.Record, now time.Time) error {
-	keys := make([]string, 0, len(replies))
+// runCounterpart has a tracked advice re-evaluated by its counterpart's messages from elsewhere and writes the outcome,
+// all of it only while the advice stays in the state the evaluation began with; its watermark stays. The messages are
+// marked seen by a written outcome, or once domain.MaxAttempts checks of these messages for the advice have failed; the
+// failures are counted in memory.
+func (runner *AdviceRunner) runCounterpart(ctx context.Context, id int64, replies []domain.Record, now time.Time) error {
+	batch, _, found, err := runner.tracked(ctx, id)
+	if err != nil || !found {
+		return err
+	}
+	commit := domain.CounterpartCommit{State: domain.StateOf(batch.ResultJSON)}
 	for _, record := range replies {
-		keys = append(keys, domain.SeenKey(record.ChatID, record.MessageID))
+		commit.Seen = append(commit.Seen, domain.SeenKey(record.ChatID, record.MessageID))
 	}
 	raw, err := runner.Analyzer.Reevaluate(ctx, batch.BuildCounterpartReevalInput(replies), domain.ReevalTracked, taiwanDay(now), nil, runner.OwnerHabits.For(ctx, batch.SourceChatID)...)
 	var outcome domain.ReevalOutcome
 	if err == nil {
 		outcome, err = domain.ParseReevalOutput(raw, domain.ReevalTracked)
 	}
+	if err == nil && outcome.Decision == domain.ReevalUpdate {
+		warnTrimmed(ctx, id, *outcome.Update)
+		var change domain.ContentChange
+		change, err = runner.contentChange(ctx, batch, outcome.Update, nil, now)
+		commit.Change = &change
+	}
+	attempt := fmt.Sprintf("%d %s", id, strings.Join(commit.Seen, " "))
 	if err != nil {
-		slog.ErrorContext(ctx, "inbox advice counterpart re-evaluation failed", "batch", batch.ID, "error", err)
-	}
-	if _, saveErr := runner.Repo.SaveTracking(ctx, batch.ID, tracking.WithSeen(keys...), nil, runner.Now()); saveErr != nil || err != nil {
-		return saveErr
-	}
-	current, found, readErr := runner.trackedBatch(ctx, batch.ID)
-	if readErr != nil || !found {
-		return readErr
-	}
-	watermark := int64(0)
-	if current.ReevalWatermark != nil {
-		watermark = *current.ReevalWatermark
-	}
-	switch outcome.Decision {
-	case domain.ReevalResolved:
-		committed, err := runner.Repo.CommitReevalResolved(ctx, current.ID, now, watermark, nil)
-		if err != nil || !committed {
-			return err
+		slog.ErrorContext(ctx, "inbox advice counterpart re-evaluation failed", "batch", id, "error", err)
+		if runner.counterpartFailures == nil {
+			runner.counterpartFailures = map[string]int{}
 		}
-		runner.noticeResolved(ctx, current, now)
-	case domain.ReevalUpdate:
-		warnTrimmed(ctx, current.ID, *outcome.Update)
-		change, err := runner.contentChange(ctx, current, outcome.Update, nil, now)
-		if err != nil {
-			slog.ErrorContext(ctx, "inbox advice counterpart re-evaluation failed", "batch", current.ID, "error", err)
+		runner.counterpartFailures[attempt]++
+		if runner.counterpartFailures[attempt] < domain.MaxAttempts {
 			return nil
 		}
-		committed, err := runner.Repo.CommitReevalChange(ctx, current.ID, change, watermark, nil, runner.Now())
-		if err != nil || !committed {
-			return err
-		}
-		runner.editNotice(ctx, current, domain.FormatInboxAdviceNotification(current, outcome.Update.WithStoredTitle(current.ResultJSON), noticeLimit))
+		commit.Change = nil
+	}
+	commit.Resolved = err == nil && outcome.Decision == domain.ReevalResolved
+	committed, err := runner.Repo.CommitCounterpart(ctx, id, commit, runner.Now())
+	if err != nil || !committed {
+		return err
+	}
+	delete(runner.counterpartFailures, attempt)
+	switch {
+	case commit.Resolved:
+		runner.noticeResolved(ctx, batch, now)
+	case commit.Change != nil:
+		runner.editNotice(ctx, batch, domain.FormatInboxAdviceNotification(batch, outcome.Update.WithStoredTitle(batch.ResultJSON), noticeLimit))
 	}
 	return nil
-}
-
-// trackedBatch reads the advice with the id; found is false when it is no longer open and tracked.
-func (runner *AdviceRunner) trackedBatch(ctx context.Context, id int64) (domain.AdviceBatch, bool, error) {
-	batch, _, found, err := runner.tracked(ctx, id)
-	return batch, found, err
 }
 
 // DraftNudge has a nudge drafted for the open tracked advice with the id: NudgePrefix and a question about what the
@@ -296,14 +298,6 @@ func (runner *AdviceRunner) DraftNudge(ctx context.Context, id int64) (string, e
 		return "", err
 	}
 	return domain.ParseNudge(raw)
-}
-
-// NudgeSent moves the next reminder of a tracked advice TrackRemindInterval past a nudge sent for it.
-func (runner *AdviceRunner) NudgeSent(ctx context.Context, id int64) {
-	now := runner.Now()
-	if _, err := runner.Repo.SetTrackRemind(ctx, id, now.Add(domain.TrackRemindInterval), now); err != nil {
-		slog.WarnContext(ctx, "inbox advice tracking reminder could not be moved after a nudge", "batch", id, "error", err)
-	}
 }
 
 // WaitLonger moves the next reminder of an open tracked advice TrackRemindInterval past now and returns the answer to

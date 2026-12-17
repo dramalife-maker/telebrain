@@ -34,7 +34,7 @@ const (
 
 // recomputeAdvice brings the advice in step with its links: todo_ref names the latest linked todo; an open advice whose
 // links are all closed is resolved by the todos; an advice they resolved opens again when it has no link or a link that
-// is not closed. A dismissed advice and one that was resolved otherwise keep their state.
+// is not closed. Either change leaves no tracking reminder. A dismissed advice and one that was resolved otherwise keep their state.
 func recomputeAdvice(tx *gorm.DB, adviceID int64, now time.Time) error {
 	at := stamp(now)
 	steps := []struct {
@@ -44,9 +44,9 @@ func recomputeAdvice(tx *gorm.DB, adviceID int64, now time.Time) error {
 	}{
 		{"remember the latest todo of", `UPDATE inbox_advice_batches SET todo_ref = ` + latestLinkedTodoRef + `
 			WHERE id = ? AND todo_ref IS NOT ` + latestLinkedTodoRef, []any{adviceID, adviceID, adviceID}},
-		{"resolve", `UPDATE inbox_advice_batches SET resolved_at = ?, resolved_by = 'todo', updated_at = ?
+		{"resolve", `UPDATE inbox_advice_batches SET resolved_at = ?, resolved_by = 'todo', track_next_remind_at = NULL, updated_at = ?
 			WHERE id = ? AND ` + openPredicate + ` AND ` + adviceHasLink + ` AND NOT ` + adviceHasOpenTodo, []any{at, at, adviceID, adviceID, adviceID}},
-		{"reopen", `UPDATE inbox_advice_batches SET resolved_at = NULL, resolved_by = NULL, updated_at = ?
+		{"reopen", `UPDATE inbox_advice_batches SET resolved_at = NULL, resolved_by = NULL, track_next_remind_at = NULL, updated_at = ?
 			WHERE id = ? AND resolved_by = 'todo' AND dismissed_at IS NULL AND status = 'sent'
 			AND (NOT ` + adviceHasLink + ` OR ` + adviceHasOpenTodo + `)`, []any{at, adviceID, adviceID, adviceID}},
 	}

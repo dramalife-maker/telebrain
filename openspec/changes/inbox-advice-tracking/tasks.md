@@ -34,10 +34,10 @@
 
 ## 6. 合併後修正（部署前必須完成）
 
-- [ ] 6.1 落實「Late results never replace the owner's changes」：重新評估寫入帶評估前條件（含 group 與別處回覆兩條路徑）、`seen` 與擁有者欄位分開寫、不移動提醒時不寫 `track_next_remind_at`。驗證：在假 analyzer 執行期間改欄位、改類型、按再等的測試；各拿掉一個條件時測試轉紅。
-- [ ] 6.2 落實「Advice with a todo is not tracked」與「Advice kind can be changed」：kind API、提議採用、重新評估都不能讓有待辦的建議變成追蹤，主控台與 Mini App 顯示訊息；待辦結案與重開清空提醒。驗證：repository、controllers、`test-views`、`test-mini` 測試。
-- [ ] 6.3 落實「Wait and close from a tracking reminder」的 admin 檢查：五個 `track:` 動作。驗證：聊天允許但不是 admin 的使用者按每個按鈕的表格測試，送出用假 sender。
-- [ ] 6.4 落實「Nudge draft needs the owner's confirmation」的提醒往後移：三個送出入口共用，不提前較晚的提醒。驗證：主控台／Mini App 送出與期限較遠的測試。
-- [ ] 6.5 落實「Counterpart reply elsewhere is checked」的失敗重試：成功才標看過，第 3 次失敗後標看過。驗證：失敗一次後結案、失敗三次後停止的測試。
-- [ ] 6.6 落實「Tracking reminders repeat until closed」的同一交易與失敗處理，以及「Brain proposes a kind change」的同一交易：送達、採用提議；失敗延 1 小時；單筆錯誤不中斷整批。驗證：注入寫入錯誤後兩邊都沒存的測試、3 筆失敗不擋第 4 筆的測試。
-- [ ] 6.7 [after: 6.1, 6.2, 6.3, 6.4, 6.5, 6.6] `docs/subsystems/inbox-advice.md` 同步；`make test`、`make linter`、契約測試、`test-views`、`test-mini` 全綠。
+- [x] 6.1 落實「Late results never replace the owner's changes」：重新評估寫入帶評估前條件（含 group 與別處回覆兩條路徑）、`seen` 與擁有者欄位分開寫、不移動提醒時不寫 `track_next_remind_at`。驗證：在假 analyzer 執行期間改欄位、改類型、按再等的測試；各拿掉一個條件時測試轉紅。
+- [x] 6.2 落實「Advice with a todo is not tracked」與「Advice kind can be changed」：kind API、提議採用、重新評估都不能讓有待辦的建議變成追蹤，主控台與 Mini App 顯示訊息；待辦結案與重開清空提醒。驗證：repository、controllers、`test-views`、`test-mini` 測試。
+- [x] 6.3 落實「Wait and close from a tracking reminder」的 admin 檢查：五個 `track:` 動作。驗證：聊天允許但不是 admin 的使用者按每個按鈕的表格測試，送出用假 sender。
+- [x] 6.4 落實「Nudge draft needs the owner's confirmation」的提醒往後移：三個送出入口共用，不提前較晚的提醒。驗證：主控台／Mini App 送出與期限較遠的測試。
+- [x] 6.5 落實「Counterpart reply elsewhere is checked」的失敗重試：成功才標看過，第 3 次失敗後標看過。驗證：失敗一次後結案、失敗三次後停止的測試。
+- [x] 6.6 落實「Tracking reminders repeat until closed」的同一交易與失敗處理，以及「Brain proposes a kind change」的同一交易：送達、採用提議；失敗延 1 小時；單筆錯誤不中斷整批。驗證：注入寫入錯誤後兩邊都沒存的測試、3 筆失敗不擋第 4 筆的測試。
+- [x] 6.7 [after: 6.1, 6.2, 6.3, 6.4, 6.5, 6.6] `docs/subsystems/inbox-advice.md` 同步；`make test`、`make linter`、契約測試、`test-views`、`test-mini` 全綠。

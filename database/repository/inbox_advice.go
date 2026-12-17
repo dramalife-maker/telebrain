@@ -3,8 +3,10 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -241,11 +243,16 @@ func (repository *InboxAdviceRepository) reserve(ctx context.Context, counter, s
 }
 
 // RecordDeliverySuccess implements inbox.AdviceRepository.
-func (repository *InboxAdviceRepository) RecordDeliverySuccess(ctx context.Context, id int64, sentMessageID int64, now time.Time) (bool, error) {
+func (repository *InboxAdviceRepository) RecordDeliverySuccess(ctx context.Context, id int64, sentMessageID int64, remindAt *time.Time, now time.Time) (bool, error) {
 	at := stamp(now)
+	reminder, arguments := "", []any{sentMessageID, at, at}
+	if remindAt != nil {
+		reminder = `, track_next_remind_at = CASE WHEN ` + isTracked + ` AND NOT ` + hasLinkedTodo + ` THEN ? ELSE track_next_remind_at END`
+		arguments = append(arguments, stamp(*remindAt))
+	}
 	return repository.changed(ctx, `UPDATE inbox_advice_batches
-		SET status = 'sent', sent_message_id = ?, sent_at = ?, last_error = NULL, reeval_watermark = COALESCE(reeval_watermark, 0), updated_at = ?
-		WHERE id = ? AND status IN ('ready', 'expired')`, sentMessageID, at, at, id)
+		SET status = 'sent', sent_message_id = ?, sent_at = ?, last_error = NULL, reeval_watermark = COALESCE(reeval_watermark, 0), updated_at = ?`+reminder+`
+		WHERE id = ? AND status IN ('ready', 'expired')`, append(arguments, id)...)
 }
 
 // RecordDeliveryFailure implements inbox.AdviceRepository.
@@ -557,11 +564,11 @@ func (repository *InboxAdviceRepository) commitOpenThen(ctx context.Context, id 
 }
 
 // CommitReevalResolved implements inbox.AdviceRepository.
-func (repository *InboxAdviceRepository) CommitReevalResolved(ctx context.Context, id int64, resolvedAt time.Time, watermark int64, inbound []inbox.SourceRef) (bool, error) {
+func (repository *InboxAdviceRepository) CommitReevalResolved(ctx context.Context, id int64, state inbox.AdviceState, resolvedAt time.Time, watermark int64, inbound []inbox.SourceRef) (bool, error) {
 	at := stamp(resolvedAt)
 	return repository.commitOpen(ctx, id, inbound, resolvedAt, `UPDATE inbox_advice_batches
 		SET `+resolveByReeval+`, reeval_watermark = ?, reeval_attempts = 0, reeval_next_attempt_at = NULL, last_error = NULL, updated_at = ?
-		WHERE id = ? AND `+openPredicate, at, at, watermark, at, id)
+		WHERE id = ? AND `+openPredicate+` AND `+matchesState, append([]any{at, at, watermark, at, id}, stateArguments(state)...)...)
 }
 
 // automaticallyAnswered holds for a batch an automatic send went out for.
@@ -588,46 +595,55 @@ const replaceContent = `result_json = CASE WHEN json_valid(result_json)
 			'own_chat_draft', json_extract(result_json, '$.own_chat_draft')))
 	ELSE ? END`
 
-// replaceContentAndKind is replaceContent that takes the kind and tracking of the new result_json, followed by the next
-// reminder of a tracked advice, bound once.
+// replaceContentAndKind is replaceContent that takes the kind and tracking of the new result_json.
 const replaceContentAndKind = `result_json = CASE WHEN json_valid(result_json)
 	THEN json_patch(json_patch(json_patch('{}', json_object('title', json_extract(result_json, '$.title'))), ?),
 		json_object('memo', json_extract(result_json, '$.memo'),
 			'awaiting_owner_since', json_extract(result_json, '$.awaiting_owner_since'),
 			'own_chat_draft', json_extract(result_json, '$.own_chat_draft')))
-	ELSE ? END, track_next_remind_at = ?`
+	ELSE ? END`
 
 // contentWrite is the SET clause of a content change and its arguments.
 func contentWrite(change inbox.ContentChange) (string, []any) {
-	if change.KindAndTracking {
-		return replaceContentAndKind, []any{change.ResultJSON, change.ResultJSON, optionalStamp(change.TrackNextRemindAt)}
+	arguments := []any{change.ResultJSON, change.ResultJSON}
+	switch {
+	case !change.KindAndTracking:
+		return replaceContent, arguments
+	case change.KeepRemind:
+		return replaceContentAndKind, arguments
 	}
-	return replaceContent, []any{change.ResultJSON, change.ResultJSON}
+	return replaceContentAndKind + `, track_next_remind_at = ?`, append(arguments, optionalStamp(change.TrackNextRemindAt))
 }
 
 // CommitReevalUpdate implements inbox.AdviceRepository.
-func (repository *InboxAdviceRepository) CommitReevalUpdate(ctx context.Context, id int64, resultJSON string, watermark int64, inbound []inbox.SourceRef, now time.Time) (bool, error) {
-	return repository.CommitReevalChange(ctx, id, inbox.ContentChange{ResultJSON: resultJSON}, watermark, inbound, now)
+func (repository *InboxAdviceRepository) CommitReevalUpdate(ctx context.Context, id int64, state inbox.AdviceState, resultJSON string, watermark int64, inbound []inbox.SourceRef, now time.Time) (bool, error) {
+	return repository.CommitReevalChange(ctx, id, state, inbox.ContentChange{ResultJSON: resultJSON}, watermark, inbound, now)
 }
 
 // CommitReevalChange implements inbox.AdviceRepository.
-func (repository *InboxAdviceRepository) CommitReevalChange(ctx context.Context, id int64, change inbox.ContentChange, watermark int64, inbound []inbox.SourceRef, now time.Time) (bool, error) {
+func (repository *InboxAdviceRepository) CommitReevalChange(ctx context.Context, id int64, state inbox.AdviceState, change inbox.ContentChange, watermark int64, inbound []inbox.SourceRef, now time.Time) (bool, error) {
 	content, arguments := contentWrite(change)
+	condition := openPredicate + ` AND ` + matchesState
+	if change.StartsTracking {
+		condition += ` AND NOT ` + hasLinkedTodo
+	}
+	arguments = append(append(arguments, watermark, stamp(now), id), stateArguments(state)...)
 	return repository.commitOpenThen(ctx, id, inbound, now, func(tx *gorm.DB) error { return followAdvice(tx, id, now) }, `UPDATE inbox_advice_batches
 		SET `+content+`, reeval_watermark = ?, reeval_attempts = 0, reeval_next_attempt_at = NULL, last_error = NULL, updated_at = ?
-		WHERE id = ? AND `+openPredicate, append(arguments, watermark, stamp(now), id)...)
+		WHERE id = ? AND `+condition, arguments...)
 }
 
 // CommitReevalSeparate implements inbox.AdviceRepository.
-func (repository *InboxAdviceRepository) CommitReevalSeparate(ctx context.Context, id int64, watermark int64, now time.Time) (bool, error) {
+func (repository *InboxAdviceRepository) CommitReevalSeparate(ctx context.Context, id int64, state inbox.AdviceState, watermark int64, now time.Time) (bool, error) {
 	return repository.changed(ctx, `UPDATE inbox_advice_batches
 		SET reeval_watermark = ?, reeval_attempts = 0, reeval_next_attempt_at = NULL, last_error = NULL, updated_at = ?
-		WHERE id = ? AND `+openPredicate, watermark, stamp(now), id)
+		WHERE id = ? AND `+openPredicate+` AND `+matchesState, append([]any{watermark, stamp(now), id}, stateArguments(state)...)...)
 }
 
 // CommitReevalUnchanged implements inbox.AdviceRepository.
-func (repository *InboxAdviceRepository) CommitReevalUnchanged(ctx context.Context, id int64, watermark int64, inbound []inbox.SourceRef, now time.Time) (bool, error) {
-	return repository.commitOpen(ctx, id, inbound, now, `UPDATE inbox_advice_batches SET `+memberWatermark+` WHERE id = ? AND `+openPredicate, watermark, stamp(now), id)
+func (repository *InboxAdviceRepository) CommitReevalUnchanged(ctx context.Context, id int64, state inbox.AdviceState, watermark int64, inbound []inbox.SourceRef, now time.Time) (bool, error) {
+	return repository.commitOpen(ctx, id, inbound, now, `UPDATE inbox_advice_batches SET `+memberWatermark+` WHERE id = ? AND `+openPredicate+` AND `+matchesState,
+		append([]any{watermark, stamp(now), id}, stateArguments(state)...)...)
 }
 
 // ReserveGroupReeval implements inbox.AdviceRepository.
@@ -666,20 +682,57 @@ func (repository *InboxAdviceRepository) AdvanceExhaustedGroupReeval(ctx context
 }
 
 // CommitGroupReeval implements inbox.AdviceRepository.
-func (repository *InboxAdviceRepository) CommitGroupReeval(ctx context.Context, commit inbox.GroupCommit, now time.Time) (bool, error) {
-	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return repository.writeGroup(tx, commit, now)
+func (repository *InboxAdviceRepository) CommitGroupReeval(ctx context.Context, commit inbox.GroupCommit, now time.Time) ([]int64, bool, error) {
+	var dropped []int64
+	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) (err error) {
+		if dropped, err = dropStale(tx, commit, now); err != nil {
+			return err
+		}
+		return repository.writeGroup(tx, commit, dropped, now)
 	})
 	if errors.Is(err, errNoRow) {
-		return false, nil
+		return nil, false, nil
 	}
-	return err == nil, err
+	if err != nil {
+		return nil, false, err
+	}
+	return dropped, true, nil
+}
+
+// dropStale returns the open members of commit that left their state, or that start tracking while a todo is linked, and
+// gives back their reserved attempts.
+func dropStale(tx *gorm.DB, commit inbox.GroupCommit, now time.Time) ([]int64, error) {
+	starting := map[int64]bool{}
+	for _, update := range commit.Updates {
+		starting[update.AdviceID] = update.StartsTracking
+	}
+	var dropped []int64
+	for _, id := range commit.MemberIDs {
+		condition := matchesState
+		if starting[id] {
+			condition += ` AND NOT ` + hasLinkedTodo
+		}
+		var stale int64
+		if err := tx.Raw(`SELECT count(*) FROM inbox_advice_batches WHERE id = ? AND `+openPredicate+` AND NOT (`+condition+`)`,
+			append([]any{id}, stateArguments(commit.States[id])...)...).Scan(&stale).Error; err != nil {
+			return nil, err
+		}
+		if stale == 0 {
+			continue
+		}
+		if err := tx.Exec(`UPDATE inbox_advice_batches SET `+giveBackReeval+` WHERE id = ?`, stamp(now), id).Error; err != nil {
+			return nil, err
+		}
+		dropped = append(dropped, id)
+	}
+	return dropped, nil
 }
 
 const memberWatermark = `reeval_watermark = ?, reeval_attempts = 0, reeval_next_attempt_at = NULL, last_error = NULL, updated_at = ?`
 
-// writeGroup writes a group outcome inside tx; errNoRow when a member is no longer open or a new batch's source is owned.
-func (repository *InboxAdviceRepository) writeGroup(tx *gorm.DB, commit inbox.GroupCommit, now time.Time) error {
+// writeGroup writes a group outcome but for the dropped members inside tx; errNoRow when a member is no longer open or a
+// new batch's source is owned.
+func (repository *InboxAdviceRepository) writeGroup(tx *gorm.DB, commit inbox.GroupCommit, dropped []int64, now time.Time) error {
 	at := stamp(now)
 	touch := func(statement string, arguments ...any) error {
 		result := tx.Exec(statement+` AND `+openPredicate, arguments...)
@@ -692,7 +745,13 @@ func (repository *InboxAdviceRepository) writeGroup(tx *gorm.DB, commit inbox.Gr
 		return nil
 	}
 	touched := map[int64]bool{}
+	for _, id := range dropped {
+		touched[id] = true
+	}
 	for _, update := range commit.Updates {
+		if slices.Contains(dropped, update.AdviceID) {
+			continue
+		}
 		content, arguments := contentWrite(update.ContentChange)
 		if err := touch(`UPDATE inbox_advice_batches SET `+content+`, `+memberWatermark+` WHERE id = ?`, append(arguments, commit.Watermark, at, update.AdviceID)...); err != nil {
 			return err
@@ -703,6 +762,9 @@ func (repository *InboxAdviceRepository) writeGroup(tx *gorm.DB, commit inbox.Gr
 		touched[update.AdviceID] = true
 	}
 	for _, id := range commit.Resolutions {
+		if slices.Contains(dropped, id) {
+			continue
+		}
 		if err := touch(`UPDATE inbox_advice_batches SET `+resolveByReeval+`, `+memberWatermark+` WHERE id = ?`, stamp(commit.ResolvedAt), stamp(commit.ResolvedAt), commit.Watermark, at, id); err != nil {
 			return err
 		}
@@ -725,7 +787,7 @@ func (repository *InboxAdviceRepository) writeGroup(tx *gorm.DB, commit inbox.Gr
 		members[id] = inbox.SourceRef{ChatID: row.SourceChatID, ThreadKey: row.SourceThreadKey}
 	}
 	for _, assignment := range commit.Assignments {
-		if assignment.AdviceID == nil {
+		if assignment.AdviceID == nil || slices.Contains(dropped, *assignment.AdviceID) {
 			continue
 		}
 		owner, isMember := members[*assignment.AdviceID]
@@ -866,7 +928,7 @@ func (repository *InboxAdviceRepository) Restore(ctx context.Context, id int64, 
 		reason, err := dismissedReason(tx, id)
 		return reasonDetail(reason), err
 	}, `UPDATE inbox_advice_batches SET dismissed_at = NULL, updated_at = ?,
-		track_next_remind_at = CASE WHEN `+isTracked+` THEN ? ELSE track_next_remind_at END
+		track_next_remind_at = CASE WHEN `+isTracked+` AND NOT `+hasLinkedTodo+` THEN ? ELSE NULL END
 		WHERE id = ? AND status = 'sent' AND dismissed_at IS NOT NULL AND resolved_at IS NULL`, stamp(now), stamp(now.Add(inbox.TrackRemindInterval)), id)
 	return repository.actionResult(ctx, id, changed, err)
 }
@@ -989,12 +1051,17 @@ func (repository *InboxAdviceRepository) SetProposal(ctx context.Context, id int
 }
 
 // AdoptDraft implements inbox.AdviceRepository.
-func (repository *InboxAdviceRepository) AdoptDraft(ctx context.Context, id int64, resultJSON string, clearAnswers bool, now time.Time) (bool, error) {
+func (repository *InboxAdviceRepository) AdoptDraft(ctx context.Context, id int64, resultJSON string, clearAnswers bool, start *inbox.TrackingStart, now time.Time) (bool, error) {
 	changed := false
 	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		before, err := kindIn(tx, id)
 		if err != nil {
 			return err
+		}
+		if start != nil {
+			if err := refusedForTodo(tx, id); err != nil {
+				return err
+			}
 		}
 		result := tx.Exec(`UPDATE inbox_advice_batches SET result_json = ?, proposal_json = NULL,
 			answers_json = CASE WHEN ? THEN NULL ELSE answers_json END, updated_at = ?, owner_acted_at = ?
@@ -1002,6 +1069,19 @@ func (repository *InboxAdviceRepository) AdoptDraft(ctx context.Context, id int6
 		changed = result.RowsAffected == 1
 		if result.Error != nil || !changed {
 			return result.Error
+		}
+		if start != nil {
+			encoded, err := json.Marshal(start.Tracking)
+			if err != nil {
+				return fmt.Errorf("encode the tracking of advice %d: %w", id, err)
+			}
+			if err := tx.Exec(`UPDATE inbox_advice_batches SET `+startTracked+` WHERE id = ? AND `+mayStartTracking,
+				string(encoded), stamp(start.RemindAt), id).Error; err != nil {
+				return fmt.Errorf("start tracking advice %d: %w", id, err)
+			}
+		}
+		if err := tx.Exec(`UPDATE inbox_advice_batches SET track_next_remind_at = NULL WHERE id = ? AND NOT `+isTracked, id).Error; err != nil {
+			return fmt.Errorf("clear the tracking reminder of advice %d: %w", id, err)
 		}
 		after, err := kindIn(tx, id)
 		if err != nil {

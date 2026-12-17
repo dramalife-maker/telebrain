@@ -23,10 +23,10 @@ type holdRecord struct {
 	release chan struct{}
 }
 
-func (hold *holdRecord) RecordDeliverySuccess(ctx context.Context, id, sentMessageID int64, now time.Time) (bool, error) {
+func (hold *holdRecord) RecordDeliverySuccess(ctx context.Context, id, sentMessageID int64, remindAt *time.Time, now time.Time) (bool, error) {
 	close(hold.entered)
 	<-hold.release
-	return hold.AdviceRepository.RecordDeliverySuccess(ctx, id, sentMessageID, now)
+	return hold.AdviceRepository.RecordDeliverySuccess(ctx, id, sentMessageID, remindAt, now)
 }
 
 // awaitProbe tells a test that a reader reached the wait for the delivery in flight, then waits as the runner does.

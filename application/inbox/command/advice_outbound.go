@@ -25,7 +25,8 @@ type SendAdviceInput struct {
 }
 
 // SendAdviceOutbound sends the text the owner confirmed from the owner's Telegram account to the source of an advice, as a
-// reply to the counterpart's latest message, and records every attempt.
+// reply to the counterpart's latest message, and records every attempt. A send moves the next reminder of a tracked
+// advice to at least inbox.TrackRemindInterval past it.
 type SendAdviceOutbound struct {
 	advice   inbox.AdviceRepository
 	outbound inbox.OutboundRepository
@@ -105,6 +106,11 @@ func (command *SendAdviceOutbound) deliver(ctx context.Context, batch inbox.Advi
 	}
 	if err := command.outbound.MarkSent(ctx, id, messageID); err != nil {
 		slog.ErrorContext(ctx, "could not record a sent advice message", "advice", batch.ID, "outbound", id, "error", err)
+	}
+	// a tracked advice is not asked about again until the other party had the time to answer
+	sent := command.now()
+	if err := command.advice.PostponeTrackRemind(context.WithoutCancel(ctx), batch.ID, sent.Add(inbox.TrackRemindInterval), sent); err != nil {
+		slog.WarnContext(ctx, "inbox advice tracking reminder could not be moved after a send", "advice", batch.ID, "error", err)
 	}
 	return messageID, nil
 }

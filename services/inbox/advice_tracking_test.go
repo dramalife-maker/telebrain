@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"telebrain/application/inbox/command"
+	"telebrain/application/userclient/unit_test/fake"
 	"telebrain/database/repository"
 	domain "telebrain/domain/inbox"
 	"telebrain/domain/reminder"
@@ -42,7 +43,9 @@ func (fixture *adviceFixture) tracked(t *testing.T, message int64, due string, s
 		func() (bool, error) { return fixture.repository.ReserveAnalysis(ctx, id, startedAt, 3, 10*time.Minute) },
 		func() (bool, error) { return fixture.repository.RecordSuccess(ctx, id, trackedResult, startedAt) },
 		func() (bool, error) { return fixture.repository.ReserveDelivery(ctx, id, startedAt, 3, 10*time.Minute) },
-		func() (bool, error) { return fixture.repository.RecordDeliverySuccess(ctx, id, 800+message, startedAt) },
+		func() (bool, error) {
+			return fixture.repository.RecordDeliverySuccess(ctx, id, 800+message, nil, startedAt)
+		},
 	} {
 		if ok, err := step(); err != nil || !ok {
 			t.Fatalf("prepare advice: %v %v", ok, err)
@@ -197,11 +200,11 @@ func Test_AdviceRunner_TrackingReminderWaitsForTheReminderHours(t *testing.T) {
 
 // Feature: 追蹤提醒
 //
-//	Scenario: 送出失敗時下次提醒不動，下一個 tick 再送
+//	Scenario: 送出失敗時下次提醒延 1 小時，到時再送
 //	  Given 到期的追蹤建議，主場送訊息失敗
-//	  When tick，恢復後再 tick
-//	  Then 失敗後提醒時間不變；恢復後送出一則
-func Test_AdviceRunner_FailedTrackingReminderStaysDue(t *testing.T) {
+//	  When tick，恢復後立刻 tick，1 小時後再 tick
+//	  Then 失敗後提醒在 1 小時後；立刻的 tick 不送；1 小時後送出一則
+func Test_AdviceRunner_FailedTrackingReminderIsTriedAnHourLater(t *testing.T) {
 	fixture := newAdviceFixture(t)
 	due := fixture.now.Add(-time.Minute)
 	id := fixture.tracked(t, 600, "", fixture.now.Add(-48*time.Hour), due)
@@ -209,11 +212,15 @@ func Test_AdviceRunner_FailedTrackingReminderStaysDue(t *testing.T) {
 
 	fixture.tick(t)
 	failedRemind := fixture.remindAt(t, id)
+	failedAt := fixture.now
 	fixture.chat.failure = nil
 	fixture.tick(t)
+	early := len(fixture.chat.notices())
+	fixture.now = fixture.now.Add(time.Hour)
+	fixture.tick(t)
 
-	if !failedRemind.Equal(due) || len(fixture.chat.notices()) != 1 || !fixture.remindAt(t, id).Equal(fixture.now.Add(48*time.Hour)) {
-		t.Fatalf("failed remind %s, notices %d, remind %s", failedRemind, len(fixture.chat.notices()), fixture.remindAt(t, id))
+	if !failedRemind.Equal(failedAt.Add(time.Hour)) || early != 0 || len(fixture.chat.notices()) != 1 || !fixture.remindAt(t, id).Equal(fixture.now.Add(48*time.Hour)) {
+		t.Fatalf("failed remind %s, early %d, notices %d, remind %s", failedRemind, early, len(fixture.chat.notices()), fixture.remindAt(t, id))
 	}
 }
 
@@ -339,8 +346,11 @@ func Test_AdviceRunner_TrackedAdviceIsReevaluatedAtTheTrackedLevel(t *testing.T)
 func (fixture *adviceFixture) trackingButtons() (*inbox.Buttons, *autoSender) {
 	sender := &autoSender{}
 	clock := func() time.Time { return fixture.now }
+	config := settingsdomain.NewFirstRunConfig()
+	config.Chat.AdminID = 42
 	return &inbox.Buttons{
-		Advice: fixture.repository, AdviceDismiss: command.NewDismissAdvice(fixture.repository, repository.NewInboxCandidateRepository(fixture.db), clock),
+		Settings: &fake.Settings{Result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: config}},
+		Advice:   fixture.repository, AdviceDismiss: command.NewDismissAdvice(fixture.repository, repository.NewInboxCandidateRepository(fixture.db), clock),
 		Tracking: fixture.runner, TrackingSend: command.NewSendAdviceOutbound(fixture.repository, fixture.outbound, sender, clock),
 	}, sender
 }
@@ -392,7 +402,7 @@ func Test_Buttons_TrackingPressOnAnEndedTracking(t *testing.T) {
 	fixture := newAdviceFixture(t)
 	action := fixture.delivered(t)
 	ended := fixture.tracked(t, 600, "", fixture.now.Add(-48*time.Hour), fixture.now)
-	if ok, err := fixture.repository.CommitReevalResolved(t.Context(), ended, fixture.now, 0, nil); err != nil || !ok {
+	if ok, err := fixture.repository.CommitReevalResolved(t.Context(), ended, domain.StateOf(fixture.batch(t, ended).ResultJSON), fixture.now, 0, nil); err != nil || !ok {
 		t.Fatalf("resolve %v %v", ok, err)
 	}
 	fixture.script.nudge = func(context.Context, string) (string, error) {

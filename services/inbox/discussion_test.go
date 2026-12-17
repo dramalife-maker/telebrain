@@ -56,7 +56,7 @@ func Test_Discussion_IgnoresOtherReplies(t *testing.T) {
 	open := fixture.delivered(t)
 	discussion := &inbox.Discussion{Repo: fixture.repository, Now: func() time.Time { return fixture.now }}
 	resolvedAt := fixture.now
-	if committed, err := fixture.repository.CommitReevalResolved(t.Context(), open.ID, resolvedAt, 99, nil); err != nil || !committed {
+	if committed, err := fixture.repository.CommitReevalResolved(t.Context(), open.ID, domain.AdviceState{}, resolvedAt, 99, nil); err != nil || !committed {
 		t.Fatalf("resolve: %v %v", committed, err)
 	}
 	plain := chat.IncomingMessage{ConversationID: "1001", MessageID: "5", Text: "hi"}

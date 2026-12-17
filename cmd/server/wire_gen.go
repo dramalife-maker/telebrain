@@ -216,7 +216,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	dismissAdvice := command10.NewDismissAdvice(awaitingAdvice, inboxCandidateRepository, v)
 	habitRunner := provideHabitRunner(inboxHabitRepository, agentAdviceAnalyzer, settingsRepository, hub, delivery, v)
 	sendAdviceOutbound := command10.NewSendAdviceOutbound(awaitingAdvice, inboxAdviceOutboundRepository, sender, v)
-	buttons := provideInboxButtons(addCandidate, dismissCandidate, acceptAdvice, dismissAdvice, awaitingAdvice, autoAsker, habitRunner, adviceRunner, sendAdviceOutbound)
+	buttons := provideInboxButtons(addCandidate, dismissCandidate, acceptAdvice, dismissAdvice, awaitingAdvice, autoAsker, habitRunner, adviceRunner, sendAdviceOutbound, settingsRepository)
 	discussion := provideDiscussion(awaitingAdvice, inboxAdviceRepository, adviceRunner, photoStore, inboxAdviceOutboundRepository, runRegistry, v)
 	handle := heartbeat.NewHandle()
 	heartbeatSource := repository.NewHeartbeatSource(db, scheduleRepository)

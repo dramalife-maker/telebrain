@@ -348,7 +348,7 @@ func (f *fixture) sentAdviceFrom(t *testing.T, message int64) int64 {
 		func() (bool, error) { return f.advice.ReserveAnalysis(t.Context(), id, f.now, 3, 10*time.Minute) },
 		func() (bool, error) { return f.advice.RecordSuccess(t.Context(), id, result, f.now) },
 		func() (bool, error) { return f.advice.ReserveDelivery(t.Context(), id, f.now, 3, 10*time.Minute) },
-		func() (bool, error) { return f.advice.RecordDeliverySuccess(t.Context(), id, 893+message, f.now) },
+		func() (bool, error) { return f.advice.RecordDeliverySuccess(t.Context(), id, 893+message, nil, f.now) },
 	} {
 		if ok, err := step(); err != nil || !ok {
 			t.Fatalf("prepare advice: %v %v", ok, err)
@@ -796,7 +796,7 @@ func Test_InboxController_List_MarksAFinishedConversationWaitingForTheOwner(t *t
 	if err != nil || outbound.MarkSent(t.Context(), record, 5) != nil {
 		t.Fatalf("send: %v", err)
 	}
-	if committed, err := f.advice.CommitReevalResolved(t.Context(), id, f.now.Add(time.Minute), 7, nil); err != nil || !committed {
+	if committed, err := f.advice.CommitReevalResolved(t.Context(), id, domain.AdviceState{}, f.now.Add(time.Minute), 7, nil); err != nil || !committed {
 		t.Fatalf("resolve: %v %v", committed, err)
 	}
 	listed := func() map[string]any {

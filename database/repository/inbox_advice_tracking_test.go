@@ -110,7 +110,7 @@ func Test_InboxAdviceRepository_SaveTrackingAndRemind(t *testing.T) {
 		t.Fatalf("after dismiss %v %v", afterDismiss, afterDismissErr)
 	}
 	stored := inbox.StoredTracking(statusOf(fixture.ctx, t, fixture.advice, tracked).ResultJSON)
-	if stored == nil || stored.WaitingOn != "陳經理" || stored.DueDate != "2026-11-30" || !slices.Equal(stored.Seen, []string{"5501:9"}) || stored.CounterpartIDs != nil {
+	if stored == nil || stored.WaitingOn != "陳經理" || stored.DueDate != "2026-11-30" || len(stored.Seen) != 0 || !slices.Equal(stored.CounterpartIDs, []int64{5501}) {
 		t.Fatalf("stored %+v", stored)
 	}
 }
@@ -137,7 +137,7 @@ func Test_InboxAdviceRepository_DueTrackReminders(t *testing.T) {
 	if err := fixture.advice.Dismiss(fixture.ctx, dismissed, nil, adviceNow); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := fixture.advice.CommitReevalResolved(fixture.ctx, resolved, adviceNow, 0, nil); err != nil || !ok {
+	if ok, err := fixture.advice.CommitReevalResolved(fixture.ctx, resolved, inbox.StateOf(statusOf(fixture.ctx, t, fixture.advice, resolved).ResultJSON), adviceNow, 0, nil); err != nil || !ok {
 		t.Fatalf("resolve %v %v", ok, err)
 	}
 	if err := fixture.advice.SetKind(fixture.ctx, switched, inbox.KindAction, adviceNow); err != nil {
@@ -293,7 +293,9 @@ func (fixture trackingCommands) sentOwning(t *testing.T, result string, messages
 		func() (bool, error) {
 			return fixture.advice.ReserveDelivery(fixture.ctx, id, adviceNow, 3, 10*time.Minute)
 		},
-		func() (bool, error) { return fixture.advice.RecordDeliverySuccess(fixture.ctx, id, 900+id, adviceNow) },
+		func() (bool, error) {
+			return fixture.advice.RecordDeliverySuccess(fixture.ctx, id, 900+id, nil, adviceNow)
+		},
 	} {
 		if ok, err := step(); err != nil || !ok {
 			t.Fatalf("prepare advice: %v %v", ok, err)

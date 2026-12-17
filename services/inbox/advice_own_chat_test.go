@@ -34,7 +34,7 @@ func (fixture *adviceFixture) suggestion(t *testing.T, chatID, message int64, ti
 			return fixture.repository.ReserveDelivery(ctx, id, fixture.now, 3, 10*time.Minute)
 		},
 		func() (bool, error) {
-			return fixture.repository.RecordDeliverySuccess(ctx, id, 800+message, fixture.now)
+			return fixture.repository.RecordDeliverySuccess(ctx, id, 800+message, nil, fixture.now)
 		},
 	} {
 		if ok, err := step(); err != nil || !ok {

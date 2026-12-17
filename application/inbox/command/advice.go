@@ -232,17 +232,26 @@ func (command *SetAdviceKind) Handle(ctx context.Context, id int64, kind inbox.A
 // startTracking makes an advice tracked: waiting on the sender of its newest owned inbound message, for its title,
 // unless it carries a tracking already; the first reminder is FirstRemind of now. An advice that is tracked already is
 // left as it is; one that is not open is inbox.ErrAdviceInvalidState. Without records the waiting on is DefaultTracking's.
-func startTracking(ctx context.Context, advice inbox.AdviceRepository, records inbox.RecordFinder, batch inbox.AdviceBatch, now time.Time) (err error) {
+func startTracking(ctx context.Context, advice inbox.AdviceRepository, records inbox.RecordFinder, batch inbox.AdviceBatch, now time.Time) error {
 	if !batch.Open() {
 		return inbox.ErrAdviceInvalidState
 	}
 	if inbox.StoredKind(batch.ResultJSON) == inbox.KindTrack {
 		return nil
 	}
+	start, err := trackingStartOf(ctx, advice, records, batch, now)
+	if err != nil {
+		return err
+	}
+	return advice.StartTracking(ctx, batch.ID, start.Tracking, start.RemindAt, now)
+}
+
+// trackingStartOf is the tracking startTracking and an adopted proposal start the advice with at now.
+func trackingStartOf(ctx context.Context, advice inbox.AdviceRepository, records inbox.RecordFinder, batch inbox.AdviceBatch, now time.Time) (start inbox.TrackingStart, err error) {
 	var owned []inbox.SourceRef
 	if records != nil {
 		if owned, err = advice.OwnedInbound(ctx, batch.ID); err != nil {
-			return err
+			return inbox.TrackingStart{}, err
 		}
 	}
 	var counterparts []int64
@@ -272,7 +281,7 @@ func startTracking(ctx context.Context, advice inbox.AdviceRepository, records i
 		}
 	}
 	started := tracking.Started(now, counterparts)
-	return advice.StartTracking(ctx, batch.ID, started, started.FirstRemind(now), now)
+	return inbox.TrackingStart{Tracking: started, RemindAt: started.FirstRemind(now)}, nil
 }
 
 // adviceHeading is the title of a stored result_json, else its summary; empty when it cannot be read.

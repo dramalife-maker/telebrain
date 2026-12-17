@@ -178,7 +178,7 @@ func Test_AdviceProposal_StaleAfterReevaluation(t *testing.T) {
 	}
 	fresh := f.proposal()["stale"]
 	updated := `{"decision":"suggest","summary":"對方改了需求","facts":[],"questions":["q0","q1"],"next_step":"n","reply_draft":"A"}`
-	if ok, err := f.advice.CommitReevalUpdate(f.ctx, f.id, updated, 30, nil, adviceNow); err != nil || !ok {
+	if ok, err := f.advice.CommitReevalUpdate(f.ctx, f.id, inbox.AdviceState{}, updated, 30, nil, adviceNow); err != nil || !ok {
 		t.Fatalf("re-evaluate: %v %v", ok, err)
 	}
 	stale := f.proposal()["stale"]
@@ -235,11 +235,11 @@ func Test_CommitReeval_KeepsTheTitleUnlessANewOneIsGiven(t *testing.T) {
 		return `{"decision":"suggest","summary":"` + summary + `","facts":[],"questions":["q"],"next_step":"n"}`
 	}
 
-	single, singleErr := f.advice.CommitReevalUpdate(f.ctx, f.id, update("單則新摘要"), 20, nil, adviceNow)
+	single, singleErr := f.advice.CommitReevalUpdate(f.ctx, f.id, inbox.AdviceState{}, update("單則新摘要"), 20, nil, adviceNow)
 	afterSingle := f.content()
-	group, groupErr := f.advice.CommitGroupReeval(f.ctx, inbox.GroupCommit{MemberIDs: []int64{f.id}, Watermark: 21, Updates: []inbox.GroupMemberUpdate{{AdviceID: f.id, ResultJSON: update("群組新摘要")}}}, adviceNow)
+	_, group, groupErr := f.advice.CommitGroupReeval(f.ctx, inbox.GroupCommit{MemberIDs: []int64{f.id}, Watermark: 21, Updates: []inbox.GroupMemberUpdate{{AdviceID: f.id, ResultJSON: update("群組新摘要")}}}, adviceNow)
 	afterGroup := f.content()
-	renamed, renamedErr := f.advice.CommitReevalUpdate(f.ctx, f.id, `{"decision":"suggest","title":"改成另一件事","summary":"x","facts":[],"questions":["q"],"next_step":"n"}`, 22, nil, adviceNow)
+	renamed, renamedErr := f.advice.CommitReevalUpdate(f.ctx, f.id, inbox.AdviceState{}, `{"decision":"suggest","title":"改成另一件事","summary":"x","facts":[],"questions":["q"],"next_step":"n"}`, 22, nil, adviceNow)
 	afterRename := f.content()
 
 	if singleErr != nil || groupErr != nil || renamedErr != nil || !single || !group || !renamed {

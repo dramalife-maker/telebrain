@@ -27,7 +27,7 @@ const todoTextPattern = "建議 %s 已轉待辦 %s：%s"
 func taiwanDay(now time.Time) string { return taipei.In(now).Format(time.DateOnly) }
 
 // reevalLevel is what a re-evaluation of the member may decide: the tracked level for a tracked member, everything
-// when the triggers hold an operator record newer than its watermark, a closing resolution when the operator spoke in
+// when the triggers hold an operator record newer than its watermark (but for track when it has a todo), a closing resolution when the operator spoke in
 // its chat and topic since it was sent, a resolution of a finished matter when its reply was sent automatically, and
 // neither otherwise.
 func (runner *AdviceRunner) reevalLevel(ctx context.Context, member domain.AdviceBatch, triggers []domain.Record) (domain.ReevalLevel, error) {
@@ -37,6 +37,9 @@ func (runner *AdviceRunner) reevalLevel(ctx context.Context, member domain.Advic
 	if slices.ContainsFunc(triggers, func(record domain.Record) bool {
 		return record.Direction == domain.Out && (member.ReevalWatermark == nil || record.MessageID > *member.ReevalWatermark)
 	}) {
+		if member.HasTodo() {
+			return domain.ReevalWithReplyHasTodo, nil
+		}
 		return domain.ReevalWithReply, nil
 	}
 	replied, err := runner.operatorRepliedSinceSent(member)

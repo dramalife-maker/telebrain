@@ -47,6 +47,8 @@ const (
 	// ReevalAfterReply is a follow-up of the other party after the operator replied since the suggestion was sent; it may
 	// resolve the suggestion for a closing acknowledgement only.
 	ReevalAfterReply
+	// ReevalWithReplyHasTodo is ReevalWithReply of a suggestion with a linked todo, which cannot become tracked.
+	ReevalWithReplyHasTodo
 	// ReevalWithReply is a re-evaluation that includes an operator record newer than the watermark of the suggestion.
 	ReevalWithReply
 	// ReevalTracked is a re-evaluation of a suggestion of kind track, whatever records triggered it; the other party's
@@ -58,7 +60,9 @@ const (
 func (level ReevalLevel) AllowsResolved() bool { return level >= ReevalAfterAutoSend }
 
 // AllowsTodo reports whether the suggestion may become a todo.
-func (level ReevalLevel) AllowsTodo() bool { return level == ReevalWithReply }
+func (level ReevalLevel) AllowsTodo() bool {
+	return level == ReevalWithReply || level == ReevalWithReplyHasTodo
+}
 
 // AllowsTrack reports whether the suggestion may become tracked.
 func (level ReevalLevel) AllowsTrack() bool { return level == ReevalWithReply }
@@ -112,7 +116,7 @@ func closingCriteria(levels []ReevalLevel, today string) string {
 		text += "- The owner answered the other party's question or gave what was asked: \"resolved\".\n" +
 			"- The owner committed to do something later (for example \"I will send it tomorrow\"): \"todo\".\n"
 	}
-	if slices.ContainsFunc(levels, func(level ReevalLevel) bool { return level == ReevalAfterReply || level == ReevalWithReply }) {
+	if slices.ContainsFunc(levels, func(level ReevalLevel) bool { return level == ReevalAfterReply || level.AllowsTodo() }) {
 		text += "- After the owner replied, the other party only acknowledges (thanks, OK, received): \"resolved\".\n"
 	}
 	if slices.Contains(levels, ReevalAfterAutoSend) {
@@ -139,6 +143,8 @@ func BuildReevalPrompt(inputSnapshot string, level ReevalLevel, today string) st
 			"Messages under \"" + CounterpartMessagesHeading + "\" were sent elsewhere by whom the owner waits on; when they are about another matter, return \"unchanged\".\n"
 	case ReevalWithReply:
 		decisions = "Return ONLY JSON with decision \"unchanged\", \"update\", \"resolved\", \"todo\", \"track\", or \"separate\".\n" + resolvedRule + todoRule + trackRule
+	case ReevalWithReplyHasTodo:
+		decisions = "Return ONLY JSON with decision \"unchanged\", \"update\", \"resolved\", \"todo\", or \"separate\".\n" + resolvedRule + todoRule
 	case ReevalAfterReply:
 		decisions = "This re-evaluation was triggered only by a follow-up from the other party, after the owner had replied.\n" +
 			"Return ONLY JSON with decision \"unchanged\", \"update\", \"resolved\", or \"separate\".\n" +

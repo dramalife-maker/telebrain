@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"telebrain/application/inbox/command"
+	"telebrain/domain/inbox"
 	"telebrain/domain/todo"
 )
 
@@ -166,7 +167,7 @@ func Test_Advice_DismissedAndResolvedKeepTheirStateWhenLinked(t *testing.T) {
 	if err := f.advice.Dismiss(f.ctx, dismissed, nil, adviceNow); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := f.advice.CommitReevalResolved(f.ctx, resolved, adviceNow, 20, nil); err != nil || !ok {
+	if ok, err := f.advice.CommitReevalResolved(f.ctx, resolved, inbox.AdviceState{}, adviceNow, 20, nil); err != nil || !ok {
 		t.Fatalf("resolve: %v %v", ok, err)
 	}
 

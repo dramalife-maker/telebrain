@@ -68,7 +68,7 @@ func sentBatch(ctx context.Context, t *testing.T, repository *InboxAdviceReposit
 	if reserved, err := repository.ReserveDelivery(ctx, id, adviceNow, 3, 10*time.Minute); err != nil || !reserved {
 		t.Fatalf("reserve delivery: %v %v", reserved, err)
 	}
-	if ok, err := repository.RecordDeliverySuccess(ctx, id, sentMessage, adviceNow); err != nil || !ok {
+	if ok, err := repository.RecordDeliverySuccess(ctx, id, sentMessage, nil, adviceNow); err != nil || !ok {
 		t.Fatalf("record delivery: %v %v", ok, err)
 	}
 	return id
@@ -133,7 +133,7 @@ func Test_InboxAdviceRepository_DeliveryOutcomeAgainstExpiry(t *testing.T) {
 
 	expireSent, _ := repository.Expire(ctx, sent, "late", adviceNow)
 	failSent, _ := repository.RecordDeliveryFailure(ctx, sent, "late", 3, adviceNow)
-	delivered, err := repository.RecordDeliverySuccess(ctx, racing, 901, adviceNow)
+	delivered, err := repository.RecordDeliverySuccess(ctx, racing, 901, nil, adviceNow)
 
 	if expireSent || failSent || !delivered || err != nil {
 		t.Fatalf("expire sent %v, fail sent %v, delivered %v, %v", expireSent, failSent, delivered, err)
@@ -160,11 +160,11 @@ func Test_InboxAdviceRepository_DismissAndResolveNeverBoth(t *testing.T) {
 	if err := repository.Dismiss(ctx, dismissed, nil, adviceNow); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := repository.CommitReevalResolved(ctx, resolved, adviceNow, 20, nil); err != nil || !ok {
+	if ok, err := repository.CommitReevalResolved(ctx, resolved, inbox.AdviceState{}, adviceNow, 20, nil); err != nil || !ok {
 		t.Fatalf("resolve: %v %v", ok, err)
 	}
 
-	resolveDismissed, _ := repository.CommitReevalResolved(ctx, dismissed, adviceNow, 21, nil)
+	resolveDismissed, _ := repository.CommitReevalResolved(ctx, dismissed, inbox.AdviceState{}, adviceNow, 21, nil)
 	dismissResolved := repository.Dismiss(ctx, resolved, nil, adviceNow)
 	restoreResolved := repository.Restore(ctx, resolved, adviceNow)
 	missing := repository.Dismiss(ctx, 999, nil, adviceNow)
@@ -303,7 +303,7 @@ func Test_InboxAdviceRepository_GroupCommitIsAtomic(t *testing.T) {
 	}
 	before := statusOf(ctx, t, repository, first)
 
-	committed, err := repository.CommitGroupReeval(ctx, inbox.GroupCommit{
+	_, committed, err := repository.CommitGroupReeval(ctx, inbox.GroupCommit{
 		MemberIDs: []int64{first, second}, Watermark: 50,
 		Updates: []inbox.GroupMemberUpdate{{AdviceID: first, ResultJSON: `{"decision":"suggest","summary":"new"}`}},
 	}, adviceNow)
@@ -325,7 +325,7 @@ func Test_InboxAdviceRepository_GroupCommitAssignsAndOpensBatch(t *testing.T) {
 	member := sentBatch(ctx, t, repository, 1, 900)
 	newBatchSources := newBatch(8)
 
-	committed, err := repository.CommitGroupReeval(ctx, inbox.GroupCommit{
+	_, committed, err := repository.CommitGroupReeval(ctx, inbox.GroupCommit{
 		MemberIDs: []int64{member}, Watermark: 8,
 		Assignments: []inbox.GroupAssignment{{MessageID: 7, AdviceID: &member}, {MessageID: 8}},
 		NewBatch:    &newBatchSources,
@@ -353,7 +353,7 @@ func Test_InboxAdviceRepository_TodoLinkedOnce(t *testing.T) {
 	ctx, db, repository := adviceDatabase(t)
 	open := sentBatch(ctx, t, repository, 1, 900)
 	closed := sentBatch(ctx, t, repository, 2, 901)
-	_, _ = repository.CommitReevalResolved(ctx, closed, adviceNow, 9, nil)
+	_, _ = repository.CommitReevalResolved(ctx, closed, inbox.AdviceState{}, adviceNow, 9, nil)
 	_, one := realTodo(ctx, t, db)
 	_, two := realTodo(ctx, t, db)
 	_, three := realTodo(ctx, t, db)

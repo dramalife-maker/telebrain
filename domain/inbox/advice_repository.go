@@ -12,6 +12,8 @@ var (
 	ErrAdviceNotFound = errors.New("advice not found")
 	// ErrAdviceInvalidState is an action on an advice that is not delivered, or already dismissed or resolved.
 	ErrAdviceInvalidState = errors.New("advice is not open")
+	// ErrAdviceHasTodo refuses to make tracked an advice a todo is linked to; its text is what the owner reads.
+	ErrAdviceHasTodo = errors.New("這則已轉待辦，請在待辦裡處理")
 	// ErrAdviceKind is a kind that is not action, fyi or track.
 	ErrAdviceKind = errors.New("unknown advice kind")
 	// ErrAdviceTracking is a tracking the owner edited that does not pass AdviceTracking.Clean.
@@ -51,17 +53,29 @@ type GroupMemberUpdate struct {
 
 // ContentChange is the new content a re-evaluation writes over an open advice. The stored memo, awaiting_owner_since and
 // own_chat_draft always stay, and so does the stored title when ResultJSON has none. Without KindAndTracking the stored
-// kind, tracking and next reminder stay too; with it the kind and tracking of ResultJSON are written, and
-// TrackNextRemindAt with them, nil clearing it.
+// kind, tracking and next reminder stay too; with it the kind and tracking of ResultJSON are written, and, unless
+// KeepRemind is set, TrackNextRemindAt with them, nil clearing it.
 type ContentChange struct {
 	ResultJSON        string
 	KindAndTracking   bool
 	TrackNextRemindAt *time.Time
+	// KeepRemind leaves the stored next reminder as it is.
+	KeepRemind bool
+	// StartsTracking marks a change that makes the advice tracked; an advice with a linked todo refuses it.
+	StartsTracking bool
+}
+
+// TrackingStart is the tracking an advice starts with and its first reminder.
+type TrackingStart struct {
+	Tracking AdviceTracking
+	RemindAt time.Time
 }
 
 // GroupCommit is the outcome of a topic group re-evaluation, written in one transaction.
 type GroupCommit struct {
 	MemberIDs []int64
+	// States is the state of each member as the evaluation began; a member without one counts as an action.
+	States map[int64]AdviceState
 	// Watermark is the largest triggering message id; every member moves to it.
 	Watermark   int64
 	Assignments []GroupAssignment
@@ -124,8 +138,9 @@ type AdviceRepository interface {
 	ReserveAnalysis(ctx context.Context, id int64, now time.Time, maxAttempts int, retryDelay time.Duration) (bool, error)
 	// ReserveDelivery takes one delivery attempt; an exhausted batch becomes failed.
 	ReserveDelivery(ctx context.Context, id int64, now time.Time, maxAttempts int, retryDelay time.Duration) (bool, error)
-	// RecordDeliverySuccess marks a batch sent; a batch that expired while the message was going out is sent too.
-	RecordDeliverySuccess(ctx context.Context, id int64, sentMessageID int64, now time.Time) (bool, error)
+	// RecordDeliverySuccess marks a batch sent; a batch that expired while the message was going out is sent too. The same
+	// write sets remindAt, when given, as the next reminder of a tracked batch without a linked todo.
+	RecordDeliverySuccess(ctx context.Context, id int64, sentMessageID int64, remindAt *time.Time, now time.Time) (bool, error)
 	// RecordDeliveryFailure returns the batch to ready, or fails it once its attempts are spent.
 	RecordDeliveryFailure(ctx context.Context, id int64, message string, maxAttempts int, now time.Time) (bool, error)
 	// RecordDeliveryBusy gives back the delivery attempt of a batch whose home was busy.
@@ -167,21 +182,27 @@ type AdviceRepository interface {
 	AdvanceExhaustedReeval(ctx context.Context, id int64, watermark int64, now time.Time) error
 	// RecordReevalFailure notes a failed re-evaluation; exhausted is true when the attempts were spent and the watermark moved.
 	RecordReevalFailure(ctx context.Context, id int64, message string, watermark int64, now time.Time) (exhausted bool, err error)
-	// CommitReevalResolved, CommitReevalUpdate and CommitReevalSeparate report false when the batch is no longer open.
-	// A resolved decision, here or in a group commit, leaves an automatically answered advice open and marks it
-	// AwaitingOwner.
-	CommitReevalResolved(ctx context.Context, id int64, resolvedAt time.Time, watermark int64, inbound []SourceRef) (bool, error)
-	CommitReevalUpdate(ctx context.Context, id int64, resultJSON string, watermark int64, inbound []SourceRef, now time.Time) (bool, error)
+	// The commits of a re-evaluation write only while the batch is open and in the state the evaluation began with,
+	// and report false otherwise, writing nothing. A resolved decision, here or in a group commit, leaves an
+	// automatically answered advice open and marks it AwaitingOwner.
+	CommitReevalResolved(ctx context.Context, id int64, state AdviceState, resolvedAt time.Time, watermark int64, inbound []SourceRef) (bool, error)
+	CommitReevalUpdate(ctx context.Context, id int64, state AdviceState, resultJSON string, watermark int64, inbound []SourceRef, now time.Time) (bool, error)
 	// CommitReevalChange is CommitReevalUpdate with the whole content change.
-	CommitReevalChange(ctx context.Context, id int64, change ContentChange, watermark int64, inbound []SourceRef, now time.Time) (bool, error)
-	CommitReevalSeparate(ctx context.Context, id int64, watermark int64, now time.Time) (bool, error)
-	// CommitReevalUnchanged moves the watermark of an open batch and claims the inbound messages, leaving the content.
-	CommitReevalUnchanged(ctx context.Context, id int64, watermark int64, inbound []SourceRef, now time.Time) (bool, error)
+	CommitReevalChange(ctx context.Context, id int64, state AdviceState, change ContentChange, watermark int64, inbound []SourceRef, now time.Time) (bool, error)
+	CommitReevalSeparate(ctx context.Context, id int64, state AdviceState, watermark int64, now time.Time) (bool, error)
+	// CommitReevalUnchanged moves the watermark of the batch and claims the inbound messages, leaving the content.
+	CommitReevalUnchanged(ctx context.Context, id int64, state AdviceState, watermark int64, inbound []SourceRef, now time.Time) (bool, error)
+	// ReleaseStaleReeval gives back the reserved attempt of an open batch that left the state and makes it due again.
+	ReleaseStaleReeval(ctx context.Context, id int64, state AdviceState, now time.Time) error
+	// CommitCounterpart writes the check of a tracked batch that is still in commit.State; false otherwise.
+	CommitCounterpart(ctx context.Context, id int64, commit CounterpartCommit, now time.Time) (bool, error)
 	ReserveGroupReeval(ctx context.Context, memberIDs []int64, now time.Time, retryDelay time.Duration) (bool, error)
 	RecordGroupReevalFailure(ctx context.Context, memberIDs []int64, message string, watermark int64, now time.Time) (exhausted bool, err error)
 	AdvanceExhaustedGroupReeval(ctx context.Context, memberIDs []int64, watermark int64, now time.Time) error
-	// CommitGroupReeval writes a group outcome atomically; false when a member is no longer open or a new batch's source is owned.
-	CommitGroupReeval(ctx context.Context, commit GroupCommit, now time.Time) (bool, error)
+	// CommitGroupReeval writes a group outcome atomically; committed is false when a member is no longer open or a new
+	// batch's source is owned. A member that left its state is dropped: nothing of the outcome is written for it, its
+	// watermark stays and its reserved attempt is given back.
+	CommitGroupReeval(ctx context.Context, commit GroupCommit, now time.Time) (dropped []int64, committed bool, err error)
 
 	// SetSourceTitles fills the source titles that are still blank.
 	SetSourceTitles(ctx context.Context, id int64, chat, topic *string, now time.Time) error
@@ -204,11 +225,14 @@ type AdviceRepository interface {
 	// StartTracking makes an open advice of another kind tracked with the tracking and the next reminder, as an owner's
 	// change of kind; ErrAdviceNotFound or ErrAdviceInvalidState.
 	StartTracking(ctx context.Context, id int64, tracking AdviceTracking, remindAt time.Time, now time.Time) error
-	// SaveTracking replaces the tracking of an open tracked advice, and its next reminder when remindAt is set; false
-	// when the advice is not an open tracked one.
+	// SaveTracking writes whom and what an open tracked advice waits for and its due date, an empty one removed, and
+	// its next reminder when remindAt is set; the rest of the tracking stays. false when it is not such an advice.
 	SaveTracking(ctx context.Context, id int64, tracking AdviceTracking, remindAt *time.Time, now time.Time) (bool, error)
 	// SetTrackRemind sets the next reminder of an open tracked advice; false when it is not one.
 	SetTrackRemind(ctx context.Context, id int64, remindAt time.Time, now time.Time) (bool, error)
+	// PostponeTrackRemind moves the next reminder of an open tracked advice to until, never to an earlier time than the
+	// one it has.
+	PostponeTrackRemind(ctx context.Context, id int64, until time.Time, now time.Time) error
 	// DueTrackReminders returns the open tracked advice whose next reminder is at or before now, earliest first, at most
 	// limit.
 	DueTrackReminders(ctx context.Context, now time.Time, limit int) ([]AdviceBatch, error)
@@ -224,8 +248,10 @@ type AdviceRepository interface {
 	// SetProposal replaces the proposal and the answers of an advice that was delivered; false otherwise.
 	SetProposal(ctx context.Context, id int64, proposalJSON, answersJSON *string, now time.Time) (bool, error)
 	// AdoptDraft stores the result with the adopted fields and clears the proposal of a delivered advice that has one,
-	// and its answers when clearAnswers is set.
-	AdoptDraft(ctx context.Context, id int64, resultJSON string, clearAnswers bool, now time.Time) (bool, error)
+	// and its answers when clearAnswers is set; a resulting kind other than track has no next reminder. With start an
+	// open advice of another kind becomes tracked in the same transaction, and one with a linked todo is
+	// ErrAdviceHasTodo with nothing written.
+	AdoptDraft(ctx context.Context, id int64, resultJSON string, clearAnswers bool, start *TrackingStart, now time.Time) (bool, error)
 	// ClearProposal drops the proposal of an advice that has one; false otherwise.
 	ClearProposal(ctx context.Context, id int64, now time.Time) (bool, error)
 }

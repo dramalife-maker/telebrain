@@ -67,6 +67,8 @@ func groupDecisions(levels map[int64]ReevalLevel) (decisions string, used []Reev
 				decisions += fmt.Sprintf("- advice %d (tracked): \"unchanged\", \"update\", \"resolved\"\n", id)
 			case ReevalWithReply:
 				decisions += fmt.Sprintf("- advice %d: \"unchanged\", \"update\", \"resolved\", \"todo\", \"track\"\n", id)
+			case ReevalWithReplyHasTodo:
+				decisions += fmt.Sprintf("- advice %d: \"unchanged\", \"update\", \"resolved\", \"todo\"\n", id)
 			case ReevalAfterReply:
 				decisions += fmt.Sprintf("- advice %d: \"unchanged\", \"update\", \"resolved\" (%s)\n", id, closingNote)
 			case ReevalAfterAutoSend:
@@ -82,6 +84,8 @@ func groupDecisions(levels map[int64]ReevalLevel) (decisions string, used []Reev
 				"Allowed member decisions: \"unchanged\", \"update\", or \"resolved\".\n"
 		case ReevalWithReply:
 			decisions = "Allowed member decisions: \"unchanged\", \"update\", \"resolved\", \"todo\", or \"track\".\n"
+		case ReevalWithReplyHasTodo:
+			decisions = "Allowed member decisions: \"unchanged\", \"update\", \"resolved\", or \"todo\".\n"
 		case ReevalAfterReply:
 			decisions = "This re-evaluation was triggered only by follow-ups from the other party, after the owner had replied.\n" +
 				"Allowed member decisions: \"unchanged\", \"update\", or \"resolved\".\n" +

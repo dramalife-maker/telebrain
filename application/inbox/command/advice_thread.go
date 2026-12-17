@@ -265,7 +265,19 @@ func (command *AdoptAdviceDraft) Handle(ctx context.Context, id int64) error {
 	if err != nil {
 		return err
 	}
-	written, err := command.advice.AdoptDraft(ctx, id, encoded, proposal.Questions != nil, command.now())
+	now := command.now()
+	// the tracking starts in the write that adopts, so its parts come from the result being adopted
+	var start *inbox.TrackingStart
+	if track && inbox.StoredKind(&encoded) != inbox.KindTrack {
+		adopted := batch
+		adopted.ResultJSON = &encoded
+		started, err := trackingStartOf(ctx, command.advice, command.records, adopted, now)
+		if err != nil {
+			return err
+		}
+		start = &started
+	}
+	written, err := command.advice.AdoptDraft(ctx, id, encoded, proposal.Questions != nil, start, now)
 	if err != nil {
 		return err
 	}
@@ -276,14 +288,7 @@ func (command *AdoptAdviceDraft) Handle(ctx context.Context, id int64) error {
 	if batch.DismissedAt != nil || batch.ResolvedAt != nil {
 		return nil
 	}
-	if track {
-		adopted, err := command.advice.Get(ctx, id)
-		if err != nil {
-			return err
-		}
-		if err := startTracking(ctx, command.advice, command.records, adopted, command.now()); err != nil {
-			return err
-		}
+	if start != nil {
 		if batch, err = command.advice.Get(ctx, id); err != nil {
 			return err
 		}

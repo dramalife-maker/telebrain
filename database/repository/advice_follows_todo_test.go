@@ -174,10 +174,10 @@ func Test_Advice_ReevaluationAndDismissalStay(t *testing.T) {
 	single, singleTodo := f.linked(1)
 	grouped, groupedTodo := f.linked(2)
 	dismissed, dismissedTodo := f.linked(3)
-	if ok, err := f.advice.CommitReevalResolved(f.ctx, single, adviceNow, 20, nil); err != nil || !ok {
+	if ok, err := f.advice.CommitReevalResolved(f.ctx, single, inbox.AdviceState{}, adviceNow, 20, nil); err != nil || !ok {
 		t.Fatalf("resolve: %v %v", ok, err)
 	}
-	if ok, err := f.advice.CommitGroupReeval(f.ctx, inbox.GroupCommit{MemberIDs: []int64{grouped}, Watermark: 20, Resolutions: []int64{grouped}, ResolvedAt: adviceNow}, adviceNow); err != nil || !ok {
+	if _, ok, err := f.advice.CommitGroupReeval(f.ctx, inbox.GroupCommit{MemberIDs: []int64{grouped}, Watermark: 20, Resolutions: []int64{grouped}, ResolvedAt: adviceNow}, adviceNow); err != nil || !ok {
 		t.Fatalf("resolve the group: %v %v", ok, err)
 	}
 	if err := f.advice.Dismiss(f.ctx, dismissed, nil, adviceNow); err != nil {
@@ -249,7 +249,7 @@ func Test_Advice_FailedSyncRollsTheTodoBack(t *testing.T) {
 func Test_Advice_ResolvedByTodoIsNotReevaluated(t *testing.T) {
 	f := newFollowFixture(t)
 	advice, todoID := f.linked(1)
-	if ok, err := f.advice.CommitReevalSeparate(f.ctx, advice, 10, adviceNow); err != nil || !ok {
+	if ok, err := f.advice.CommitReevalSeparate(f.ctx, advice, inbox.AdviceState{}, 10, adviceNow); err != nil || !ok {
 		t.Fatalf("watermark: %v %v", ok, err)
 	}
 	f.set(todoID, todo.StatusDone)
@@ -322,7 +322,7 @@ func Test_Advice_ACreatedTodoLinksWithoutChangingState(t *testing.T) {
 	taken, first := f.linked(1)
 	resolved := sentBatch(f.ctx, t, f.advice, 2, 902)
 	dismissed := sentBatch(f.ctx, t, f.advice, 3, 903)
-	if ok, err := f.advice.CommitReevalResolved(f.ctx, resolved, adviceNow, 20, nil); err != nil || !ok {
+	if ok, err := f.advice.CommitReevalResolved(f.ctx, resolved, inbox.AdviceState{}, adviceNow, 20, nil); err != nil || !ok {
 		t.Fatalf("resolve: %v %v", ok, err)
 	}
 	if err := f.advice.Dismiss(f.ctx, dismissed, nil, adviceNow); err != nil {

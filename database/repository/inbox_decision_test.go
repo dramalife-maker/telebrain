@@ -117,8 +117,8 @@ func Test_Decisions_AdoptedProposalThatChangesKind(t *testing.T) {
 		}
 	}
 
-	_, movedErr := fixture.advice.AdoptDraft(fixture.ctx, moved, strings.Replace(decisionResult, `"action"`, `"fyi"`, 1), false, adviceNow)
-	_, keptErr := fixture.advice.AdoptDraft(fixture.ctx, kept, strings.Replace(decisionResult, "原草稿", "新", 1), false, adviceNow)
+	_, movedErr := fixture.advice.AdoptDraft(fixture.ctx, moved, strings.Replace(decisionResult, `"action"`, `"fyi"`, 1), false, nil, adviceNow)
+	_, keptErr := fixture.advice.AdoptDraft(fixture.ctx, kept, strings.Replace(decisionResult, "原草稿", "新", 1), false, nil, adviceNow)
 
 	if movedErr != nil || keptErr != nil || !slices.Equal(fixture.records(t), []string{line(moved, "kind", `{"from":"action","to":"fyi"}`)}) {
 		t.Fatalf("errors %v %v, records %v", movedErr, keptErr, fixture.records(t))

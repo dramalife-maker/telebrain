@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	settingsdomain "telebrain/domain/settings"
 
 	"telebrain/domain/entityref"
 	domain "telebrain/domain/inbox"
@@ -132,6 +133,8 @@ type Buttons struct {
 	// them those presses are answered as not running.
 	Tracking     TrackingPresser
 	TrackingSend AdviceSender
+	// Settings names the owner, the one presser the tracking buttons act for; without it they are answered as not running.
+	Settings settingsdomain.Repository
 }
 
 // HabitPresser decides a habit proposal for the owner; *HabitRunner implements it.

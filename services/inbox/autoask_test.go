@@ -111,7 +111,7 @@ func newAutoFixtureAnalyzed(t *testing.T, draft string, allowedAtAnalysis bool) 
 // redraft is a re-evaluation that replaces the draft and takes in message 2.
 func (fixture *autoFixture) redraft(t *testing.T, draft string) {
 	t.Helper()
-	changed, err := fixture.repository.CommitReevalUpdate(t.Context(), fixture.id, draftResult(draft), 2, []domain.SourceRef{{ChatID: adviceChatID, MessageID: 2}}, fixture.now)
+	changed, err := fixture.repository.CommitReevalUpdate(t.Context(), fixture.id, domain.AdviceState{}, draftResult(draft), 2, []domain.SourceRef{{ChatID: adviceChatID, MessageID: 2}}, fixture.now)
 	if err != nil || !changed {
 		t.Fatalf("redraft: %v %v", changed, err)
 	}

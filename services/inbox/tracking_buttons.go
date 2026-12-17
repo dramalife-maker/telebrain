@@ -7,6 +7,7 @@ import (
 
 	"telebrain/application/inbox/command"
 	domain "telebrain/domain/inbox"
+	settingsdomain "telebrain/domain/settings"
 	"telebrain/services/telegram"
 )
 
@@ -15,7 +16,6 @@ type TrackingPresser interface {
 	WaitLonger(ctx context.Context, id int64) (answer string, ok bool, err error)
 	OfferNudge(ctx context.Context, id int64)
 	TakeNudge(id int64, draftID string) (string, bool)
-	NudgeSent(ctx context.Context, id int64)
 }
 
 // AdviceSender sends a message the owner confirmed for an advice; *command.SendAdviceOutbound implements it.
@@ -25,10 +25,19 @@ type AdviceSender interface {
 
 var _ TrackingPresser = (*AdviceRunner)(nil)
 
-// handleTracking answers a press of a button under a tracking reminder or a nudge draft.
+// answerOwnerOnly refuses a tracking button to anyone but the owner.
+const answerOwnerOnly = "只有擁有者可以操作這個按鈕"
+
+// handleTracking answers a press of a button under a tracking reminder or a nudge draft; it acts only for the owner
+// (chat.admin_id), and any other press leaves the advice, the keyboard and the held draft as they are.
 func (buttons *Buttons) handleTracking(ctx context.Context, bot BotAnswerer, query telegram.CallbackQuery, press TrackingPress) {
-	if buttons.Tracking == nil || buttons.Advice == nil {
+	if buttons.Tracking == nil || buttons.Advice == nil || buttons.Settings == nil {
 		answer(ctx, bot, query.ID, answerNotRunning, false)
+		return
+	}
+	stored, err := buttons.Settings.Load(ctx)
+	if err != nil || stored.State != settingsdomain.LoadStateLoaded || query.From.ID == 0 || query.From.ID != stored.Config.Chat.AdminID {
+		answer(ctx, bot, query.ID, answerOwnerOnly, false)
 		return
 	}
 	clear := func() {
@@ -110,7 +119,6 @@ func (buttons *Buttons) sendNudge(ctx context.Context, bot BotAnswerer, query te
 	_, err := buttons.TrackingSend.Handle(ctx, command.SendAdviceInput{AdviceID: press.AdviceID, Text: text, Kind: domain.OutboundDraft})
 	switch {
 	case err == nil:
-		buttons.Tracking.NudgeSent(ctx, press.AdviceID)
 		answer(ctx, bot, query.ID, answerNudgeSent, false)
 		clear()
 	case errors.Is(err, domain.ErrAdviceNotFound), errors.Is(err, domain.ErrAdviceInvalidState):

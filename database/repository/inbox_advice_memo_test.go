@@ -264,7 +264,7 @@ func Test_LinkingATodoMakesTheAdviceAnAction(t *testing.T) {
 // spectra-scenario: inbox-http-api / Adding an informational Advice to todos makes it an action
 func Test_AcceptAdvice_MakesAnInformationalAdviceAnAction(t *testing.T) {
 	fixture := newAcceptFixture(t)
-	if ok, err := fixture.advice.CommitReevalUpdate(fixture.ctx, fixture.id, `{"decision":"suggest","summary":"s"}`, 10, nil, adviceNow); err != nil || !ok {
+	if ok, err := fixture.advice.CommitReevalUpdate(fixture.ctx, fixture.id, inbox.AdviceState{}, `{"decision":"suggest","summary":"s"}`, 10, nil, adviceNow); err != nil || !ok {
 		t.Fatalf("prepare: %v %v", ok, err)
 	}
 	if err := fixture.advice.SetKind(fixture.ctx, fixture.id, inbox.KindFYI, adviceNow); err != nil {

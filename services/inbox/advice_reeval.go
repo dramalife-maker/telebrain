@@ -257,7 +257,10 @@ func (runner *AdviceRunner) runGroup(ctx context.Context, members []domain.Advic
 		return runner.failGroup(ctx, members, triggers, raw, err, now)
 	}
 
-	commit := domain.GroupCommit{MemberIDs: ids, Watermark: highestOf(triggers), Assignments: parsed.Assignments, ResolvedAt: now}
+	commit := domain.GroupCommit{MemberIDs: ids, States: map[int64]domain.AdviceState{}, Watermark: highestOf(triggers), Assignments: parsed.Assignments, ResolvedAt: now}
+	for _, member := range members {
+		commit.States[member.ID] = domain.StateOf(member.ResultJSON)
+	}
 	changed := map[int64]domain.AdviceAnalysisResult{}
 	pinged := map[int64]bool{}
 	var todos []domain.GroupMemberOutcome
@@ -286,12 +289,20 @@ func (runner *AdviceRunner) runGroup(ctx context.Context, members []domain.Advic
 	if batch, found := unassignedBatch(parsed.Assignments, triggers, members[0]); found {
 		commit.NewBatch = &batch
 	}
-	committed, err := runner.Repo.CommitGroupReeval(ctx, commit, runner.Now())
+	dropped, committed, err := runner.Repo.CommitGroupReeval(ctx, commit, runner.Now())
 	if err != nil || !committed {
 		return err
 	}
-	keepPhotos(parsed.Assignments)
+	if len(dropped) > 0 {
+		slog.InfoContext(ctx, "inbox advice group results dropped for advice that changed meanwhile", "members", dropped)
+	}
+	keepPhotos(slices.DeleteFunc(slices.Clone(parsed.Assignments), func(assignment domain.GroupAssignment) bool {
+		return assignment.AdviceID != nil && slices.Contains(dropped, *assignment.AdviceID)
+	}))
 	for _, member := range members {
+		if slices.Contains(dropped, member.ID) {
+			continue
+		}
 		if result, isChanged := changed[member.ID]; isChanged {
 			text := domain.FormatInboxAdviceNotification(member, result, noticeLimit)
 			runner.editNotice(ctx, member, text)
@@ -304,6 +315,9 @@ func (runner *AdviceRunner) runGroup(ctx context.Context, members []domain.Advic
 		}
 	}
 	for _, outcome := range todos {
+		if slices.Contains(dropped, outcome.AdviceID) {
+			continue
+		}
 		runner.addTodo(ctx, outcome.AdviceID, *outcome.Todo, now)
 	}
 	return nil
@@ -377,11 +391,19 @@ func (runner *AdviceRunner) runSingle(ctx context.Context, batch domain.AdviceBa
 	if err != nil {
 		return fail(err)
 	}
+	state := domain.StateOf(batch.ResultJSON)
+	// stale gives back the attempt of a result that was not written because the advice changed meanwhile
+	stale := func(err error) error {
+		if err != nil {
+			return err
+		}
+		return runner.Repo.ReleaseStaleReeval(ctx, batch.ID, state, runner.Now())
+	}
 	switch outcome.Decision {
 	case domain.ReevalResolved:
-		committed, err := runner.Repo.CommitReevalResolved(ctx, batch.ID, now, highest, inbound)
+		committed, err := runner.Repo.CommitReevalResolved(ctx, batch.ID, state, now, highest, inbound)
 		if err != nil || !committed {
-			return err
+			return stale(err)
 		}
 		runner.noticeResolved(ctx, batch, now)
 	case domain.ReevalUpdate, domain.ReevalTrackDecision:
@@ -390,18 +412,20 @@ func (runner *AdviceRunner) runSingle(ctx context.Context, batch domain.AdviceBa
 		if err != nil {
 			return fail(err)
 		}
-		committed, err := runner.Repo.CommitReevalChange(ctx, batch.ID, change, highest, inbound, runner.Now())
+		committed, err := runner.Repo.CommitReevalChange(ctx, batch.ID, state, change, highest, inbound, runner.Now())
 		if err != nil || !committed {
-			return err
+			return stale(err)
 		}
 		runner.editNotice(ctx, batch, domain.FormatInboxAdviceNotification(batch, outcome.Update.WithStoredTitle(batch.ResultJSON), noticeLimit))
 	case domain.ReevalSeparate:
-		_, err := runner.Repo.CommitReevalSeparate(ctx, batch.ID, highest, runner.Now())
-		return err
-	case domain.ReevalUnchanged, domain.ReevalTodoDecision:
-		committed, err := runner.Repo.CommitReevalUnchanged(ctx, batch.ID, highest, inbound, runner.Now())
+		committed, err := runner.Repo.CommitReevalSeparate(ctx, batch.ID, state, highest, runner.Now())
 		if err != nil || !committed {
-			return err
+			return stale(err)
+		}
+	case domain.ReevalUnchanged, domain.ReevalTodoDecision:
+		committed, err := runner.Repo.CommitReevalUnchanged(ctx, batch.ID, state, highest, inbound, runner.Now())
+		if err != nil || !committed {
+			return stale(err)
 		}
 		if outcome.Todo != nil {
 			runner.addTodo(ctx, batch.ID, *outcome.Todo, now)
@@ -488,25 +512,27 @@ func truncateRunes(text string, limit int) string {
 }
 
 // contentChange is the write of a re-evaluation update of member at now; it applies domain.KeepKindAndMemo to update.
-// When the update carries a kind or a tracking, the kind, tracking and next reminder are written: a tracking that starts
-// gets since, the counterparts and its first reminder, a changed due date moves the reminder when it gives a later
-// time, and an advice that stops being tracked loses its reminder.
+// When the update carries a kind or a tracking, both are written. The next reminder is written only for a tracking that
+// starts, which also gets since and the counterparts, for one that ends, which loses its reminder, and for a changed due
+// date whose reminder is still ahead.
 func (runner *AdviceRunner) contentChange(ctx context.Context, member domain.AdviceBatch, update *domain.AdviceAnalysisResult, triggers []domain.Record, now time.Time) (domain.ContentChange, error) {
 	carried := update.Kind != "" || update.Tracking != nil
 	before := domain.StoredKind(member.ResultJSON)
 	update.KeepKindAndMemo(member.ResultJSON)
-	change := domain.ContentChange{KindAndTracking: carried}
-	if carried && update.Kind == domain.KindTrack && update.Tracking != nil {
-		switch {
-		case before != domain.KindTrack:
-			started := update.Tracking.Started(now, runner.counterparts(ctx, member, triggers))
-			update.Tracking = &started
-			remind := started.FirstRemind(now)
-			change.TrackNextRemindAt = &remind
-		default:
-			change.TrackNextRemindAt = member.TrackNextRemindAt
+	change := domain.ContentChange{KindAndTracking: carried, KeepRemind: true}
+	switch {
+	case !carried:
+	case before != domain.KindTrack && update.Kind == domain.KindTrack && update.Tracking != nil:
+		started := update.Tracking.Started(now, runner.counterparts(ctx, member, triggers))
+		update.Tracking = &started
+		remind := started.FirstRemind(now)
+		change.TrackNextRemindAt, change.KeepRemind, change.StartsTracking = &remind, false, true
+	case before == domain.KindTrack && update.Kind != domain.KindTrack:
+		change.KeepRemind = false
+	case before == domain.KindTrack && update.Tracking != nil:
+		if stored := domain.StoredTracking(member.ResultJSON); stored == nil || stored.DueDate != update.Tracking.DueDate {
 			if remind, later := update.Tracking.RemindAfterDueChange(now); later {
-				change.TrackNextRemindAt = &remind
+				change.TrackNextRemindAt, change.KeepRemind = &remind, false
 			}
 		}
 	}

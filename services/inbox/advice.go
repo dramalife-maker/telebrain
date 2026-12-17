@@ -83,6 +83,9 @@ type AdviceRunner struct {
 	// Now is the clock; time.Now in production.
 	Now func() time.Time
 
+	// counterpartFailures counts the failed checks of counterpart messages by advice and messages; only Tick uses it.
+	counterpartFailures map[string]int
+
 	mutex sync.Mutex
 	chat  AdviceChat
 	// attached guards noticeChat, the chat for the writes that do not run inside a tick.
@@ -502,17 +505,17 @@ func (runner *AdviceRunner) deliverBatch(ctx context.Context, setup adviceSetup,
 		_, recordErr := runner.Repo.RecordDeliveryFailure(ctx, batch.ID, err.Error(), domain.MaxAttempts, runner.Now())
 		return false, recordErr
 	}
-	recorded, err := runner.Repo.RecordDeliverySuccess(ctx, batch.ID, messageID, runner.Now())
-	runner.Reminders.Record(ctx, reminder.Advice, []string{reminder.AdviceSubject(batch.ID)}, runner.Now())
-	if err == nil && recorded && suggestion.Kind == domain.KindTrack && suggestion.Tracking != nil {
+	var remindAt *time.Time
+	if suggestion.Kind == domain.KindTrack && suggestion.Tracking != nil {
 		since, known := suggestion.Tracking.SinceTime()
 		if !known {
 			since = now
 		}
-		if _, err := runner.Repo.SetTrackRemind(ctx, batch.ID, suggestion.Tracking.FirstRemind(since), runner.Now()); err != nil {
-			slog.WarnContext(ctx, "inbox advice tracking reminder could not be set", "batch", batch.ID, "error", err)
-		}
+		first := suggestion.Tracking.FirstRemind(since)
+		remindAt = &first
 	}
+	recorded, err := runner.Repo.RecordDeliverySuccess(ctx, batch.ID, messageID, remindAt, runner.Now())
+	runner.Reminders.Record(ctx, reminder.Advice, []string{reminder.AdviceSubject(batch.ID)}, runner.Now())
 	return recorded, err
 }
 
