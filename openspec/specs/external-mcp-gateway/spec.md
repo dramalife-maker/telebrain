@@ -127,7 +127,7 @@ tests:
 ---
 ### Requirement: Gateway checks path, host, token, rate and size
 
-The gateway SHALL answer only the paths `/mcp` and `/mcp/`, both handled directly without a redirect; any other path SHALL get 404. A request whose `Host` (case-insensitive) is not in `mcp_gateway.allowed_hosts` SHALL get 421. A request SHALL get 401 unless its `Authorization` header is `Bearer <token>` where the token starts with `telebrain-ext-` and its SHA-256 matches an enabled client; the lookup SHALL read the database on every request. A request carrying an `Origin` header SHALL be logged and SHALL NOT be rejected for it. Each client SHALL be limited to 60 requests per rolling 60 seconds, the excess getting 429. Request bodies over 64 KiB SHALL be refused. The listener SHALL serve at most 256 concurrent connections; every refused response (404, 421, 401, 429, 413) SHALL close its connection, and an idle connection SHALL be closed after 15 seconds. A successful authentication SHALL update the client's `last_used_at`. Authentication failures SHALL be written to the application log without the token and SHALL NOT be written to the call log. Warn lines for 421 and 401 refusals SHALL total at most 20 per 60 seconds; refusals beyond that SHALL be counted and reported in one summary line.
+The gateway SHALL answer only the paths `/mcp` and `/mcp/`, both handled directly without a redirect; any other path SHALL get 404. A request whose `Host` (case-insensitive) is not in `mcp_gateway.allowed_hosts` SHALL get 421. A request SHALL get 401 unless its `Authorization` header is `Bearer <token>` where the token starts with `telebrain-ext-` and its SHA-256 matches an enabled client; the lookup SHALL read the database on every request. A request with an allowed `Host` that carries an `Origin` header, whatever its value, SHALL get 403 before its token is checked. Each client SHALL be limited to 60 requests per rolling 60 seconds, the excess getting 429. Request bodies over 64 KiB SHALL be refused. The listener SHALL serve at most 256 concurrent connections; every refused response (404, 421, 403, 401, 429, 413) SHALL close its connection, and an idle connection SHALL be closed after 15 seconds. A successful authentication SHALL update the client's `last_used_at`. Authentication failures SHALL be written to the application log without the token and SHALL NOT be written to the call log. Warn lines for 421, 403 and 401 refusals SHALL total at most 20 per 60 seconds; refusals beyond that SHALL be counted and reported in one summary line.
 
 #### Scenario: Gateway responses by request
 
@@ -141,6 +141,8 @@ The gateway SHALL answer only the paths `/mcp` and `/mcp/`, both handled directl
 | `/` | allowed | valid | 404 |
 | `/api/status` | allowed | valid | 404 |
 | `/mcp` | `other.example` | valid | 421 |
+| `/mcp` | allowed | valid, with `Origin: https://claude.ai` | 403 |
+| `/mcp` | allowed | none, with `Origin` | 403 |
 | `/mcp` | allowed | none | 401 |
 | `/mcp` | allowed | wrong value | 401 |
 | `/mcp` | allowed | the main `mcp.token` | 401 |
@@ -148,6 +150,11 @@ The gateway SHALL answer only the paths `/mcp` and `/mcp/`, both handled directl
 | `/mcp` | allowed | token of a disabled client | 401 |
 | `/mcp` | allowed | valid, `initialize` | 200 |
 | `/mcp/` | allowed | valid, `initialize` | 200, not a redirect |
+
+#### Scenario: Request from a browser page is refused
+
+- **WHEN** a request with a valid token and an allowed `Host` carries an `Origin` header
+- **THEN** it gets 403, the response carries `Connection: close`, no tool runs and the client's `last_used_at` is not updated
 
 #### Scenario: Refusal logging is capped
 
@@ -171,90 +178,22 @@ The gateway SHALL answer only the paths `/mcp` and `/mcp/`, both handled directl
 
 
 <!-- @trace
-source: external-mcp-gateway
-updated: 2026-12-13
+source: untrusted-forward-and-origin
+updated: 2026-12-17
 code:
-  - AGENTS.md
   - CHANGELOG.md
-  - README.md
-  - application/mcpclient/query/list_shareable_tags.go
-  - application/settings/command/save_config.go
-  - application/settings/command/use_free_port.go
-  - application/settings/dto/dto.go
-  - application/todo/command/create_todo.go
-  - application/todo/dto/dto.go
-  - cmd/rdbms/migrate/files/1797300000_create_mcp_gateway_tables.go
-  - cmd/rdbms/migrate/files/schema.sql
-  - cmd/rdbms/migrate/version.go
-  - cmd/server/providers.go
-  - cmd/server/wire.go
-  - cmd/server/wire_gen.go
-  - controllers/mcpclient/controller.go
-  - controllers/mcpclient/dto/dto.go
-  - controllers/miniapp/controller.go
-  - controllers/settings/controller.go
-  - controllers/settings/dto/dto.go
-  - controllers/status/controller.go
-  - database/repository/mcp_client.go
-  - database/repository/todo.go
-  - docs/design/frontend.md
-  - domain/mcpclient/client.go
-  - domain/runtime/runtime.go
-  - domain/settings/config.go
-  - domain/settings/registry.go
-  - domain/settings/testdata/first_run_config.json
-  - domain/settings/validate.go
-  - go.mod
-  - scripts/test-views.cjs
-  - services/mcp/card.go
-  - services/mcp/external.go
-  - services/mcp/external_audit.go
-  - services/mcp/external_todo.go
-  - services/mcp/server.go
-  - services/mcp/todo_external.go
-  - services/mcp/todo_tools.go
+  - docs/subsystems/mcp.md
+  - domain/settings/default_briefing.txt
+  - domain/untrusted/untrusted.go
   - services/mcpgateway/gateway.go
-  - services/mcpgateway/purge.go
-  - services/mcpgateway/service.go
-  - services/supervisor/external_mcp.go
-  - services/supervisor/state.go
-  - services/supervisor/supervisor.go
-  - views/css/pages.css
-  - views/index.html
-  - views/js/settings/chat.js
-  - views/js/settings/external-ai.js
-  - views/js/settings/form.js
-  - views/js/settings/readfirst.js
-  - views/js/shell/status.js
-  - views/js/shell/url.js
-  - views/mini/app.js
-  - views/mini/sheet.js
+  - services/telegram/dispatcher.go
 tests:
-  - application/settings/unit_test/command/first_start_port_test.go
-  - application/settings/unit_test/command/save_config_test.go
-  - cmd/rdbms/migrate/mcp_gateway_tables_test.go
-  - controllers/mcpclient/controller_test.go
-  - controllers/miniapp/limiter_keys_test.go
-  - controllers/settings/dto/dto_test.go
-  - controllers/status/gateway_test.go
-  - database/repository/mcp_client_test.go
-  - domain/mcpclient/token_test.go
-  - domain/settings/config_test.go
-  - domain/settings/mcp_gateway_test.go
-  - domain/settings/registry_test.go
-  - services/mcp/card_test.go
-  - services/mcp/external_audit_test.go
-  - services/mcp/external_inbox_test.go
-  - services/mcp/external_instructions_test.go
-  - services/mcp/external_test.go
-  - services/mcp/todo_external_test.go
-  - services/mcp/todo_tools_test.go
+  - domain/untrusted/untrusted_test.go
   - services/mcpgateway/gateway_test.go
-  - services/mcpgateway/purge_test.go
   - services/mcpgateway/refusal_log_test.go
   - services/mcpgateway/refuse_test.go
-  - services/supervisor/external_mcp_limit_test.go
-  - services/supervisor/external_mcp_test.go
+  - services/telegram/dispatcher_album_test.go
+  - services/telegram/dispatcher_test.go
 -->
 
 ---
