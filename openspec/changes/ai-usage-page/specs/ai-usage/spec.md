@@ -172,6 +172,7 @@ The Usage tool (`view=usage`) SHALL show the heading `AI 用量` and a range swi
 - **GIVEN** the range is `近 30 天` at 390 px wide
 - **WHEN** the chart is shown, or shown again after switching range
 - **THEN** the last bar is inside the visible part of the chart and the page is at its top
+- **AND** the last bar has a visible label
 
 #### Scenario: Switching range
 

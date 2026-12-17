@@ -9,9 +9,10 @@ const USAGE_NOT_RECORDED = '升級後開始記錄，之後的 AI 呼叫會顯示
 
 // usageCount 是大數字的簡寫：1.2M、45K，千以下原樣。
 function usageCount(value) {
-  if (value >= 1e6) return (Math.round(value / 1e5) / 10) + 'M';
-  if (value >= 1e3) return (Math.round(value / 1e2) / 10) + 'K';
-  return String(value);
+  if (value < 1e3) return String(value);
+  const thousands = Math.round(value / 1e2) / 10;
+  if (thousands < 1000) return thousands + 'K';
+  return (Math.round(value / 1e5) / 10) + 'M';
 }
 
 // usageTokensText：tokens_total 是 null 寫「未回報」；有值又有未回報的回合時附「（n 次未回報）」。
@@ -141,16 +142,18 @@ function renderUsageChart(series) {
     chart.appendChild(column);
   }
   thinUsageLabels();
+  // 放不下時停在最新那端；只捲圖自己
+  chart.scrollLeft = chart.scrollWidth;
 }
 
-// thinUsageLabels 讓長條下的日期不重疊：放不下時每隔幾格顯示一個。隱藏的標籤仍佔版面，每條長條的日期在提示與 aria-label。
+// thinUsageLabels 讓長條下的日期不重疊：放不下時從最新那格往回每隔幾格顯示一個。隱藏的標籤仍佔版面，每條長條的日期在提示與 aria-label。
 function thinUsageLabels() {
   const captions = [...el('usage-chart').querySelectorAll('small')];
   if (captions.length < 2) return;
   const pitch = captions[1].parentElement.offsetLeft - captions[0].parentElement.offsetLeft;
   if (pitch <= 0) return; // 圖沒有版面
   const step = Math.ceil((Math.max(...captions.map(caption => caption.offsetWidth)) + 4) / pitch);
-  captions.forEach((caption, index) => { caption.style.visibility = index % step ? 'hidden' : ''; });
+  captions.forEach((caption, index) => { caption.style.visibility = (captions.length - 1 - index) % step ? 'hidden' : ''; });
 }
 
 // 圖的寬度改變或重新顯示時重排標籤

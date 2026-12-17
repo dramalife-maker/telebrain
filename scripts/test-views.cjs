@@ -7411,6 +7411,77 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: ai-usage / Chart opens at the newest bucket
+    await check('usage tool at phone width: the chart opens at the newest bucket without scrolling the page', async () => {
+      const days = count => Array.from({ length: count }, (_, day) => ({ bucket: new Date(Date.UTC(2026, 11, 18 - count + day)).toISOString().slice(0, 10), runs: (day * 7) % 23, tokens_total: 5000, unreported_runs: 0 }));
+      const series = range => (range === 'today'
+        ? Array.from({ length: 24 }, (_, hour) => ({ bucket: String(hour).padStart(2, '0') + ':00', runs: hour % 7, tokens_total: 1000, unreported_runs: 0 }))
+        : days(range === '7d' ? 7 : 30));
+      const usage = range => ({
+        range, since: '2026-11-18T00:00:00+08:00', first_recorded_at: '2026-11-18T09:00:00+08:00',
+        totals: { runs: 412, failed: 6, tool_calls: 1290, avg_duration_ms: 18400, tokens: { input: 120000, output: 45000, cache_read: 900000, cache_write: 30000, total: 1095000 }, unreported_runs: 37 },
+        by_source: [{ key: 'chat', kind: 'chat', label: '主對話', runs: 412, failed: 6, tool_calls: 1290, avg_duration_ms: 18400, tokens_total: 1095000, unreported_runs: 37 }],
+        by_backend: [{ agent: 'claude-code', model: 'default', runs: 412, failed: 6, avg_duration_ms: 18400, tokens_total: 1095000, unreported_runs: 37 }],
+        series: series(range),
+      });
+      const { context, page, errors } = await fixture(browser, { usage });
+      // whether the last bar and its label are whole inside the visible part of the chart, how many labels overlap, and how
+      // far anything around the chart is scrolled
+      const view = () => page.locator('#usage-chart').evaluate(chart => {
+        const frame = chart.getBoundingClientRect();
+        const inside = box => box.left >= frame.left && box.right <= frame.right;
+        const caption = chart.lastElementChild.querySelector('small');
+        const shown = [...chart.querySelectorAll('small')].filter(node => getComputedStyle(node).visibility === 'visible').map(node => node.getBoundingClientRect());
+        let scrolled = 0;
+        for (let node = chart.parentElement; node; node = node.parentElement) scrolled += node.scrollTop + node.scrollLeft;
+        return {
+          scrolls: chart.scrollWidth > chart.clientWidth,
+          newestVisible: inside(chart.lastElementChild.getBoundingClientRect()),
+          newestLabelled: getComputedStyle(caption).visibility === 'visible' && inside(caption.getBoundingClientRect()),
+          overlapping: shown.filter((box, index) => index > 0 && box.left < shown[index - 1].right).length,
+          scrolled,
+        };
+      });
+      const expected = { scrolls: true, newestVisible: true, newestLabelled: true, overlapping: 0, scrolled: 0 };
+      const switchTo = async (range, first) => {
+        await page.locator('#usage-chart').evaluate(chart => { chart.scrollLeft = 0; });
+        await page.locator(`#usage-ranges [data-usage-range="${range}"]`).click();
+        await page.waitForFunction(label => document.querySelector('#usage-chart .usage-bar')?.getAttribute('aria-label').startsWith(label), first);
+        await settleLayout(page);
+      };
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto('http://telebrain.test/?view=usage&section=30d');
+      await page.locator('#usage-body').waitFor();
+      await settleLayout(page);
+      assert.deepEqual(await view(), expected, '30d when shown');
+      await switchTo('today', '00:00');
+      assert.deepEqual(await view(), expected, 'today after switching');
+      await page.locator('#view-usage').evaluate(node => { node.scrollTop = node.scrollHeight; });
+      await page.screenshot({ path: path.join(output, 'usage-newest-390-today.png') });
+      await page.locator('#view-usage').evaluate(node => { node.scrollTop = 0; });
+      await switchTo('7d', '12/11');
+      assert.deepEqual(await view(), { ...expected, scrolls: false }, '7d fits');
+      await page.locator('#view-usage').evaluate(node => { node.scrollTop = node.scrollHeight; });
+      await page.screenshot({ path: path.join(output, 'usage-newest-390-7d.png') });
+      await page.locator('#view-usage').evaluate(node => { node.scrollTop = 0; });
+      await switchTo('30d', '11/18');
+      assert.deepEqual(await view(), expected, '30d after switching back');
+      await page.locator('#view-usage').evaluate(node => { node.scrollTop = node.scrollHeight; });
+      await page.screenshot({ path: path.join(output, 'usage-newest-390.png') });
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('usage tool: a count that rounds to a thousand K reads as 1M', async () => {
+      const { context, page, errors } = await fixture(browser);
+      await page.goto('http://telebrain.test/?view=usage');
+      await page.locator('#usage-empty').waitFor();
+      assert.deepEqual(await page.evaluate(() => [999, 1000, 1250, 999949, 999950, 1000000, 1250000].map(value => usageCount(value))),
+        ['999', '1K', '1.3K', '999.9K', '1M', '1M', '1.3M']);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
     // spectra-scenario: ai-usage / Token card names the cache reads
     await check('usage tool: the token card names the cache reads on their own line', async () => {
       const tokens = { total: 41800000, cache_read: 38000000, unreported: 212 };

@@ -35,7 +35,8 @@
 
 ## 6. 上版前小修
 
-- [ ] 6.1 長條圖放不下時預設停在最新那端。驗證：「Chart opens at the newest bucket」，含切換期間與頁面本身不捲動。
-- [ ] 6.2 `usageCount` 進位後滿 1000K 時寫成 1M（999,950 → `1M`）。驗證：邊界值測試。
-- [ ] 6.3 `services/inbox/telegram.go` 的 `settingsdomain` import 移到專案套件那一組。
-- [ ] 6.4 [after: 6.1, 6.2, 6.3] `make test`、`make linter`、`test-views`、`test-mini` 全綠。
+- [x] 6.1 長條圖放不下時預設停在最新那端。驗證：「Chart opens at the newest bucket」，含切換期間與頁面本身不捲動。
+- [x] 6.2 `usageCount` 進位後滿 1000K 時寫成 1M（999,950 → `1M`）。驗證：邊界值測試。
+- [x] 6.3 `services/inbox/telegram.go` 的 `settingsdomain` import 移到專案套件那一組。
+- [x] 6.4 [after: 6.1, 6.2, 6.3] `make test`、`make linter`、`test-views`、`test-mini` 全綠。
+- [x] 6.5 長條圖標籤從最新那格往回隔格標，最新那格一定有標籤且沒被框切掉。驗證：「Chart opens at the newest bucket」的最後一條標籤（近 30 天、今天、近 7 天），「Labels at phone width」仍通過。

@@ -7,10 +7,10 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
-	settingsdomain "telebrain/domain/settings"
 
 	"telebrain/domain/entityref"
 	domain "telebrain/domain/inbox"
+	settingsdomain "telebrain/domain/settings"
 	"telebrain/services/telegram"
 )
 
