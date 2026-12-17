@@ -70,9 +70,9 @@ Non-Goals：見 proposal。
 
 ### 寫入
 
-- `Logged` 多收一個 `usage.Recorder`（介面：`Record(ctx, domain.Run) error`），`record` 寫完日誌行後同步呼叫。
-- 寫入失敗：記一行 Warn（`ai run not stored`，帶 kind 與錯誤），不重試，回合照常回傳原本的結果與錯誤。
-- 寫入用與呼叫端無關的 context（`context.WithoutCancel` 加 5 秒逾時），回合被取消時紀錄仍然寫得進去。
+- `Logged` 多收一個 `usage.Recorder`（介面：`Record(ctx, domain.Run) error`），`record` 寫完日誌行後呼叫，用與呼叫端無關的 context（`context.WithoutCancel`），回合被取消時紀錄仍然寫得進去。
+- 背景寫入：組裝處接的 Recorder 是 `services/usage.Writer`。`Record` 只把一筆放進佇列（最多 256 筆）就返回，資料庫被鎖住也不會拖慢回覆；`Run` 在背景一筆一筆寫，每筆 5 秒逾時。佇列滿了 `Record` 回錯誤。關閉時 `App.Run` 先等 supervisor 停下，再讓 Writer 把佇列寫完才返回，之後才關資料庫。
+- 寫入失敗或佇列滿：記一行 Warn（`ai run not stored`，帶 kind 與錯誤），不重試，回合照常回傳原本的結果與錯誤。
 - 測試與沒有資料庫的路徑（例如 setup wizard）傳 nil Recorder，只寫日誌行。
 
 ### 清理

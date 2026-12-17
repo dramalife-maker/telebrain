@@ -67,7 +67,7 @@ import (
 	"telebrain/controllers/todo"
 	todosync2 "telebrain/controllers/todosync"
 	"telebrain/controllers/todotype"
-	"telebrain/controllers/usage"
+	usage2 "telebrain/controllers/usage"
 	userclient2 "telebrain/controllers/userclient"
 	"telebrain/database/repository"
 	agent2 "telebrain/domain/agent"
@@ -111,7 +111,7 @@ import (
 	"telebrain/services/supervisor"
 	"telebrain/services/telegram"
 	"telebrain/services/todosync"
-	usage2 "telebrain/services/usage"
+	"telebrain/services/usage"
 	userclient3 "telebrain/services/userclient"
 )
 
@@ -138,7 +138,8 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	controller := settings.NewController(getConfig, saveConfig, applyConfig, startSetup)
 	updatePreferencesRepository := repository.NewUpdatePreferencesRepository(db)
 	aiRunRepository := repository.NewAIRunRepository(db)
-	resolver := agent.NewResolver(settingsRepository, aiRunRepository)
+	writer := usage.NewWriter(aiRunRepository)
+	resolver := agent.NewResolver(settingsRepository, writer)
 	sessionRepository := repository.NewSessionRepository(db)
 	getSession := query2.NewGetSession(sessionRepository)
 	hub, cleanup2, err := provideEventHub(db)
@@ -400,7 +401,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	manageClients := provideManageMCPClients(mcpClientRepository)
 	mcpclientController := mcpclient.NewController(listClients, manageClients)
 	getUsage := query19.NewGetUsage(aiRunRepository)
-	usageController := usage.NewController(getUsage)
+	usageController := usage2.NewController(getUsage)
 	sendToken, err := provideSendToken()
 	if err != nil {
 		cleanup2()
@@ -422,12 +423,12 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	inboxService := provideInboxService(digest, root, inboxCandidateRepository, adviceRunner, habitRunner, userclientHub)
 	interestFeedFlagRepository := repository.NewInterestFeedFlagRepository(db)
 	seedInterestFeed := command6.NewSeedInterestFeed(interestFeedFlagRepository, createSchedule)
-	writer := provideOutput()
-	supervisorDependencies := provideSupervisorDependencies(settingsRepository, state, applyGate, console, miniApp, mcpgatewayService, supervisorConversation, todosyncService, userclientService, inboxService, seedInterestFeed, getBrainInfo, telegramBaseURL, writer)
+	ioWriter := provideOutput()
+	supervisorDependencies := provideSupervisorDependencies(settingsRepository, state, applyGate, console, miniApp, mcpgatewayService, supervisorConversation, todosyncService, userclientService, inboxService, seedInterestFeed, getBrainInfo, telegramBaseURL, ioWriter)
 	supervisorSupervisor := provideSupervisor(supervisorDependencies)
 	watcher := provideEventWatcher(hub, state, brainController, onboardingController, manager, options)
-	pruner := usage2.NewPruner(aiRunRepository)
-	app := NewApp(supervisorSupervisor, state, watcher, manager, pruner)
+	pruner := usage.NewPruner(aiRunRepository)
+	app := NewApp(supervisorSupervisor, state, watcher, manager, pruner, writer)
 	return app, func() {
 		cleanup2()
 		cleanup()
@@ -439,7 +440,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 var (
 	// DatabaseSet provides the SQLite connection and the repositories on it.
 	DatabaseSet = wire.NewSet(
-		provideDatabase, repository.NewSettingsRepository, wire.Bind(new(settings2.Repository), new(*repository.SettingsRepository)), wire.Bind(new(settings2.UserClientStore), new(*repository.SettingsRepository)), repository.NewMCPClientRepository, wire.Bind(new(mcpclient2.Repository), new(*repository.MCPClientRepository)), wire.Bind(new(mcp.ExternalClients), new(*repository.MCPClientRepository)), repository.NewTodoRepository, wire.Bind(new(todo2.Repository), new(*repository.TodoRepository)), wire.Bind(new(inbox2.TodoFinder), new(*repository.TodoRepository)), repository.NewTodoTypeRepository, wire.Bind(new(todo2.TypeRepository), new(*repository.TodoTypeRepository)), repository.NewConnectorRepository, wire.Bind(new(todo2.ConnectorReader), new(*repository.ConnectorRepository)), repository.NewMemoryRepository, wire.Bind(new(query9.SavedMemories), new(*repository.MemoryRepository)), wire.Bind(new(query9.AllMemories), new(*repository.MemoryRepository)), wire.Bind(new(memory2.Repository), new(*repository.MemoryRepository)), repository.NewScheduleRepository, wire.Bind(new(schedule2.Repository), new(*repository.ScheduleRepository)), repository.NewInterestFeedFlagRepository, wire.Bind(new(schedule2.SeedFlag), new(*repository.InterestFeedFlagRepository)), repository.NewFollowupRepository, repository.NewHeartbeatNoticeRepository, wire.Bind(new(heartbeat2.NoticeStore), new(*repository.HeartbeatNoticeRepository)), repository.NewHeartbeatSource, wire.Bind(new(heartbeat2.Source), new(*repository.HeartbeatSource)), repository.NewReminderNoticeRepository, wire.Bind(new(reminder2.Store), new(*repository.ReminderNoticeRepository)), reminder.NewDelivery, repository.NewModelCatalogRepository, wire.Bind(new(modelcatalog2.Repository), new(*repository.ModelCatalogRepository)), wire.Bind(new(followup2.Repository), new(*repository.FollowupRepository)), repository.NewSyncRepository, wire.Bind(new(todosync3.ConnectorStore), new(*repository.SyncRepository)), wire.Bind(new(todosync3.SettingsStore), new(*repository.SyncRepository)), wire.Bind(new(todosync3.LinkStore), new(*repository.SyncRepository)), wire.Bind(new(todosync3.OptionStore), new(*repository.SyncRepository)), repository.NewDownloadRepository, wire.Bind(new(attachment.Repository), new(*repository.DownloadRepository)), repository.NewAuditRepository, wire.Bind(new(audit.Repository), new(*repository.AuditRepository)), repository.NewProjectRepository, wire.Bind(new(project2.Repository), new(*repository.ProjectRepository)), repository.NewSessionRepository, wire.Bind(new(session2.Repository), new(*repository.SessionRepository)), repository.NewAIRunRepository, wire.Bind(new(usage3.Repository), new(*repository.AIRunRepository)), wire.Bind(new(usage3.Recorder), new(*repository.AIRunRepository)), usage2.NewPruner,
+		provideDatabase, repository.NewSettingsRepository, wire.Bind(new(settings2.Repository), new(*repository.SettingsRepository)), wire.Bind(new(settings2.UserClientStore), new(*repository.SettingsRepository)), repository.NewMCPClientRepository, wire.Bind(new(mcpclient2.Repository), new(*repository.MCPClientRepository)), wire.Bind(new(mcp.ExternalClients), new(*repository.MCPClientRepository)), repository.NewTodoRepository, wire.Bind(new(todo2.Repository), new(*repository.TodoRepository)), wire.Bind(new(inbox2.TodoFinder), new(*repository.TodoRepository)), repository.NewTodoTypeRepository, wire.Bind(new(todo2.TypeRepository), new(*repository.TodoTypeRepository)), repository.NewConnectorRepository, wire.Bind(new(todo2.ConnectorReader), new(*repository.ConnectorRepository)), repository.NewMemoryRepository, wire.Bind(new(query9.SavedMemories), new(*repository.MemoryRepository)), wire.Bind(new(query9.AllMemories), new(*repository.MemoryRepository)), wire.Bind(new(memory2.Repository), new(*repository.MemoryRepository)), repository.NewScheduleRepository, wire.Bind(new(schedule2.Repository), new(*repository.ScheduleRepository)), repository.NewInterestFeedFlagRepository, wire.Bind(new(schedule2.SeedFlag), new(*repository.InterestFeedFlagRepository)), repository.NewFollowupRepository, repository.NewHeartbeatNoticeRepository, wire.Bind(new(heartbeat2.NoticeStore), new(*repository.HeartbeatNoticeRepository)), repository.NewHeartbeatSource, wire.Bind(new(heartbeat2.Source), new(*repository.HeartbeatSource)), repository.NewReminderNoticeRepository, wire.Bind(new(reminder2.Store), new(*repository.ReminderNoticeRepository)), reminder.NewDelivery, repository.NewModelCatalogRepository, wire.Bind(new(modelcatalog2.Repository), new(*repository.ModelCatalogRepository)), wire.Bind(new(followup2.Repository), new(*repository.FollowupRepository)), repository.NewSyncRepository, wire.Bind(new(todosync3.ConnectorStore), new(*repository.SyncRepository)), wire.Bind(new(todosync3.SettingsStore), new(*repository.SyncRepository)), wire.Bind(new(todosync3.LinkStore), new(*repository.SyncRepository)), wire.Bind(new(todosync3.OptionStore), new(*repository.SyncRepository)), repository.NewDownloadRepository, wire.Bind(new(attachment.Repository), new(*repository.DownloadRepository)), repository.NewAuditRepository, wire.Bind(new(audit.Repository), new(*repository.AuditRepository)), repository.NewProjectRepository, wire.Bind(new(project2.Repository), new(*repository.ProjectRepository)), repository.NewSessionRepository, wire.Bind(new(session2.Repository), new(*repository.SessionRepository)), repository.NewAIRunRepository, wire.Bind(new(usage3.Repository), new(*repository.AIRunRepository)), usage.NewWriter, wire.Bind(new(usage3.Recorder), new(*usage.Writer)), usage.NewPruner,
 	)
 
 	// MemorySet provides the long-term memory use cases and their controller.
@@ -513,7 +514,7 @@ var (
 	ConsoleSet = wire.NewSet(
 		provideScheduleDrafter, scheduledraft.NewDraftSchedule, scheduledraft2.NewController, query14.NewGetCalendar, calendar.NewController, provideHeartbeatController,
 		provideChangelogController,
-		provideModelLister, wire.Bind(new(modelcatalog2.CLIReader), new(*agent.ModelLister)), modelcatalog.NewListModels, modelcatalog.NewToggleModel, models.NewController, query15.NewGetBrainInfo, brain.NewController, portcheck.NewController, provideBrainProber, wire.Bind(new(settings2.BrainProbe), new(*agent.Prober)), query.NewListBrainProfiles, query.NewGetBrainHandshake, provideChatDetector, wire.Bind(new(settings2.ChatDetector), new(*telegram.ChatDetector)), query.NewListSetupChats, query.NewGetAssistantName, command.NewUseFreePort, command.NewSaveInboxWatch, provideAutoStartReader, query16.NewGetChecklist, repository.NewDismissalRepository, wire.Bind(new(onboarding3.DismissalRepository), new(*repository.DismissalRepository)), query16.NewGetDismissal, command14.NewDismissChecklist, onboarding.NewController, setup.NewController, query18.NewListClients, provideManageMCPClients, mcpclient.NewController, query19.NewGetUsage, usage.NewController, provideConsoleExtras,
+		provideModelLister, wire.Bind(new(modelcatalog2.CLIReader), new(*agent.ModelLister)), modelcatalog.NewListModels, modelcatalog.NewToggleModel, models.NewController, query15.NewGetBrainInfo, brain.NewController, portcheck.NewController, provideBrainProber, wire.Bind(new(settings2.BrainProbe), new(*agent.Prober)), query.NewListBrainProfiles, query.NewGetBrainHandshake, provideChatDetector, wire.Bind(new(settings2.ChatDetector), new(*telegram.ChatDetector)), query.NewListSetupChats, query.NewGetAssistantName, command.NewUseFreePort, command.NewSaveInboxWatch, provideAutoStartReader, query16.NewGetChecklist, repository.NewDismissalRepository, wire.Bind(new(onboarding3.DismissalRepository), new(*repository.DismissalRepository)), query16.NewGetDismissal, command14.NewDismissChecklist, onboarding.NewController, setup.NewController, query18.NewListClients, provideManageMCPClients, mcpclient.NewController, query19.NewGetUsage, usage2.NewController, provideConsoleExtras,
 	)
 
 	// UpdateSet provides the update of the tray build and its API.

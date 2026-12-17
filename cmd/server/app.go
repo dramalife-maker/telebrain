@@ -29,12 +29,13 @@ type App struct {
 	watcher    *events.Watcher
 	updates    *selfupdate.Manager
 	pruner     *usage.Pruner
+	writer     *usage.Writer
 }
 
 // NewApp wraps the supervisor, the runtime state it maintains, the watcher of the state outside the database, the
-// update of the build and the pruner of the usage rows.
-func NewApp(supervisorInstance *supervisor.Supervisor, state *supervisor.State, watcher *events.Watcher, updates *selfupdate.Manager, pruner *usage.Pruner) *App {
-	return &App{supervisor: supervisorInstance, state: state, watcher: watcher, updates: updates, pruner: pruner}
+// update of the build, and the pruner and the background writer of the usage rows.
+func NewApp(supervisorInstance *supervisor.Supervisor, state *supervisor.State, watcher *events.Watcher, updates *selfupdate.Manager, pruner *usage.Pruner, writer *usage.Writer) *App {
+	return &App{supervisor: supervisorInstance, state: state, watcher: watcher, updates: updates, pruner: pruner, writer: writer}
 }
 
 // Updates is the update of the build; the tray enables it.
@@ -58,10 +59,16 @@ func (app *App) Run(ctx context.Context) error {
 		defer close(pruning)
 		app.pruner.Run(watchCtx)
 	}()
+	writing := make(chan struct{})
+	go func() {
+		defer close(writing)
+		app.writer.Run(watchCtx)
+	}()
 	defer func() {
 		stopWatching()
 		<-watching
 		<-pruning
+		<-writing
 	}()
 	return app.supervisor.Run(ctx)
 }

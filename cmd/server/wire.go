@@ -166,7 +166,8 @@ var (
 		wire.Bind(new(session.Repository), new(*repository.SessionRepository)),
 		repository.NewAIRunRepository,
 		wire.Bind(new(usagedomain.Repository), new(*repository.AIRunRepository)),
-		wire.Bind(new(usagedomain.Recorder), new(*repository.AIRunRepository)),
+		usageservice.NewWriter,
+		wire.Bind(new(usagedomain.Recorder), new(*usageservice.Writer)),
 		usageservice.NewPruner,
 	)
 
