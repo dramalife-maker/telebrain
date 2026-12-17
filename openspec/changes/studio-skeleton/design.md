@@ -7,7 +7,7 @@
 - 控制台即時更新走 `services/events` 的 SSE，用 `domain/event.Topic` 分類。
 - `services/agent.ModelLister.ReadModels` 列出某個 agent profile 的模型。
 - 目前沒有全域的 AI 並發上限。
-- PR #19 加 `ai_runs`（每回合一筆、保留 90 天）與 RunKind 用途分類，排程帶編號與名稱。
+- PR #19（已合併）加了 `ai_runs`（每回合一筆、保留 90 天）與 RunKind 用途分類，排程帶編號與名稱；它的 change `ai-usage-page` 還沒封存。
 
 ## Goals / Non-Goals
 
@@ -48,7 +48,8 @@ Non-Goals：見 proposal。
 
 - worker 回合開始寫 `started`、結束時依結果寫 `done` 或 `failed`（Go 自動）。worker 呼叫 `studio_event` 寫 `progress`、`blocked`、`done`。
 - 每筆 worker 事件放進它窗口的佇列；窗口一次只跑一個回合，空閒時取下一筆，包成 `untrusted.Block` 當 prompt 送進窗口（「worker <id> <種類>：<摘要>」）。
-- 窗口呼叫 `studio_report` 後 Go 寫 `report` 事件並結束這個窗口：關閉窗口 session、撤銷 token；還在跑的 worker 一起停（寫 `stopped`）。
+- 窗口呼叫 `studio_report` 時 Go 寫 `report` 事件、回傳成功給窗口；等這個回合結束（`Prompt` 回來）後，才關閉窗口 session、撤銷 token，還在跑的 worker 一起停（寫 `stopped`）。不能在工具呼叫裡直接關，否則會取消窗口自己正在跑的回合。
+- 窗口回合結束時沒呼叫 `studio_report`、沒有執行中的 worker、佇列也是空的：Go 送一次提醒 prompt（「請現在呼叫 studio_report」）。提醒後的下一個回合結束時條件仍成立，就關閉窗口、狀態 `failed`、寫 `failed` 事件「沒有交回報」，並送一則通知給 home session 說這個工作室沒交回報就結束了。每個窗口 session 最多提醒一次。還有 worker 在跑或佇列有事件時不算空等，不提醒。
 
 ### 回報給協調者
 

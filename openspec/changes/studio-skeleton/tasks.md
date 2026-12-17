@@ -1,6 +1,6 @@
 ## 0. 前置
 
-- [ ] 0.1 PR #19（`ai-usage-page`）合併後才開始實作；本分支先 rebase 到合併後的 main。
+- [x] 0.1 PR #19（`ai-usage-page`）已合併，main 已併進本分支。
 
 ## 1. 資料與領域
 
@@ -15,7 +15,8 @@
 - [ ] 2.2 [after: 2.1] 落實「Studio tools by role」：`RunRegistry.BeginStudioWindow`／`BeginStudioWorker`，工具依角色授權，結束即撤銷。驗證：`services/mcp` 測試（worker 呼叫 spawn、窗口呼叫 send_message 都被拒）。
 - [ ] 2.3 [after: 2.2] 落實「Window opens workers」：`studio_spawn` 與模型、強度檢查（`ModelLister.ReadModels("claude-code")`）。驗證：允許與拒絕的表格測試。
 - [ ] 2.4 [after: 2.3] 落實「Worker events reach the window by push」：自動事件、`studio_event`、窗口佇列與不可信區塊。驗證：忙碌時事件依序送達的測試。
-- [ ] 2.5 [after: 2.4] 落實「Window report goes to the coordinator」：`studio_report` 驗證、`report` 事件、結束窗口、送進 home session、重送與 `delivered_at`。驗證：超長欄位被拒、送不出去後重送的測試。
+- [ ] 2.5 [after: 2.4] 落實「Window report goes to the coordinator」：`studio_report` 驗證、`report` 事件、結束窗口、送進 home session、重送與 `delivered_at`。驗證：超長欄位被拒、送不出去後重送、回合結束後才關閉窗口的測試。
+- [ ] 2.6 [after: 2.5] 落實「Window that ends without a report」：空等時提醒一次，提醒後仍沒交就標失敗並通知 home session。驗證：提醒一次、第二次標失敗、有 worker 在跑時不提醒的測試。
 
 ## 3. 停止、上限與清理
 

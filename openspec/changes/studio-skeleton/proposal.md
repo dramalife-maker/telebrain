@@ -24,7 +24,8 @@
   - 窗口：`studio_spawn(任務, model?, effort?)` 開 worker；`studio_report(結論, 摘要, 卡在哪, 需要你決定, 證據)` 交回報。
   - worker：`studio_event(種類, 摘要)` 推 progress、blocked、done。
 - 事件推送：worker 回合開始與結束時 Go 自動寫 started、done／failed；worker 的事件摘要包成不可信區塊，排隊送進窗口當下一個回合。
-- 回報：窗口的回報照字數限制驗證，存成事件，用跟 followup 結果一樣的不可信區塊交給協調者；「需要你決定」為是時，協調者在主對話問擁有者，控制台的工作室列亮徽章。
+- 回報：窗口的回報照字數限制驗證，存成事件，等這個窗口回合結束後才關閉窗口；用跟 followup 結果一樣的不可信區塊交給協調者；「需要你決定」為是時，協調者在主對話問擁有者，控制台的工作室列亮徽章。
+- 窗口沒交回報：回合結束時沒交回報、也沒有 worker 在跑，Go 提醒一次；提醒後仍沒交就標失敗，並通知協調者。
 - 停止：每張 session 卡片的「停止」只走 Go：取消回合、關閉 session、撤銷 run token、寫 stopped 事件；停 worker 時告訴窗口，停窗口時連它的 worker 一起停。
 - 上限（Go 檢查，AI 改不動）：每個工作室最多 2 個 worker、全部工作室同時最多 3 個 session（含窗口）、單一 session 60 分鐘逾時自動取消並寫 failed。
 - 權限：窗口與 worker 沒有 `send_message` 或任何對外動作的工具，受 HomeGate／無人值守閘門管。
@@ -54,7 +55,7 @@
 
 ## Impact
 
-- 前置：PR #19（`ai-usage-page`）先合併；本變更的導覽列需求和 RunKind 用量紀錄都建在它上面。
+- 前置：PR #19（`ai-usage-page`）已合併；本變更的導覽列需求和 RunKind 用量紀錄都建在它上面，導覽列需求保留了 #19 的兩個用量情境。封存時要先封存 `ai-usage-page`，再封存本變更。
 - Affected specs: studios（新）、control-console-shell
 - Affected code:
   - 領域：新套件 `domain/studio`（工作室、session、事件、回報欄位限制、上限規則）；`domain/agent/run.go`（`studio_window`、`studio_worker`、`studio_result`）；`domain/event/event.go`（topic `studios`）

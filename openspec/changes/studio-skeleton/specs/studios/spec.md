@@ -85,20 +85,43 @@ The system SHALL write a `started` event when a worker turn starts and a `done` 
 
 ### Requirement: Window report goes to the coordinator
 
-`studio_report` SHALL take a conclusion of one line and 1 to 60 characters, a summary of 1 to 300 characters, a blocker of 0 to 100 characters, a needs-decision flag and 0 to 5 evidence items of at most 200 characters each; a value over its limit SHALL fail the call with an error naming the field, and nothing SHALL be truncated. A valid report SHALL be stored as a `report` event, SHALL end the window session and stop its running workers, and SHALL be delivered to the home session as a system notice with the report inside an untrusted block. The notice SHALL tell the coordinator to ask the owner in the main chat when the needs-decision flag is true. Delivery SHALL be retried when the home session cannot take it, and the event SHALL record when it was delivered.
+`studio_report` SHALL take a conclusion of one line and 1 to 60 characters, a summary of 1 to 300 characters, a blocker of 0 to 100 characters, a needs-decision flag and 0 to 5 evidence items of at most 200 characters each; a value over its limit SHALL fail the call with an error naming the field, and nothing SHALL be truncated. A valid report SHALL be stored as a `report` event and the call SHALL return success to the window; after that window turn ends, the system SHALL close the window session, revoke its token and stop its running workers. The report SHALL be delivered to the home session as a system notice with the report inside an untrusted block. The notice SHALL tell the coordinator to ask the owner in the main chat when the needs-decision flag is true. Delivery SHALL be retried when the home session cannot take it, and the event SHALL record when it was delivered.
 
 #### Scenario: Report is delivered
 
 - **WHEN** the window of `ST-1` calls `studio_report` with conclusion `TODO 已整理成 12 項`, a summary, no blocker, needs-decision false and one evidence item
 - **THEN** studio `ST-1` has a `report` event holding those fields
 - **AND** the home session receives one notice with the report inside an untrusted block
-- **AND** the window session has ended
+- **AND** the window session is closed only after the turn that called `studio_report` has ended
 
 #### Scenario: Over-long conclusion is refused
 
 - **WHEN** the window calls `studio_report` with a 61-character conclusion
 - **THEN** the call fails with an error naming the conclusion
 - **AND** no `report` event is written
+
+### Requirement: Window that ends without a report
+
+When a window turn ends without a `studio_report` call while the window has no running worker and no queued event, the system SHALL send the window one reminder prompt asking it to call `studio_report` now. When the turn after that reminder also ends under the same conditions, the system SHALL close the window session with status `failed`, write a `failed` event with summary `沒有交回報`, and deliver a notice to the home session that the studio ended without a report. The reminder SHALL be sent at most once per window session.
+
+#### Scenario: Reminder after a silent turn
+
+- **GIVEN** the window of `ST-1` has no running worker and no queued event
+- **WHEN** its turn ends without calling `studio_report`
+- **THEN** the window receives one reminder prompt to call `studio_report`
+
+#### Scenario: Still no report after the reminder
+
+- **GIVEN** the window of `ST-1` has already been reminded
+- **WHEN** its next turn ends without calling `studio_report` and it has no running worker and no queued event
+- **THEN** the window session is closed with status `failed` and an event `沒有交回報`
+- **AND** the home session receives a notice that studio `ST-1` ended without a report
+
+#### Scenario: Waiting on a worker is not silent
+
+- **GIVEN** the window of `ST-1` has one running worker
+- **WHEN** its turn ends without calling `studio_report`
+- **THEN** no reminder is sent
 
 ### Requirement: Owner stops a studio session
 

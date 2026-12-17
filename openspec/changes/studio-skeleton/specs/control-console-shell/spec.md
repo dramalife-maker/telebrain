@@ -10,6 +10,16 @@ The control panel SHALL show a top bar on every tool containing, in order, the `
 - **THEN** the Automation navigation item has `aria-current="page"`
 - **AND** no other navigation item has `aria-current`
 
+#### Scenario: Usage sits between Context and Settings
+
+- **WHEN** the control panel opens
+- **THEN** the tool navigation lists `用量` right after `情境` and before `設定`
+
+#### Scenario: Usage tool is restored from the URL
+
+- **WHEN** the operator opens `/?view=usage&section=30d`
+- **THEN** the Usage tool is active with the `近 30 天` range selected
+
 #### Scenario: Studios sits between Usage and Settings
 
 - **WHEN** the control panel opens
