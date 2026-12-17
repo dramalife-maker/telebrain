@@ -10,6 +10,7 @@ import (
 	"telebrain/services/desktop/selfupdate"
 	"telebrain/services/events"
 	"telebrain/services/supervisor"
+	"telebrain/services/usage"
 )
 
 // TelegramBaseURL is the Telegram Bot API base URL without a trailing slash.
@@ -27,12 +28,13 @@ type App struct {
 	state      *supervisor.State
 	watcher    *events.Watcher
 	updates    *selfupdate.Manager
+	pruner     *usage.Pruner
 }
 
-// NewApp wraps the supervisor, the runtime state it maintains, the watcher of the state outside the database and the
-// update of the build.
-func NewApp(supervisorInstance *supervisor.Supervisor, state *supervisor.State, watcher *events.Watcher, updates *selfupdate.Manager) *App {
-	return &App{supervisor: supervisorInstance, state: state, watcher: watcher, updates: updates}
+// NewApp wraps the supervisor, the runtime state it maintains, the watcher of the state outside the database, the
+// update of the build and the pruner of the usage rows.
+func NewApp(supervisorInstance *supervisor.Supervisor, state *supervisor.State, watcher *events.Watcher, updates *selfupdate.Manager, pruner *usage.Pruner) *App {
+	return &App{supervisor: supervisorInstance, state: state, watcher: watcher, updates: updates, pruner: pruner}
 }
 
 // Updates is the update of the build; the tray enables it.
@@ -51,9 +53,15 @@ func (app *App) Run(ctx context.Context) error {
 		defer close(watching)
 		app.watcher.Run(watchCtx, ticker.C)
 	}()
+	pruning := make(chan struct{})
+	go func() {
+		defer close(pruning)
+		app.pruner.Run(watchCtx)
+	}()
 	defer func() {
 		stopWatching()
 		<-watching
+		<-pruning
 	}()
 	return app.supervisor.Run(ctx)
 }

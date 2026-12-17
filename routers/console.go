@@ -32,6 +32,7 @@ import (
 	todoctrl "telebrain/controllers/todo"
 	todosyncctrl "telebrain/controllers/todosync"
 	todotypectrl "telebrain/controllers/todotype"
+	usagectrl "telebrain/controllers/usage"
 	userclientctrl "telebrain/controllers/userclient"
 	viewsctrl "telebrain/controllers/views"
 	runtimedomain "telebrain/domain/runtime"
@@ -76,6 +77,7 @@ type Extras struct {
 	Agents        *agenthomectrl.Controller
 	Updates       *selfupdatectrl.Controller
 	MCPClients    *mcpclientctrl.Controller
+	Usage         *usagectrl.Controller
 }
 
 // Console registers the console, settings and MCP routes.
@@ -263,6 +265,7 @@ func (console *Console) Register(app *fiber.App) {
 			heartbeat.Put("/checklist", handler.BodyHandler(console.extras.Heartbeat.PutChecklist, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 		}
 
+		api.Get("/usage", handler.QueryHandler(console.extras.Usage.Get))
 		api.Get("/changelog", handler.ResponseHandler(console.extras.Changelog.Get))
 		api.Get("/brain", handler.ResponseHandler(console.extras.Brain.Get))
 		api.Get("/onboarding", handler.ResponseHandler(console.extras.Onboarding.Get))

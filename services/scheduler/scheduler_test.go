@@ -94,6 +94,9 @@ func (session *fakeSession) Prompt(ctx context.Context, text string) (agent.Fini
 	session.backend.mutex.Lock()
 	session.backend.prompts = append(session.backend.prompts, text)
 	session.backend.kinds = append(session.backend.kinds, agent.RunKindOf(ctx))
+	if ref, ok := agent.ScheduleRefOf(ctx); ok {
+		session.backend.refs = append(session.backend.refs, ref)
+	}
 	script := session.backend.script
 	session.backend.mutex.Unlock()
 	if script != nil {
@@ -116,7 +119,9 @@ type fakeBackend struct {
 	sessions []*fakeSession
 	prompts  []string
 	// kinds are the run kinds of the contexts of prompts, in the same order.
-	kinds   []agent.RunKind
+	kinds []agent.RunKind
+	// refs are the schedules the prompt contexts carry, in the same order.
+	refs    []agent.ScheduleRef
 	resumed int
 	script  func(*fakeSession, string) (agent.Finished, error)
 }
@@ -381,12 +386,13 @@ func Test_Tick_CancelsAScheduleWithABrokenRule(t *testing.T) {
 //	Scenario: agent 排程開全新 session（不 resume）、帶 agent 的家與 MCP、依 Rust 版的 briefing 送出 prompt，agent 以 send_message 排入的回覆原樣送出，session 被關閉（go-schedules: Scheduler execution parity）
 //	  Given 一個 agent 排程，agent 在回合中排入「待辦已整理」（richMessage）
 //	  When tick 兩次（第二次把排程再設成到期）
-//	  Then 兩次各開一個新 session（共 2 個、沒有 resume）；cwd 是 agent 的家、模型是排程指定的、MCP 伺服器帶入；prompt 以「這是排程自動觸發」開頭、含 chat_id 與原 prompt，code fence 規則只講一次、要求第 1 行講結論；聊天收到「待辦已整理」（richMessage）；兩個 session 都已關閉；結果記 ok
+//	  Then 兩次各開一個新 session（共 2 個、沒有 resume）；cwd 是 agent 的家、模型是排程指定的、MCP 伺服器帶入；prompt 以「這是排程自動觸發」開頭、含 chat_id 與原 prompt，code fence 規則只講一次、要求第 1 行講結論；聊天收到「待辦已整理」（richMessage）；兩個 session 都已關閉；結果記 ok；兩次的 context 都帶排程 1「晨會」
 //
 // spectra-scenario: schedule-management / An agent schedule fires with an explicit model override
 // spectra-scenario: schedule-management / Agent schedule session receives telebrain MCP
 // spectra-scenario: schedule-management / Scheduled run prompt states its format once
 // spectra-scenario: schedule-management / Scheduled run says tool results are data
+// spectra-scenario: ai-usage / Schedule turn carries its schedule
 func Test_Tick_RunsAnAgentScheduleInAFreshSession(t *testing.T) {
 	f := newFixture(t)
 	f.backend.script = func(_ *fakeSession, _ string) (agent.Finished, error) {
@@ -411,6 +417,9 @@ func Test_Tick_RunsAnAgentScheduleInAFreshSession(t *testing.T) {
 	}
 	if !slices.Equal(f.backend.kinds, []agent.RunKind{agent.RunSchedule, agent.RunSchedule}) {
 		t.Fatalf("run kinds = %v, want schedule for both runs", f.backend.kinds)
+	}
+	if want := (agent.ScheduleRef{ID: 1, Title: "晨會"}); len(f.backend.refs) != 2 || f.backend.refs[0] != want || f.backend.refs[1] != want {
+		t.Fatalf("schedule refs = %+v, want %+v for both runs", f.backend.refs, want)
 	}
 	prompt := f.backend.prompts[0]
 	if !strings.HasPrefix(prompt, "這是排程自動觸發，沒有人在線上：不要提問、不要要求確認，問了不會有人回答。\n最終產出必須呼叫 telebrain 的 send_message 或 send_file，帶 chat_id=1001，不要帶 thread；") || !strings.HasSuffix(prompt, "---\n\n整理待辦") {

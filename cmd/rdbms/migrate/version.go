@@ -50,4 +50,5 @@ var versions = []Version{
 	{ID: 1797500000, Func: &files.Migrate1797500000{}, DependsOn: []int64{1797400000}},
 	{ID: 1797600000, Func: &files.Migrate1797600000{}, DependsOn: []int64{1797500000}},
 	{ID: 1797700000, Func: &files.Migrate1797700000{}, DependsOn: []int64{1797600000}},
+	{ID: 1797800000, Func: &files.Migrate1797800000{}, DependsOn: []int64{1797700000}},
 }

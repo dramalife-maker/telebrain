@@ -3810,3 +3810,41 @@ button[data-tip-align="start"]:hover::after, button[data-tip-align="start"]:focu
   .external-setup-row input, .external-name input { box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--input-border); border-radius: var(--radius-input); background: var(--input); color: var(--text); font: inherit; }
   .external-note[hidden] { display: none; }
   .external-note { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--pending-bg); color: var(--pending-text); font-size: var(--font-secondary); }
+  /* 用量工具：單欄，由上到下是標題與期間、四張卡、依用途、後端與模型、趨勢 */
+  #view-usage { flex: 1; padding: 24px 28px; overflow: auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 20px; }
+  #view-usage [hidden] { display: none; }
+  .usage-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+  .usage-head h1 { margin: 0; font-size: var(--font-column); font-weight: 600; }
+  .usage-ranges { display: flex; gap: 4px; }
+  .usage-ranges button { font: inherit; font-size: var(--font-small); padding: 4px 12px; min-height: auto; border-radius: var(--radius-pill); border: 1px solid var(--input-border); background: var(--surface); color: var(--text); cursor: pointer; }
+  .usage-ranges button:hover { background: var(--divider); }
+  .usage-ranges button[aria-selected="true"] { border-color: var(--primary); background: var(--primary); color: var(--surface); }
+  #usage-body { display: flex; flex-direction: column; gap: 20px; }
+  .usage-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  .usage-card { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius-panel); background: var(--surface); }
+  .usage-card h2 { margin: 0; font-size: var(--font-secondary); font-weight: 500; color: var(--subtle); }
+  .usage-card b { font-size: var(--font-title); font-weight: 600; }
+  .usage-card span { font-size: var(--font-small); color: var(--subtle); min-height: 1em; }
+  .usage-section h2 { margin: 0 0 8px; font-size: var(--font-body); font-weight: 600; }
+  .usage-table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius-panel); background: var(--surface); }
+  .usage-table { width: 100%; border-collapse: collapse; font-size: var(--font-secondary); }
+  .usage-table th, .usage-table td { padding: 8px 12px; text-align: right; white-space: nowrap; border-top: 1px solid var(--divider); }
+  .usage-table thead th { border-top: 0; font-weight: 500; color: var(--subtle); }
+  .usage-table th[scope="row"], .usage-table thead th:first-child { text-align: left; font-weight: 400; white-space: normal; }
+  .usage-table .usage-unreported { color: var(--subtle); }
+  .usage-backends { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-panel); background: var(--surface); }
+  .usage-backends li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding: 8px 12px; font-size: var(--font-secondary); }
+  .usage-backends li + li { border-top: 1px solid var(--divider); }
+  .usage-backends b { font-weight: 500; }
+  .usage-backends span { color: var(--subtle); }
+  .usage-chart { display: flex; align-items: stretch; gap: 3px; height: 160px; padding: 12px 12px 4px; border: 1px solid var(--border); border-radius: var(--radius-panel); background: var(--surface); overflow-x: auto; }
+  .usage-bar { flex: 1 0 14px; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; min-width: 14px; border-radius: 4px; }
+  .usage-bar:hover, .usage-bar:focus-visible { background: var(--divider); }
+  .usage-bar-fill { display: block; width: 100%; min-height: 1px; border-radius: 3px 3px 0 0; background: var(--accent); }
+  .usage-bar small { font-size: 10px; color: var(--subtle); white-space: nowrap; }
+  .usage-empty { margin: 0; padding: 32px 16px; text-align: center; color: var(--subtle); border: 1px dashed var(--border); border-radius: var(--radius-panel); }
+  .usage-footnote { margin: 0; font-size: var(--font-small); color: var(--subtle); }
+  @media (max-width: 640px) {
+    #view-usage { padding: 20px 16px 96px; }
+    .usage-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }

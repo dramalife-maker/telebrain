@@ -50,6 +50,7 @@ import (
 	setupctrl "telebrain/controllers/setup"
 	statusctrl "telebrain/controllers/status"
 	testticksctrl "telebrain/controllers/testticks"
+	usagectrl "telebrain/controllers/usage"
 	viewsctrl "telebrain/controllers/views"
 	"telebrain/database/repository"
 	domainagent "telebrain/domain/agent"
@@ -222,8 +223,8 @@ func provideChangelogController() *changelogctrl.Controller {
 }
 
 // provideConsoleExtras gathers the controllers of the console routes that stand alone.
-func provideConsoleExtras(followups *followupctrl.Controller, calendar *calendarctrl.Controller, heartbeat *heartbeatctrl.Controller, changelog *changelogctrl.Controller, models *modelsctrl.Controller, brain *brainctrl.Controller, ports *portcheckctrl.Controller, draft *scheduledraftctrl.Controller, setup *setupctrl.Controller, onboarding *onboardingctrl.Controller, feature todosyncdomain.FeatureSwitch, topics *hometopicsctrl.Controller, agents *agenthomectrl.Controller, updates *selfupdatectrl.Controller, mcpClients *mcpclientctrl.Controller, sendToken SendToken) routers.Extras {
-	return routers.Extras{SendToken: string(sendToken), Followups: followups, Calendar: calendar, Heartbeat: heartbeat, Changelog: changelog, Models: models, Brain: brain, PortCheck: ports, ScheduleDraft: draft, Setup: setup, Onboarding: onboarding, SyncSwitch: feature, HomeTopics: topics, Agents: agents, Updates: updates, MCPClients: mcpClients}
+func provideConsoleExtras(followups *followupctrl.Controller, calendar *calendarctrl.Controller, heartbeat *heartbeatctrl.Controller, changelog *changelogctrl.Controller, models *modelsctrl.Controller, brain *brainctrl.Controller, ports *portcheckctrl.Controller, draft *scheduledraftctrl.Controller, setup *setupctrl.Controller, onboarding *onboardingctrl.Controller, feature todosyncdomain.FeatureSwitch, topics *hometopicsctrl.Controller, agents *agenthomectrl.Controller, updates *selfupdatectrl.Controller, mcpClients *mcpclientctrl.Controller, usage *usagectrl.Controller, sendToken SendToken) routers.Extras {
+	return routers.Extras{SendToken: string(sendToken), Followups: followups, Calendar: calendar, Heartbeat: heartbeat, Changelog: changelog, Models: models, Brain: brain, PortCheck: ports, ScheduleDraft: draft, Setup: setup, Onboarding: onboarding, SyncSwitch: feature, HomeTopics: topics, Agents: agents, Updates: updates, MCPClients: mcpClients, Usage: usage}
 }
 
 // provideUpdates is the update of this build, disabled until the tray enables it; running work holds a restart back.

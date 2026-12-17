@@ -91,7 +91,7 @@ A usage row SHALL count as reported when `input_tokens` or `output_tokens` is no
 
 ### Requirement: Usage API
 
-`GET /api/usage` SHALL accept `range` `today`, `7d` or `30d`, treating a missing or unknown value as `7d`, in `scheduler.timezone`: `today` from today's 00:00, `7d` from 00:00 six days before today, `30d` from 00:00 twenty-nine days before today. It SHALL return `range`, `since`, `first_recorded_at` (the earliest `ended_at` in the table, null when empty), `totals` (`runs`, `failed`, `tool_calls`, `avg_duration_ms`, `tokens` with `input`, `output`, `cache_read`, `cache_write` and `total`, and `unreported_runs`), `by_source`, `by_backend` and `series`. Each `by_source` and `by_backend` item SHALL carry `runs`, `failed`, `avg_duration_ms`, `tokens_total` and `unreported_runs`, with `tokens_total` null when every row of the item is unreported; `by_source` items SHALL also carry `key`, `kind`, `label` and `tool_calls`, and `by_backend` items `agent` and `model`. `by_source` SHALL group by `kind`, splitting `schedule` by `schedule_id` with key `schedule:<id>` and label `排程 S-<id>（<title>）` using the latest title in the range. Both lists SHALL be ordered by `runs`, most first. `series` SHALL hold one bucket per hour (`HH:00`) for `today` and one per day (`YYYY-MM-DD`) otherwise, including buckets with no runs, each with `runs`, `tokens_total` and `unreported_runs`.
+`GET /api/usage` SHALL accept `range` `today`, `7d` or `30d`, treating a missing or unknown value as `7d`, in `scheduler.timezone`: `today` from today's 00:00, `7d` from 00:00 six days before today, `30d` from 00:00 twenty-nine days before today. It SHALL return `range`, `since`, `first_recorded_at` (the earliest `ended_at` in the table, null when empty), `totals` (`runs`, `failed`, `tool_calls`, `avg_duration_ms`, `tokens` with `input`, `output`, `cache_read`, `cache_write` and `total`, and `unreported_runs`), `by_source`, `by_backend` and `series`. Each `by_source` and `by_backend` item SHALL carry `runs`, `failed`, `avg_duration_ms`, `tokens_total` and `unreported_runs`, with `tokens_total` null when every row of the item is unreported; `by_source` items SHALL also carry `key`, `kind`, `label` and `tool_calls`, and `by_backend` items `agent` and `model`. `by_source` SHALL group by `kind`, splitting `schedule` by `schedule_id` with key `schedule:<id>` and label `排程 S-<id>（<title>）` using the latest title in the range. Both lists SHALL be ordered by `runs`, most first. `series` SHALL hold one bucket per hour (`HH:00`) for `today`, from `00:00` through the current hour, and one per day (`YYYY-MM-DD`) otherwise, through today, including buckets with no runs, each with `runs`, `tokens_total` and `unreported_runs`. Ranges and buckets SHALL be computed on `ended_at` converted to `scheduler.timezone`, not on the stored text. `avg_duration_ms` SHALL average the successful rows only and SHALL be null when the item has no successful row.
 
 #### Scenario: Schedules are split
 
@@ -110,6 +110,17 @@ A usage row SHALL count as reported when `input_tokens` or `output_tokens` is no
 - **WHEN** `GET /api/usage` is read
 - **THEN** the `by_backend` item for `agy` has `tokens_total` null and `unreported_runs` equal to its `runs`
 
+#### Scenario: Today stops at the current hour
+
+- **WHEN** `GET /api/usage?range=today` is read at 17:40
+- **THEN** `series` has 18 buckets, `00:00` through `17:00`
+
+#### Scenario: Average duration counts successful runs only
+
+- **GIVEN** in the range one successful turn took 10 seconds and one turn timed out after 300 seconds
+- **WHEN** `GET /api/usage` is read
+- **THEN** `totals.avg_duration_ms` is 10000
+
 #### Scenario: Empty day is still a bucket
 
 - **GIVEN** no AI turn ran on 2026-12-15
@@ -118,7 +129,7 @@ A usage row SHALL count as reported when `input_tokens` or `output_tokens` is no
 
 ### Requirement: Usage tool in the control panel
 
-The Usage tool (`view=usage`) SHALL show the heading `AI 用量` and a range switch `今天`, `近 7 天`, `近 30 天` stored in the `section` query (`today`, `7d`, `30d`, default `7d`). Below it SHALL show four cards: `呼叫次數` with `失敗 <n> 次`, `token` summing reported rows with `另有 <n> 次未回報` when any row is unreported, `工具呼叫`, and `平均耗時` in seconds with one decimal; then a `依用途` table with columns for the use, runs, failures, tokens, tool calls and average duration; then a `後端與模型` list with one row per agent and model; then a bar chart of runs per bucket of `series`. A token cell SHALL read `未回報` when `tokens_total` is null, the total followed by `（<n> 次未回報）` when it has a value and `unreported_runs` is above zero, and the total alone otherwise. When the range has no runs it SHALL show `這段期間沒有 AI 呼叫`; when the table has no rows at all it SHALL show `升級後開始記錄，之後的 AI 呼叫會顯示在這裡`. A footnote SHALL read `從 <M/D> 開始記錄，保留 90 天；沒回報 token 的後端不估算。` using `first_recorded_at`. The tool SHALL reload its data when it is shown and when the range changes, and SHALL NOT refresh on its own. The Mini App SHALL NOT show usage.
+The Usage tool (`view=usage`) SHALL show the heading `AI 用量` and a range switch `今天`, `近 7 天`, `近 30 天` stored in the `section` query (`today`, `7d`, `30d`, default `7d`). Below it SHALL show four cards: `呼叫次數` with `失敗 <n> 次`, `token` summing reported rows with `另有 <n> 次未回報` when any row is unreported, `工具呼叫`, and `平均耗時` in seconds with one decimal over successful turns, `—` when there is none; then a `依用途` table with columns for the use, runs, failures, tokens, tool calls and average duration; then a `後端與模型` list with one row per agent and model; then a bar chart of runs per bucket of `series`. A token cell SHALL read `未回報` when `tokens_total` is null, the total followed by `（<n> 次未回報）` when it has a value and `unreported_runs` is above zero, and the total alone otherwise. When the range has no runs it SHALL show `這段期間沒有 AI 呼叫`; when the table has no rows at all it SHALL show `升級後開始記錄，之後的 AI 呼叫會顯示在這裡`. A footnote SHALL read `從 <M/D> 開始記錄，保留 90 天；沒回報 token 的後端不估算。` using `first_recorded_at`. The tool SHALL reload its data when it is shown and when the range changes, and SHALL NOT refresh on its own. The Mini App SHALL NOT show usage.
 
 #### Scenario: Partly unreported source
 

@@ -73,7 +73,7 @@ func Test_Inbox_StatesTheRunKindOfEveryTurn(t *testing.T) {
 func Test_Inbox_AnalysisIsLoggedWithoutItsContent(t *testing.T) {
 	backend := &scriptedBackend{answers: []string{"機密回答內容"}}
 	analyzer := &inbox.AgentAdviceAnalyzer{
-		Resolver:  &resolverFake{backend: agentservice.Logged(backend, "claude")},
+		Resolver:  &resolverFake{backend: agentservice.Logged(backend, "claude", nil)},
 		AgentName: func(context.Context) (string, error) { return "claude", nil },
 	}
 
@@ -105,7 +105,7 @@ func Test_Inbox_AnalysisIsLoggedWithoutItsContent(t *testing.T) {
 func Test_Inbox_TimedOutClassificationIsLogged(t *testing.T) {
 	backend := &scriptedBackend{promptEr: &agent.TimeoutError{Phase: agent.PhasePrompt, Seconds: 600}}
 	classifier := &inbox.AgentClassifier{
-		Resolver:  &resolverFake{backend: agentservice.Logged(backend, "claude")},
+		Resolver:  &resolverFake{backend: agentservice.Logged(backend, "claude", nil)},
 		AgentName: func(context.Context) (string, error) { return "claude", nil },
 	}
 	var classifyErr error

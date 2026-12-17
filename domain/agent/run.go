@@ -26,6 +26,13 @@ const (
 	RunUnknown          RunKind = "unknown"
 )
 
+// RunKinds is every run kind, RunUnknown last.
+var RunKinds = []RunKind{
+	RunAdviceAnalysis, RunAdviceReeval, RunAdviceDiscussion, RunDigestClassify, RunHabitLearning, RunHeartbeat,
+	RunMemoryNotice, RunFollowupResult, RunFollowupPoll, RunSchedule, RunSessionOpen, RunSessionSummary, RunChat,
+	RunCoworker, RunScheduleDraft, RunTodosyncSuggest, RunUnknown,
+}
+
 type runKindKey struct{}
 
 // WithRunKind returns a context whose AI turns are logged as kind.
@@ -41,10 +48,31 @@ func RunKindOf(ctx context.Context) RunKind {
 	return RunUnknown
 }
 
-// Usage is the token counts a backend reports for a turn; a nil count was not reported.
+// ScheduleRef is the agent schedule that runs a turn: its id and its title at run time.
+type ScheduleRef struct {
+	ID    int64
+	Title string
+}
+
+type scheduleRefKey struct{}
+
+// WithScheduleRef returns a context whose AI turns are recorded as run by the schedule ref.
+func WithScheduleRef(ctx context.Context, ref ScheduleRef) context.Context {
+	return context.WithValue(ctx, scheduleRefKey{}, ref)
+}
+
+// ScheduleRefOf is the schedule stated for the AI turns of ctx; false when none is.
+func ScheduleRefOf(ctx context.Context) (ScheduleRef, bool) {
+	ref, ok := ctx.Value(scheduleRefKey{}).(ScheduleRef)
+	return ref, ok
+}
+
+// Usage is the token counts a backend reports for a turn; a nil count was not reported. InputIncludesCache is true
+// when InputTokens counts the cache-read tokens too.
 type Usage struct {
-	InputTokens      *int64
-	OutputTokens     *int64
-	CacheReadTokens  *int64
-	CacheWriteTokens *int64
+	InputTokens        *int64
+	OutputTokens       *int64
+	CacheReadTokens    *int64
+	CacheWriteTokens   *int64
+	InputIncludesCache bool
 }
