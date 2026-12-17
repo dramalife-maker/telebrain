@@ -47,7 +47,7 @@ Non-Goals：見 proposal。
 ### 提醒
 
 - 時間：轉成追蹤時，有 `due_date` 就設 `track_next_remind_at` = 期限隔天 09:00；沒有就設 `since` + 48 小時。每次提醒送出後設 = 送出時間 + 48 小時。期限被 `update` 改了就依新期限重算（還沒過期才重算）。
-- `services/inbox.TrackingReminder` 在 inbox step 每 tick 跑：找 `track_next_remind_at <= now` 的開放追蹤建議，一次最多 3 則，經統一投遞層送到 home（安靜時段延後到開放時間；主旨 `advice:<id>`，與其他提醒去重的規則照統一投遞層）。送出後才更新 `track_next_remind_at`；送不出去不更新，下個 tick 再試。
+- `services/inbox.TrackingReminder` 在 inbox step 每 tick 跑：找 `track_next_remind_at <= now` 的開放追蹤建議，一次最多 3 則，經統一投遞層送到 home（安靜時段延後到開放時間；主旨 `advice:<id>`，與其他提醒去重的規則照統一投遞層）。送出後才往後移 48 小時；送不出去往後延 1 小時，單筆失敗不影響同批其他則。
 - 提醒文字：`⏰ 追蹤提醒 #A<id> <標題>`，下一行「你在等 <waiting_on>：<waiting_for>」，再一行「期限 <M/D> 已過」或「已等 <n> 天」。按鈕一列：`催`（`track:nudge:<id>`）、`再等`（`track:wait:<id>`）、`結案`（`track:close:<id>`）。只有 `chat.admin_id` 在該則提醒上按才回應，與既有建議按鈕同一套授權。
 - 再等：`track_next_remind_at` = 按下時間 + 48 小時，移除鍵盤，回覆「好，<M/D> 再提醒你」。
 - 結案：以 `handled` 略過（`DismissAdvice`），`track_next_remind_at` 清空，移除鍵盤。還原時若仍是追蹤，`track_next_remind_at` = 還原時間 + 48 小時。
@@ -58,7 +58,8 @@ Non-Goals：見 proposal。
 - 草稿：一次隔離分析（與重新評估同一個分析 agent、同樣的安全設定），輸入這則建議的內容、`tracking` 與原話題最近的紀錄，回一則催促文字（原對話語言，1–300 字）。系統在前面加 `（助理代問）`，並用自動代問的草稿檢查 `CheckAutoDraft` 的規則擋掉連結、聯絡方式、金額與未填欄位；沒通過就不給「送出」，只說草稿要到主控台改。
 - Telegram：按「催」後 bot 回一則訊息，內容是草稿，按鈕「送出」（`track:send:<id>:<draft id>`）與「取消」。送出走 `command.SendAdviceOutbound`（回覆到原話題最新一則擁有的 inbound），記為 `manual` 送出；原本的 Origin 與 send token 檢查只適用主控台路由，Telegram 按鈕靠 admin_id 授權。草稿只存在記憶體（`TrackingDrafts`，30 分鐘到期），不寫資料庫；重啟或過期後要重按「催」。
 - 主控台與 Mini App：詳情的「催」按鈕把草稿填進回覆框，用既有的送出按鈕送。
-- 送出後追蹤照舊：`track_next_remind_at` = 送出時間 + 48 小時。
+- 送出後追蹤照舊：不論從 Telegram、主控台或 Mini App 送出，`track_next_remind_at` = max(原值, 送出時間 + 48 小時)；期限還遠的不會被提前。
+- `track:` 的每個按鈕都檢查 `chat.admin_id`；主場允許的其他使用者不能按（`送出` 會從擁有者帳號發訊息）。
 
 ### 畫面
 
@@ -66,6 +67,18 @@ Non-Goals：見 proposal。
 - 主控台清單：`待確認`、`建議`、`追蹤中 <n>`、`已轉待辦`、`已過期`；追蹤中每列第二行是「等 <waiting_on> · 期限 M/D」或「等 <waiting_on> · 已等 <n> 天」。追蹤中的建議不算在 `pending_count`，不會被列為已過期。
 - 詳情：類型標籤三態；追蹤的詳情顯示等誰／等什麼／期限（可編輯）與「催」「結案」。
 - Mini App 清單：`待處理`、`追蹤中`、`已轉待辦`、`已過期`，行為同主控台。
+
+### 同時修改
+
+- 重新評估要等模型數秒到數十秒。寫入時以 SQL 條件比對評估開始時的 kind 與 `waiting_on`／`waiting_for`／`due_date`／`since`，不同就放棄這一則的結果，watermark 與 `seen` 不動，下一輪重新評估。
+- `tracking` 不整包覆寫：看過的紀錄只改 `seen`；擁有者編輯只改三個欄位。沒有要移動提醒時不寫 `track_next_remind_at`。
+- 別處回覆分析失敗不標看過，同一批最多試 3 次，次數只放記憶體，重啟後重算。
+- 開始追蹤（kind、tracking、提醒時間）與觸發它的那一步（標記已送達、採用提議）在同一個交易。
+
+### 追蹤與待辦互斥
+
+- 有連結待辦（`inbox_advice_todos`，不看 `todo_ref`）的建議不能變成追蹤，檢查寫在開始追蹤的 UPDATE 條件裡。同一件事只由待辦或追蹤其中一邊提醒。
+- 待辦造成的結案與重開都清空 `track_next_remind_at`。
 
 ### 我先做的決定（擁有者可改）
 

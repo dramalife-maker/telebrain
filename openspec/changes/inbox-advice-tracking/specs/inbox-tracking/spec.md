@@ -1,3 +1,7 @@
+## Purpose
+
+Lets the owner track matters that wait for someone else: what is awaited, repeated reminders until the matter is closed, nudges the owner confirms, and detection of the awaited reply in any captured chat.
+
 ## ADDED Requirements
 
 ### Requirement: Tracking Advice kind
@@ -75,7 +79,7 @@ A re-evaluation of an Advice of kind `track` SHALL tell the analyzer whom and wh
 
 ### Requirement: Counterpart reply elsewhere is checked
 
-Each advice tick SHALL, for every open Advice of kind `track` with `counterpart_ids`, look in the captured records of the last 24 hours for inbound records whose `from_id` is among its `counterpart_ids`, dated after `since`, outside its source topic, and not yet seen by it; when there are any, it SHALL run one re-evaluation of that Advice with those records under the tracked-Advice rules, within the same limit of re-evaluations per tick, and SHALL record their `<chat>:<message>` keys as seen (the newest 50 kept). Those records SHALL NOT become inputs of the tracked Advice.
+Each advice tick SHALL, for every open Advice of kind `track` with `counterpart_ids`, look in the captured records of the last 24 hours for inbound records whose `from_id` is among its `counterpart_ids`, dated after `since`, outside its source topic, and not yet seen by it; when there are any, it SHALL run one re-evaluation of that Advice with those records under the tracked-Advice rules, within the same limit of re-evaluations per tick, and SHALL record their `<chat>:<message>` keys as seen (the newest 50 kept) once the analysis gave a valid result that was applied or left the Advice unchanged. A failed analysis SHALL leave them unseen and be tried again on a later tick; after the third failed analysis of the same records they SHALL be recorded as seen. The count of failures is held in memory. Those records SHALL NOT become inputs of the tracked Advice.
 
 #### Scenario: Reply in a direct chat closes tracking from a group
 
@@ -90,9 +94,66 @@ Each advice tick SHALL, for every open Advice of kind `track` with `counterpart_
 - **WHEN** the next advice tick runs with no new record of user 5501
 - **THEN** no re-evaluation of Advice 301 runs
 
+#### Scenario: Failed check is tried again
+
+- **GIVEN** the analysis of the direct chat message of user 5501 for Advice 301 failed once
+- **WHEN** the next advice tick runs and the analyzer returns `resolved`
+- **THEN** Advice 301 is resolved
+
+#### Scenario: Third failure stops the checks
+
+- **GIVEN** the analysis of the same direct chat message for Advice 301 failed three times
+- **WHEN** the next advice tick runs
+- **THEN** no re-evaluation of Advice 301 runs for that message
+- **AND** Advice 301 stays open and keeps its next reminder
+
+### Requirement: Late results never replace the owner's changes
+
+A re-evaluation result SHALL be written only when the Advice still has the kind it had when the evaluation began and, for a tracked Advice, the same `waiting_on`, `waiting_for`, `due_date` and `since`; otherwise the result for that Advice SHALL be dropped, its watermark and seen records SHALL stay as they were, and the other Advice of the same group SHALL be written as usual. A re-evaluation SHALL write the next reminder only when it starts tracking, ends tracking or moves the reminder because of a changed due date. Recording seen records SHALL change only `tracking.seen`, and an owner edit of what is awaited SHALL change only `waiting_on`, `waiting_for`, `due_date` and the next reminder.
+
+#### Scenario: Owner edit during an evaluation is kept
+
+- **GIVEN** a re-evaluation of tracked Advice 301 is running
+- **WHEN** the owner saves `waiting_for` `正式報價單` and the analyzer then returns `update` with `waiting_for` `報價單`
+- **THEN** Advice 301 has `waiting_for` `正式報價單`
+
+#### Scenario: Kind changed during an evaluation is kept
+
+- **GIVEN** a re-evaluation of tracked Advice 301 is running
+- **WHEN** the owner changes its kind to `action` and the analyzer then returns `update`
+- **THEN** Advice 301 has kind `action` and no next reminder
+
+#### Scenario: Waiting longer during an evaluation is kept
+
+- **GIVEN** a re-evaluation of tracked Advice 301 is running
+- **WHEN** the owner presses `再等` and the analyzer then returns `update` with the same due date
+- **THEN** the next reminder is 48 hours after the press
+
+#### Scenario: Owner edit keeps the seen records
+
+- **GIVEN** tracked Advice 301 has seen records
+- **WHEN** the owner saves new tracking fields
+- **THEN** its seen records are unchanged
+
+### Requirement: Advice with a todo is not tracked
+
+An Advice linked to at least one todo SHALL NOT become kind `track`. A manual switch and the adoption of a proposal SHALL be refused with `這則已轉待辦，請在待辦裡處理` and change nothing, and a re-evaluation of such an Advice SHALL NOT allow the decision `track`. The check SHALL be part of the write that starts tracking. An Advice resolved or opened again by its todos SHALL have no next reminder.
+
+#### Scenario: Switching an Advice with a todo is refused
+
+- **GIVEN** open Advice 330 is linked to todo 88
+- **WHEN** the owner switches it to `track` in the console or the Mini App
+- **THEN** the answer is `這則已轉待辦，請在待辦裡處理` and Advice 330 keeps its kind
+
+#### Scenario: Reopened todo brings no reminder
+
+- **GIVEN** Advice 330 was resolved because todo 88 was completed
+- **WHEN** todo 88 is opened again
+- **THEN** Advice 330 is open and has no next reminder
+
 ### Requirement: Tracking reminders repeat until closed
 
-An open Advice of kind `track` SHALL have a next reminder time: the day after its `due_date` at 09:00 Asia/Taipei when it has one, otherwise `since` plus 48 hours, and after each delivered reminder the delivery time plus 48 hours. A changed due date that has not passed yet SHALL move the next reminder to the day after it at 09:00. When the time is due the system SHALL send a reminder to the operator home through reminder delivery (held outside the active hours, subject `advice:<id>`), at most 3 per tick, and SHALL move the next reminder only after a successful send. Ending tracking (dismissal, resolution, a change of kind, linking a todo, deletion) SHALL clear the next reminder. The reminder text SHALL be `⏰ 追蹤提醒 A-<id> <title>`, then `你在等 <waiting_on>：<waiting_for>`, then `期限 <M/D> 已過` when the due date has passed or `已等 <n> 天` otherwise, with one row of buttons `催` (`track:nudge:<id>`), `再等` (`track:wait:<id>`) and `結案` (`track:close:<id>`), answered only for `chat.admin_id` on that reminder message.
+An open Advice of kind `track` SHALL have a next reminder time: the day after its `due_date` at 09:00 Asia/Taipei when it has one, otherwise `since` plus 48 hours, and after each delivered reminder the delivery time plus 48 hours. A changed due date that has not passed yet SHALL move the next reminder to the day after it at 09:00. When the time is due the system SHALL send a reminder to the operator home through reminder delivery (held outside the active hours, subject `advice:<id>`), at most 3 per tick, and SHALL move the next reminder by 48 hours only after a successful send; a failed send SHALL move it to one hour after the failure, and a failure with one Advice SHALL NOT stop the reminders of the others. Starting tracking SHALL write the kind, the tracking and the next reminder in one transaction, together with the step that starts it: marking the delivery of an Advice as sent, or adopting a proposal. Ending tracking (dismissal, resolution, a change of kind, linking a todo, deletion) SHALL clear the next reminder. The reminder text SHALL be `⏰ 追蹤提醒 A-<id> <title>`, then `你在等 <waiting_on>：<waiting_for>`, then `期限 <M/D> 已過` when the due date has passed or `已等 <n> 天` otherwise, with one row of buttons `催` (`track:nudge:<id>`), `再等` (`track:wait:<id>`) and `結案` (`track:close:<id>`), answered only for `chat.admin_id` on that reminder message.
 
 #### Scenario: Reminder every two days without a deadline
 
@@ -118,9 +179,20 @@ An open Advice of kind `track` SHALL have a next reminder time: the day after it
 - **WHEN** its former reminder time passes
 - **THEN** no reminder is sent
 
+#### Scenario: Failing reminders do not block the others
+
+- **GIVEN** three due reminders whose sends fail and a fourth due reminder
+- **WHEN** two ticks run
+- **THEN** the fourth reminder is sent and each failed one is due again one hour after its failure
+
+#### Scenario: Delivered tracking always has a reminder
+
+- **WHEN** writing the next reminder fails while an Advice of kind `track` is marked as sent
+- **THEN** neither change is stored
+
 ### Requirement: Wait and close from a tracking reminder
 
-Pressing `再等` SHALL set the next reminder to the press time plus 48 hours, remove the keyboard and answer `好，<M/D> 再提醒你`. Pressing `結案` SHALL dismiss the Advice with reason `handled`, clear its next reminder and remove the keyboard. Restoring a dismissed Advice that is still of kind `track` SHALL set its next reminder to the restore time plus 48 hours. A press on an Advice that is no longer an open tracked Advice SHALL change nothing and answer `這則追蹤已結束`.
+Every `track:` button (`nudge`, `wait`, `close`, `send`, `cancel`) SHALL act only for `chat.admin_id`; a press by anyone else, including other allowed users of the chat, SHALL change nothing, send nothing, keep the keyboard and the held draft, and answer that only the owner can do this. Pressing `再等` SHALL set the next reminder to the press time plus 48 hours, remove the keyboard and answer `好，<M/D> 再提醒你`. Pressing `結案` SHALL dismiss the Advice with reason `handled`, clear its next reminder and remove the keyboard. Restoring a dismissed Advice that is still of kind `track` SHALL set its next reminder to the restore time plus 48 hours. A press on an Advice that is no longer an open tracked Advice SHALL change nothing and answer `這則追蹤已結束`.
 
 #### Scenario: Wait two more days
 
@@ -132,15 +204,33 @@ Pressing `再等` SHALL set the next reminder to the press time plus 48 hours, r
 - **WHEN** the owner presses `結案` on the reminder of Advice 320
 - **THEN** Advice 320 is dismissed with reason `handled` and is not reminded again
 
+#### Scenario: Another allowed user presses a button
+
+- **GIVEN** user 7702 is an allowed user of the operator home and is not `chat.admin_id`
+- **WHEN** user 7702 presses `送出` under a nudge draft
+- **THEN** nothing is sent and the owner can still press `送出`
+
 ### Requirement: Nudge draft needs the owner's confirmation
 
-Pressing `催` on a tracking reminder, or the `催` action in the console or Mini App detail of a tracked Advice, SHALL produce a nudge draft through one isolated analysis turn (the analysis agent, the same gate and untrusted-data rules as re-evaluation) given the Advice, its tracking and the recent records of its source topic; the text SHALL be in the conversation's language, 1 to 300 characters, and the system SHALL prefix it with `（助理代問）`. The prefixed draft SHALL pass the automatic draft check; a draft that fails SHALL NOT be offered for sending and the answer SHALL say it has to be edited in the console. In Telegram the bot SHALL answer with the draft and the buttons `送出` and `取消`; the draft SHALL be held in memory for 30 minutes. `送出` SHALL send the held draft through the Advice send command as a manual send replying to the newest owned inbound message in the source topic, and after a successful send the next reminder SHALL be the send time plus 48 hours. In the console and Mini App the draft SHALL fill the reply box and be sent with the existing send action. Nothing SHALL be sent without the owner pressing `送出` or the send action.
+Pressing `催` on a tracking reminder, or the `催` action in the console or Mini App detail of a tracked Advice, SHALL produce a nudge draft through one isolated analysis turn (the analysis agent, the same gate and untrusted-data rules as re-evaluation) given the Advice, its tracking and the recent records of its source topic; the text SHALL be in the conversation's language, 1 to 300 characters, and the system SHALL prefix it with `（助理代問）`. The prefixed draft SHALL pass the automatic draft check; a draft that fails SHALL NOT be offered for sending and the answer SHALL say it has to be edited in the console. In Telegram the bot SHALL answer with the draft and the buttons `送出` and `取消`; the draft SHALL be held in memory for 30 minutes. `送出` SHALL send the held draft through the Advice send command as a manual send replying to the newest owned inbound message in the source topic, and after every successful send for a tracked Advice, from Telegram, the console or the Mini App, the next reminder SHALL be the later of its current value and the send time plus 48 hours. In the console and Mini App the draft SHALL fill the reply box and be sent with the existing send action. Nothing SHALL be sent without the owner pressing `送出` or the send action.
 
 #### Scenario: Nudge from Telegram
 
 - **WHEN** the owner presses `催` on the reminder of Advice 320 and then `送出`
 - **THEN** a message starting with `（助理代問）` is sent from the owner's account to the source topic as a manual send
 - **AND** the next reminder of Advice 320 is 48 hours after the send
+
+#### Scenario: Nudge from the console moves the reminder
+
+- **GIVEN** the next reminder of tracked Advice 320 is due in one hour
+- **WHEN** the owner sends a nudge from the console or the Mini App
+- **THEN** the next reminder is 48 hours after the send
+
+#### Scenario: Sending before a later deadline keeps the reminder
+
+- **GIVEN** tracked Advice 301 has its next reminder ten days from now because of its due date
+- **WHEN** the owner sends a message for it
+- **THEN** its next reminder is unchanged
 
 #### Scenario: Expired held draft
 
