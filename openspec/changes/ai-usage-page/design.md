@@ -37,7 +37,7 @@ Non-Goals：見 proposal。
 | `cache_write_tokens` | INTEGER NULL | |
 | `tool_calls` | INTEGER NOT NULL DEFAULT 0 | |
 
-- 索引：`(ended_at)`、`(kind, ended_at)`。
+- 索引：只有 `(ended_at)`。讀期間、最早一筆與清理都只用它；依用途拆分在 Go 裡做，不查 `kind`。
 - 不存提示、回答、session id、聊天 id、訊息或錯誤內容；跟日誌行同一條界線。
 - `schedule_id` 不設外鍵：排程刪掉後舊紀錄留著，用快照的名稱顯示。
 
@@ -58,6 +58,7 @@ Non-Goals：見 proposal。
 ### 工具呼叫次數
 
 - `loggedBackend.Open`／`Resume` 把 `options.OnEvent` 換成一個包裝：遇到 `domain.EventTool` 就把 session 上的計數加一，再呼叫原本的回呼（原本是 nil 就不呼叫）。
+- `Prompt` 開始時先把計數歸零：Cursor 與 Antigravity 用 `session/load` 接回對話，會重播舊的工具通知，不能算進接回後的第一回合。
 - `record` 讀出計數寫進 `tool_calls`，然後歸零。一個 session 同時只跑一回合（既有行為），計數用 atomic 即可。
 - 影響：ACP 原本在 `OnEvent` 為 nil 時略過的工具通知，現在會走到包裝；包裝只數數，不做其他事。
 
@@ -145,6 +146,8 @@ Non-Goals：見 proposal。
 ### 用量頁
 
 - 導覽：`總覽`、`行事曆`、`收件匣`、`自動化`、`情境`、`用量`、`設定`。`view=usage`，期間記在 `section`（`today`、`7d`、`30d`，預設 `7d`）。
+- 沒有選到用量時整個 `#view-usage` 不佔版面（`[hidden]` 必須是 `display: none`）。
+- 390px 寬：用途欄最窄約 8 個中文字，表格在自己的框裡橫向捲動；長條圖的日期標籤放不下時隔幾格標一個，不互相重疊。
 - 版面：單欄，不用 list-detail。由上到下：
   1. 標題 `AI 用量` 與期間切換 `今天`／`近 7 天`／`近 30 天`。
   2. 四張卡：`呼叫次數`（下方「失敗 n 次」）、`token`（只加已回報；有未回報時下方「另有 n 次未回報」）、`工具呼叫`、`平均耗時`（只算成功的回合，秒，一位小數；沒有成功的寫 `—`）。

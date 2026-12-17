@@ -46,7 +46,7 @@ Every AI turn that writes an `ai run` log line SHALL also store one row in `ai_r
 
 ### Requirement: Tool calls are counted per turn
 
-The usage row SHALL count in `tool_calls` the tool-call starts (`EventTool`) the backend emitted during that turn, whether or not the caller asked for events. Counting SHALL NOT change which events reach the caller.
+The usage row SHALL count in `tool_calls` the tool-call starts (`EventTool`) the backend emitted during that turn, whether or not the caller asked for events. Tool calls the backend replays while a stored session is resumed SHALL NOT be counted. Counting SHALL NOT change which events reach the caller.
 
 #### Scenario: Tool calls counted without a caller handler
 
@@ -59,6 +59,12 @@ The usage row SHALL count in `tool_calls` the tool-call starts (`EventTool`) the
 - **GIVEN** a session whose first turn made 4 tool calls
 - **WHEN** its second turn makes 1 tool call
 - **THEN** the second row has `tool_calls` 1
+
+#### Scenario: Replayed tool calls are not counted
+
+- **GIVEN** resuming a stored session makes the backend replay 5 earlier tool calls
+- **WHEN** the first turn after the resume makes 1 tool call
+- **THEN** its row has `tool_calls` 1
 
 ### Requirement: Schedule runs record their schedule
 
@@ -129,7 +135,7 @@ A usage row SHALL count as reported when `input_tokens` or `output_tokens` is no
 
 ### Requirement: Usage tool in the control panel
 
-The Usage tool (`view=usage`) SHALL show the heading `AI 用量` and a range switch `今天`, `近 7 天`, `近 30 天` stored in the `section` query (`today`, `7d`, `30d`, default `7d`). Below it SHALL show four cards: `呼叫次數` with `失敗 <n> 次`, `token` summing reported rows with `另有 <n> 次未回報` when any row is unreported, `工具呼叫`, and `平均耗時` in seconds with one decimal over successful turns, `—` when there is none; then a `依用途` table with columns for the use, runs, failures, tokens, tool calls and average duration; then a `後端與模型` list with one row per agent and model; then a bar chart of runs per bucket of `series`. A token cell SHALL read `未回報` when `tokens_total` is null, the total followed by `（<n> 次未回報）` when it has a value and `unreported_runs` is above zero, and the total alone otherwise. When the range has no runs it SHALL show `這段期間沒有 AI 呼叫`; when the table has no rows at all it SHALL show `升級後開始記錄，之後的 AI 呼叫會顯示在這裡`. A footnote SHALL read `從 <M/D> 開始記錄，保留 90 天；沒回報 token 的後端不估算。` using `first_recorded_at`. The tool SHALL reload its data when it is shown and when the range changes, and SHALL NOT refresh on its own. The Mini App SHALL NOT show usage.
+The Usage tool (`view=usage`) SHALL show the heading `AI 用量` and a range switch `今天`, `近 7 天`, `近 30 天` stored in the `section` query (`today`, `7d`, `30d`, default `7d`). Below it SHALL show four cards: `呼叫次數` with `失敗 <n> 次`, `token` summing reported rows with `另有 <n> 次未回報` when any row is unreported, `工具呼叫`, and `平均耗時` in seconds with one decimal over successful turns, `—` when there is none; then a `依用途` table with columns for the use, runs, failures, tokens, tool calls and average duration; then a `後端與模型` list with one row per agent and model; then a bar chart of runs per bucket of `series`. A token cell SHALL read `未回報` when `tokens_total` is null, the total followed by `（<n> 次未回報）` when it has a value and `unreported_runs` is above zero, and the total alone otherwise. When the range has no runs it SHALL show `這段期間沒有 AI 呼叫`; when the table has no rows at all it SHALL show `升級後開始記錄，之後的 AI 呼叫會顯示在這裡`. A footnote SHALL read `從 <M/D> 開始記錄，保留 90 天；沒回報 token 的後端不估算。` using `first_recorded_at`. The tool SHALL reload its data when it is shown and when the range changes, and SHALL NOT refresh on its own. While another tool is active the Usage tool SHALL take no space on the page. At 390 px wide the name column of the table SHALL stay readable with the table scrolling inside its frame, and the labels under the bars SHALL NOT overlap. The Mini App SHALL NOT show usage.
 
 #### Scenario: Partly unreported source
 
@@ -142,6 +148,17 @@ The Usage tool (`view=usage`) SHALL show the heading `AI 用量` and a range swi
 - **GIVEN** the `coworker` item has `tokens_total` null
 - **WHEN** the Usage tool shows the `依用途` table
 - **THEN** the `同事群組` row's token cell reads `未回報`
+
+#### Scenario: Usage takes no space on other tools
+
+- **WHEN** the operator opens the Calendar tool, or any tool other than Usage
+- **THEN** the Usage tool is not visible and the height of the page is available to the active tool
+
+#### Scenario: Labels at phone width
+
+- **GIVEN** the range is `近 30 天` at 390 px wide
+- **WHEN** the chart is shown
+- **THEN** no two visible labels under the bars overlap
 
 #### Scenario: Switching range
 

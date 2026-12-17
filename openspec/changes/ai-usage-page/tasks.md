@@ -22,3 +22,12 @@
 - [x] 4.1 [after: 2.4, 2.5, 3.2] `docs/subsystems` 補用量一節（資料表、口徑、清理）；`CHANGELOG.md` `[Unreleased]` 白話說明。
 - [ ] 4.2 [after: 4.1] `make test`、`make linter` 全綠（Linux CI 與 Windows）。
 - [ ] 4.3 [after: 4.2] 擁有者實際使用：跑一天後用量頁看得到各排程與主對話；Cursor／Antigravity 若沒回報 token，畫面顯示「未回報」。
+
+## 5. 合併前修正
+
+- [ ] 5.1 沒有選到用量時 `#view-usage` 不佔版面。驗證：「Usage takes no space on other tools」逐一檢查其他六個工具；`scripts/test-views.cjs` 既有的月曆格高測試恢復綠燈，不改該測試。
+- [ ] 5.2 工具計數在每回合開始時歸零。驗證：「Replayed tool calls are not counted」，`Resume` 期間送出工具事件的假後端測試。
+- [ ] 5.3 migration 1797800000 拿掉 `(kind, ended_at)` 索引（尚未部署，直接改原檔）。驗證：migration 測試確認只有 `ended_at` 索引。
+- [ ] 5.4 390px 寬的用途欄與長條圖標籤。驗證：「Labels at phone width」與用途欄寬度的畫面測試。
+- [ ] 5.5 後端回報負數 token 時該欄當作沒回報，其他欄照存。驗證：`NormalizedUsage` 表格測試。
+- [ ] 5.6 [after: 5.1, 5.2, 5.3, 5.4, 5.5] `docs/subsystems/foundation.md` 同步；`make test`、`make linter`、`test-views`、契約測試全綠。
