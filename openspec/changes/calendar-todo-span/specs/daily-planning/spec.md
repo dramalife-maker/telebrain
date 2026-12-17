@@ -105,7 +105,7 @@ Items SHALL also include active schedules that are not paused, with one item per
 
 ### Requirement: Month calendar
 
-The Calendar tool SHALL show a month grid starting on Sunday whose rows are exactly the weeks the month spans, from the week containing the 1st to the week containing the last day, so a month shows four, five or six rows, and the rows SHALL share the available height evenly. The grid SHALL have previous month, next month and today controls, and a legend of the todo statuses, the in-progress span, not started, overdue and schedules. A todo whose span covers one date SHALL show on that date as a status-colored bar; a todo whose span covers two or more dates SHALL show as one bar across those dates in each week row, starting at the later of its span start and the row's first day and ending at the earlier of its span end and the row's last day, with a flat end where it continues into the previous or next row. A spanning bar SHALL use the doing color for `in_progress`, a gray color for `planned` and `should_start`, and the overdue color from `overdue_from` to its end; a bar with `open_end` SHALL end at today with an open right end; a `should_start` bar SHALL carry the text `該開始了`. Schedules SHALL show as `◷ <time> <title>`. Each date SHALL show at most as many todos and schedules as fit, counting spanning bars that cross it, and a count of further items. Today SHALL be marked and selecting a date SHALL show in a side column the items of that date and every todo whose span covers it, each spanning todo with `M/D–M/D` of its span, or `M/D 起` when it has `open_end`. The side column SHALL also list undated todos with their count. Selecting a schedule item SHALL open that schedule in the Schedule tool. When `skipped_schedules` is above zero the page SHALL state how many schedules could not be shown. At narrower widths the grid SHALL precede the side column with reachable content.
+The Calendar tool SHALL show a month grid starting on Sunday whose rows are exactly the weeks the month spans, from the week containing the 1st to the week containing the last day, so a month shows four, five or six rows, and the rows SHALL share the available height evenly. The grid SHALL have previous month, next month and today controls, and a legend of the todo statuses, the in-progress span, not started, overdue and schedules. A todo whose span covers one date SHALL show on that date as a status-colored bar; a todo whose span covers two or more dates SHALL show as one bar across those dates in each week row, starting at the later of its span start and the row's first day and ending at the earlier of its span end and the row's last day, with a flat end where it continues into the previous or next row. A spanning bar SHALL use the doing color for `in_progress`, a gray color for `planned` and `should_start`, and the overdue color from `overdue_from` to its end; a bar with `open_end` SHALL end at today with an open right end; a `should_start` bar SHALL carry the text `該開始了`. Schedules SHALL show as `◷ <time> <title>`. Each date SHALL show at most as many todos and schedules as fit, counting spanning bars that cross it, and a count of further items. Within one week row a spanning bar SHALL be shown on all of its dates or on none: the number of bar lanes shown SHALL be the same for every date of the row, the smallest that fits any of them, and a bar title SHALL NOT overlap the count of further items. A spanning bar SHALL NOT take the click of a date it crosses: pressing anywhere in a date, also on the title of a bar that started earlier, SHALL select that date. Today SHALL be marked and selecting a date SHALL show in a side column the items of that date and every todo whose span covers it, each spanning todo with `M/D–M/D` of its span, or `M/D 起` when it has `open_end`. The side column SHALL also list undated todos with their count. Selecting a schedule item SHALL open that schedule in the Schedule tool. When `skipped_schedules` is above zero the page SHALL state how many schedules could not be shown. At narrower widths the grid SHALL precede the side column with reachable content.
 
 #### Scenario: Bars show status
 
@@ -155,6 +155,19 @@ The Calendar tool SHALL show a month grid starting on Sunday whose rows are exac
 - **GIVEN** a doing todo spanning 2026-12-15 to 2026-12-18 and a doing todo spanning 2026-12-14 to today with `open_end` true
 - **WHEN** the operator selects 12/16
 - **THEN** the side column lists the first with `12/15–12/18` and the second with `12/14 起`
+
+#### Scenario: Pressing a date under a bar title selects that date
+
+- **GIVEN** a bar spanning 2026-12-13 to 2026-12-16 whose title reaches over the next dates
+- **WHEN** the operator presses the middle of 12/15 and of 12/16
+- **THEN** 12/15 and then 12/16 is selected, not 12/13
+
+#### Scenario: Bars are not cut within a week
+
+- **GIVEN** a window of 1280 by 720 CSS pixels and a week with more bars than fit on some of its dates
+- **WHEN** the month is shown
+- **THEN** every bar of that week is shown on all of its dates of the week or on none of them
+- **AND** no bar title overlaps `還有 n 項`
 
 #### Scenario: Open a schedule from the calendar
 

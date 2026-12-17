@@ -1424,7 +1424,7 @@
   .cal-bar.cal-span.joins-prev { margin-left: calc(-1 * var(--cal-cell-inset)); }
   .cal-bar.cal-span.joins-next { margin-right: calc(-1 * (var(--cal-cell-inset) + var(--cal-gap))); }
   .cal-bar.cal-span.open-end { border-top-right-radius: 0; border-bottom-right-radius: 0; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent); }
-  .cal-span-label { position: relative; z-index: 1; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cal-span-label { pointer-events: none; position: relative; z-index: 1; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .cal-bar-tag { font-weight: 600; color: var(--todo-open-bar); }
   .cal-bar.overdue .cal-bar-tag { color: var(--todo-overdue-fg); }
   .calendar-legend {

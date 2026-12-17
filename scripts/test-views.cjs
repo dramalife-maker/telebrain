@@ -5510,6 +5510,131 @@ async function check(name, body) {
       await context.close();
     });
 
+    // 12 月月曆（今天 2026-12-16），長條由 bars 給：[id, 標題, 開始, 結束, phase, 其他期間欄位]
+    const spanCalendar = async (viewport, bars) => {
+      const fx = await fixture(browser, { planning: true });
+      const todos = bars.map(([id, title, start, end, phase, extra = {}]) => fullTodo(id, {
+        title, status: phase === 'in_progress' ? 'doing' : 'open', start_at: start, start_date: start,
+        due_at: extra.open_end ? null : end, due_date: extra.open_end ? null : end,
+      }));
+      const items = bars.map(([id, , start, end, phase, extra = {}], index) => ({
+        ...todos[index], id, kind: 'todo', date: end, time: null, span_start: start, span_end: end, open_end: false, overdue_from: null, phase, ...extra,
+      }));
+      await fx.context.route('**/api/todo-types**', route => route.fulfill({ json: { ok: true, types: [] } }));
+      await fx.context.route('**/api/todos', route => route.fulfill({ json: { ok: true, today: '2026-12-16', timezone: 'Asia/Taipei', todos } }));
+      await fx.context.route('**/api/todos/completed**', route => route.fulfill({ json: { ok: true, todos: [] } }));
+      await fx.context.route('**/api/calendar**', route => route.fulfill({ json: { ok: true, today: '2026-12-16', skipped_schedules: 0, items } }));
+      await fx.page.setViewportSize(viewport);
+      await fx.page.goto('http://telebrain.test/?view=calendar');
+      await fx.page.waitForFunction(() => document.querySelectorAll('#calendar-grid .cal-span').length > 0);
+      return fx;
+    };
+
+    // spectra-scenario: daily-planning / Pressing a date under a bar title selects that date
+    await check('calendar date under the title of an earlier bar is selected by pressing its middle', async () => {
+      const long = '很長很長很長很長很長很長很長很長很長很長的標題';
+      const { context, page, errors } = await spanCalendar({ width: 1440, height: 1000 }, [1, 2, 3].map(id => [700 + id, long + id, '2026-12-13', '2026-12-16', 'in_progress']));
+      for (const date of ['2026-12-15', '2026-12-16']) {
+        const box = await page.locator(`#calendar-grid .cal-cell[aria-label="${date}"]`).boundingBox();
+        await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+        assert.equal(await page.locator('#calendar-grid .cal-cell.selected').getAttribute('aria-label'), date);
+      }
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: daily-planning / Bars are not cut within a week
+    await check('calendar bars of a week are shown on all of their dates or on none, clear of the further count', async () => {
+      // 12/18、12/19 只有兩條整週長條（放得下就不需要「還有 n 項」），其餘日子更多條
+      const bars = [
+        [701, '逾期的工作', '2026-12-10', '2026-12-16', 'in_progress', { overdue_from: '2026-12-14' }],
+        [702, '整週都在做的事情，標題很長很長很長很長很長', '2026-12-13', '2026-12-19', 'in_progress'],
+        [703, '該開始的工作', '2026-12-13', '2026-12-19', 'should_start'],
+        [704, '沒有截止日', '2026-12-14', '2026-12-16', 'in_progress', { open_end: true }],
+        [705, '之後開始', '2026-12-15', '2026-12-17', 'planned'],
+        [706, '週中進行', '2026-12-16', '2026-12-17', 'in_progress'],
+      ];
+      for (const [width, height] of [[1280, 720], [1440, 1000]]) {
+        const { context, page, errors } = await spanCalendar({ width, height }, bars);
+        const readWeek = () => page.evaluate(() => {
+          const cells = [...document.querySelectorAll('#calendar-grid .cal-cell')];
+          const first = cells.findIndex(cell => cell.getAttribute('aria-label') === '2026-12-13');
+          return cells.slice(first, first + 7).map(cell => {
+            const more = cell.querySelector('.cal-more:not([hidden])');
+            const moreBox = more && more.getBoundingClientRect();
+            const overlapped = !!moreBox && [...document.querySelectorAll('#calendar-grid .cal-bar:not([hidden]) .cal-span-label')].some(label => {
+              const box = label.getBoundingClientRect();
+              return box.left < moreBox.right && box.right > moreBox.left && box.top < moreBox.bottom - 1 && box.bottom > moreBox.top + 1;
+            });
+            return {
+              date: cell.getAttribute('aria-label'),
+              spans: [...cell.querySelectorAll('.cal-span')].map(bar => [bar.dataset.id, !bar.hidden]),
+              shown: cell.querySelectorAll('.cal-bar:not([hidden])').length,
+              more: more ? Number(more.textContent.match(/\d+/)[0]) : 0,
+              overlapped,
+            };
+          });
+        });
+        const covering = date => bars.filter(([, , start, end]) => start <= date && date <= end).length;
+        const assertWeek = (week, size) => {
+          const shownOf = new Map();
+          for (const cell of week) {
+            for (const [id, visible] of cell.spans) (shownOf.get(id) || shownOf.set(id, new Set()).get(id)).add(visible);
+            assert.equal(cell.shown + cell.more, covering(cell.date), `${size} ${cell.date}: shown plus the further count ${JSON.stringify(week)}`);
+            assert(cell.shown <= 3, `${size} ${cell.date}: at most three items`);
+            assert.equal(cell.overlapped, false, `${size} ${cell.date}: a bar title runs into the further count`);
+          }
+          for (const [id, states] of shownOf) assert.equal(states.size, 1, `${size}: bar ${id} is cut within the week ${JSON.stringify(week)}`);
+        };
+        assertWeek(await readWeek(), `${width}x${height}`);
+        await page.screenshot({ path: path.join(output, `calendar-bars-week-${width}x${height}.png`) });
+        // 視窗改變大小後重算
+        const other = width === 1280 ? { width: 1440, height: 1000 } : { width: 1280, height: 720 };
+        await page.setViewportSize(other);
+        await page.waitForTimeout(200);
+        assertWeek(await readWeek(), `${width}x${height} resized to ${other.width}x${other.height}`);
+        assert.deepEqual(errors, []);
+        await context.close();
+      }
+    });
+    await check('calendar drops a reload that answers after the month changed, its items and its error', async () => {
+      for (const failing of [false, true]) {
+        const { context, page, errors } = await fixture(browser, { planning: true });
+        const todos = [fullTodo(801, { title: '十二月的事', status: 'open', due_at: '2026-12-16', due_date: '2026-12-16' }), fullTodo(802, { title: '一月的事', status: 'open', due_at: '2027-01-05', due_date: '2027-01-05' })];
+        const item = todo => ({ ...todo, kind: 'todo', date: todo.due_date, time: null, span_start: todo.due_date, span_end: todo.due_date, open_end: false, overdue_from: null, phase: 'planned' });
+        let hold = false;
+        let release = null;
+        await context.route('**/api/todo-types**', route => route.fulfill({ json: { ok: true, types: [] } }));
+        await context.route('**/api/todos', route => route.fulfill({ json: { ok: true, today: '2026-12-16', timezone: 'Asia/Taipei', todos } }));
+        await context.route('**/api/todos/*', route => route.request().method() === 'GET' ? fulfillTodoDetail(route, todos) : route.fulfill({ json: { ok: true } }));
+        await context.route('**/api/todos/completed**', route => route.fulfill({ json: { ok: true, todos: [] } }));
+        await context.route('**/api/calendar**', async route => {
+          const items = [item(todos[new URL(route.request().url()).searchParams.get('from') < '2026-12-15' ? 0 : 1])];
+          if (hold) {
+            hold = false;
+            await new Promise(resolve => { release = resolve; });
+            if (failing) return route.fulfill({ status: 500, json: { ok: false, error: '舊月份讀不到' } });
+          }
+          return route.fulfill({ json: { ok: true, today: '2026-12-16', skipped_schedules: 0, items } });
+        });
+        await page.goto('http://telebrain.test/?view=calendar');
+        const bar = (date, id) => page.locator(`#calendar-grid .cal-cell[aria-label="${date}"] .cal-bar[data-id="${id}"]`);
+        await bar('2026-12-16', 801).waitFor();
+        hold = true;
+        await page.locator('#calendar-day-detail .todo-row[data-id="801"] .status-cycle-btn').click();
+        while (!release) await page.waitForTimeout(20);
+        await page.locator('#calendar-next').click();
+        await bar('2027-01-05', 802).waitFor();
+        const answered = page.waitForResponse(response => response.url().includes('/api/calendar'));
+        release();
+        await answered;
+        await page.waitForTimeout(200);
+        assert.equal(await bar('2027-01-05', 802).count(), 1, `failing=${failing}: the new month keeps its items`);
+        assert.equal(await page.locator('#calendar-error').isHidden(), true, `failing=${failing}: no error of the old month`);
+        assert.deepEqual(errors.filter(error => !error.includes('500')), []);
+        await context.close();
+      }
+    });
     // spectra-scenario: daily-planning / Finished early
     // spectra-scenario: daily-planning / Done without a due date
     // spectra-scenario: daily-planning / Same as the Overview
