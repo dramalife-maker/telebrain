@@ -379,6 +379,10 @@ async function fixture(browser, options = {}) {
     if (url.pathname === '/api/memories/tags') body.tags = options.memoryTags || [];
     if (/^\/api\/inbox\/advice\/\d+\/related$/.test(url.pathname)) Object.assign(body, { memories: [], advice: [] }, (options.related || {})[url.pathname]);
     if (url.pathname === '/api/sessions') body.sessions = options.sessions || [];
+    if (url.pathname === '/api/usage') {
+      const range = url.searchParams.get('range');
+      body = options.usage ? options.usage(range) : { range, since: '2026-12-11T00:00:00+08:00', first_recorded_at: null, totals: { runs: 0, failed: 0, tool_calls: 0, avg_duration_ms: null, tokens: { input: 0, output: 0, cache_read: 0, cache_write: 0, total: 0 }, unreported_runs: 0 }, by_source: [], by_backend: [], series: [] };
+    }
     if (options.readDelay && options.readDelay[url.pathname]) await new Promise(resolve => setTimeout(resolve, options.readDelay[url.pathname]));
     if (options.readStatus && options.readStatus[url.pathname]) {
       const [status, failure] = options.readStatus[url.pathname];
@@ -2253,7 +2257,7 @@ async function check(name, body) {
     await check('icon buttons: the shell draws top bar, back and close actions from the set', async () => {
       const { context, page } = await fixture(browser);
       const items = await page.locator('nav.tools button').evaluateAll(nodes => nodes.map(node => [node.textContent.trim(), node.querySelector('svg.icon use')?.getAttribute('href')]));
-      assert.deepEqual(items, [['總覽', '#i-home'], ['行事曆', '#i-calendar'], ['收件匣', '#i-inbox'], ['自動化', '#i-clock'], ['情境', '#i-folder'], ['設定', '#i-gear']]);
+      assert.deepEqual(items, [['總覽', '#i-home'], ['行事曆', '#i-calendar'], ['收件匣', '#i-inbox'], ['自動化', '#i-clock'], ['情境', '#i-folder'], ['用量', '#i-chart'], ['設定', '#i-gear']]);
       const described = selector => page.locator(selector).evaluateAll(nodes => nodes.map(node => [node.textContent.trim(), node.getAttribute('aria-label'), node.dataset.tip, node.querySelector('svg.icon use')?.getAttribute('href')]));
       const backShape = name => ['', name, name, '#i-chevron-left'];
       assert.deepEqual(await described('.drill-back'), ['收件匣', '情境', '排程', '自動化', '自動化', '自動化', '設定'].map(backShape));
@@ -7268,7 +7272,271 @@ async function check(name, body) {
 
     await check('top navigation labels the data tool as context', async () => {
       const { context, page } = await fixture(browser);
-      assert.deepEqual(await page.locator('nav.tools [data-tool]').allInnerTexts(), ['總覽', '行事曆', '收件匣', '自動化', '情境', '設定']);
+      assert.deepEqual(await page.locator('nav.tools [data-tool]').allInnerTexts(), ['總覽', '行事曆', '收件匣', '自動化', '情境', '用量', '設定']);
+      await context.close();
+    });
+
+    // spectra-scenario: control-console-shell / Usage sits between Context and Settings
+    // spectra-scenario: control-console-shell / Usage tool is restored from the URL
+    // spectra-scenario: ai-usage / Partly unreported source
+    // spectra-scenario: ai-usage / Wholly unreported source
+    // spectra-scenario: ai-usage / Switching range
+    await check('usage tool: cards, sources, backends and trend for the range in the URL, and switching range', async () => {
+      const ranges = [];
+      const usage = range => {
+        ranges.push(range);
+        const today = range === 'today';
+        return {
+          range, since: today ? '2026-12-17T00:00:00+08:00' : '2026-11-18T00:00:00+08:00', first_recorded_at: '2026-12-10T09:00:00+08:00',
+          totals: { runs: 1234, failed: 3, tool_calls: 45000, avg_duration_ms: 12345, tokens: { input: 900000, output: 300000, cache_read: 50000, cache_write: 0, total: 1250000 }, unreported_runs: 4 },
+          by_source: [
+            { key: 'chat', kind: 'chat', label: '主對話', runs: 1200, failed: 2, tool_calls: 44000, avg_duration_ms: 12000, tokens_total: 52000, unreported_runs: 3 },
+            { key: 'coworker', kind: 'coworker', label: '同事群組', runs: 4, failed: 0, tool_calls: 0, avg_duration_ms: 3000, tokens_total: null, unreported_runs: 4 },
+            { key: 'schedule:7', kind: 'schedule', label: '排程 S-7（早報）', runs: 30, failed: 1, tool_calls: 1000, avg_duration_ms: null, tokens_total: null, unreported_runs: 30 },
+          ],
+          by_backend: [{ agent: 'claude-code', model: 'opus', runs: 1230, failed: 3, avg_duration_ms: 12345, tokens_total: 1250000, unreported_runs: 0 }, { agent: 'cursor', model: 'auto', runs: 4, failed: 0, avg_duration_ms: 3000, tokens_total: null, unreported_runs: 4 }],
+          series: today
+            ? [{ bucket: '00:00', runs: 0, tokens_total: null, unreported_runs: 0 }, { bucket: '01:00', runs: 5, tokens_total: 2000, unreported_runs: 1 }]
+            : [{ bucket: '2026-12-16', runs: 10, tokens_total: 5000, unreported_runs: 0 }, { bucket: '2026-12-17', runs: 0, tokens_total: null, unreported_runs: 0 }],
+        };
+      };
+      const { context, page, errors } = await fixture(browser, { usage });
+      await page.goto('http://telebrain.test/?view=usage&section=30d');
+      await page.locator('#usage-body').waitFor();
+      assert.equal(await page.locator('nav.tools [data-tool="usage"]').getAttribute('aria-current'), 'page');
+      assert.equal(await page.locator('#usage-ranges [aria-selected="true"]').textContent(), '近 30 天');
+      assert.deepEqual(ranges, ['30d']);
+      assert.equal(await page.locator('#usage-runs').textContent(), '1.2K');
+      assert.equal(await page.locator('#usage-failed').textContent(), '失敗 3 次');
+      assert.equal(await page.locator('#usage-tokens').textContent(), '1.3M');
+      assert.equal(await page.locator('#usage-unreported').textContent(), '另有 4 次未回報');
+      assert.equal(await page.locator('#usage-tools').textContent(), '45K');
+      assert.equal(await page.locator('#usage-duration').textContent(), '12.3 秒');
+      const rows = await page.locator('#usage-sources tr').evaluateAll(nodes => nodes.map(row => [...row.children].map(cell => cell.textContent)));
+      assert.deepEqual(rows, [
+        ['主對話', '1200', '2', '52K（3 次未回報）', '44000', '12.0 秒'],
+        ['同事群組', '4', '0', '未回報', '0', '3.0 秒'],
+        ['排程 S-7（早報）', '30', '1', '未回報', '1000', '—'],
+      ]);
+      assert.equal(await page.locator('#usage-sources td.usage-unreported').count(), 2);
+      assert.deepEqual(await page.locator('#usage-backends li').allInnerTexts().then(items => items.map(text => text.replace(/\s+/g, ' ').trim())), [
+        'claude-code · opus 1230 次 · 1.3M · 12.3 秒',
+        'cursor · auto 4 次 · 未回報 · 3.0 秒',
+      ]);
+      assert.deepEqual(await page.locator('#usage-chart .usage-bar').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))), ['12/16：10 次，token 5K', '12/17：0 次，token 未回報']);
+      assert.equal(await page.locator('#usage-footnote').textContent(), '從 12/10 開始記錄，保留 90 天；沒回報 token 的後端不估算。');
+
+      await page.locator('#usage-ranges [data-usage-range="7d"]').click();
+      await page.waitForFunction(() => new URL(location.href).searchParams.get('section') === '7d');
+      await page.locator('#usage-ranges [data-usage-range="today"]').click();
+      await page.waitForFunction(() => document.querySelector('#usage-chart .usage-bar')?.getAttribute('aria-label').startsWith('00:00'));
+      assert.deepEqual(ranges, ['30d', '7d', 'today']);
+      assert.equal(new URL(page.url()).searchParams.get('section'), 'today');
+      assert.equal(await page.locator('#usage-ranges [aria-selected="true"]').textContent(), '今天');
+      assert.deepEqual(await page.locator('#usage-chart small').allInnerTexts(), ['00:00', '01:00']);
+
+      await fitsNarrow(page, 'usage');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: ai-usage / Usage takes no space on other tools
+    await check('usage tool: takes no space while another tool is active', async () => {
+      const { context, page, errors } = await fixture(browser);
+      await page.goto('http://telebrain.test/?view=usage');
+      await page.locator('#usage-empty').waitFor();
+      for (const tool of ['overview', 'calendar', 'inbox', 'schedule', 'data', 'settings']) {
+        await page.locator(`nav.tools [data-tool="${tool}"]`).click();
+        await page.locator(`nav.tools [data-tool="${tool}"][aria-current="page"]`).waitFor();
+        assert.equal(await page.locator('#view-usage').isVisible(), false, `the usage tool shows under ${tool}`);
+      }
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: ai-usage / Labels at phone width
+    await check('usage tool at phone width: the name column stays readable and the bar labels do not overlap', async () => {
+      const series = range => (range === 'today'
+        ? Array.from({ length: 24 }, (_, hour) => ({ bucket: String(hour).padStart(2, '0') + ':00', runs: hour % 7, tokens_total: 1000, unreported_runs: 0 }))
+        : Array.from({ length: 30 }, (_, day) => ({ bucket: new Date(Date.UTC(2026, 10, 18 + day)).toISOString().slice(0, 10), runs: (day * 7) % 23, tokens_total: 5000, unreported_runs: 0 })));
+      const usage = range => ({
+        range, since: '2026-11-18T00:00:00+08:00', first_recorded_at: '2026-11-18T09:00:00+08:00',
+        totals: { runs: 412, failed: 6, tool_calls: 1290, avg_duration_ms: 18400, tokens: { input: 120000, output: 45000, cache_read: 900000, cache_write: 30000, total: 1095000 }, unreported_runs: 37 },
+        by_source: [
+          { key: 'schedule:12', kind: 'schedule', label: '排程 S-12（每天早上整理昨天的收件匣與行事曆重點）', runs: 30, failed: 0, tool_calls: 400, avg_duration_ms: 52000, tokens_total: 210000, unreported_runs: 5 },
+          { key: 'chat', kind: 'chat', label: '主對話', runs: 300, failed: 4, tool_calls: 890, avg_duration_ms: 16000, tokens_total: 885000, unreported_runs: 32 },
+        ],
+        by_backend: [{ agent: 'claude-code', model: 'default', runs: 412, failed: 6, avg_duration_ms: 18400, tokens_total: 1095000, unreported_runs: 37 }],
+        series: series(range),
+      });
+      const { context, page, errors } = await fixture(browser, { usage });
+      // the labels under the bars that can be seen, and whether any two of them overlap
+      const labels = () => page.locator('#usage-chart small').evaluateAll(nodes => {
+        const boxes = nodes.filter(node => getComputedStyle(node).visibility === 'visible').map(node => node.getBoundingClientRect());
+        return { shown: boxes.length, overlapping: boxes.filter((box, index) => index > 0 && box.left < boxes[index - 1].right).length };
+      });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto('http://telebrain.test/?view=usage&section=30d');
+      await page.locator('#usage-body').waitFor();
+      await settleLayout(page);
+      const column = await page.locator('#usage-sources th').first().evaluate(cell => {
+        const style = getComputedStyle(cell);
+        return (cell.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)) / parseFloat(style.fontSize);
+      });
+      assert(column >= 8, `the name column holds ${column} characters`);
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the page overflows at 390');
+      const narrow = await labels();
+      assert(narrow.shown >= 2 && narrow.overlapping === 0, `30d at 390: ${JSON.stringify(narrow)}`);
+      assert.equal(await page.locator('#usage-chart .usage-bar[aria-label*="："][title]').count(), 30);
+      await page.screenshot({ path: path.join(output, 'usage-30d-390.png'), fullPage: true });
+      await page.locator('#usage-chart').screenshot({ path: path.join(output, 'usage-30d-390-chart.png') });
+
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await settleLayout(page);
+      assert.deepEqual(await labels(), { shown: 30, overlapping: 0 }, 'every day is labelled when there is room');
+      await page.screenshot({ path: path.join(output, 'usage-30d-1440.png'), fullPage: true });
+
+      await page.locator('nav.tools [data-tool="overview"]').click();
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.locator('nav.tools [data-tool="usage"]').click();
+      await page.locator('#usage-body').waitFor();
+      await settleLayout(page);
+      assert.equal((await labels()).overlapping, 0, 'resized while hidden');
+      await page.locator('#usage-ranges [data-usage-range="today"]').click();
+      await page.waitForFunction(() => document.querySelector('#usage-chart .usage-bar')?.getAttribute('aria-label').startsWith('00:00'));
+      await settleLayout(page);
+      const hours = await labels();
+      assert(hours.shown >= 2 && hours.overlapping === 0, `today at 390: ${JSON.stringify(hours)}`);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: ai-usage / Chart opens at the newest bucket
+    await check('usage tool at phone width: the chart opens at the newest bucket without scrolling the page', async () => {
+      const days = count => Array.from({ length: count }, (_, day) => ({ bucket: new Date(Date.UTC(2026, 11, 18 - count + day)).toISOString().slice(0, 10), runs: (day * 7) % 23, tokens_total: 5000, unreported_runs: 0 }));
+      const series = range => (range === 'today'
+        ? Array.from({ length: 24 }, (_, hour) => ({ bucket: String(hour).padStart(2, '0') + ':00', runs: hour % 7, tokens_total: 1000, unreported_runs: 0 }))
+        : days(range === '7d' ? 7 : 30));
+      const usage = range => ({
+        range, since: '2026-11-18T00:00:00+08:00', first_recorded_at: '2026-11-18T09:00:00+08:00',
+        totals: { runs: 412, failed: 6, tool_calls: 1290, avg_duration_ms: 18400, tokens: { input: 120000, output: 45000, cache_read: 900000, cache_write: 30000, total: 1095000 }, unreported_runs: 37 },
+        by_source: [{ key: 'chat', kind: 'chat', label: '主對話', runs: 412, failed: 6, tool_calls: 1290, avg_duration_ms: 18400, tokens_total: 1095000, unreported_runs: 37 }],
+        by_backend: [{ agent: 'claude-code', model: 'default', runs: 412, failed: 6, avg_duration_ms: 18400, tokens_total: 1095000, unreported_runs: 37 }],
+        series: series(range),
+      });
+      const { context, page, errors } = await fixture(browser, { usage });
+      // whether the last bar and its label are whole inside the visible part of the chart, how many labels overlap, and how
+      // far anything around the chart is scrolled
+      const view = () => page.locator('#usage-chart').evaluate(chart => {
+        const frame = chart.getBoundingClientRect();
+        const inside = box => box.left >= frame.left && box.right <= frame.right;
+        const caption = chart.lastElementChild.querySelector('small');
+        const shown = [...chart.querySelectorAll('small')].filter(node => getComputedStyle(node).visibility === 'visible').map(node => node.getBoundingClientRect());
+        let scrolled = 0;
+        for (let node = chart.parentElement; node; node = node.parentElement) scrolled += node.scrollTop + node.scrollLeft;
+        return {
+          scrolls: chart.scrollWidth > chart.clientWidth,
+          newestVisible: inside(chart.lastElementChild.getBoundingClientRect()),
+          newestLabelled: getComputedStyle(caption).visibility === 'visible' && inside(caption.getBoundingClientRect()),
+          overlapping: shown.filter((box, index) => index > 0 && box.left < shown[index - 1].right).length,
+          scrolled,
+        };
+      });
+      const expected = { scrolls: true, newestVisible: true, newestLabelled: true, overlapping: 0, scrolled: 0 };
+      const switchTo = async (range, first) => {
+        await page.locator('#usage-chart').evaluate(chart => { chart.scrollLeft = 0; });
+        await page.locator(`#usage-ranges [data-usage-range="${range}"]`).click();
+        await page.waitForFunction(label => document.querySelector('#usage-chart .usage-bar')?.getAttribute('aria-label').startsWith(label), first);
+        await settleLayout(page);
+      };
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto('http://telebrain.test/?view=usage&section=30d');
+      await page.locator('#usage-body').waitFor();
+      await settleLayout(page);
+      assert.deepEqual(await view(), expected, '30d when shown');
+      await switchTo('today', '00:00');
+      assert.deepEqual(await view(), expected, 'today after switching');
+      await page.locator('#view-usage').evaluate(node => { node.scrollTop = node.scrollHeight; });
+      await page.screenshot({ path: path.join(output, 'usage-newest-390-today.png') });
+      await page.locator('#view-usage').evaluate(node => { node.scrollTop = 0; });
+      await switchTo('7d', '12/11');
+      assert.deepEqual(await view(), { ...expected, scrolls: false }, '7d fits');
+      await page.locator('#view-usage').evaluate(node => { node.scrollTop = node.scrollHeight; });
+      await page.screenshot({ path: path.join(output, 'usage-newest-390-7d.png') });
+      await page.locator('#view-usage').evaluate(node => { node.scrollTop = 0; });
+      await switchTo('30d', '11/18');
+      assert.deepEqual(await view(), expected, '30d after switching back');
+      await page.locator('#view-usage').evaluate(node => { node.scrollTop = node.scrollHeight; });
+      await page.screenshot({ path: path.join(output, 'usage-newest-390.png') });
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('usage tool: a count that rounds to a thousand K reads as 1M', async () => {
+      const { context, page, errors } = await fixture(browser);
+      await page.goto('http://telebrain.test/?view=usage');
+      await page.locator('#usage-empty').waitFor();
+      assert.deepEqual(await page.evaluate(() => [999, 1000, 1250, 999949, 999950, 1000000, 1250000].map(value => usageCount(value))),
+        ['999', '1K', '1.3K', '999.9K', '1M', '1M', '1.3M']);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: ai-usage / Token card names the cache reads
+    await check('usage tool: the token card names the cache reads on their own line', async () => {
+      const tokens = { total: 41800000, cache_read: 38000000, unreported: 212 };
+      const usage = range => ({
+        range, since: '2026-12-11T00:00:00+08:00', first_recorded_at: '2026-12-10T09:00:00+08:00',
+        totals: { runs: 412, failed: 6, tool_calls: 1290, avg_duration_ms: 18400, tokens: { input: 1000, output: 1000, cache_read: tokens.cache_read, cache_write: 0, total: tokens.total }, unreported_runs: tokens.unreported },
+        by_source: [], by_backend: [], series: [{ bucket: '2026-12-17', runs: 412, tokens_total: tokens.total, unreported_runs: tokens.unreported }],
+      });
+      const { context, page, errors } = await fixture(browser, { usage });
+      const card = page.locator('.usage-card').filter({ has: page.locator('#usage-tokens') });
+      const lines = async () => (await card.innerText()).split('\n').map(line => line.trim()).filter(Boolean);
+      const show = async range => {
+        await page.locator(`#usage-ranges [data-usage-range="${range}"]`).click();
+        await page.waitForResponse(response => response.url().includes('range=' + range));
+        await settleLayout(page);
+      };
+      await page.goto('http://telebrain.test/?view=usage&section=7d');
+      await page.locator('#usage-body').waitFor();
+      assert.deepEqual(await lines(), ['token', '41.8M', '其中快取讀取 38M', '另有 212 次未回報']);
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        await settleLayout(page);
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `the page overflows at ${width}`);
+        assert(await card.evaluate(node => node.scrollWidth <= node.clientWidth), `the token card overflows at ${width}`);
+        await page.screenshot({ path: path.join(output, `usage-cache-${width}.png`), fullPage: true });
+      }
+
+      Object.assign(tokens, { cache_read: 0 });
+      await show('30d');
+      assert.deepEqual(await lines(), ['token', '41.8M', '另有 212 次未回報']);
+
+      Object.assign(tokens, { total: 0, unreported: 412 });
+      await show('today');
+      assert.deepEqual(await lines(), ['token', '未回報', '另有 412 次未回報']);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('usage tool: empty states before the first record and for an empty range', async () => {
+      let first = null;
+      const { context, page, errors } = await fixture(browser, {
+        usage: range => ({ range, since: '2026-12-11T00:00:00+08:00', first_recorded_at: first, totals: { runs: 0, failed: 0, tool_calls: 0, avg_duration_ms: null, tokens: { input: 0, output: 0, cache_read: 0, cache_write: 0, total: 0 }, unreported_runs: 0 }, by_source: [], by_backend: [], series: [] }),
+      });
+      await page.goto('http://telebrain.test/?view=usage&section=bogus');
+      await page.locator('#usage-empty').waitFor();
+      assert.equal(await page.locator('#usage-ranges [aria-selected="true"]').textContent(), '近 7 天');
+      assert.equal(await page.locator('#usage-empty').textContent(), '升級後開始記錄，之後的 AI 呼叫會顯示在這裡');
+      assert.equal(await page.locator('#usage-body').isVisible(), false);
+      assert.equal(await page.locator('#usage-footnote').isVisible(), false);
+
+      first = '2026-12-01T08:00:00+08:00';
+      await page.locator('#usage-ranges [data-usage-range="today"]').click();
+      await page.waitForFunction(() => document.getElementById('usage-empty').textContent === '這段期間沒有 AI 呼叫');
+      assert.equal(await page.locator('#usage-footnote').textContent(), '從 12/1 開始記錄，保留 90 天；沒回報 token 的後端不估算。');
+      assert.deepEqual(errors, []);
       await context.close();
     });
 
@@ -8142,7 +8410,7 @@ async function check(name, body) {
 
     await check('settings remain usable at desktop, tablet and narrow widths', async () => {
       const { context, page, errors } = await fixture(browser);
-      assert.equal(await page.locator('nav.tools [data-tool]').count(), 6);
+      assert.equal(await page.locator('nav.tools [data-tool]').count(), 7);
       assert.equal(await page.locator('#save').isVisible(), false);
       for (const width of [1440, 1024, 390]) {
         await page.setViewportSize({ width, height: 800 });
@@ -8155,7 +8423,7 @@ async function check(name, body) {
         await page.screenshot({ path: path.join(output, `settings-${width}.png`), fullPage: true });
       }
       await page.setViewportSize({ width: 1280, height: 800 });
-      assert.deepEqual(await page.locator('nav.tools [data-tool]').evaluateAll(nodes => nodes.map(e => e.dataset.tool)), ['overview', 'calendar', 'inbox', 'schedule', 'data', 'settings']);
+      assert.deepEqual(await page.locator('nav.tools [data-tool]').evaluateAll(nodes => nodes.map(e => e.dataset.tool)), ['overview', 'calendar', 'inbox', 'schedule', 'data', 'usage', 'settings']);
       assert.deepEqual(await page.locator('#view-settings [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['ai-overview', 'models', 'agents', 'brain', 'external-ai', 'chat', 'inbox', 'miniapp', 'todo-types', 'system', 'scheduler', 'logs', 'features', 'updates']);
       for (const section of ['ai-overview', 'models', 'agents', 'brain', 'external-ai', 'chat', 'inbox', 'miniapp', 'todo-types', 'system', 'scheduler', 'logs', 'features', 'updates']) {
         await page.locator(`[data-section="${section}"]`).click();
@@ -8705,7 +8973,7 @@ async function check(name, body) {
       await page.locator('#setup-brain-list input:checked').waitFor();
       const tabs = () => page.locator('nav.tools [data-tool]').evaluateAll(buttons => buttons.map(b => [b.disabled, b.title, getComputedStyle(b).opacity]));
       const locked = await tabs();
-      assert.equal(locked.length, 6);
+      assert.equal(locked.length, 7);
       for (const [disabled, title, opacity] of locked) {
         assert.equal(disabled, true);
         assert.equal(title, '完成設定後可用');
@@ -8719,12 +8987,12 @@ async function check(name, body) {
         assert.equal(await page.locator('[data-tool-panel]:visible').evaluateAll(panels => panels.map(p => p.dataset.toolPanel).join()), 'settings', where);
         assert.equal(new URL(page.url()).searchParams.get('view'), 'settings', where);
       };
-      for (const tool of ['overview', 'calendar', 'inbox', 'schedule', 'data']) {
+      for (const tool of ['overview', 'calendar', 'inbox', 'schedule', 'data', 'usage']) {
         await page.locator(`[data-tool="${tool}"]`).evaluate(button => button.click());
         await page.evaluate(name => showTool(name), tool);
         await assertInWizard(`after asking for ${tool}`);
       }
-      for (const query of ['?view=overview', '?view=calendar', '?view=inbox&section=advice-1', '?view=schedule', '?view=data&section=memories', '?view=settings&section=brain', '?view=status', '?view=logs']) {
+      for (const query of ['?view=overview', '?view=calendar', '?view=inbox&section=advice-1', '?view=schedule', '?view=data&section=memories', '?view=usage&section=30d', '?view=settings&section=brain', '?view=status', '?view=logs']) {
         await page.goto('http://telebrain.test/' + query);
         await page.locator('#setup-brain-list input:checked').waitFor();
         await assertInWizard(query);
@@ -8755,7 +9023,7 @@ async function check(name, body) {
     await check('the top tabs work once the first setup is saved', async () => {
       const { context, page, errors } = await fixture(browser);
       const tabs = await page.locator('nav.tools [data-tool]').evaluateAll(buttons => buttons.map(b => [b.disabled, b.title]));
-      assert.deepEqual(tabs, Array(6).fill([false, '']));
+      assert.deepEqual(tabs, Array(7).fill([false, '']));
       assert.deepEqual(await page.locator('#brain-indicator').evaluate(b => [b.disabled, b.title]), [false, '']);
       await page.locator('[data-tool="calendar"]').click();
       await page.locator('#view-calendar').waitFor();
@@ -13754,7 +14022,7 @@ async function check(name, body) {
       const { context, page } = await fixture(browser, { schedules: [schedule, { ...schedule, id: 2, title: '另一個', paused_at: '2026-11-01 08:00:00' }] });
       await page.goto('http://telebrain.test/?view=schedule');
       await page.locator('#schedule-list-items .schedule-item-btn').first().waitFor();
-      assert.deepEqual(await page.locator('nav.tools [data-tool]').allInnerTexts(), ['總覽', '行事曆', '收件匣', '自動化', '情境', '設定']);
+      assert.deepEqual(await page.locator('nav.tools [data-tool]').allInnerTexts(), ['總覽', '行事曆', '收件匣', '自動化', '情境', '用量', '設定']);
       assert.equal(await page.locator('nav.tools [data-tool="schedule"]').getAttribute('aria-current'), 'page');
       assert.equal(await page.locator('#automation-side [data-automation="schedule"]').getAttribute('aria-current'), 'page');
       assert.equal(await page.locator('#schedule-nav').isVisible(), true);

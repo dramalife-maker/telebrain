@@ -78,7 +78,7 @@ func Test_Resolver_Resolve_Table(t *testing.T) {
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
-			resolved, err := agent.NewResolver(testCase.settings).Resolve(t.Context(), testCase.agentName)
+			resolved, err := agent.NewResolver(testCase.settings, nil).Resolve(t.Context(), testCase.agentName)
 
 			if testCase.wantError != "" {
 				if err == nil || err.Error() != testCase.wantError {
@@ -109,7 +109,7 @@ func Test_Resolver_Resolve_RegisteredProfiles_Table(t *testing.T) {
 				"worker": {ProviderID: providerIDs[profile], Enabled: true, Model: &model, Effort: &effort},
 			})
 
-			resolved, err := agent.NewResolver(settings).Resolve(t.Context(), "worker")
+			resolved, err := agent.NewResolver(settings, nil).Resolve(t.Context(), "worker")
 
 			if err != nil || resolved.Backend == nil || resolved.Model == nil || *resolved.Model != "m1" || resolved.Effort == nil || *resolved.Effort != "high" {
 				t.Fatalf("resolved = %+v err = %v", resolved, err)
@@ -145,7 +145,7 @@ func Test_Resolver_Resolve_UsesProfileDefaults_Table(t *testing.T) {
 			testCase.provider.ID = 6
 			settings := loaded([]settingsdomain.ProviderConfig{testCase.provider}, map[string]settingsdomain.AgentConfig{"worker": {ProviderID: 6, Enabled: true}})
 
-			resolved, err := agent.NewResolver(settings).Resolve(t.Context(), "worker")
+			resolved, err := agent.NewResolver(settings, nil).Resolve(t.Context(), "worker")
 
 			backend, isACP := underlying(resolved.Backend).(*acp.Backend)
 			if err != nil || !isACP || strings.Join(backend.CommandLine(), " ") != testCase.want {
@@ -165,7 +165,7 @@ func Test_Resolver_Resolve_CodexProfile(t *testing.T) {
 	model := "gpt-5"
 	settings := loaded(settingsdomain.DefaultProviders(), map[string]settingsdomain.AgentConfig{"reviewer": {ProviderID: 5, Enabled: true, Model: &model}})
 
-	resolved, err := agent.NewResolver(settings).Resolve(t.Context(), "reviewer")
+	resolved, err := agent.NewResolver(settings, nil).Resolve(t.Context(), "reviewer")
 
 	if _, isLogged := resolved.Backend.(interface{ Unwrap() domain.Backend }); !isLogged {
 		t.Fatalf("the resolved backend does not log its turns: %T", resolved.Backend)
@@ -187,7 +187,7 @@ func Test_Resolver_CodexIsNotGated(t *testing.T) {
 		"codex-main": {ProviderID: 5, Enabled: true},
 		"claude":     {ProviderID: 1, Enabled: true},
 	}
-	resolver := agent.NewResolver(loaded(settingsdomain.DefaultProviders(), agents))
+	resolver := agent.NewResolver(loaded(settingsdomain.DefaultProviders(), agents), nil)
 
 	codexResolved, codexErr := resolver.Resolve(t.Context(), "codex-main")
 	claudeResolved, claudeErr := resolver.Resolve(t.Context(), "claude")

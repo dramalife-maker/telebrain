@@ -77,7 +77,7 @@ func Test_Resolver_ProviderEnvironment_ReachesTheAgentProcess(t *testing.T) {
 		t.Run(string(kind), func(t *testing.T) {
 			report := filepath.Join(t.TempDir(), "report.json")
 			settings := loaded([]settingsdomain.ProviderConfig{reportingProvider(kind, report)}, map[string]settingsdomain.AgentConfig{"worker": {ProviderID: 1, Enabled: true}})
-			resolved, err := agent.NewResolver(settings).Resolve(t.Context(), "worker")
+			resolved, err := agent.NewResolver(settings, nil).Resolve(t.Context(), "worker")
 			if err != nil {
 				t.Fatal(err)
 			}
