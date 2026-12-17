@@ -119,17 +119,17 @@ Stopping a studio session SHALL cancel its turn, close the session, revoke its r
 
 ### Requirement: Studio limits
 
-The system SHALL allow at most 2 running studio sessions across all studios, windows included, and at most 1 running worker per studio. Assigning or spawning beyond a limit SHALL be refused, naming the limit, and SHALL NOT be queued. A studio session that runs for 60 minutes SHALL be stopped by the system with status `failed` and an event summary `逾時`; a worker that times out SHALL be reported to its window.
+The system SHALL allow at most 3 running studio sessions across all studios, windows included, and at most 2 running workers per studio. Assigning or spawning beyond a limit SHALL be refused, naming the limit, and SHALL NOT be queued. A studio session that runs for 60 minutes SHALL be stopped by the system with status `failed` and an event summary `逾時`; a worker that times out SHALL be reported to its window.
 
-#### Scenario: Third session is refused
+#### Scenario: Fourth session is refused
 
-- **GIVEN** a window and a worker of `ST-1` are running
+- **GIVEN** a window and two workers of `ST-1` are running
 - **WHEN** the owner assigns a task to studio `ST-2`
 - **THEN** the request fails with 409 naming the session limit
 
-#### Scenario: Second worker is refused
+#### Scenario: Third worker is refused
 
-- **GIVEN** the window of `ST-1` has one running worker
+- **GIVEN** the window of `ST-1` has two running workers
 - **WHEN** the window calls `studio_spawn`
 - **THEN** the call fails with an error naming the worker limit
 

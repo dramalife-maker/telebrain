@@ -20,7 +20,7 @@
 ## 3. 停止、上限與清理
 
 - [ ] 3.1 [after: 2.2] 落實「Owner stops a studio session」：停止 API、取消、關閉、撤銷 token、通知窗口。驗證：服務測試。
-- [ ] 3.2 [after: 2.3] 落實「Studio limits」：全部 2 個 session、每工作室 1 個 worker、60 分鐘逾時。驗證：第三個被拒、第二個 worker 被拒、逾時處理的測試（假時鐘）。
+- [ ] 3.2 [after: 2.3] 落實「Studio limits」：全部 3 個 session、每工作室 2 個 worker、60 分鐘逾時。驗證：第四個 session 被拒、第三個 worker 被拒、逾時處理的測試（假時鐘）。
 - [ ] 3.3 [after: 1.2] 落實「Studio events are kept for 90 days」。驗證：清理測試。
 - [ ] 3.4 [after: 0.1, 2.1] 落實「Studio turns are recorded as usage」：RunKind `studio_window`、`studio_worker`、`studio_result` 帶工作室 id 與名稱；用量頁顯示用途名稱。驗證：`ai_runs` 寫入測試。
 
@@ -33,7 +33,7 @@
 
 - [ ] 5.1 [after: 2.5, 3.2] 契約測試（假 agent）：指派 → 窗口 spawn → worker done → 窗口 report → 資料庫有回報、home session 收到一則不可信區塊。
 - [ ] 5.2 [after: 3.1] 契約測試：停止後 session 被取消、token 失效、事件 `stopped`。
-- [ ] 5.3 [after: 3.2] 契約測試：第三個 session 被上限擋下。
+- [ ] 5.3 [after: 3.2] 契約測試：第四個 session 被上限擋下。
 - [ ] 5.4 [after: 4.2] 新檔 `docs/subsystems/studios.md` 與 `AGENTS.md` 表格一列；`CHANGELOG.md` `[Unreleased]` 白話說明。
 - [ ] 5.5 [after: 5.4] `make test`、`make linter` 全綠；Windows 上跑契約測試。
 - [ ] 5.6 [after: 5.5] 擁有者實際跑一次：讓工作室整理某個專案的 TODO 清單，看回報在 500 字內、控制台狀態跟著變。

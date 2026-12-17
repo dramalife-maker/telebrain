@@ -63,9 +63,9 @@ Non-Goals：見 proposal。
 
 ### 上限
 
-- 全部工作室同時執行中的 session（含窗口）最多 2 個；每個工作室同時最多 1 個 worker；單一 session 最長 60 分鐘。
+- 全部工作室同時執行中的 session（含窗口）最多 3 個；每個工作室同時最多 2 個 worker；單一 session 最長 60 分鐘。
 - 指派與 `studio_spawn` 前檢查，超過就拒絕（API 回 409、工具回錯誤），不排隊。
-- 數值寫成 `domain/studio` 的常數；第二步改成設定（每工作室 2 個 worker、全部 3 個 session）。
+- 數值寫成 `domain/studio` 的常數；第二步再看要不要改成設定。
 
 ### 控制台
 
@@ -77,5 +77,5 @@ Non-Goals：見 proposal。
 ## Risks / Trade-offs
 
 - claude-code 是否從 `Cwd` 載入 `.claude/skills` 還沒實測；沒有的話改用 `SystemPrompt` 指出 skill 位置。
-- 全部 2 個 session 的上限讓兩個工作室不能同時各開一個 worker；第一步只有一個工作室在用，第二步放寬到 3。
+- 全部 3 個 session 的上限下，一個工作室開滿 2 個 worker 時，其他工作室不能再指派；超過就拒絕，不排隊。
 - 回報送進 home session 會跟擁有者的對話搶同一個大腦回合；沿用 followup 結果的排隊方式。

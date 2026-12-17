@@ -13,7 +13,7 @@
 5. 對話紀錄原文存 7 天，摘要、事件與回報存 90 天（對話紀錄表在第二步）。
 6. 「需要你決定」的回報只交給協調者，由協調者在主對話問；控制台亮徽章；不直接推 Telegram。
 7. 工作室可以在自己的資料夾工作，也可以指定一個標為可寫的專案（指定專案在第二步）。
-8. 上限：每個工作室 2 個 worker、全部 3 個 session、單一 session 60 分鐘、每日 token 先只提醒（第一步只做全部 2 個 session 與 60 分鐘）。
+8. 上限：每個工作室 2 個 worker、全部 3 個 session、單一 session 60 分鐘、每日 token 先只提醒（第一步就照這些數字做；每日 token 提醒在第二步）。
 
 ## What Changes
 
@@ -26,7 +26,7 @@
 - 事件推送：worker 回合開始與結束時 Go 自動寫 started、done／failed；worker 的事件摘要包成不可信區塊，排隊送進窗口當下一個回合。
 - 回報：窗口的回報照字數限制驗證，存成事件，用跟 followup 結果一樣的不可信區塊交給協調者；「需要你決定」為是時，協調者在主對話問擁有者，控制台的工作室列亮徽章。
 - 停止：每張 session 卡片的「停止」只走 Go：取消回合、關閉 session、撤銷 run token、寫 stopped 事件；停 worker 時告訴窗口，停窗口時連它的 worker 一起停。
-- 上限（Go 檢查，AI 改不動）：每個工作室最多 1 個 worker、全部工作室同時最多 2 個 session（含窗口）、單一 session 60 分鐘逾時自動取消並寫 failed。
+- 上限（Go 檢查，AI 改不動）：每個工作室最多 2 個 worker、全部工作室同時最多 3 個 session（含窗口）、單一 session 60 分鐘逾時自動取消並寫 failed。
 - 權限：窗口與 worker 沒有 `send_message` 或任何對外動作的工具，受 HomeGate／無人值守閘門管。
 - 用量：`ai_runs` 多三種 RunKind：`studio_window`、`studio_worker`、`studio_result`（協調者讀回報的回合），帶工作室 id（依賴 PR #19）。
 - 控制台：頂端導覽在「用量」與「設定」之間多一個「工作室」分頁：工作室清單、每個 session 的狀態與最後事件、回報歷史、「停止」按鈕；狀態用 SSE topic `studios` 即時更新。
@@ -37,7 +37,7 @@
 - 協調者的 `studio_assign` 工具（第一步只從控制台指派）。
 - 指定可寫專案當工作位置（決定 7，第二步）。
 - `studio_reports` 獨立成表、`studio_threads`／`studio_messages` 對話紀錄表（決定 5，第二步）。
-- 每個工作室 2 個 worker、全部 3 個 session、每日 token 提醒（決定 8 的完整上限，第二步）。
+- 每日 token 提醒（決定 8，第二步）。
 - claude-code 以外的 agent。
 - Mini App 版本。
 - 收件匣、偵測線、followup 的任何改變。
