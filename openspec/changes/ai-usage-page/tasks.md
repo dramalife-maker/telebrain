@@ -15,12 +15,12 @@
 ## 3. API 與畫面
 
 - [x] 3.1 [after: 1.3] 落實「Usage API」：`application/usage`、`controllers/usage`、`GET /api/usage`。驗證：controller 測試與契約測試（期間、排程拆分、不認得的 range、null token、空格子）。
-- [ ] 3.2 [after: 3.1] 落實「Top navigation bar」與「Usage tool in the control panel」：導覽加 `用量`、`view=usage` 與 `section`、卡片、表格、後端列表、長條圖、空狀態、頁尾說明。驗證：`scripts/test-views.cjs`。
+- [x] 3.2 [after: 3.1] 落實「Top navigation bar」與「Usage tool in the control panel」：導覽加 `用量`、`view=usage` 與 `section`、卡片、表格、後端列表、長條圖、空狀態、頁尾說明。驗證：`scripts/test-views.cjs`。
 
 ## 4. 文件與驗證
 
 - [x] 4.1 [after: 2.4, 2.5, 3.2] `docs/subsystems` 補用量一節（資料表、口徑、清理）；`CHANGELOG.md` `[Unreleased]` 白話說明。
-- [ ] 4.2 [after: 4.1] `make test`、`make linter` 全綠（Linux CI 與 Windows）。
+- [x] 4.2 [after: 4.1] `make test`、`make linter` 全綠（Linux CI 與 Windows）。
 - [ ] 4.3 [after: 4.2] 擁有者實際使用：跑一天後用量頁看得到各排程與主對話；Cursor／Antigravity 若沒回報 token，畫面顯示「未回報」。
 
 ## 5. 合併前修正
@@ -32,3 +32,10 @@
 - [x] 5.5 後端回報負數 token 時該欄當作沒回報，其他欄照存。驗證：`NormalizedUsage` 表格測試。
 - [x] 5.6 [after: 5.1, 5.2, 5.3, 5.4, 5.5] `docs/subsystems/foundation.md` 同步；`make test`、`make linter`、`test-views`、契約測試全綠。
 - [x] 5.7 token 卡片加「其中快取讀取 n」一行（擁有者 2026-12-17 決定）。驗證：「Token card names the cache reads」，含 390px 寬不溢出。
+
+## 6. 上版前小修
+
+- [ ] 6.1 長條圖放不下時預設停在最新那端。驗證：「Chart opens at the newest bucket」，含切換期間與頁面本身不捲動。
+- [ ] 6.2 `usageCount` 進位後滿 1000K 時寫成 1M（999,950 → `1M`）。驗證：邊界值測試。
+- [ ] 6.3 `services/inbox/telegram.go` 的 `settingsdomain` import 移到專案套件那一組。
+- [ ] 6.4 [after: 6.1, 6.2, 6.3] `make test`、`make linter`、`test-views`、`test-mini` 全綠。

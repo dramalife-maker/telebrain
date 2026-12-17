@@ -135,7 +135,7 @@ A usage row SHALL count as reported when `input_tokens` or `output_tokens` is no
 
 ### Requirement: Usage tool in the control panel
 
-The Usage tool (`view=usage`) SHALL show the heading `AI 用量` and a range switch `今天`, `近 7 天`, `近 30 天` stored in the `section` query (`today`, `7d`, `30d`, default `7d`). Below it SHALL show four cards: `呼叫次數` with `失敗 <n> 次`, `token` summing reported rows with `其中快取讀取 <n>` (from `tokens.cache_read`, in the same short form as the total) when it is above zero and, on its own line, `另有 <n> 次未回報` when any row is unreported, `工具呼叫`, and `平均耗時` in seconds with one decimal over successful turns, `—` when there is none; then a `依用途` table with columns for the use, runs, failures, tokens, tool calls and average duration; then a `後端與模型` list with one row per agent and model; then a bar chart of runs per bucket of `series`. A token cell SHALL read `未回報` when `tokens_total` is null, the total followed by `（<n> 次未回報）` when it has a value and `unreported_runs` is above zero, and the total alone otherwise. When the range has no runs it SHALL show `這段期間沒有 AI 呼叫`; when the table has no rows at all it SHALL show `升級後開始記錄，之後的 AI 呼叫會顯示在這裡`. A footnote SHALL read `從 <M/D> 開始記錄，保留 90 天；沒回報 token 的後端不估算。` using `first_recorded_at`. The tool SHALL reload its data when it is shown and when the range changes, and SHALL NOT refresh on its own. While another tool is active the Usage tool SHALL take no space on the page. At 390 px wide the name column of the table SHALL stay readable with the table scrolling inside its frame, and the labels under the bars SHALL NOT overlap. The Mini App SHALL NOT show usage.
+The Usage tool (`view=usage`) SHALL show the heading `AI 用量` and a range switch `今天`, `近 7 天`, `近 30 天` stored in the `section` query (`today`, `7d`, `30d`, default `7d`). Below it SHALL show four cards: `呼叫次數` with `失敗 <n> 次`, `token` summing reported rows with `其中快取讀取 <n>` (from `tokens.cache_read`, in the same short form as the total) when it is above zero and, on its own line, `另有 <n> 次未回報` when any row is unreported, `工具呼叫`, and `平均耗時` in seconds with one decimal over successful turns, `—` when there is none; then a `依用途` table with columns for the use, runs, failures, tokens, tool calls and average duration; then a `後端與模型` list with one row per agent and model; then a bar chart of runs per bucket of `series`. A token cell SHALL read `未回報` when `tokens_total` is null, the total followed by `（<n> 次未回報）` when it has a value and `unreported_runs` is above zero, and the total alone otherwise. When the range has no runs it SHALL show `這段期間沒有 AI 呼叫`; when the table has no rows at all it SHALL show `升級後開始記錄，之後的 AI 呼叫會顯示在這裡`. A footnote SHALL read `從 <M/D> 開始記錄，保留 90 天；沒回報 token 的後端不估算。` using `first_recorded_at`. The tool SHALL reload its data when it is shown and when the range changes, and SHALL NOT refresh on its own. While another tool is active the Usage tool SHALL take no space on the page. At 390 px wide the name column of the table SHALL stay readable with the table scrolling inside its frame, and the labels under the bars SHALL NOT overlap. When the bars do not fit, the chart SHALL scroll inside its frame and SHALL be shown scrolled to the newest bucket, without scrolling the page. The Mini App SHALL NOT show usage.
 
 #### Scenario: Token card names the cache reads
 
@@ -166,6 +166,12 @@ The Usage tool (`view=usage`) SHALL show the heading `AI 用量` and a range swi
 - **GIVEN** the range is `近 30 天` at 390 px wide
 - **WHEN** the chart is shown
 - **THEN** no two visible labels under the bars overlap
+
+#### Scenario: Chart opens at the newest bucket
+
+- **GIVEN** the range is `近 30 天` at 390 px wide
+- **WHEN** the chart is shown, or shown again after switching range
+- **THEN** the last bar is inside the visible part of the chart and the page is at its top
 
 #### Scenario: Switching range
 
