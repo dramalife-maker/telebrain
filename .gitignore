@@ -29,6 +29,7 @@ bash.exe.stackdump
 *.session.tmp
 /webview/
 /agents/
+/studios/
 /coworker/
 telegram_user.session*
 .brain/
