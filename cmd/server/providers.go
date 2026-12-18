@@ -49,6 +49,7 @@ import (
 	selfupdatectrl "telebrain/controllers/selfupdate"
 	setupctrl "telebrain/controllers/setup"
 	statusctrl "telebrain/controllers/status"
+	studioctrl "telebrain/controllers/studio"
 	testticksctrl "telebrain/controllers/testticks"
 	usagectrl "telebrain/controllers/usage"
 	viewsctrl "telebrain/controllers/views"
@@ -64,6 +65,7 @@ import (
 	runtimedomain "telebrain/domain/runtime"
 	scheduledomain "telebrain/domain/schedule"
 	settingsdomain "telebrain/domain/settings"
+	studiodomain "telebrain/domain/studio"
 	tododomain "telebrain/domain/todo"
 	todosyncdomain "telebrain/domain/todosync"
 	userclientdomain "telebrain/domain/userclient"
@@ -226,8 +228,8 @@ func provideChangelogController() *changelogctrl.Controller {
 }
 
 // provideConsoleExtras gathers the controllers of the console routes that stand alone.
-func provideConsoleExtras(followups *followupctrl.Controller, calendar *calendarctrl.Controller, heartbeat *heartbeatctrl.Controller, changelog *changelogctrl.Controller, models *modelsctrl.Controller, brain *brainctrl.Controller, ports *portcheckctrl.Controller, draft *scheduledraftctrl.Controller, setup *setupctrl.Controller, onboarding *onboardingctrl.Controller, feature todosyncdomain.FeatureSwitch, topics *hometopicsctrl.Controller, agents *agenthomectrl.Controller, updates *selfupdatectrl.Controller, mcpClients *mcpclientctrl.Controller, usage *usagectrl.Controller, sendToken SendToken) routers.Extras {
-	return routers.Extras{SendToken: string(sendToken), Followups: followups, Calendar: calendar, Heartbeat: heartbeat, Changelog: changelog, Models: models, Brain: brain, PortCheck: ports, ScheduleDraft: draft, Setup: setup, Onboarding: onboarding, SyncSwitch: feature, HomeTopics: topics, Agents: agents, Updates: updates, MCPClients: mcpClients, Usage: usage}
+func provideConsoleExtras(followups *followupctrl.Controller, calendar *calendarctrl.Controller, heartbeat *heartbeatctrl.Controller, changelog *changelogctrl.Controller, models *modelsctrl.Controller, brain *brainctrl.Controller, ports *portcheckctrl.Controller, draft *scheduledraftctrl.Controller, setup *setupctrl.Controller, onboarding *onboardingctrl.Controller, feature todosyncdomain.FeatureSwitch, topics *hometopicsctrl.Controller, agents *agenthomectrl.Controller, updates *selfupdatectrl.Controller, mcpClients *mcpclientctrl.Controller, usage *usagectrl.Controller, studios *studioctrl.Controller, sendToken SendToken) routers.Extras {
+	return routers.Extras{SendToken: string(sendToken), Followups: followups, Calendar: calendar, Heartbeat: heartbeat, Changelog: changelog, Models: models, Brain: brain, PortCheck: ports, ScheduleDraft: draft, Setup: setup, Onboarding: onboarding, SyncSwitch: feature, HomeTopics: topics, Agents: agents, Updates: updates, MCPClients: mcpClients, Usage: usage, Studios: studios}
 }
 
 // provideUpdates is the update of this build, disabled until the tray enables it; running work holds a restart back.
@@ -601,8 +603,13 @@ func provideListInbox(settings settingsdomain.Repository, candidates inboxdomain
 	return inboxquery.NewListInbox(settings, candidates, state, advice, memories, now).WithAutoCounts(outbound)
 }
 
+// providePublishingStudioRepository is the studio repository that announces the studios topic after its writes.
+func providePublishingStudioRepository(repo *repository.StudioRepository, publisher event.Publisher) *studioservice.PublishingRepository {
+	return studioservice.NewPublishingRepository(repo, publisher)
+}
+
 // provideStudioDependencies gathers what the studio manager runs on.
-func provideStudioDependencies(repo *repository.StudioRepository, resolver domainagent.Resolver, runs *mcp.RunRegistry, files agenthomeservice.Files, catalog modelcatalogdomain.Repository, audit *auditcommand.AddAuditLog, now func() time.Time) studioservice.Dependencies {
+func provideStudioDependencies(repo studiodomain.Repository, resolver domainagent.Resolver, runs *mcp.RunRegistry, files agenthomeservice.Files, catalog modelcatalogdomain.Repository, audit *auditcommand.AddAuditLog, now func() time.Time) studioservice.Dependencies {
 	return studioservice.Dependencies{Repo: repo, Resolver: resolver, Runs: runs, Files: files, Models: studioservice.CatalogModels{Catalog: catalog}, Audit: audit, Now: now}
 }
 

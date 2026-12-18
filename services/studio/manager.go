@@ -5,7 +5,6 @@ package studio
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -21,7 +20,7 @@ import (
 )
 
 // ErrNotRunning is a request made while the manager is not started: before it starts, restart handling is not done.
-var ErrNotRunning = errors.New("工作室尚未就緒")
+var ErrNotRunning = studio.ErrNotRunning
 
 // DefaultTick is how often a started manager checks the time limits and offers the undelivered notices again.
 const DefaultTick = 30 * time.Second
@@ -250,9 +249,29 @@ func (manager *Manager) closeAll() {
 	}
 }
 
-// CreateStudio stores a studio and creates its folder. A folder that cannot be made leaves the studio, and the next
-// assignment makes it again.
+// ModelRefused is a window model or effort the model rules refuse.
+type ModelRefused = studio.ModelRefused
+
+// CreateStudio stores a studio and creates its folder. A window model or effort the model rules refuse is a
+// *ModelRefused and stores nothing. A folder that cannot be made leaves the studio, and the next assignment makes it
+// again.
 func (manager *Manager) CreateStudio(ctx context.Context, draft studio.Draft) (studio.Studio, error) {
+	if manager.deps.Models != nil {
+		cleaned, err := draft.Clean()
+		if err != nil {
+			return studio.Studio{}, err
+		}
+		var model, effort *string
+		if cleaned.WindowModel != "" {
+			model = &cleaned.WindowModel
+		}
+		if cleaned.WindowEffort != "" {
+			effort = &cleaned.WindowEffort
+		}
+		if err := manager.deps.Models.Check(ctx, model, effort); err != nil {
+			return studio.Studio{}, &ModelRefused{Cause: err}
+		}
+	}
 	created, err := manager.deps.Repo.CreateStudio(ctx, draft, manager.now())
 	if err != nil {
 		return studio.Studio{}, err
@@ -312,14 +331,11 @@ func (manager *Manager) Assign(ctx context.Context, studioID int64, taskText str
 // abandon ends a session whose agent could not be opened.
 func (manager *Manager) abandon(row studio.Session, cause error) {
 	ctx := context.WithoutCancel(manager.work())
-	if _, err := manager.deps.Repo.SetStatus(ctx, row.ID, studio.SessionFailed, manager.now()); err != nil {
-		slog.WarnContext(ctx, "could not end a studio session that did not open", "session", row.ID, "error", err)
-	}
-	_, err := manager.deps.Repo.AppendEvent(ctx, studio.Event{
+	_, err := manager.deps.Repo.EndSession(ctx, row.ID, studio.SessionFailed, &studio.Event{
 		StudioID: row.StudioID, SessionID: row.ID, Kind: studio.EventFailed, Summary: oneLine("沒能開起來："+cause.Error(), studio.MaxSummaryChars), CreatedAt: manager.now(),
-	})
+	}, manager.now())
 	if err != nil {
-		slog.WarnContext(ctx, "could not record a studio session that did not open", "session", row.ID, "error", err)
+		slog.WarnContext(ctx, "could not end a studio session that did not open", "session", row.ID, "error", err)
 	}
 }
 
@@ -462,14 +478,15 @@ func (manager *Manager) conclude(session *live, status studio.SessionStatus, eve
 	if abort {
 		_ = session.agent.Cancel(ctx)
 	}
-	changed, err := manager.deps.Repo.SetStatus(ctx, session.row.ID, status, manager.now())
-	if err != nil {
-		slog.WarnContext(ctx, "could not end a studio session", "session", session.row.ID, "error", err)
-	}
-	if event != nil && (changed || err != nil) {
+	if event != nil {
 		event.StudioID, event.SessionID, event.CreatedAt = session.row.StudioID, session.row.ID, manager.now()
-		if _, err := manager.deps.Repo.AppendEvent(ctx, *event); err != nil {
-			slog.WarnContext(ctx, "could not store the last event of a studio session", "session", session.row.ID, "error", err)
+	}
+	changed, err := manager.deps.Repo.EndSession(ctx, session.row.ID, status, event, manager.now())
+	if err != nil {
+		slog.WarnContext(ctx, "could not end a studio session with its last event", "session", session.row.ID, "error", err)
+		changed, err = manager.deps.Repo.SetStatus(ctx, session.row.ID, status, manager.now())
+		if err != nil {
+			slog.WarnContext(ctx, "could not end a studio session", "session", session.row.ID, "error", err)
 		}
 	}
 	_ = session.agent.Close(ctx)

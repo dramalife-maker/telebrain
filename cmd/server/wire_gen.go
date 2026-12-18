@@ -37,6 +37,8 @@ import (
 	query2 "telebrain/application/session/query"
 	"telebrain/application/settings/command"
 	"telebrain/application/settings/query"
+	command16 "telebrain/application/studio/command"
+	query20 "telebrain/application/studio/query"
 	command9 "telebrain/application/todo/command"
 	query8 "telebrain/application/todo/query"
 	command12 "telebrain/application/todosync/command"
@@ -64,6 +66,7 @@ import (
 	"telebrain/controllers/session"
 	"telebrain/controllers/settings"
 	"telebrain/controllers/setup"
+	studio2 "telebrain/controllers/studio"
 	"telebrain/controllers/todo"
 	todosync2 "telebrain/controllers/todosync"
 	"telebrain/controllers/todotype"
@@ -89,7 +92,7 @@ import (
 	schedule2 "telebrain/domain/schedule"
 	session2 "telebrain/domain/session"
 	settings2 "telebrain/domain/settings"
-	studio2 "telebrain/domain/studio"
+	studio3 "telebrain/domain/studio"
 	todo2 "telebrain/domain/todo"
 	todosync3 "telebrain/domain/todosync"
 	usage3 "telebrain/domain/usage"
@@ -404,22 +407,27 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	mcpclientController := mcpclient.NewController(listClients, manageClients)
 	getUsage := query19.NewGetUsage(aiRunRepository)
 	usageController := usage2.NewController(getUsage)
+	studioRepository := repository.NewStudioRepository(db)
+	publishingRepository := providePublishingStudioRepository(studioRepository, hub)
+	listStudios := query20.NewListStudios(publishingRepository)
+	getStudio := query20.NewGetStudio(publishingRepository)
+	studioDependencies := provideStudioDependencies(publishingRepository, resolver, runRegistry, files, modelCatalogRepository, addAuditLog, v)
+	studioService := studio.NewService(studioDependencies)
+	manageStudios := command16.NewManageStudios(studioService, publishingRepository)
+	studioController := studio2.NewController(listStudios, getStudio, manageStudios)
 	sendToken, err := provideSendToken()
 	if err != nil {
 		cleanup2()
 		cleanup()
 		return nil, nil, err
 	}
-	extras := provideConsoleExtras(followupController, calendarController, heartbeatController, changelogController, modelsController, brainController, portcheckController, scheduledraftController, setupController, onboardingController, featureSwitch, hometopicsController, agenthomeController, selfupdateController, mcpclientController, usageController, sendToken)
+	extras := provideConsoleExtras(followupController, calendarController, heartbeatController, changelogController, modelsController, brainController, portcheckController, scheduledraftController, setupController, onboardingController, featureSwitch, hometopicsController, agenthomeController, selfupdateController, mcpclientController, usageController, studioController, sendToken)
 	console := routers.NewConsole(controller, statusController, eventsController, todoController, todotypeController, todosyncController, memoryController, projectController, scheduleController, sessionController, mcpController, viewsController, logsController, userclientController, inboxController, testticksController, extras, state)
 	miniApp := provideMiniApp(console)
 	mcpgatewayService := provideExternalGateway(todoTools, memoryTools, generalTools, mcpClientRepository)
 	coworkerQuestionRepository := repository.NewCoworkerQuestionRepository(db)
 	coworkerSetup := provideCoworkerSetup(coworkerQuestionRepository, runRegistry, deleteSession, addMemory)
-	studioRepository := repository.NewStudioRepository(db)
-	studioDependencies := provideStudioDependencies(studioRepository, resolver, runRegistry, files, modelCatalogRepository, addAuditLog, v)
-	studioService := studio.NewService(studioDependencies)
-	notices := studio.NewNotices(studioRepository)
+	notices := studio.NewNotices(publishingRepository)
 	studioSetup := provideStudioSetup(studioService, notices)
 	supervisorConversation := provideConversation(conversationService, turnLog, topicRecord, coworkerSetup, manageClients, studioSetup)
 	todosyncDependencies := provideTodoSyncDependencies(syncRepository, syncRepository, todoTypeRepository, syncRepository, remote, hub, optionsFetcher, featureSwitch)
@@ -451,7 +459,7 @@ var (
 	)
 
 	// StudioSet provides the studio manager, its notices and the setup the conversation service starts.
-	StudioSet = wire.NewSet(repository.NewStudioRepository, wire.Bind(new(studio2.Repository), new(*repository.StudioRepository)), provideStudioDependencies, studio.NewNotices, studio.NewService, provideStudioSetup)
+	StudioSet = wire.NewSet(repository.NewStudioRepository, providePublishingStudioRepository, wire.Bind(new(studio3.Repository), new(*studio.PublishingRepository)), provideStudioDependencies, studio.NewNotices, studio.NewService, wire.Bind(new(command16.Operator), new(*studio.Service)), provideStudioSetup)
 
 	// MemorySet provides the long-term memory use cases and their controller.
 	MemorySet = wire.NewSet(command3.NewAddMemory, command3.NewUpdateMemory, command3.NewRemoveMemory, query3.NewListVisibleMemories, query3.NewListActiveMemories, wire.Bind(new(brain2.MemoryReader), new(*query3.ListActiveMemories)), query3.NewListAllMemories, query3.NewListMemoryTags, query12.NewGetChatLabels, wire.Bind(new(memory.LabelProvider), new(*query12.GetChatLabels)), repository.NewInboxHabitRepository, repository.NewCoworkerQuestionRepository, wire.Bind(new(memory.HabitChats), new(*repository.InboxHabitRepository)), memory.NewController, provideMemoryCommands)
@@ -524,7 +532,7 @@ var (
 	ConsoleSet = wire.NewSet(
 		provideScheduleDrafter, scheduledraft.NewDraftSchedule, scheduledraft2.NewController, query14.NewGetCalendar, calendar.NewController, provideHeartbeatController,
 		provideChangelogController,
-		provideModelLister, wire.Bind(new(modelcatalog2.CLIReader), new(*agent.ModelLister)), modelcatalog.NewListModels, modelcatalog.NewToggleModel, models.NewController, query15.NewGetBrainInfo, brain.NewController, portcheck.NewController, provideBrainProber, wire.Bind(new(settings2.BrainProbe), new(*agent.Prober)), query.NewListBrainProfiles, query.NewGetBrainHandshake, provideChatDetector, wire.Bind(new(settings2.ChatDetector), new(*telegram.ChatDetector)), query.NewListSetupChats, query.NewGetAssistantName, command.NewUseFreePort, command.NewSaveInboxWatch, provideAutoStartReader, query16.NewGetChecklist, repository.NewDismissalRepository, wire.Bind(new(onboarding3.DismissalRepository), new(*repository.DismissalRepository)), query16.NewGetDismissal, command14.NewDismissChecklist, onboarding.NewController, setup.NewController, query18.NewListClients, provideManageMCPClients, mcpclient.NewController, query19.NewGetUsage, usage2.NewController, provideConsoleExtras,
+		provideModelLister, wire.Bind(new(modelcatalog2.CLIReader), new(*agent.ModelLister)), modelcatalog.NewListModels, modelcatalog.NewToggleModel, models.NewController, query15.NewGetBrainInfo, brain.NewController, portcheck.NewController, provideBrainProber, wire.Bind(new(settings2.BrainProbe), new(*agent.Prober)), query.NewListBrainProfiles, query.NewGetBrainHandshake, provideChatDetector, wire.Bind(new(settings2.ChatDetector), new(*telegram.ChatDetector)), query.NewListSetupChats, query.NewGetAssistantName, command.NewUseFreePort, command.NewSaveInboxWatch, provideAutoStartReader, query16.NewGetChecklist, repository.NewDismissalRepository, wire.Bind(new(onboarding3.DismissalRepository), new(*repository.DismissalRepository)), query16.NewGetDismissal, command14.NewDismissChecklist, onboarding.NewController, setup.NewController, query18.NewListClients, provideManageMCPClients, mcpclient.NewController, query20.NewListStudios, query20.NewGetStudio, command16.NewManageStudios, studio2.NewController, query19.NewGetUsage, usage2.NewController, provideConsoleExtras,
 	)
 
 	// UpdateSet provides the update of the tray build and its API.

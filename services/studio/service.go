@@ -3,6 +3,8 @@ package studio
 import (
 	"context"
 	"sync"
+
+	"telebrain/domain/studio"
 )
 
 // Service starts and stops the manager of the running configuration and hands out the one that runs.
@@ -39,4 +41,31 @@ func (service *Service) Active() (*Manager, bool) {
 	service.mutex.Lock()
 	defer service.mutex.Unlock()
 	return service.active, service.active != nil
+}
+
+// CreateStudio is Manager.CreateStudio of the manager that runs; ErrNotRunning when there is none.
+func (service *Service) CreateStudio(ctx context.Context, draft studio.Draft) (studio.Studio, error) {
+	manager, ok := service.Active()
+	if !ok {
+		return studio.Studio{}, ErrNotRunning
+	}
+	return manager.CreateStudio(ctx, draft)
+}
+
+// Assign is Manager.Assign of the manager that runs; ErrNotRunning when there is none.
+func (service *Service) Assign(ctx context.Context, studioID int64, taskText string) (studio.Session, error) {
+	manager, ok := service.Active()
+	if !ok {
+		return studio.Session{}, ErrNotRunning
+	}
+	return manager.Assign(ctx, studioID, taskText)
+}
+
+// Stop is Manager.Stop of the manager that runs; ErrNotRunning when there is none.
+func (service *Service) Stop(ctx context.Context, sessionID int64) (bool, error) {
+	manager, ok := service.Active()
+	if !ok {
+		return false, ErrNotRunning
+	}
+	return manager.Stop(ctx, sessionID)
 }

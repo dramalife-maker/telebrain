@@ -8,7 +8,7 @@ function isDrilldownViewport() {
 }
 
 function getDrilldownContainer(tool) {
-  if (tool === 'usage') return null;
+  if (tool === 'usage' || tool === 'studios') return null;
   if (tool === 'settings') {
     return document.querySelector('#view-settings .main.list-detail');
   }

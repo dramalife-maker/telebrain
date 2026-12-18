@@ -54,6 +54,7 @@ onLiveEvent('logs', () => {
 });
 onLiveEvent('todos', () => { refreshVisibleTodos(); });
 onLiveEvent('schedules', () => { refreshVisibleSchedules(); });
+onLiveEvent('studios', () => { refreshVisibleStudios(); });
 onLiveEvent('memory', () => { refreshVisibleContext(); });
 onLiveEvent('projects', () => { refreshVisibleContext(); });
 onLiveEvent('sessions', () => { refreshVisibleContext(); });

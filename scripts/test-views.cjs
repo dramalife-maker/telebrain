@@ -96,6 +96,60 @@ async function fillInboxAccount(page) {
   await page.locator('#inbox-setup-phone').fill(' +886900000000 ');
 }
 
+// studiosServer 模擬 /api/studios 與停止、指派、已讀；全部是假資料。state.studios 與 state.details 可以在測試中改，之後送 studios 事件。
+function studiosServer({ studios = [], details = {}, refuse = {}, models } = {}) {
+  const state = { studios, details, refuse, calls: [], reads: 0 };
+  state.routes = async context => {
+    await context.route(url => url.pathname === '/api/models', route => route.fulfill({ json: {
+      ok: true, profile: 'claude-code', notice: null,
+      models: models || [{ id: 'opus', label: 'Opus', source: 'catalog', enabled: true }, { id: 'haiku', label: 'Haiku', source: 'catalog', enabled: false }, { id: 'sonnet', label: 'Sonnet', source: 'catalog', enabled: true }],
+    } }));
+    await context.route(url => url.pathname.startsWith('/api/studio-sessions/'), route => {
+      const request = route.request();
+      state.calls.push([request.method(), new URL(request.url()).pathname, request.postData()]);
+      return route.fulfill({ json: { ok: true, stopped: true } });
+    });
+    await context.route(url => url.pathname.startsWith('/api/studios'), route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      const answer = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+      if (request.method() !== 'GET') state.calls.push([request.method(), url.pathname, request.postData()]);
+      const key = request.method() + ' ' + url.pathname.replace(/\/\d+/g, '/:id');
+      if (state.refuse[key]) return answer({ ok: false, error: state.refuse[key] }, state.refuse[key + ' status'] || 409);
+      if (url.pathname === '/api/studios' && request.method() === 'GET') return answer({ studios: state.studios });
+      if (url.pathname === '/api/studios' && request.method() === 'POST') {
+        const body = JSON.parse(request.postData());
+        const created = { id: state.studios.length + 1, name: body.name, purpose: body.purpose, window_model: body.window_model, window_effort: body.window_effort, state: 'idle', running_sessions: 0, needs_decision: 0, created_at: '2026-12-18T10:00:00+08:00' };
+        state.studios = [...state.studios, created];
+        state.details[created.id] = { studio: created, sessions: [], reports: [] };
+        return answer({ ok: true, studio: created });
+      }
+      const id = Number(url.pathname.split('/')[3]);
+      if (/\/reports\/\d+\/read$/.test(url.pathname)) {
+        state.reads++;
+        for (const report of state.details[id].reports) if (report.id === Number(url.pathname.split('/')[5])) report.read_at = '2026-12-18T10:30:00+08:00';
+        state.details[id].studio.needs_decision = state.details[id].reports.filter(report => report.needs_decision && !report.read_at).length;
+        state.studios = state.studios.map(row => row.id === id ? { ...row, needs_decision: state.details[id].studio.needs_decision } : row);
+        return answer({ ok: true });
+      }
+      if (url.pathname.endsWith('/assign')) return answer({ ok: true, session_id: 9 });
+      return state.details[id] ? answer(state.details[id]) : answer({ ok: false, error: '找不到這個工作室或 session' }, 404);
+    });
+  };
+  return state;
+}
+
+// studioRow 與 studioSession 是 API 回傳的欄位，帶預設值。
+const studioRow = (id, name, extra = {}) => ({ id, name, purpose: '整理專案 TODO', window_model: 'opus', window_effort: 'high', state: 'idle', running_sessions: 0, needs_decision: 0, created_at: '2026-12-18T09:00:00+08:00', ...extra });
+const studioSession = (id, role, status, extra = {}) => ({
+  id, role, parent_id: role === 'worker' ? 1 : null, task: role === 'window' ? '整理專案 TODO' : '掃描專案', model: 'opus', effort: 'high', status,
+  running: !['done', 'failed', 'stopped'].includes(status), started_at: '2026-12-18T09:30:00+08:00', ended_at: null,
+  last_event: { kind: 'progress', summary: '掃描到一半', at: '2026-12-18T09:40:00+08:00' }, ...extra,
+});
+const studioReport = (id, extra = {}) => ({
+  id, session_id: 1, conclusion: '整理完了', needs_decision: false, read_at: null, created_at: '2026-12-18T09:50:00+08:00',
+  report: { conclusion: '整理完了', summary: '掃描了專案並列出 3 筆待辦', blocker: '', needs_decision: false, evidence: ['T-1', 'T-2'] }, ...extra,
+});
 // settleLayout 等改變寬度後的事件處理與重排完成。
 const settleLayout = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 // expectCall 等 done 成立：頁面送出的請求是非同步的。
@@ -2257,7 +2311,7 @@ async function check(name, body) {
     await check('icon buttons: the shell draws top bar, back and close actions from the set', async () => {
       const { context, page } = await fixture(browser);
       const items = await page.locator('nav.tools button').evaluateAll(nodes => nodes.map(node => [node.textContent.trim(), node.querySelector('svg.icon use')?.getAttribute('href')]));
-      assert.deepEqual(items, [['總覽', '#i-home'], ['行事曆', '#i-calendar'], ['收件匣', '#i-inbox'], ['自動化', '#i-clock'], ['情境', '#i-folder'], ['用量', '#i-chart'], ['設定', '#i-gear']]);
+      assert.deepEqual(items, [['總覽', '#i-home'], ['行事曆', '#i-calendar'], ['收件匣', '#i-inbox'], ['自動化', '#i-clock'], ['情境', '#i-folder'], ['用量', '#i-chart'], ['工作室', '#i-studio'], ['設定', '#i-gear']]);
       const described = selector => page.locator(selector).evaluateAll(nodes => nodes.map(node => [node.textContent.trim(), node.getAttribute('aria-label'), node.dataset.tip, node.querySelector('svg.icon use')?.getAttribute('href')]));
       const backShape = name => ['', name, name, '#i-chevron-left'];
       assert.deepEqual(await described('.drill-back'), ['收件匣', '情境', '排程', '自動化', '自動化', '自動化', '設定'].map(backShape));
@@ -7272,7 +7326,7 @@ async function check(name, body) {
 
     await check('top navigation labels the data tool as context', async () => {
       const { context, page } = await fixture(browser);
-      assert.deepEqual(await page.locator('nav.tools [data-tool]').allInnerTexts(), ['總覽', '行事曆', '收件匣', '自動化', '情境', '用量', '設定']);
+      assert.deepEqual(await page.locator('nav.tools [data-tool]').allInnerTexts(), ['總覽', '行事曆', '收件匣', '自動化', '情境', '用量', '工作室', '設定']);
       await context.close();
     });
 
@@ -7540,6 +7594,231 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: control-console-shell / Studios sits between Usage and Settings
+    // spectra-scenario: control-console-shell / Studios tool is restored from the URL
+    // spectra-scenario: studios / Status follows events
+    await check('studios tool: restored from the URL, cards follow the events without a reload', async () => {
+      const server = studiosServer({
+        studios: [studioRow(1, '整理'), studioRow(2, '研究', { state: 'working', running_sessions: 2 })],
+        details: {
+          1: { studio: studioRow(1, '整理'), sessions: [], reports: [] },
+          2: {
+            studio: studioRow(2, '研究', { state: 'working', running_sessions: 2 }),
+            sessions: [studioSession(1, 'window', 'idle', { task: '研究競品' }), studioSession(2, 'worker', 'running', { task: '蒐集資料' })],
+            reports: [],
+          },
+        },
+      });
+      const { context, page, errors } = await fixture(browser);
+      await server.routes(context);
+      await page.goto('http://telebrain.test/?view=studios&section=W-2');
+      await page.locator('#studio-sessions .studio-session').first().waitFor();
+      assert.deepEqual(await page.locator('nav.tools [data-tool]').allInnerTexts(), ['總覽', '行事曆', '收件匣', '自動化', '情境', '用量', '工作室', '設定']);
+      assert.equal(await page.locator('nav.tools [data-tool="studios"]').getAttribute('aria-current'), 'page');
+      assert.equal(await page.locator('#studios-items [aria-current="true"]').innerText().then(text => text.replace(/\s+/g, ' ')), 'W-2 研究 工作中 執行中 2 個');
+      assert.equal(await page.locator('#studio-title').textContent(), 'W-2 研究');
+      assert.deepEqual(await page.locator('#studio-sessions .studio-session').evaluateAll(nodes => nodes.map(node => [node.dataset.role, node.dataset.status, node.querySelector('.studio-session-task').textContent, node.querySelector('.studio-session-last').textContent])), [
+        ['window', 'idle', '研究競品', '進度：掃描到一半'],
+        ['worker', 'running', '蒐集資料', '進度：掃描到一半'],
+      ]);
+      assert.equal(await page.locator('#studio-sessions .studio-session[data-role="worker"] .studio-session-elapsed').getAttribute('data-running'), 'true');
+
+      server.details[2].sessions[1] = studioSession(2, 'worker', 'done', { ended_at: '2026-12-18T09:55:00+08:00', last_event: { kind: 'done', summary: '蒐集完成', at: '2026-12-18T09:55:00+08:00' } });
+      server.details[2].studio.running_sessions = 1;
+      server.studios[1] = { ...server.studios[1], running_sessions: 1 };
+      await page.evaluate(() => window.__tbEventSource._emit('studios', '{}'));
+      await page.waitForFunction(() => document.querySelector('#studio-sessions [data-role="worker"]')?.dataset.status === 'done');
+      assert.equal(await page.locator('#studio-sessions [data-role="worker"] .studio-session-last').textContent(), '完成：蒐集完成');
+      assert.equal(await page.locator('#studio-sessions [data-role="worker"] .studio-stop').count(), 0, 'an ended worker offers no stop');
+      assert.equal(await page.locator('#studios-items [aria-current="true"] .studio-item-meta').textContent(), '執行中 1 個');
+
+      await page.locator('#studios-items .studio-item', { hasText: '整理' }).click();
+      await page.locator('#studio-title').filter({ hasText: 'W-1 整理' }).waitFor();
+      assert.equal(new URL(page.url()).searchParams.get('section'), 'W-1');
+      assert.equal(await page.locator('#studio-sessions-empty').isVisible(), true);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: studios / Decision badge
+    await check('studios tool: the decision badge stays until the report is opened', async () => {
+      const unread = studioReport(11, { conclusion: '要不要合併？', needs_decision: true, report: { conclusion: '要不要合併？', summary: '兩份清單重複', blocker: '不知道留哪份', needs_decision: true, evidence: [] } });
+      const server = studiosServer({
+        studios: [studioRow(1, '整理', { needs_decision: 1 }), studioRow(2, '研究')],
+        details: { 1: { studio: studioRow(1, '整理', { needs_decision: 1 }), sessions: [], reports: [unread, studioReport(10, { read_at: '2026-12-18T09:51:00+08:00' })] }, 2: { studio: studioRow(2, '研究'), sessions: [], reports: [] } },
+      });
+      const { context, page, errors } = await fixture(browser);
+      await server.routes(context);
+      await page.goto('http://telebrain.test/?view=studios&section=W-1');
+      await page.locator('#studio-reports .studio-report').first().waitFor();
+      assert.equal(await page.locator('#studios-items .studio-badge').count(), 1);
+      assert.equal(await page.locator('#studios-items .studio-item', { hasText: '整理' }).locator('.studio-badge').textContent(), '需要你決定');
+      assert.deepEqual(await page.locator('#studio-reports .studio-report').evaluateAll(nodes => nodes.map(node => [node.dataset.read, node.querySelector('.studio-badge')?.textContent || ''])), [['false', '需要你決定（未讀）'], ['true', '']]);
+      assert.equal(server.reads, 0, 'listing reports marks nothing read');
+
+      await page.locator('#studio-reports .studio-report summary').first().click();
+      await page.waitForFunction(() => document.querySelectorAll('#studios-items .studio-badge').length === 0);
+      assert.equal(server.reads, 1);
+      assert.deepEqual(server.calls.map(call => [call[0], call[1]]), [['POST', '/api/studios/1/reports/11/read']]);
+      assert.equal(await page.locator('#studio-reports .studio-report').first().evaluate(node => node.open), true, 'the opened report stays open after the refresh');
+      assert.equal(await page.locator('#studio-reports .studio-report-body').first().innerText().then(text => text.replace(/\s+/g, ' ')), '摘要：兩份清單重複 卡在哪：不知道留哪份 需要你決定：是，請在主對話回覆它。');
+      assert.equal(await page.locator('#studio-reports .studio-report').first().locator('.studio-badge').textContent(), '需要你決定');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: studios / Second assignment while a window runs
+    await check('studios tool: assigning, the running window, and refusals the owner can read', async () => {
+      const server = studiosServer({
+        studios: [studioRow(1, '整理')],
+        details: { 1: { studio: studioRow(1, '整理'), sessions: [], reports: [] } },
+        refuse: { 'POST /api/studios/:id/assign': '已達 session 上限：全部工作室同時最多 3 個（窗口也算），等一個結束再指派' },
+      });
+      const { context, page, errors } = await fixture(browser);
+      await server.routes(context);
+      await page.goto('http://telebrain.test/?view=studios');
+      await page.locator('#studio-body').waitFor();
+      assert.equal(new URL(page.url()).searchParams.get('section'), 'W-1', 'the first studio is selected and written to the URL');
+      await page.locator('#studio-assign-submit').click();
+      assert.equal(await page.locator('#studio-assign-error').textContent(), '請寫下要交給工作室的任務。');
+      assert.deepEqual(server.calls, []);
+
+      await page.locator('#studio-task').fill('  整理專案 TODO  ');
+      await page.locator('#studio-assign-submit').click();
+      await page.locator('#studio-assign-error').filter({ hasText: '已達 session 上限' }).waitFor();
+      assert.equal(await page.locator('#studio-task').inputValue(), '  整理專案 TODO  ', 'a refused task stays in the box');
+      assert.deepEqual(JSON.parse(server.calls[0][2]), { task: '整理專案 TODO' });
+
+      delete server.refuse['POST /api/studios/:id/assign'];
+      await page.locator('#studio-assign-submit').click();
+      await page.waitForFunction(() => document.getElementById('studio-task').value === '');
+      assert.equal(await page.locator('#studio-assign-error').isVisible(), false);
+
+      server.details[1] = { studio: studioRow(1, '整理', { state: 'working', running_sessions: 1 }), sessions: [studioSession(1, 'window', 'running')], reports: [] };
+      server.studios = [studioRow(1, '整理', { state: 'working', running_sessions: 1 })];
+      await page.locator('#studio-task').fill('下一個任務');
+      await page.evaluate(() => window.__tbEventSource._emit('studios', '{}'));
+      await page.waitForFunction(() => document.getElementById('studio-assign-submit').disabled);
+      assert.equal(await page.locator('#studio-assign-hint').textContent(), '這個工作室已有任務在跑；等它結束或先停止它。');
+      assert.equal(await page.locator('#studio-task').inputValue(), '下一個任務', 'a refresh keeps what the owner is typing');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: studios / Stop a worker
+    await check('studios tool: stopping asks first and stops the chosen session', async () => {
+      const running = { studio: studioRow(1, '整理', { state: 'working', running_sessions: 2 }), sessions: [studioSession(1, 'window', 'idle'), studioSession(2, 'worker', 'running')], reports: [] };
+      const server = studiosServer({ studios: [running.studio], details: { 1: running } });
+      const { context, page, errors } = await fixture(browser);
+      await server.routes(context);
+      await page.goto('http://telebrain.test/?view=studios&section=W-1');
+      await page.locator('#studio-sessions .studio-stop').first().waitFor();
+      assert.equal(await page.locator('#studio-sessions .studio-stop').count(), 2);
+      const stopButton = page.locator('#studio-sessions [data-role="worker"] .studio-stop');
+      assert.equal(await stopButton.evaluate(node => node.classList.contains('btn-icon-text') && node.querySelector('use').getAttribute('href') === '#i-stop'), true, 'the stop button is an icon button');
+
+      await stopButton.click();
+      await page.locator('#settings-apply-dialog').waitFor();
+      assert.equal(await page.locator('#settings-apply-title').textContent(), '停止這個 worker？');
+      await page.locator('#cancel-settings-apply').click();
+      assert.deepEqual(server.calls, [], 'declining sends nothing');
+
+      await stopButton.click();
+      await page.locator('#confirm-settings-apply').click();
+      await expectCall(() => server.calls.length === 1);
+      assert.deepEqual([server.calls[0][0], server.calls[0][1]], ['POST', '/api/studio-sessions/2/stop']);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: studios / Creating a studio makes its folder
+    // spectra-scenario: studios / Duplicate name is refused
+    await check('studios tool: adding a studio offers the enabled models and shows a duplicate refusal', async () => {
+      const server = studiosServer({ studios: [], refuse: { 'POST /api/studios': '已經有同名的工作室' } });
+      const { context, page, errors } = await fixture(browser);
+      await server.routes(context);
+      await page.goto('http://telebrain.test/?view=studios');
+      await page.locator('#studio-empty').waitFor();
+      assert.equal(await page.locator('#studio-empty').textContent(), '還沒有工作室。按「新增工作室」開一個，再把任務交給它。');
+      assert.equal(await page.locator('#studio-new-open use').getAttribute('href'), '#i-plus');
+      await page.locator('#studio-new-open').click();
+      await page.locator('#studio-form-name').waitFor();
+      assert.deepEqual(await page.locator('#studio-form-model option').allInnerTexts(), ['（全域設定）', 'Opus', 'Sonnet']);
+      await page.locator('#studio-form-name').fill('整理');
+      await page.locator('#studio-form-purpose').fill('整理專案 TODO');
+      await page.locator('#studio-form-model').selectOption('sonnet');
+      await page.locator('#studio-form-effort').fill('high');
+      await page.locator('#studio-form-submit').click();
+      await page.locator('#studio-form-error').filter({ hasText: '已經有同名的工作室' }).waitFor();
+      assert.equal(await page.locator('#studio-form-name').inputValue(), '整理', 'the form keeps its input after a refusal');
+
+      delete server.refuse['POST /api/studios'];
+      await page.locator('#studio-form-submit').click();
+      await page.locator('#studio-title').filter({ hasText: 'W-1 整理' }).waitFor();
+      assert.deepEqual(JSON.parse(server.calls.at(-1)[2]), { name: '整理', purpose: '整理專案 TODO', window_model: 'sonnet', window_effort: 'high' });
+      assert.equal(await page.locator('#studio-form').isVisible(), false);
+      assert.equal(new URL(page.url()).searchParams.get('section'), 'W-1');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: studios / Status follows events
+    await check('studios tool: takes no space while another tool is active, and fits 1440 and 390 wide', async () => {
+      const running = {
+        studio: studioRow(1, '整理', { state: 'stuck', running_sessions: 2, needs_decision: 1 }),
+        sessions: [studioSession(1, 'window', 'idle', { task: '整理專案 TODO，把重複的待辦合併，並把過期的標起來給我確認，最後把結果寫成一份很長很長很長的清單報告交回來' }), studioSession(2, 'worker', 'blocked', { last_event: { kind: 'blocked', summary: '需要讀 E:\\workspace\\某個很長很長很長很長的路徑\\README.md 才能繼續', at: '2026-12-18T09:40:00+08:00' } })],
+        reports: [studioReport(11, { conclusion: '要不要合併兩份重複的清單？', needs_decision: true, report: { conclusion: '要不要合併兩份重複的清單？', summary: '兩份清單有 12 筆重複，內容不完全相同', blocker: '不知道留哪一份', needs_decision: true, evidence: ['T-1', 'T-2', 'E:\\workspace\\一個很長很長很長很長的證據路徑\\notes.md'] } }), studioReport(10, { read_at: '2026-12-18T09:51:00+08:00' })],
+      };
+      const server = studiosServer({ studios: [running.studio, studioRow(2, '研究'), studioRow(3, '一個名稱很長很長很長很長很長很長很長的工作室', { state: 'working', running_sessions: 1 })], details: { 1: running } });
+      const { context, page, errors } = await fixture(browser);
+      await server.routes(context);
+      await page.goto('http://telebrain.test/?view=studios&section=W-1');
+      await page.locator('#studio-sessions .studio-session').first().waitFor();
+      await page.locator('#studio-reports .studio-report summary').first().click();
+      await page.waitForFunction(() => document.querySelector('#studio-reports .studio-report').open);
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        await settleLayout(page);
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `the studios tool overflows horizontally at ${width}`);
+        assert(await page.locator('#view-studios').evaluate(node => node.scrollWidth <= node.clientWidth), `the studios view scrolls sideways at ${width}`);
+        await page.screenshot({ path: path.join(output, `studios-decision-${width}.png`), fullPage: true });
+      }
+      await page.setViewportSize({ width: 1280, height: 800 });
+      for (const tool of ['overview', 'calendar', 'inbox', 'schedule', 'data', 'usage', 'settings']) {
+        await page.locator(`nav.tools [data-tool="${tool}"]`).click();
+        await page.locator(`nav.tools [data-tool="${tool}"][aria-current="page"]`).waitFor();
+        assert.equal(await page.locator('#view-studios').isVisible(), false, `the studios tool shows under ${tool}`);
+        assert.equal(await page.locator('#studio-body').isVisible(), false);
+      }
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: studios / Status follows events
+    await check('studios tool: screenshots of the list alone and of a running studio', async () => {
+      const list = studiosServer({ studios: [studioRow(1, '整理'), studioRow(2, '研究')], details: { 1: { studio: studioRow(1, '整理'), sessions: [], reports: [studioReport(10, { read_at: '2026-12-18T09:51:00+08:00' })] }, 2: { studio: studioRow(2, '研究'), sessions: [], reports: [] } } });
+      const first = await fixture(browser);
+      await list.routes(first.context);
+      await first.page.goto('http://telebrain.test/?view=studios&section=W-1');
+      await first.page.locator('#studio-reports .studio-report').first().waitFor();
+      const busy = { studio: studioRow(1, '整理', { state: 'working', running_sessions: 2 }), sessions: [studioSession(1, 'window', 'idle'), studioSession(2, 'worker', 'running')], reports: [] };
+      const second = studiosServer({ studios: [busy.studio], details: { 1: busy } });
+      const other = await fixture(browser);
+      await second.routes(other.context);
+      await other.page.goto('http://telebrain.test/?view=studios&section=W-1');
+      await other.page.locator('#studio-sessions .studio-session').first().waitFor();
+      for (const width of [1440, 390]) {
+        for (const [name, fx] of [['list', first], ['running', other]]) {
+          await fx.page.setViewportSize({ width, height: 900 });
+          await settleLayout(fx.page);
+          assert(await fx.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} overflows at ${width}`);
+          await fx.page.screenshot({ path: path.join(output, `studios-${name}-${width}.png`), fullPage: true });
+        }
+      }
+      assert.deepEqual([...first.errors, ...other.errors], []);
+      await first.context.close();
+      await other.context.close();
+    });
     await check('context list groups overview, global, projects and chats with search', async () => {
       const { context, page, errors } = await openContext(browser, 'memories');
       assert(await contextReady(page), 'context page renders');
@@ -8410,7 +8689,7 @@ async function check(name, body) {
 
     await check('settings remain usable at desktop, tablet and narrow widths', async () => {
       const { context, page, errors } = await fixture(browser);
-      assert.equal(await page.locator('nav.tools [data-tool]').count(), 7);
+      assert.equal(await page.locator('nav.tools [data-tool]').count(), 8);
       assert.equal(await page.locator('#save').isVisible(), false);
       for (const width of [1440, 1024, 390]) {
         await page.setViewportSize({ width, height: 800 });
@@ -8423,7 +8702,7 @@ async function check(name, body) {
         await page.screenshot({ path: path.join(output, `settings-${width}.png`), fullPage: true });
       }
       await page.setViewportSize({ width: 1280, height: 800 });
-      assert.deepEqual(await page.locator('nav.tools [data-tool]').evaluateAll(nodes => nodes.map(e => e.dataset.tool)), ['overview', 'calendar', 'inbox', 'schedule', 'data', 'usage', 'settings']);
+      assert.deepEqual(await page.locator('nav.tools [data-tool]').evaluateAll(nodes => nodes.map(e => e.dataset.tool)), ['overview', 'calendar', 'inbox', 'schedule', 'data', 'usage', 'studios', 'settings']);
       assert.deepEqual(await page.locator('#view-settings [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['ai-overview', 'models', 'agents', 'brain', 'external-ai', 'chat', 'inbox', 'miniapp', 'todo-types', 'system', 'scheduler', 'logs', 'features', 'updates']);
       for (const section of ['ai-overview', 'models', 'agents', 'brain', 'external-ai', 'chat', 'inbox', 'miniapp', 'todo-types', 'system', 'scheduler', 'logs', 'features', 'updates']) {
         await page.locator(`[data-section="${section}"]`).click();
@@ -8973,7 +9252,7 @@ async function check(name, body) {
       await page.locator('#setup-brain-list input:checked').waitFor();
       const tabs = () => page.locator('nav.tools [data-tool]').evaluateAll(buttons => buttons.map(b => [b.disabled, b.title, getComputedStyle(b).opacity]));
       const locked = await tabs();
-      assert.equal(locked.length, 7);
+      assert.equal(locked.length, 8);
       for (const [disabled, title, opacity] of locked) {
         assert.equal(disabled, true);
         assert.equal(title, '完成設定後可用');
@@ -9023,7 +9302,7 @@ async function check(name, body) {
     await check('the top tabs work once the first setup is saved', async () => {
       const { context, page, errors } = await fixture(browser);
       const tabs = await page.locator('nav.tools [data-tool]').evaluateAll(buttons => buttons.map(b => [b.disabled, b.title]));
-      assert.deepEqual(tabs, Array(7).fill([false, '']));
+      assert.deepEqual(tabs, Array(8).fill([false, '']));
       assert.deepEqual(await page.locator('#brain-indicator').evaluate(b => [b.disabled, b.title]), [false, '']);
       await page.locator('[data-tool="calendar"]').click();
       await page.locator('#view-calendar').waitFor();
@@ -14022,7 +14301,7 @@ async function check(name, body) {
       const { context, page } = await fixture(browser, { schedules: [schedule, { ...schedule, id: 2, title: '另一個', paused_at: '2026-11-01 08:00:00' }] });
       await page.goto('http://telebrain.test/?view=schedule');
       await page.locator('#schedule-list-items .schedule-item-btn').first().waitFor();
-      assert.deepEqual(await page.locator('nav.tools [data-tool]').allInnerTexts(), ['總覽', '行事曆', '收件匣', '自動化', '情境', '用量', '設定']);
+      assert.deepEqual(await page.locator('nav.tools [data-tool]').allInnerTexts(), ['總覽', '行事曆', '收件匣', '自動化', '情境', '用量', '工作室', '設定']);
       assert.equal(await page.locator('nav.tools [data-tool="schedule"]').getAttribute('aria-current'), 'page');
       assert.equal(await page.locator('#automation-side [data-automation="schedule"]').getAttribute('aria-current'), 'page');
       assert.equal(await page.locator('#schedule-nav').isVisible(), true);

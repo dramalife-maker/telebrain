@@ -128,6 +128,14 @@ func Test_Events_WorkerTurnEndWritesDoneOrFailed(t *testing.T) {
 		return ended == 3
 	})
 	h.waitFor("the window to hear of all three", func() bool { return len(windowSession.promptTexts()) >= 4 })
+	h.waitFor("the fourth worker to have started", func() bool {
+		for _, worker := range h.workers(studio.ID) {
+			if worker.Task == "寫壞事件" {
+				return len(h.kinds(worker.ID)) >= 1
+			}
+		}
+		return false
+	})
 
 	byTask := map[string][]studiodomain.EventKind{}
 	for _, worker := range h.workers(studio.ID) {

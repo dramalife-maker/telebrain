@@ -396,6 +396,43 @@ func Test_StudioRepository_Prune(t *testing.T) {
 	}
 }
 
+// Feature: 工作室
+//
+//	Scenario: 結束 session 時狀態與最後一筆事件在同一次寫入：沒結束的兩個都寫，已結束的什麼都不寫，事件不合格時 session 照舊
+//	  Given 一個執行中的窗口
+//	  When 用 failed 與事件結束它，再結束一次，再結束另一個窗口但事件不合格
+//	  Then 第一次寫狀態與事件並回 true；第二次回 false 且沒有第二筆事件；不合格的事件回錯誤、窗口仍在執行
+//
+// spectra-scenario: studios / Stop a worker
+func Test_StudioRepository_EndSession_WritesTheStatusAndTheEventTogether(t *testing.T) {
+	ctx, repository := newStudioRepository(t)
+	row := repository.mustStudio(ctx, t, "一")
+	first := repository.mustOpen(ctx, t, window(row.ID))
+	event := studio.Event{StudioID: row.ID, SessionID: first.ID, Kind: studio.EventFailed, Summary: "逾時", Notify: true, CreatedAt: studioNow}
+
+	ended, err := repository.EndSession(ctx, first.ID, studio.SessionFailed, &event, studioNow)
+	again, againErr := repository.EndSession(ctx, first.ID, studio.SessionStopped, &event, studioNow)
+
+	stored, _ := repository.Session(ctx, first.ID)
+	events, _ := repository.Events(ctx, first.ID)
+	if err != nil || !ended || againErr != nil || again || stored.Status != studio.SessionFailed || stored.Running() || len(events) != 1 || events[0].Kind != studio.EventFailed || !events[0].Notify {
+		t.Fatalf("ended %v %v, again %v %v, session %+v, events %+v", ended, err, again, againErr, stored, events)
+	}
+
+	second := repository.mustOpen(ctx, t, window(row.ID))
+	broken := studio.Event{StudioID: row.ID, SessionID: second.ID, Kind: studio.EventFailed, Summary: "", CreatedAt: studioNow}
+	refused, refusedErr := repository.EndSession(ctx, second.ID, studio.SessionFailed, &broken, studioNow)
+	notEnded, notEndedErr := repository.EndSession(ctx, second.ID, studio.SessionRunning, nil, studioNow)
+	left, _ := repository.Session(ctx, second.ID)
+	if refusedErr == nil || refused || notEndedErr == nil || notEnded || !left.Running() {
+		t.Fatalf("refused %v %v, not ended %v %v, session %+v", refused, refusedErr, notEnded, notEndedErr, left)
+	}
+	none, noneErr := repository.EndSession(ctx, second.ID, studio.SessionDone, nil, studioNow)
+	if noneErr != nil || !none {
+		t.Errorf("ending without an event: %v %v", none, noneErr)
+	}
+}
+
 // mustEvent stores a progress event at the time.
 func (repository *StudioRepository) mustEvent(ctx context.Context, t *testing.T, studioID, sessionID int64, at time.Time) {
 	t.Helper()

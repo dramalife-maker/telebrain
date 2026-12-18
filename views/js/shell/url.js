@@ -13,7 +13,7 @@ function resolveView(name, section) {
     session: ['data', 'sessions'], template: ['schedule', null],
   };
   if (Object.hasOwn(legacy, name)) [name, section] = legacy[name];
-  if (!['overview', 'calendar', 'inbox', 'schedule', 'data', 'usage', 'settings'].includes(name)) {
+  if (!['overview', 'calendar', 'inbox', 'schedule', 'data', 'usage', 'studios', 'settings'].includes(name)) {
     name = location.pathname.endsWith('/settings') ? 'settings' : 'overview';
   }
   if (name === 'inbox') {
@@ -22,6 +22,10 @@ function resolveView(name, section) {
   }
   if (name === 'data') return { tool: name, section: resolveDataSection(section) };
   if (name === 'usage') return { tool: name, section: ['today', '7d', '30d'].includes(section) ? section : '7d' };
+  if (name === 'studios') {
+    const match = /^W-(\d+)$/i.exec(String(section || ''));
+    return { tool: name, section: match ? 'W-' + Number(match[1]) : null };
+  }
   if (name === 'schedule') {
     const sec = (section && /^(\d+|followups|sync|heartbeat)$/.test(String(section))) ? String(section) : null;
     return { tool: name, section: sec };
@@ -42,6 +46,7 @@ function writeView() {
   url.searchParams.set('view', activeTool);
   let section = activeTool === 'data' ? dataSection
     : activeTool === 'usage' ? usageRange
+    : activeTool === 'studios' ? (selectedStudioId != null ? 'W-' + selectedStudioId : null)
     : activeTool === 'settings' ? settingsSection
     : (activeTool === 'schedule' && automationSection !== 'schedule' ? automationSection
     : (activeTool === 'schedule' && selectedScheduleId != null ? String(selectedScheduleId)

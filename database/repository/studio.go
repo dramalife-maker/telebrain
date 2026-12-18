@@ -333,6 +333,38 @@ func (repository *StudioRepository) SetStatus(ctx context.Context, id int64, sta
 	return result.RowsAffected == 1, nil
 }
 
+// EndSession implements studio.Repository.
+func (repository *StudioRepository) EndSession(ctx context.Context, id int64, status studio.SessionStatus, last *studio.Event, now time.Time) (bool, error) {
+	if !status.Ended() {
+		return false, fmt.Errorf("end studio session %d: status %q is not an ended one", id, status)
+	}
+	if last != nil {
+		if err := last.Validate(); err != nil {
+			return false, err
+		}
+	}
+	ended := false
+	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Exec(`UPDATE studio_sessions SET status = ?, ended_at = ? WHERE id = ? AND ended_at IS NULL`, string(status), stamp(now), id)
+		if result.Error != nil {
+			return fmt.Errorf("end studio session %d: %w", id, result.Error)
+		}
+		if result.RowsAffected != 1 {
+			return nil
+		}
+		ended = true
+		if last == nil {
+			return nil
+		}
+		_, err := insertEvent(tx, *last)
+		return err
+	})
+	if err != nil {
+		return false, err
+	}
+	return ended, nil
+}
+
 // SetAgentSession implements studio.Repository.
 func (repository *StudioRepository) SetAgentSession(ctx context.Context, id int64, agentSessionID string) error {
 	if err := repository.db.WithContext(ctx).Exec(`UPDATE studio_sessions SET acp_session_id = ? WHERE id = ?`, agentSessionID, id).Error; err != nil {

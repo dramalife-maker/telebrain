@@ -45,7 +45,7 @@ views/
     │   ├── page-state.js # 工具載入中（withToolLoading）、讀取失敗重試（showToolError, clearToolError）與狀態容器管理
     │   ├── status.js   # 系統狀態／大腦／收件匣數字重抓、Uptime 格式化、日誌更新、頂端列新版膠囊（renderUpdatePill、refreshUpdatePill；下載中每秒重抓 /settings/api/update；actOnUpdatePill 按下不跳頁，有新版→下載、ready→重新啟動、下載中不動作，失敗顯示「更新失敗」3 秒；updateRequest 與設定的「更新」區共用）
     │   ├── changelog.js # 版本標示開啟更新紀錄對話框、GET /api/changelog 渲染、localStorage 未讀紅點
-    │   ├── nav.js      # 頂部七個工具切換導覽與快捷跳轉（showTool, data-tool, data-go）
+    │   ├── nav.js      # 頂部八個工具切換導覽與快捷跳轉（showTool, data-tool, data-go）
     │   ├── checklist.js # 「下一步」清單：完成畫面與總覽共用（GET /api/onboarding、onboarding 事件；「不再顯示」以 POST /api/onboarding/dismiss 存在伺服器，只收起總覽的清單）
     │   └── drilldown.js # 640px 以下清單／詳情單欄點進去與返回控制（drilldownOpen, drilldownBack, isDrilldownViewport）
     ├── planning/       # 規劃工具
@@ -74,6 +74,8 @@ views/
     │   └── sessions.js # 依情境篩選的對話紀錄表格與本地時區時間
     ├── usage/          # 用量工具（URL `view=usage`，section 是期間 today｜7d｜30d）
     │   └── usage.js    # GET /api/usage 的四張卡、依用途表格、後端與模型、趨勢長條圖；只在顯示分頁與切換期間時讀，token 沒回報寫「未回報」
+    ├── studios/        # 工作室工具（URL `view=studios`，section 是 W-<n>）
+    │   └── studios.js  # GET /api/studios 的左欄清單與新增表單、GET /api/studios/{id} 的指派框、窗口與 worker 卡片（停止先確認）、回報清單（打開未讀回報送已讀）；收到即時事件 `studios` 重讀，保留輸入中的任務與展開的回報；不顯示 AI 即時輸出；800px 以下單欄、沒有 drill-down
     ├── settings/       # 設定工具
     │   ├── state.js    # 設定工具狀態（dirty 檢查、快照比較、表單變更監聽與未儲存提示）
     │   ├── chat.js     # 設定側欄分類切換（showSection）、聊天分類、允許名單收合列與摘要

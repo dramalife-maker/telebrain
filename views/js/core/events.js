@@ -14,6 +14,7 @@ const LIVE_TOPICS = [
   'brain',
   'logs',
   'onboarding',
+  'studios',
 ];
 
 const liveHandlers = Object.create(null);

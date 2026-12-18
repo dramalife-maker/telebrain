@@ -28,6 +28,7 @@ import (
 	settingsctrl "telebrain/controllers/settings"
 	setupctrl "telebrain/controllers/setup"
 	statusctrl "telebrain/controllers/status"
+	studioctrl "telebrain/controllers/studio"
 	testticksctrl "telebrain/controllers/testticks"
 	todoctrl "telebrain/controllers/todo"
 	todosyncctrl "telebrain/controllers/todosync"
@@ -51,6 +52,7 @@ const (
 	sessionUnavailableMessage        = "服務未就緒，無法瀏覽 session"
 	scheduleUnavailableMessage       = "服務未就緒，無法瀏覽排程"
 	followupsUnavailableMessage      = "服務未就緒，無法讀取進行中工作"
+	studiosUnavailableMessage        = "服務未就緒，無法使用工作室"
 	modelsUnavailableMessage         = "服務未就緒"
 	scheduleUnparsableMessage        = "排程資料格式錯誤"
 	schedulePreviewUnparsableMessage = "請提供 cron 與 is_recurring"
@@ -78,6 +80,7 @@ type Extras struct {
 	Updates       *selfupdatectrl.Controller
 	MCPClients    *mcpclientctrl.Controller
 	Usage         *usagectrl.Controller
+	Studios       *studioctrl.Controller
 }
 
 // Console registers the console, settings and MCP routes.
@@ -266,6 +269,16 @@ func (console *Console) Register(app *fiber.App) {
 		}
 
 		api.Get("/usage", handler.QueryHandler(console.extras.Usage.Get))
+
+		studios := api.Group("/studios", middleware.RequireRunning(console.runtime, studiosUnavailableMessage))
+		{
+			studios.Get("", handler.ResponseHandler(console.extras.Studios.List))
+			studios.Post("", handler.BodyHandler(console.extras.Studios.Create, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+			studios.Get("/:id", handler.ResponseHandler(console.extras.Studios.Get))
+			studios.Post("/:id/assign", handler.BodyHandler(console.extras.Studios.Assign, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+			studios.Post("/:id/reports/:event/read", handler.ResponseHandler(console.extras.Studios.MarkRead))
+		}
+		api.Post("/studio-sessions/:id/stop", middleware.RequireRunning(console.runtime, studiosUnavailableMessage), handler.ResponseHandler(console.extras.Studios.Stop))
 		api.Get("/changelog", handler.ResponseHandler(console.extras.Changelog.Get))
 		api.Get("/brain", handler.ResponseHandler(console.extras.Brain.Get))
 		api.Get("/onboarding", handler.ResponseHandler(console.extras.Onboarding.Get))

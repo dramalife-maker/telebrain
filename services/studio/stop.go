@@ -35,12 +35,9 @@ func (manager *Manager) Stop(ctx context.Context, sessionID int64) (bool, error)
 
 // stopUnlive ends a session the database says runs but this process does not hold.
 func (manager *Manager) stopUnlive(ctx context.Context, row studio.Session) (bool, error) {
-	changed, err := manager.deps.Repo.SetStatus(ctx, row.ID, studio.SessionStopped, manager.now())
-	if err != nil || !changed {
-		return false, err
-	}
-	_, err = manager.deps.Repo.AppendEvent(ctx, studio.Event{StudioID: row.StudioID, SessionID: row.ID, Kind: studio.EventStopped, Summary: "被擁有者停止", CreatedAt: manager.now()})
-	return true, err
+	return manager.deps.Repo.EndSession(ctx, row.ID, studio.SessionStopped, &studio.Event{
+		StudioID: row.StudioID, SessionID: row.ID, Kind: studio.EventStopped, Summary: "被擁有者停止", CreatedAt: manager.now(),
+	}, manager.now())
 }
 
 // CheckTimeouts stops what has run past its limit: a window after studio.WindowTimeout, which stops its workers first and

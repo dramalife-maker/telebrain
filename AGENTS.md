@@ -41,6 +41,7 @@ Project-wide rules for agents working in this repo. What each subsystem does now
 | [inbox-advice.md](docs/subsystems/inbox-advice.md) | 收件匣主動建議、討論與習慣學習 |
 | [coworker.md](docs/subsystems/coworker.md) | 同事群組（實驗功能） |
 | [heartbeat.md](docs/subsystems/heartbeat.md) | 心跳與每日簡報 |
+| [studios.md](docs/subsystems/studios.md) | 工作室：窗口與 worker、回報、停止與上限、控制台分頁 |
 
 ## Keeping these docs
 

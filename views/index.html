@@ -38,6 +38,8 @@
   <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5"/><path d="M4 20h16"/></symbol>
   <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></symbol>
   <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5v14l11-7z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></symbol>
+  <symbol id="i-studio" viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5z"/><path d="m3 13 9 5 9-5"/></symbol>
   <symbol id="i-ask" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/><path d="M10 9.5a2 2 0 1 1 3 1.7c-.7.4-1 .8-1 1.5M12 14.5v.2"/></symbol>
 </svg>
 <div class="shell">
@@ -50,6 +52,7 @@
     <button type="button" data-tool="schedule"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-clock"/></svg>自動化</button>
     <button type="button" data-tool="data"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-folder"/></svg>情境</button>
     <button type="button" data-tool="usage"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chart"/></svg>用量</button>
+    <button type="button" data-tool="studios"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-studio"/></svg>工作室</button>
     <button type="button" data-tool="settings"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-gear"/></svg>設定</button>
     </nav>
     <div class="shell-indicators">
@@ -371,7 +374,61 @@
       </div>
       <p id="usage-footnote" class="usage-footnote" hidden></p>
     </section>
-    <div id="view-settings" data-tool-panel="settings" hidden>
+    <section id="view-studios" class="studios-view" data-tool-panel="studios" hidden>
+      <div id="tool-state-studios" class="tool-state-container"></div>
+      <nav id="studios-nav" class="studios-list" aria-label="工作室">
+        <div class="studios-list-head">
+          <h1>工作室</h1>
+          <button type="button" id="studio-new-open" class="btn-icon-text"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg><span class="btn-label">新增工作室</span></button>
+        </div>
+        <form id="studio-form" class="studio-form" hidden>
+          <label for="studio-form-name">名稱（1–40 字）</label>
+          <input id="studio-form-name" type="text" maxlength="40" autocomplete="off" required>
+          <label for="studio-form-purpose">用途（選填，200 字內）</label>
+          <input id="studio-form-purpose" type="text" maxlength="200" autocomplete="off">
+          <label for="studio-form-model">窗口模型</label>
+          <select id="studio-form-model"><option value="">（全域設定）</option></select>
+          <label for="studio-form-effort">窗口強度（選填，空白用全域設定）</label>
+          <input id="studio-form-effort" type="text" autocomplete="off" placeholder="effort">
+          <p id="studio-form-error" class="field-error" role="alert" hidden></p>
+          <div class="studio-form-actions">
+            <button type="button" id="studio-form-cancel" class="secondary btn-icon-text tone-danger"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-x"/></svg><span class="btn-label">取消</span></button>
+            <button type="submit" id="studio-form-submit" class="btn-icon-text"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg><span class="btn-label">新增</span></button>
+          </div>
+        </form>
+        <ul id="studios-items" class="studios-items"></ul>
+        <p id="studios-empty" class="studios-empty" hidden>還沒有工作室</p>
+      </nav>
+      <div id="studio-detail" class="studio-detail">
+        <p id="studio-empty" class="studios-empty"></p>
+        <div id="studio-body" hidden>
+          <div class="studio-head">
+            <h1 id="studio-title"></h1>
+            <span id="studio-state" class="studio-state"></span>
+          </div>
+          <p id="studio-purpose" class="studio-purpose" hidden></p>
+          <form id="studio-assign" class="studio-assign">
+            <label for="studio-task">指派任務</label>
+            <textarea id="studio-task" rows="3" maxlength="2000" placeholder="寫下要交給這個工作室的任務（2000 字內）"></textarea>
+            <p id="studio-assign-error" class="field-error" role="alert" hidden></p>
+            <div class="studio-assign-actions">
+              <span id="studio-assign-hint" class="studio-hint"></span>
+              <button type="submit" id="studio-assign-submit" class="btn-icon-text"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-send"/></svg><span class="btn-label">指派</span></button>
+            </div>
+          </form>
+          <section class="studio-section" aria-labelledby="studio-sessions-title">
+            <h2 id="studio-sessions-title">窗口與 worker</h2>
+            <ul id="studio-sessions" class="studio-sessions"></ul>
+            <p id="studio-sessions-empty" class="studios-empty" hidden>還沒有指派過任務</p>
+          </section>
+          <section class="studio-section" aria-labelledby="studio-reports-title">
+            <h2 id="studio-reports-title">回報</h2>
+            <ul id="studio-reports" class="studio-reports"></ul>
+            <p id="studio-reports-empty" class="studios-empty" hidden>還沒有回報</p>
+          </section>
+        </div>
+      </div>
+    </section>    <div id="view-settings" data-tool-panel="settings" hidden>
       <div id="tool-state-settings" class="tool-state-container"></div>
   <div class="main list-detail">
   <nav class="side list-detail-list" aria-label="設定分類">
@@ -1448,6 +1505,7 @@
 <script src="/static/js/data/projects.js"></script>
 <script src="/static/js/data/sessions.js"></script>
 <script src="/static/js/usage/usage.js"></script>
+<script src="/static/js/studios/studios.js"></script>
 <script src="/static/js/settings/state.js"></script>
 <script src="/static/js/settings/chat.js"></script>
 <script src="/static/js/settings/home-topics.js"></script>

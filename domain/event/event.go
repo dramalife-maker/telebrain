@@ -19,6 +19,7 @@ const (
 	TopicBrain        Topic = "brain"
 	TopicLogs         Topic = "logs"
 	TopicOnboarding   Topic = "onboarding"
+	TopicStudios      Topic = "studios"
 )
 
 // Publisher announces that data of a topic changed. Commands and the database write observer call it after the

@@ -31,7 +31,16 @@ var (
 	ErrNameTaken = errors.New("已有同名的工作室")
 	// ErrNotFound is a studio or session id nothing has.
 	ErrNotFound = errors.New("找不到工作室或 session")
+	// ErrNotRunning is a request made while the studios are not running.
+	ErrNotRunning = errors.New("工作室尚未就緒")
 )
+
+// ModelRefused is a window model or effort the model rules refuse; the text names the value.
+type ModelRefused struct{ Cause error }
+
+func (refused *ModelRefused) Error() string { return refused.Cause.Error() }
+
+func (refused *ModelRefused) Unwrap() error { return refused.Cause }
 
 // Status is the state of a studio.
 type Status string

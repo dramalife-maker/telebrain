@@ -190,11 +190,20 @@ func Test_Restart_NoAssignmentBeforeRecoveryEnds(t *testing.T) {
 	created := h.newStudio("整理")
 	stopped := make(chan func(), 1)
 	go func() { stopped <- h.manager.Start(h.ctx) }()
-	<-gate.entered
+	select {
+	case <-gate.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the start did not reach the recovery of the last run")
+	}
 
 	_, during := h.manager.Assign(h.ctx, created.ID, "太早")
 	close(gate.release)
-	stop := <-stopped
+	var stop func()
+	select {
+	case stop = <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the start did not return after the recovery was released")
+	}
 	t.Cleanup(stop)
 	_, after := h.manager.Assign(h.ctx, created.ID, "之後")
 

@@ -5,6 +5,7 @@ const TOOL_DISPLAY_NAMES = {
   schedule: '自動化',
   data: '情境',
   usage: '用量',
+  studios: '工作室',
   settings: '設定',
 };
 

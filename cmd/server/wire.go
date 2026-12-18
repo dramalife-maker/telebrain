@@ -41,6 +41,8 @@ import (
 	sessionquery "telebrain/application/session/query"
 	"telebrain/application/settings/command"
 	"telebrain/application/settings/query"
+	studiocommand "telebrain/application/studio/command"
+	studioquery "telebrain/application/studio/query"
 	todocommand "telebrain/application/todo/command"
 	todoquery "telebrain/application/todo/query"
 	todosynccommand "telebrain/application/todosync/command"
@@ -65,6 +67,7 @@ import (
 	sessionctrl "telebrain/controllers/session"
 	settingsctrl "telebrain/controllers/settings"
 	setupctrl "telebrain/controllers/setup"
+	studioctrl "telebrain/controllers/studio"
 	todoctrl "telebrain/controllers/todo"
 	todosyncctrl "telebrain/controllers/todosync"
 	todotypectrl "telebrain/controllers/todotype"
@@ -176,10 +179,12 @@ var (
 	// StudioSet provides the studio manager, its notices and the setup the conversation service starts.
 	StudioSet = wire.NewSet(
 		repository.NewStudioRepository,
-		wire.Bind(new(studiodomain.Repository), new(*repository.StudioRepository)),
+		providePublishingStudioRepository,
+		wire.Bind(new(studiodomain.Repository), new(*studioservice.PublishingRepository)),
 		provideStudioDependencies,
 		studioservice.NewNotices,
 		studioservice.NewService,
+		wire.Bind(new(studiocommand.Operator), new(*studioservice.Service)),
 		provideStudioSetup,
 	)
 
@@ -562,6 +567,10 @@ var (
 		mcpclientquery.NewListClients,
 		provideManageMCPClients,
 		mcpclientctrl.NewController,
+		studioquery.NewListStudios,
+		studioquery.NewGetStudio,
+		studiocommand.NewManageStudios,
+		studioctrl.NewController,
 		usagequery.NewGetUsage,
 		usagectrl.NewController,
 		provideConsoleExtras,

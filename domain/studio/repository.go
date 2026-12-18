@@ -60,6 +60,10 @@ type Repository interface {
 	// SetStatus moves a session that has not ended to status, writing the end time when the status is an ended one;
 	// false for a session that has ended or is not there.
 	SetStatus(ctx context.Context, id int64, status SessionStatus, now time.Time) (bool, error)
+	// EndSession moves a session that has not ended to the ended status and stores its last event (nil for none) in the
+	// same write, so a reader never sees the status without the event; false, and nothing written, for a session that
+	// has ended or is not there. An event that is not valid is an error and leaves the session as it was.
+	EndSession(ctx context.Context, id int64, status SessionStatus, last *Event, now time.Time) (bool, error)
 	// SetAgentSession records the id the agent gave the session.
 	SetAgentSession(ctx context.Context, id int64, agentSessionID string) error
 
