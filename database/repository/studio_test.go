@@ -145,7 +145,7 @@ func Test_StudioRepository_AppendEvent_NeverMovesTheLastEventBack(t *testing.T) 
 //	  When 用 failed 與事件結束它，再結束一次，再結束另一個窗口但事件不合格
 //	  Then 第一次寫狀態與事件並回 true；第二次回 false 且沒有第二筆事件；不合格的事件回錯誤、窗口仍在執行
 //
-// spectra-scenario: studios / Stop a worker
+// spectra-scenario: studios / Stop a task with a sub-worker
 func Test_StudioRepository_EndSession_WritesTheStatusAndTheEventTogether(t *testing.T) {
 	ctx, repository := newStudioRepository(t)
 	row := repository.mustStudio(ctx, t, "一")

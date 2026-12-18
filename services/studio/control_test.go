@@ -5,427 +5,359 @@ import (
 	"errors"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
-	"telebrain/database/repository"
+	"telebrain/domain/agent"
 	studiodomain "telebrain/domain/studio"
-	studioservice "telebrain/services/studio"
 )
 
-// withWorker assigns a task whose window opens one worker and then waits; both turns stay open until cancelled. It
-// returns the studio, the window and the worker once the worker runs.
-func withWorker(h *harness) (studiodomain.Studio, studiodomain.Session, studiodomain.Session) {
+// stoppedEventID is the id of the stopped event of a session, 0 when it has none.
+func (h *harness) stoppedEventID(sessionID int64) int64 {
+	for _, event := range h.events(sessionID) {
+		if event.Kind == studiodomain.EventStopped {
+			return event.ID
+		}
+	}
+	return 0
+}
+
+// sessionByText is the session of a studio whose task text starts with prefix.
+func (h *harness) sessionByText(studioID int64, prefix string) studiodomain.Session {
 	h.t.Helper()
-	spawn := spawnThenWait(h, `{"task":"列出 TODO"}`)
-	var first sync.Once
-	h.useScripts(func(session *fakeSession, ctx context.Context, prompt string) error {
-		opening := false
-		first.Do(func() { opening = true })
-		if opening {
-			return spawn(session, ctx, prompt)
+	for _, row := range h.sessionsOf(studioID) {
+		if strings.HasPrefix(row.TaskText, prefix) {
+			return row
+		}
+	}
+	h.t.Fatalf("no session for %q", prefix)
+	return studiodomain.Session{}
+}
+
+// Feature: 停止任務
+//
+//	Scenario: 停止任務先停子 worker 再停 worker，不經過 AI；任務 stopped、PM 收到通知、排隊的下一件開始；再停一次回 false
+//	  Given 任務一的 worker 開了一個子 worker，兩個都在跑；任務二、三，三在排隊
+//	  When 擁有者停止任務一，再停一次
+//	  Then 子 worker 的 stopped 事件比 worker 的早，兩個都 stopped 並被取消；任務一 stopped、事件「被擁有者停止」；PM 收到停止通知；任務三開始；第二次 false
+//
+// spectra-scenario: studios / Stop a task with a sub-worker
+func Test_Control_StopATaskWithASubWorker(t *testing.T) {
+	h := newHarness(t)
+	h.useScripts(once("開三件", func(session *fakeSession) {
+		for _, task := range []string{"任務一", "任務二", "任務三"} {
+			h.call(session, "studio_task_new", `{"task":"`+task+`"}`)
+		}
+	}), func(session *fakeSession, ctx context.Context, prompt string) error {
+		if strings.HasPrefix(prompt, "任務一") {
+			h.call(session, "studio_spawn", `{"task":"子任務"}`)
 		}
 		return session.hold(ctx, nil)
-	}, nil)
-	created, window := h.assign("整理 TODO")
-	h.waitFor("the worker", func() bool { return len(h.workers(created.ID)) == 1 && h.backend.count() == 2 })
-	h.waitFor("the worker's first turn", func() bool { return len(h.backend.session(2).promptTexts()) == 1 })
-	return created, window, h.workers(created.ID)[0]
-}
-
-// Feature: 停止
-//
-//	Scenario: 停掉 worker：取消回合、關閉 session、撤銷 token、狀態 stopped、寫 stopped 事件；窗口收到「被擁有者停止」的通知；不經過任何 AI
-//	  Given 一個窗口與它的 worker，worker 的回合還在跑
-//	  When 擁有者停止 worker
-//	  Then worker 的回合被取消、session 已關、token 失效、狀態 stopped、只有一個 stopped 事件；窗口收到一則提到停止的 prompt，窗口仍在執行
-//
-// spectra-scenario: studios / Stop a worker
-func Test_Stop_AWorker(t *testing.T) {
-	h := newHarness(t)
-	_, window, worker := withWorker(h)
-	workerSession := h.backend.session(2)
-	token := workerSession.options.MCPServers[0].Token
-
-	stopped, err := h.manager.Stop(h.ctx, worker.ID)
-
-	if err != nil || !stopped {
-		t.Fatalf("stop %v %v", stopped, err)
-	}
-	row := h.session(worker.ID)
-	stoppedEvents := 0
-	for _, kind := range h.kinds(worker.ID) {
-		if kind == studiodomain.EventStopped {
-			stoppedEvents++
-		}
-	}
-	select {
-	case <-workerSession.cancelled:
-	default:
-		t.Error("the turn was not cancelled")
-	}
-	if row.Status != studiodomain.SessionStopped || row.Running() || stoppedEvents != 1 || !workerSession.closed.Load() || h.runs.Known(token) {
-		t.Fatalf("worker %+v, stopped events %d, closed %v", row, stoppedEvents, workerSession.closed.Load())
-	}
-	h.waitFor("the window to be told", func() bool { return len(h.backend.session(1).promptTexts()) >= 2 })
-	if told := h.backend.session(1).promptTexts()[1]; !strings.Contains(told, "停止") || !h.session(window.ID).Running() {
-		t.Errorf("window prompt %q, running %v", told, h.session(window.ID).Running())
-	}
-}
-
-// Feature: 停止
-//
-//	Scenario: 同一個 worker 的兩次停止交錯：只有一個 stopped 事件
-//	  Given 一個 worker，它的 agent 取消動作卡住
-//	  When 第一次停止卡在取消，第二次停止進來，之後取消完成
-//	  Then worker 只有一個 stopped 事件，狀態 stopped
-//
-// spectra-scenario: studios / Stop a worker
-func Test_Stop_TwoStopsOfOneWorkerWriteOneEvent(t *testing.T) {
-	h := newHarness(t)
-	_, _, worker := withWorker(h)
-	workerSession := h.backend.session(2)
-	workerSession.holdCancel = make(chan struct{})
-	first := make(chan bool, 1)
-	go func() {
-		stopped, _ := h.manager.Stop(h.ctx, worker.ID)
-		first <- stopped
-	}()
-	select {
-	case <-workerSession.cancelled:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the first stop did not reach the cancel")
-	}
-
-	second, err := h.manager.Stop(h.ctx, worker.ID)
-	close(workerSession.holdCancel)
-	firstStopped := <-first
-
-	if err != nil {
-		t.Fatalf("second stop: %v", err)
-	}
-	count := 0
-	for _, kind := range h.kinds(worker.ID) {
-		if kind == studiodomain.EventStopped {
-			count++
-		}
-	}
-	if row := h.session(worker.ID); row.Status != studiodomain.SessionStopped || count != 1 || firstStopped == second {
-		t.Fatalf("status %v, stopped events %d, first %v, second %v", row.Status, count, firstStopped, second)
-	}
-}
-
-// Feature: 停止
-//
-//	Scenario: 停掉窗口先停它的 worker：兩個都 stopped，兩把 token 都失效；對已結束的 session 與不存在的 session
-//	  Given 一個窗口與它的 worker
-//	  When 擁有者停止窗口，再停一次，再停一個不存在的
-//	  Then 兩個 session 都是 stopped、token 都失效、各一個 stopped 事件；第二次回 false 沒有錯誤；不存在的回 ErrNotFound；之後同一個工作室可以再指派
-//
-// spectra-scenario: studios / Stop a window
-func Test_Stop_AWindowStopsItsWorkersFirst(t *testing.T) {
-	h := newHarness(t)
-	studio, window, worker := withWorker(h)
-	windowToken := h.backend.session(1).options.MCPServers[0].Token
-	workerToken := h.backend.session(2).options.MCPServers[0].Token
-
-	first, firstErr := h.manager.Stop(h.ctx, window.ID)
-	again, againErr := h.manager.Stop(h.ctx, window.ID)
-	_, missing := h.manager.Stop(h.ctx, 999)
-
-	if !first || firstErr != nil || again || againErr != nil || !errors.Is(missing, studiodomain.ErrNotFound) {
-		t.Fatalf("stop %v %v, again %v %v, missing %v", first, firstErr, again, againErr, missing)
-	}
-	for _, id := range []int64{window.ID, worker.ID} {
-		row := h.session(id)
-		count := 0
-		for _, kind := range h.kinds(id) {
-			if kind == studiodomain.EventStopped {
-				count++
-			}
-		}
-		if row.Status != studiodomain.SessionStopped || row.Running() || count != 1 {
-			t.Errorf("session %d: %+v, stopped events %d", id, row, count)
-		}
-	}
-	if h.runs.Known(windowToken) || h.runs.Known(workerToken) || len(h.running()) != 0 {
-		t.Error("a token or a session is still alive")
-	}
-	if _, err := h.manager.Assign(h.ctx, studio.ID, "下一個任務"); err != nil {
-		t.Errorf("assignment after the stop: %v", err)
-	}
-}
-
-// recoverGate is a repository whose recovery of the last run waits until release is closed.
-type recoverGate struct {
-	*repository.StudioRepository
-	entered chan struct{}
-	release chan struct{}
-}
-
-func (gate recoverGate) InterruptRunning(ctx context.Context, now time.Time) (int, error) {
-	close(gate.entered)
-	<-gate.release
-	return gate.StudioRepository.InterruptRunning(ctx, now)
-}
-
-// Feature: 重啟
-//
-//	Scenario: 收尾上次執行的 session 之前不收指派
-//	  Given 啟動時收尾上次 session 的步驟還沒完成
-//	  When 這時指派任務，之後收尾完成再指派
-//	  Then 前一次回 ErrNotRunning，之後一次成功
-//
-// spectra-scenario: studios / Window interrupted by a restart
-func Test_Restart_NoAssignmentBeforeRecoveryEnds(t *testing.T) {
-	gate := recoverGate{entered: make(chan struct{}), release: make(chan struct{})}
-	h := newHarness(t, func(options *harnessOptions) {
-		options.unstarted = true
-		options.repo = func(repo *repository.StudioRepository) studiodomain.Repository {
-			gate.StudioRepository = repo
-			return gate
-		}
-	})
+	}, holdTurn)
 	created := h.newStudio("整理")
-	stopped := make(chan func(), 1)
-	go func() { stopped <- h.manager.Start(h.ctx) }()
-	select {
-	case <-gate.entered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the start did not reach the recovery of the last run")
-	}
+	h.say(created.ID, "開三件")
+	worker := h.waitWorker("任務一")
+	sub := h.waitWorker("子任務")
+	h.waitFor("task 3 to queue", func() bool { return h.statusOf(3) == studiodomain.TaskQueued })
+	workerRow, subRow := h.sessionByText(created.ID, "任務一"), h.sessionByText(created.ID, "子任務")
 
-	_, during := h.manager.Assign(h.ctx, created.ID, "太早")
-	close(gate.release)
-	var stop func()
-	select {
-	case stop = <-stopped:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the start did not return after the recovery was released")
-	}
-	t.Cleanup(stop)
-	_, after := h.manager.Assign(h.ctx, created.ID, "之後")
+	stopped, err := h.manager.StopTask(h.ctx, 1)
+	again, againErr := h.manager.StopTask(h.ctx, 1)
+	h.waitWorker("任務三")
+	pm := h.waitRole(rolePM, 1)
+	h.waitPrompt(pm, "擁有者停止了任務 #1")
 
-	if !errors.Is(during, studioservice.ErrNotRunning) || after != nil {
-		t.Fatalf("during recovery %v, after %v", during, after)
+	if !stopped || err != nil || again || againErr != nil {
+		t.Fatalf("stopped %v %v, again %v %v", stopped, err, again, againErr)
+	}
+	subStop, workerStop := h.stoppedEventID(subRow.ID), h.stoppedEventID(workerRow.ID)
+	if subStop == 0 || workerStop == 0 || subStop > workerStop || h.session(subRow.ID).Status != studiodomain.SessionStopped || h.session(workerRow.ID).Status != studiodomain.SessionStopped {
+		t.Fatalf("sub-worker stop %d, worker stop %d, sessions %+v / %+v", subStop, workerStop, h.session(subRow.ID), h.session(workerRow.ID))
+	}
+	if !worker.closed.Load() || !sub.closed.Load() {
+		t.Error("an agent session was not closed")
+	}
+	task := h.task(1)
+	events := h.taskEvents(1)
+	if task.Status != studiodomain.TaskStopped || !slices.ContainsFunc(events, func(event studiodomain.Event) bool { return event.Summary == "被擁有者停止" && event.SessionID == 0 }) {
+		t.Errorf("task %+v, events %+v", task, events)
 	}
 }
 
-// Feature: 上限
+// Feature: 刪除任務
 //
-//	Scenario: 全部工作室同時最多 3 個 session：窗口加兩個 worker 後，另一個工作室的指派被拒並點名 session 上限；沒有開 session，也沒有排隊
-//	  Given 工作室 W-1 的窗口與兩個 worker 在跑
-//	  When 對工作室 W-2 指派
-//	  Then 回 ErrSessionLimit；W-2 沒有 session；結束一個 worker 後指派成功
+//	Scenario: 刪除進行中的任務先停掉它的 session，再刪任務與它的紀錄；PM 對話加一行系統訊息、PM 收到通知；排隊的下一件開始。刪除排隊中的任務不開 worker
+//	  Given 任務一、二在跑，三、四在排隊
+//	  When 擁有者刪除任務四，再刪除任務一
+//	  Then 任務一與四都不見；任務一的 worker 被取消；PM 對話有「任務「任務一」已刪除。」；任務三開始，沒有任務四的 worker
 //
-// spectra-scenario: studios / Fourth session is refused
-func Test_Limits_FourthSessionIsRefused(t *testing.T) {
+// spectra-scenario: studios / Delete a running task
+// spectra-scenario: studios / Delete a queued task
+func Test_Control_DeleteTasks(t *testing.T) {
 	h := newHarness(t)
-	var once bool
-	h.useScripts(func(session *fakeSession, ctx context.Context, prompt string) error {
-		if strings.Contains(prompt, "你是工作室「整理」") && !once {
-			once = true
-			h.call(session, "studio_spawn", `{"task":"一"}`)
-			h.call(session, "studio_spawn", `{"task":"二"}`)
+	h.useScripts(once("開四件", func(session *fakeSession) {
+		for _, task := range []string{"任務一", "任務二", "任務三", "任務四"} {
+			h.call(session, "studio_task_new", `{"task":"`+task+`"}`)
 		}
-		if strings.Contains(prompt, "你是工作室") || strings.Contains(prompt, "[工作室") {
-			return session.hold(ctx, nil)
+	}), holdTurn, nil)
+	created := h.newStudio("整理")
+	h.say(created.ID, "開四件")
+	first := h.waitWorker("任務一")
+	h.waitFor("task 4 to queue", func() bool { return h.statusOf(4) == studiodomain.TaskQueued })
+
+	queuedErr := h.manager.DeleteTask(h.ctx, 4)
+	runningErr := h.manager.DeleteTask(h.ctx, 1)
+	h.waitWorker("任務三")
+	pm := h.waitRole(rolePM, 1)
+	h.waitPrompt(pm, "擁有者刪除了任務 #1「任務一」")
+
+	if queuedErr != nil || runningErr != nil {
+		t.Fatalf("delete queued %v, running %v", queuedErr, runningErr)
+	}
+	if _, err := h.repo.Task(h.ctx, 1); !errors.Is(err, studiodomain.ErrNotFound) {
+		t.Errorf("task 1 %v", err)
+	}
+	if _, err := h.repo.Task(h.ctx, 4); !errors.Is(err, studiodomain.ErrNotFound) {
+		t.Errorf("task 4 %v", err)
+	}
+	if !first.closed.Load() || len(h.tasks(created.ID)) != 2 {
+		t.Errorf("worker closed %v, tasks %+v", first.closed.Load(), h.tasks(created.ID))
+	}
+	if !slices.ContainsFunc(h.messages(created.ID), func(message studiodomain.Message) bool {
+		return message.Role == studiodomain.MessageSystem && message.Body == "任務「任務一」已刪除。"
+	}) {
+		t.Errorf("messages %+v", h.messages(created.ID))
+	}
+	for _, session := range h.withRole(roleWorker) {
+		if strings.HasPrefix(session.promptTexts()[0], "任務四") {
+			t.Error("the deleted queued task started")
+		}
+	}
+}
+
+// Feature: 任務頁
+//
+//	Scenario: 擁有者在任務頁改標題；空白的標題被拒
+//	  Given 一件任務
+//	  When 改成「新標題」，再改成空白
+//	  Then 第一次成功、標題變了；第二次 ErrTitle、標題不變
+//
+// spectra-scenario: studios / Rename from the task page
+func Test_Control_RenameATask(t *testing.T) {
+	h := newHarness(t)
+	h.useScripts(openTask(h, "開任務", `{"task":"整理 TODO","title":"TODO"}`, &answers{}), holdTurn, nil)
+	created := h.newStudio("整理")
+	h.say(created.ID, "開任務")
+	h.waitWorker("整理 TODO")
+
+	renamed, err := h.manager.RenameTask(h.ctx, 1, "  新標題 ")
+	_, blank := h.manager.RenameTask(h.ctx, 1, "  ")
+
+	if err != nil || renamed.Title != "新標題" || !errors.Is(blank, studiodomain.ErrTitle) || h.task(1).Title != "新標題" {
+		t.Fatalf("renamed %+v %v, blank %v, task %+v", renamed, err, blank, h.task(1))
+	}
+}
+
+// Feature: 時限
+//
+//	Scenario: worker 跑滿 60 分鐘（不算等擁有者的時間）就停掉它與它的子 worker，任務 failed「逾時」，PM 收到通知
+//	  Given worker 開了一個子 worker 後問擁有者
+//	  When 等了 120 分鐘才回答，再過 59 分鐘檢查、再過 2 分鐘檢查
+//	  Then 等的時候與 59 分鐘時都沒逾時；61 分鐘時子 worker 先 stopped、worker failed、任務 failed「逾時」、PM 收到通知
+//
+// spectra-scenario: studios / Waiting for the owner does not count
+// spectra-scenario: studios / Worker times out with its sub-worker
+func Test_Control_WorkerTimesOutWithoutTheWait(t *testing.T) {
+	h := newHarness(t)
+	h.useScripts(openTask(h, "開任務", `{"task":"整理 TODO"}`, &answers{}), func(session *fakeSession, ctx context.Context, prompt string) error {
+		if strings.HasPrefix(prompt, "整理 TODO") {
+			h.call(session, "studio_spawn", `{"task":"子任務"}`)
+			h.call(session, "studio_ask", `{"question":"要合併嗎","options":[{"label":"要"},{"label":"不要"}]}`)
+			return nil
 		}
 		return session.hold(ctx, nil)
-	}, nil)
-	first, _ := h.assign("整理 TODO")
-	h.waitFor("two workers", func() bool { return len(h.workers(first.ID)) == 2 })
-	other := h.newStudio("另一個")
+	}, holdTurn)
+	created := h.newStudio("整理")
+	h.say(created.ID, "開任務")
+	h.waitWorker("子任務")
+	h.waitFor("the question", func() bool { return h.statusOf(1) == studiodomain.TaskNeedsYou })
 
-	_, refused := h.manager.Assign(h.ctx, other.ID, "任務")
-
-	if !errors.Is(refused, studiodomain.ErrSessionLimit) || !strings.Contains(refused.Error(), "上限") {
-		t.Fatalf("assignment: %v", refused)
-	}
-	if sessions, _ := h.repo.Sessions(h.ctx, other.ID); len(sessions) != 0 {
-		t.Errorf("sessions of the refused studio: %+v", sessions)
-	}
-	if _, err := h.manager.Stop(h.ctx, h.workers(first.ID)[0].ID); err != nil {
+	h.clock.Advance(120 * time.Minute)
+	h.manager.CheckTimeouts(h.ctx)
+	whileWaiting := h.task(1).Status
+	if _, err := h.manager.Answer(h.ctx, 1, 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.manager.Assign(h.ctx, other.ID, "任務"); err != nil {
-		t.Errorf("assignment after a slot was freed: %v", err)
-	}
-}
-
-// Feature: 逾時
-//
-//	Scenario: worker 跑滿 60 分鐘被停：failed、事件「逾時」、token 失效，窗口收到通知；59 分鐘時不動
-//	  Given 一個窗口與一個 worker，worker 開始的時間可以移動
-//	  When 時間前進 59 分鐘檢查，再前進 1 分鐘檢查
-//	  Then 59 分鐘時兩個都在跑；60 分鐘時 worker failed、事件 failed「逾時」、session 被取消與關閉、token 失效，窗口收到提到逾時的 prompt、仍在跑
-//
-// spectra-scenario: studios / Session times out
-func Test_Timeout_AWorkerAfterSixtyMinutes(t *testing.T) {
-	h := newHarness(t)
-	_, window, worker := withWorker(h)
-	workerSession := h.backend.session(2)
-
 	h.clock.Advance(59 * time.Minute)
 	h.manager.CheckTimeouts(h.ctx)
-	early := h.session(worker.ID).Running()
-	h.clock.Advance(time.Minute)
+	beforeTheLimit := h.task(1).Status
+	h.clock.Advance(2 * time.Minute)
 	h.manager.CheckTimeouts(h.ctx)
+	pm := h.waitRole(rolePM, 1)
+	h.waitPrompt(pm, "逾時")
 
-	row := h.session(worker.ID)
-	events := h.events(worker.ID)
-	last := events[len(events)-1]
-	if !early || row.Status != studiodomain.SessionFailed || row.Running() || last.Kind != studiodomain.EventFailed || last.Summary != "逾時" ||
-		!workerSession.closed.Load() || h.runs.Known(workerSession.options.MCPServers[0].Token) {
-		t.Fatalf("early running %v, worker %+v, last %+v", early, row, last)
+	if whileWaiting != studiodomain.TaskNeedsYou || beforeTheLimit != studiodomain.TaskRunning {
+		t.Fatalf("while waiting %q, at 59 minutes %q", whileWaiting, beforeTheLimit)
 	}
-	h.waitFor("the window to be told", func() bool { return len(h.backend.session(1).promptTexts()) >= 2 })
-	if told := h.backend.session(1).promptTexts()[1]; !strings.Contains(told, "逾時") || !h.session(window.ID).Running() {
-		t.Errorf("window prompt %q", told)
+	worker, sub := h.sessionByText(created.ID, "整理 TODO"), h.sessionByText(created.ID, "子任務")
+	events := h.taskEvents(1)
+	if task := h.task(1); task.Status != studiodomain.TaskFailed || events[len(events)-1].Summary != "逾時" {
+		t.Fatalf("task %+v, events %+v", task, events)
 	}
-}
-
-// Feature: 逾時
-//
-//	Scenario: 窗口 70 分鐘、worker 30 分鐘時兩個都不停；窗口跑滿 120 分鐘先停 worker、自己 failed「逾時」並通知協調者
-//	  Given 窗口 t0 開始，t0+40 分鐘開的 worker
-//	  When 到 t0+70 分鐘檢查，再到 t0+120 分鐘檢查
-//	  Then t0+70 時兩個都在跑；t0+120 時 worker 先 stopped、窗口 failed 事件「逾時」要通知、協調者收到通知、兩把 token 失效
-//
-// spectra-scenario: studios / Window may outlast a late worker
-// spectra-scenario: studios / Session times out
-func Test_Timeout_AWindowAfterTwoHoursStopsItsWorkersFirst(t *testing.T) {
-	h := newHarness(t)
-	var spawn string
-	var once bool
-	h.useScripts(func(session *fakeSession, ctx context.Context, prompt string) error {
-		if strings.Contains(prompt, "你是工作室") && !once {
-			once = true
-			return session.hold(ctx, nil)
-		}
-		_ = spawn
-		return session.hold(ctx, nil)
-	}, nil)
-	studio, window := h.assign("整理 TODO")
-	windowSession := h.waitSession(1)
-	h.clock.Advance(40 * time.Minute)
-	h.call(windowSession, "studio_spawn", `{"task":"晚開的 worker"}`)
-	h.waitFor("the worker", func() bool { return len(h.workers(studio.ID)) == 1 })
-	worker := h.workers(studio.ID)[0]
-
-	h.clock.Advance(30 * time.Minute)
-	h.manager.CheckTimeouts(h.ctx)
-	midway := h.session(window.ID).Running() && h.session(worker.ID).Running()
-	h.clock.Advance(50 * time.Minute)
-	h.manager.CheckTimeouts(h.ctx)
-
-	windowRow, workerRow := h.session(window.ID), h.session(worker.ID)
-	events := h.events(window.ID)
-	last := events[len(events)-1]
-	if !midway || windowRow.Status != studiodomain.SessionFailed || workerRow.Status != studiodomain.SessionStopped || last.Kind != studiodomain.EventFailed || last.Summary != "逾時" || !last.Notify {
-		t.Fatalf("midway %v, window %+v, worker %+v, last %+v", midway, windowRow, workerRow, last)
-	}
-	if h.runs.Known(windowSession.options.MCPServers[0].Token) || h.runs.Known(h.backend.session(2).options.MCPServers[0].Token) || h.notifier.calls.Load() == 0 {
-		t.Error("a token still works or the coordinator was not told")
-	}
-	if !workerRow.EndedAt.Before(*windowRow.EndedAt) && !workerRow.EndedAt.Equal(*windowRow.EndedAt) {
-		t.Errorf("the worker ended at %v, after the window at %v", workerRow.EndedAt, windowRow.EndedAt)
+	if worker.Status != studiodomain.SessionFailed || sub.Status != studiodomain.SessionStopped || h.stoppedEventID(sub.ID) == 0 {
+		t.Errorf("worker %+v, sub-worker %+v", worker, sub)
 	}
 }
 
 // Feature: 重啟
 //
-//	Scenario: 啟動時沒結束的 session 都標 failed 並寫 interrupted「程式重啟」，窗口的那筆要通知協調者；沒送達的回報重送；重跑第二次不再寫事件
-//	  Given 資料庫裡有執行中的窗口與 worker，和一筆沒送達的回報
-//	  When 啟動 manager（再啟動一次）
-//	  Then 兩個 session failed、各有一個 interrupted 事件，只有窗口的要通知；協調者被叫去送出沒送達的事件；第二次啟動沒有新事件
+//	Scenario: 啟動時把上次沒結束的 session 標 failed 並寫 interrupted、進行中的任務 failed；沒送達的回報與打斷的通知交給協調者；排隊的任務照常開始
+//	  Given 資料庫裡有執行中的 PM 與一件任務的 worker、一件排隊的任務，和一筆沒送達的回報
+//	  When 啟動 manager，再 Recover 一次
+//	  Then PM 與 worker failed、各有一個 interrupted；進行中的任務 failed；協調者被叫；排隊的任務沒有被打斷；第二次 Recover 沒有新事件
 //
-// spectra-scenario: studios / Window interrupted by a restart
+// spectra-scenario: studios / Task interrupted by a restart
 // spectra-scenario: studios / Undelivered report is sent after a restart
-func Test_Restart_InterruptsRunningSessions(t *testing.T) {
+func Test_Control_RestartInterruptsRunningSessions(t *testing.T) {
 	h := newHarness(t, func(options *harnessOptions) { options.unstarted = true })
-	created, err := h.repo.CreateStudio(h.ctx, studiodomain.Draft{Name: "整理"}, h.clock.Now())
+	now := h.clock.Now()
+	created, err := h.repo.CreateStudio(h.ctx, studiodomain.Draft{Name: "整理", ProviderID: claudeProviderID}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	limits := studiodomain.Limits{Sessions: 10, WorkersPerStudio: 10}
-	window, _ := h.repo.OpenSession(h.ctx, studiodomain.NewSession{StudioID: created.ID, Role: studiodomain.RolePM, TaskText: "任務"}, limits, h.clock.Now())
-	worker, _ := h.repo.OpenSession(h.ctx, studiodomain.NewSession{StudioID: created.ID, Role: studiodomain.RoleWorker, ParentID: &window.ID, TaskText: "子任務"}, limits, h.clock.Now())
+	pm, _ := h.repo.OpenSession(h.ctx, studiodomain.NewSession{StudioID: created.ID, Role: studiodomain.RolePM, TaskText: "工作室 PM"}, now)
+	running, _ := h.repo.CreateTask(h.ctx, studiodomain.NewTask{StudioID: created.ID, Title: "進行中", TaskText: "進行中的任務"}, pm.ID, now)
+	started, _, err := h.repo.StartNext(h.ctx, created.ID, studiodomain.DefaultLimits, now)
+	if err != nil {
+		t.Fatal(err)
+	}
 	report := `{"conclusion":"舊回報","summary":"x","blocker":"","needs_decision":false,"evidence":[]}`
-	if _, err := h.repo.AppendEvent(h.ctx, studiodomain.Event{StudioID: created.ID, SessionID: window.ID, Kind: studiodomain.EventReport, Summary: "舊回報", ReportJSON: &report, Notify: true, CreatedAt: h.clock.Now()}); err != nil {
+	if _, err := h.repo.AppendEvent(h.ctx, studiodomain.Event{StudioID: created.ID, SessionID: pm.ID, Kind: studiodomain.EventReport, Summary: "舊回報", ReportJSON: &report, Notify: true, CreatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
 
-	stop := h.manager.Start(h.ctx)
-	again := h.manager.Recover(h.ctx)
-	t.Cleanup(stop)
-
-	if again != nil {
-		t.Fatal(again)
-	}
-	for id, notify := range map[int64]bool{window.ID: true, worker.ID: false} {
-		row := h.session(id)
-		var interrupted []studiodomain.Event
-		for _, event := range h.events(id) {
-			if event.Kind == studiodomain.EventInterrupted {
-				interrupted = append(interrupted, event)
+	t.Cleanup(h.manager.Start(h.ctx))
+	interruptedEvents := func() int {
+		count := 0
+		for _, id := range []int64{pm.ID, started.Worker.ID} {
+			for _, event := range h.events(id) {
+				if event.Kind == studiodomain.EventInterrupted {
+					count++
+				}
 			}
 		}
-		if row.Status != studiodomain.SessionFailed || row.Running() || len(interrupted) != 1 || interrupted[0].Summary != "程式重啟" || interrupted[0].Notify != notify {
-			t.Errorf("session %d: %+v, interrupted %+v", id, row, interrupted)
+		return count
+	}
+	first := interruptedEvents()
+	again := h.manager.Recover(h.ctx)
+
+	if again != nil || first != 2 || interruptedEvents() != 2 {
+		t.Fatalf("recover again %v, interrupted events %d then %d", again, first, interruptedEvents())
+	}
+	for _, id := range []int64{pm.ID, started.Worker.ID} {
+		if row := h.session(id); row.Status != studiodomain.SessionFailed || row.Running() {
+			t.Errorf("session %d: %+v", id, row)
 		}
+	}
+	if task := h.task(running.ID); task.Status != studiodomain.TaskFailed {
+		t.Errorf("running task %+v", task)
 	}
 	h.waitFor("the coordinator to be asked", func() bool { return h.notifier.calls.Load() > 0 })
 	pending, _ := h.notices.Pending(h.ctx)
-	kinds := []studiodomain.EventKind{}
-	for _, notice := range pending {
-		kinds = append(kinds, notice.Event.Kind)
-	}
-	if !slices.Equal(kinds, []studiodomain.EventKind{studiodomain.EventReport, studiodomain.EventInterrupted}) {
-		t.Errorf("pending notices %v, oldest first", kinds)
+	if len(pending) == 0 || pending[0].Event.Kind != studiodomain.EventReport {
+		t.Errorf("pending notices %+v", pending)
 	}
 }
 
 // Feature: 清理
 //
-//	Scenario: 每天清理刪 90 天前的事件與結束超過 90 天的 session；窗口要等 worker 刪掉才刪；工作室不刪
-//	  Given 一個 91 天前結束的窗口與它的 worker、一個 10 天前結束的 session
+//	Scenario: 清理先刪 7 天前的 worker 輸出，再刪 90 天前的 PM 對話與事件；工作室不刪
+//	  Given 一件任務的 worker 有 8 天前與 1 天前的輸出，PM 對話有 91 天前與 10 天前的話
 //	  When 清理
-//	  Then 91 天前的事件、worker 與窗口都刪掉，10 天前的留著，工作室還在
+//	  Then 只剩 1 天前的輸出與 10 天前的話，工作室還在
 //
-// spectra-scenario: studios / Old events are removed
-func Test_Prune_RemovesWhatIsOlderThanNinetyDays(t *testing.T) {
+// spectra-scenario: studios / Old output is removed first
+func Test_Control_PruneRemovesOldOutputFirst(t *testing.T) {
 	h := newHarness(t)
 	created := h.newStudio("整理")
-	limits := studiodomain.Limits{Sessions: 10, WorkersPerStudio: 10}
-	old := h.clock.Now().AddDate(0, 0, -91)
-	recent := h.clock.Now().AddDate(0, 0, -10)
-	window, _ := h.repo.OpenSession(h.ctx, studiodomain.NewSession{StudioID: created.ID, Role: studiodomain.RolePM, TaskText: "舊任務"}, limits, old)
-	worker, _ := h.repo.OpenSession(h.ctx, studiodomain.NewSession{StudioID: created.ID, Role: studiodomain.RoleWorker, ParentID: &window.ID, TaskText: "舊子任務"}, limits, old)
-	for _, id := range []int64{worker.ID, window.ID} {
-		if _, err := h.repo.SetStatus(h.ctx, id, studiodomain.SessionDone, old.Add(time.Minute)); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := h.repo.AppendEvent(h.ctx, studiodomain.Event{StudioID: created.ID, SessionID: id, Kind: studiodomain.EventDone, Summary: "舊", CreatedAt: old}); err != nil {
+	now := h.clock.Now()
+	pm, _ := h.repo.OpenSession(h.ctx, studiodomain.NewSession{StudioID: created.ID, Role: studiodomain.RolePM, TaskText: "工作室 PM"}, now.AddDate(0, 0, -9))
+	if _, err := h.repo.CreateTask(h.ctx, studiodomain.NewTask{StudioID: created.ID, Title: "TODO", TaskText: "整理 TODO"}, pm.ID, now.AddDate(0, 0, -9)); err != nil {
+		t.Fatal(err)
+	}
+	started, _, err := h.repo.StartNext(h.ctx, created.ID, studiodomain.DefaultLimits, now.AddDate(0, 0, -9))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range []studiodomain.LogEntry{
+		{SessionID: started.Worker.ID, Kind: studiodomain.LogText, Body: "舊輸出", CreatedAt: now.AddDate(0, 0, -8)},
+		{SessionID: started.Worker.ID, Kind: studiodomain.LogText, Body: "新輸出", CreatedAt: now.AddDate(0, 0, -1)},
+	} {
+		if _, err := h.repo.AppendLog(h.ctx, entry); err != nil {
 			t.Fatal(err)
 		}
 	}
-	young, _ := h.repo.OpenSession(h.ctx, studiodomain.NewSession{StudioID: created.ID, Role: studiodomain.RolePM, TaskText: "新任務"}, limits, recent)
-	if _, err := h.repo.AppendEvent(h.ctx, studiodomain.Event{StudioID: created.ID, SessionID: young.ID, Kind: studiodomain.EventProgress, Summary: "新", CreatedAt: recent}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := h.repo.SetStatus(h.ctx, young.ID, studiodomain.SessionDone, recent.Add(time.Minute)); err != nil {
-		t.Fatal(err)
+	for _, message := range []studiodomain.Message{
+		{StudioID: created.ID, Role: studiodomain.MessageOwner, Body: "舊話", CreatedAt: now.AddDate(0, 0, -91)},
+		{StudioID: created.ID, Role: studiodomain.MessageOwner, Body: "新話", CreatedAt: now.AddDate(0, 0, -10)},
+	} {
+		if _, err := h.repo.AppendMessage(h.ctx, message); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	h.manager.Prune(h.ctx)
 
-	sessions, _ := h.repo.Sessions(h.ctx, created.ID)
-	if len(sessions) != 1 || sessions[0].ID != young.ID || len(h.events(young.ID)) != 1 {
-		t.Fatalf("sessions after the cleanup: %+v", sessions)
+	logs, _ := h.repo.Logs(h.ctx, started.Task.ID, 0, 10)
+	messages := h.messages(created.ID)
+	if len(logs) != 1 || logs[0].Body != "新輸出" || len(messages) != 1 || messages[0].Body != "新話" {
+		t.Fatalf("logs %+v, messages %+v", logs, messages)
 	}
 	if _, err := h.repo.Studio(h.ctx, created.ID); err != nil {
 		t.Errorf("the studio was deleted: %v", err)
+	}
+}
+
+// Feature: worker 輸出
+//
+//	Scenario: worker 的文字在工具呼叫、滿 400 字與回合結束時寫成一行輸出，工具呼叫寫一行工具名稱
+//	  Given worker 在一個回合裡說「先讀檔」、呼叫工具 Read TODO.md、說 450 個字、說「讀完了」
+//	  When 回合結束
+//	  Then 輸出依序是「先讀檔」、工具「Read TODO.md」、450 字那行、「讀完了」
+//
+// spectra-scenario: studios / Output appears while the worker runs
+func Test_Control_WorkerOutputIsKeptAsLines(t *testing.T) {
+	h := newHarness(t)
+	long := strings.Repeat("字", 450)
+	release := make(chan struct{})
+	h.useScripts(openTask(h, "開任務", `{"task":"整理 TODO"}`, &answers{}), func(session *fakeSession, ctx context.Context, _ string) error {
+		session.emit(agent.Event{Kind: agent.EventText, Text: "先讀檔"})
+		session.emit(agent.Event{Kind: agent.EventTool, ToolKind: "read", ToolTitle: "Read TODO.md"})
+		session.emit(agent.Event{Kind: agent.EventText, Text: long})
+		session.emit(agent.Event{Kind: agent.EventText, Text: "讀完了"})
+		return session.hold(ctx, release)
+	}, nil)
+	created := h.newStudio("整理")
+	h.say(created.ID, "開任務")
+	h.waitWorker("整理 TODO")
+
+	logs := func() []studiodomain.LogEntry {
+		entries, err := h.repo.Logs(h.ctx, 1, 0, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return entries
+	}
+	h.waitFor("three lines while the turn runs", func() bool { return len(logs()) == 3 })
+	close(release)
+	h.waitFor("the last line", func() bool { return len(logs()) == 4 })
+
+	var got []string
+	for _, entry := range logs() {
+		got = append(got, string(entry.Kind)+":"+entry.Body)
+	}
+	want := []string{string(studiodomain.LogText) + ":先讀檔", string(studiodomain.LogTool) + ":Read TODO.md", string(studiodomain.LogText) + ":" + long, string(studiodomain.LogText) + ":讀完了"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("output %q", got)
 	}
 }

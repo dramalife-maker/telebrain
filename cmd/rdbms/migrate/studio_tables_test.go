@@ -121,7 +121,7 @@ func Test_Migrate_StudioTables_CreatedWithTheirChecks(t *testing.T) {
 //	  When 遷移兩次
 //	  Then 舊資料兩欄為空；新資料可帶工作室；空字串的工作室名稱被拒
 //
-// spectra-scenario: studios / Studio turns are recorded as usage
+// spectra-scenario: studios / Sub-worker turn is recorded
 func Test_Migrate_AIRunsStudio_AddedOnce(t *testing.T) {
 	ctx, db := openTemporaryDatabase(t)
 	if err := runVersions(ctx, db, io.Discard, versionsThrough(studioRunsVersion-1)); err != nil {
@@ -150,7 +150,7 @@ func Test_Migrate_AIRunsStudio_AddedOnce(t *testing.T) {
 //	  When 遷移兩次，再把專案加進工作室
 //	  Then provider_id 為空；同一個專案不能加兩次；刪專案帶走它的列、刪沒有 session 的工作室帶走它的列；provider_id 不可為 0
 //
-// spectra-scenario: studios / Removed provider blocks assignment
+// spectra-scenario: studios / Removed provider blocks messages
 // spectra-scenario: studios / Adding a writable project allows commands
 func Test_Migrate_StudioProviderAndProjects_AddedOnce(t *testing.T) {
 	ctx, db := openTemporaryDatabase(t)

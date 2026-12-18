@@ -1,75 +1,60 @@
-// 工作室工具（URL `view=studios`，section 是 W-<n>）：左欄工作室清單與新增表單，右欄指派任務、最新一次指派的
-// 窗口與 worker 卡片、回報歷史。資料來自 GET /api/studios 與 GET /api/studios/{id}，收到即時事件 `studios` 後重讀；
-// 不顯示 AI 的即時輸出。
+// 工作室工具（URL `view=studios`，section 是 W-<n>）：左欄工作室清單（可收成圖示），中間是跟 PM 的對話，
+// 右側任務面板列出任務並可點進任務頁看步驟、更新、結果與 worker 的即時輸出。
+// 資料來自 /api/studios 與 /api/studio-tasks；收到即時事件 `studios` 後重讀，輸入框裡的字不被洗掉。
 
 let studiosList = [];
 let selectedStudioId = null;
-let studioDetailData = null;
 let studiosRequest = 0;
-let studioDetailRequest = 0;
-const studioOpenReports = new Set();
-let studioClock = null;
+let studioViewRequest = 0;
+let studioMessages = [];
+let studioMessagesStudio = null;
+let studioHasOlder = false;
+let studioTasks = [];
+let studioPanelOpen = false;
+let studioTaskPageId = null;
+let studioTaskDetail = null;
+let studioTaskRequest = 0;
+let studioTaskLog = [];
+let studioTaskLogAfter = 0;
+let studioTaskLogLoading = false;
+let studioStepsOpen = false;
+const studioFoldedGroups = new Set(['done']);
 let studioProviders = [];
 let studioProjects = [];
 let studioFormTarget = null;
 let studioReferencesLoaded = false;
 
+const STUDIO_MESSAGE_PAGE = 50;
+const STUDIO_LOG_PAGE = 200;
+const STUDIO_PANEL_DEFAULT = 400;
+const STUDIO_PANEL_MIN = 320;
+const STUDIO_PANEL_MAX = 760;
+const STUDIO_PANEL_KEY = 'telebrain.studios.panelWidth';
+const STUDIO_COLLAPSE_KEY = 'telebrain.studios.listCollapsed';
+
 const STUDIO_STATE_LABELS = { idle: '閒置', working: '工作中', stuck: '卡住' };
-const STUDIO_SESSION_LABELS = { idle: '等待中', running: '執行中', blocked: '卡住', done: '完成', failed: '失敗', stopped: '已停止' };
-const STUDIO_EVENT_LABELS = {
-  assigned: '已指派', started: '開始', progress: '進度', blocked: '卡住', done: '完成', failed: '失敗',
-  interrupted: '中斷', stopped: '已停止', report: '回報',
+const STUDIO_TASK_LABELS = {
+  queued: '排隊中', running: '進行中', needs_you: '需要你', done: '已完成', failed: '失敗', stopped: '已停止',
 };
-const STUDIO_ROLE_LABELS = { window: '窗口', worker: 'worker' };
+const STUDIO_TASK_GROUPS = [
+  { key: 'needs_you', label: '需要你', statuses: ['needs_you'] },
+  { key: 'running', label: '進行中', statuses: ['running'] },
+  { key: 'queued', label: '排隊中', statuses: ['queued'] },
+  { key: 'done', label: '已完成', statuses: ['done', 'failed', 'stopped'] },
+];
+const STUDIO_STEP_MARKS = { done: '✓', doing: '✱', todo: '○' };
+const STUDIO_STEP_NAMES = { done: '完成', doing: '進行中', todo: '還沒做' };
 
 function studioRef(id) {
   return formatEntityRef('studio', id);
-}
-
-// studioDuration 是毫秒數的「N 分 M 秒」寫法，一小時以上寫「H 小時 M 分」。
-function studioDuration(ms) {
-  const seconds = Math.max(0, Math.floor(ms / 1000));
-  if (seconds < 60) return `${seconds} 秒`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes} 分 ${seconds % 60} 秒`;
-  return `${Math.floor(minutes / 60)} 小時 ${minutes % 60} 分`;
-}
-
-function studioSessionElapsed(session) {
-  const start = Date.parse(session.started_at);
-  const end = session.ended_at ? Date.parse(session.ended_at) : Date.now();
-  return studioDuration(end - start);
 }
 
 function studioTimeText(text) {
   return typeof scheduleTimeText === 'function' ? scheduleTimeText(text) : text;
 }
 
-// showStudios 切到工作室工具並選取 section 指的工作室。
-function showStudios(section) {
-  const match = /^W-(\d+)$/i.exec(section || '');
-  selectedStudioId = match ? Number(match[1]) : null;
-  closeStudioForm();
-  withToolLoading('studios', async () => {
-    await loadStudioReferences();
-    await refreshStudios();
-  }).catch(err => toolLoadFailure('studios', err));
-  startStudioClock();
-}
-
-function startStudioClock() {
-  if (studioClock) return;
-  studioClock = setInterval(() => {
-    if (activeTool !== 'studios') {
-      clearInterval(studioClock);
-      studioClock = null;
-      return;
-    }
-    for (const node of document.querySelectorAll('#studio-sessions [data-started]')) {
-      const running = node.dataset.running === 'true';
-      if (running) node.textContent = studioDuration(Date.now() - Date.parse(node.dataset.started));
-    }
-  }, 15000);
+function studioJSONBody(method, body) {
+  return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
 }
 
 async function studioRequestJSON(url, options) {
@@ -84,37 +69,136 @@ async function studioRequestJSON(url, options) {
   return body;
 }
 
-// refreshStudios 讀清單；沒有選取的工作室時選第一個，選取的工作室已不存在時也是。
+function studioStorageGet(key) {
+  try { return localStorage.getItem(key); } catch (_) { return null; }
+}
+
+function studioStorageSet(key, value) {
+  try {
+    if (value == null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch (_) {}
+}
+
+function selectedStudioRow() {
+  return studiosList.find(row => row.id === selectedStudioId) || null;
+}
+
+// showStudios 切到工作室工具並選取 section 指的工作室。
+function showStudios(section) {
+  const match = /^W-(\d+)$/i.exec(section || '');
+  const id = match ? Number(match[1]) : null;
+  if (id !== selectedStudioId) resetStudioView();
+  selectedStudioId = id;
+  closeStudioForm();
+  applyStudioListCollapsed();
+  applyStudioPanelWidth();
+  withToolLoading('studios', async () => {
+    await loadStudioReferences();
+    await refreshStudios();
+  }).catch(err => toolLoadFailure('studios', err));
+}
+
+// refreshStudios 讀清單；沒有選取的工作室或它已不存在時選第一個。
 async function refreshStudios() {
   const request = ++studiosRequest;
   const body = await studioRequestJSON('/api/studios');
   if (request !== studiosRequest) return;
   studiosList = body.studios || [];
-  if (!studiosList.some(row => row.id === selectedStudioId)) selectedStudioId = studiosList.length ? studiosList[0].id : null;
+  if (!studiosList.some(row => row.id === selectedStudioId)) {
+    const next = studiosList.length ? studiosList[0].id : null;
+    if (next !== selectedStudioId) resetStudioView();
+    selectedStudioId = next;
+  }
   renderStudiosList();
-  await refreshStudioDetail();
+  renderStudioHead();
+  await refreshStudioView();
   writeView();
 }
 
-async function refreshStudioDetail() {
-  if (selectedStudioId == null) {
-    studioDetailData = null;
-    renderStudioDetail();
-    return;
-  }
-  const request = ++studioDetailRequest;
-  const id = selectedStudioId;
-  const body = await studioRequestJSON('/api/studios/' + id);
-  if (request !== studioDetailRequest || id !== selectedStudioId) return;
-  studioDetailData = body;
-  renderStudioDetail();
-}
-
-// 即時事件 studios：只在工作室工具開著時重讀，指派輸入框與展開中的回報不被洗掉。
+// 即時事件 studios：只在工作室工具開著時重讀。
 function refreshVisibleStudios() {
   if (activeTool !== 'studios') return;
   refreshStudios().catch(err => toolLoadFailure('studios', err));
 }
+
+function resetStudioView() {
+  studioMessages = [];
+  studioMessagesStudio = null;
+  studioHasOlder = false;
+  studioTasks = [];
+  closeStudioTaskPage();
+  const message = el('studio-message');
+  if (message) message.value = '';
+  setStudioFieldError('studio-compose-error', '');
+}
+
+async function refreshStudioView() {
+  const id = selectedStudioId;
+  const request = ++studioViewRequest;
+  if (id == null) {
+    renderStudioMain();
+    return;
+  }
+  const [messages, tasks] = await Promise.all([
+    studioRequestJSON(`/api/studios/${id}/messages`),
+    studioRequestJSON(`/api/studios/${id}/tasks`),
+  ]);
+  if (request !== studioViewRequest || id !== selectedStudioId) return;
+  const page = messages.messages || [];
+  if (studioMessagesStudio !== id) {
+    studioMessages = [];
+    studioHasOlder = page.length >= STUDIO_MESSAGE_PAGE;
+    studioMessagesStudio = id;
+  }
+  const atBottom = studioConversationAtBottom();
+  mergeStudioMessages(page);
+  studioTasks = tasks.tasks || [];
+  renderStudioMain();
+  if (atBottom) scrollStudioConversationToBottom();
+  if (studioTaskPageId != null) await refreshStudioTaskPage();
+}
+
+function mergeStudioMessages(page) {
+  const byId = new Map(studioMessages.map(message => [message.id, message]));
+  for (const message of page) byId.set(message.id, message);
+  studioMessages = [...byId.values()].sort((a, b) => a.id - b.id);
+}
+
+async function loadOlderStudioMessages() {
+  const id = selectedStudioId;
+  if (id == null || !studioMessages.length) return;
+  const button = el('studio-older');
+  button.disabled = true;
+  try {
+    const body = await studioRequestJSON(`/api/studios/${id}/messages?before=${studioMessages[0].id}`);
+    if (id !== selectedStudioId) return;
+    const page = body.messages || [];
+    studioHasOlder = page.length >= STUDIO_MESSAGE_PAGE;
+    const box = el('studio-conversation');
+    const before = box.scrollHeight;
+    mergeStudioMessages(page);
+    renderStudioMessages();
+    box.scrollTop += box.scrollHeight - before;
+  } catch (err) {
+    showBanner('error', `讀取較早的訊息失敗：${err.message}`);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function studioConversationAtBottom() {
+  const box = el('studio-conversation');
+  if (!box || !studioMessages.length) return true;
+  return box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+}
+
+function scrollStudioConversationToBottom() {
+  const box = el('studio-conversation');
+  box.scrollTop = box.scrollHeight;
+}
+
+// ── 左欄清單 ──
 
 function renderStudiosList() {
   const list = el('studios-items');
@@ -126,26 +210,35 @@ function renderStudiosList() {
     button.type = 'button';
     button.className = 'studio-item';
     button.dataset.studio = String(row.id);
+    button.dataset.state = row.state;
     button.setAttribute('aria-current', row.id === selectedStudioId ? 'true' : 'false');
+    button.title = `${studioRef(row.id)} ${row.name}`;
+    const dot = document.createElement('span');
+    dot.className = 'studio-item-dot';
+    dot.setAttribute('aria-hidden', 'true');
+    const initial = document.createElement('span');
+    initial.className = 'studio-item-initial';
+    initial.setAttribute('aria-hidden', 'true');
+    initial.textContent = Array.from(row.name)[0] || '?';
+    const text = document.createElement('span');
+    text.className = 'studio-item-text';
     const name = document.createElement('span');
     name.className = 'studio-item-name';
-    name.textContent = `${studioRef(row.id)} ${row.name}`;
-    const state = document.createElement('span');
-    state.className = 'studio-state';
-    state.dataset.state = row.state;
-    state.textContent = STUDIO_STATE_LABELS[row.state] || row.state;
-    button.append(name, state);
+    name.textContent = row.name;
     const meta = document.createElement('span');
     meta.className = 'studio-item-meta';
-    meta.textContent = row.running_sessions > 0 ? `執行中 ${row.running_sessions} 個` : '沒有執行中的 session';
-    button.appendChild(meta);
-    if (row.needs_decision > 0) {
+    const state = STUDIO_STATE_LABELS[row.state] || row.state;
+    meta.textContent = row.running_sessions > 0 ? `${state} · ${row.running_sessions} 件在跑` : state;
+    text.append(name, meta);
+    button.append(dot, initial, text);
+    if (row.needs_you > 0) {
       const badge = document.createElement('span');
       badge.className = 'studio-badge';
-      badge.textContent = '需要你決定';
-      badge.title = `${row.needs_decision} 則回報等你決定`;
+      badge.textContent = String(row.needs_you);
+      badge.title = `${row.needs_you} 件需要你`;
       button.appendChild(badge);
     }
+    button.setAttribute('aria-label', `${row.name}，${state}${row.needs_you > 0 ? `，${row.needs_you} 件需要你` : ''}`);
     button.addEventListener('click', () => selectStudio(row.id));
     item.appendChild(button);
     list.appendChild(item);
@@ -154,226 +247,779 @@ function renderStudiosList() {
 
 function selectStudio(id) {
   if (id === selectedStudioId) return;
+  resetStudioView();
   selectedStudioId = id;
-  studioOpenReports.clear();
-  el('studio-task').value = '';
-  setStudioAssignError('');
   renderStudiosList();
-  refreshStudioDetail().catch(err => toolLoadFailure('studios', err));
+  renderStudioHead();
+  renderStudioMain();
+  refreshStudioView().catch(err => toolLoadFailure('studios', err));
   writeView();
 }
 
-function renderStudioDetail() {
-  const body = el('studio-body');
-  const empty = el('studio-empty');
-  const data = studioDetailData;
-  body.hidden = !data;
-  empty.hidden = !!data;
-  empty.textContent = studiosList.length ? '選一個工作室' : '還沒有工作室。按「新增工作室」開一個，再把任務交給它。';
-  if (!data) return;
-  const row = data.studio;
-  el('studio-title').textContent = `${studioRef(row.id)} ${row.name}`;
-  const state = el('studio-state');
-  state.dataset.state = row.state;
-  state.textContent = STUDIO_STATE_LABELS[row.state] || row.state;
-  const purpose = el('studio-purpose');
-  const model = [row.window_model, row.window_effort].filter(Boolean).join(' · ');
-  purpose.textContent = [row.purpose, model ? `窗口 ${model}` : ''].filter(Boolean).join('　');
-  purpose.hidden = !purpose.textContent;
-  const providerName = row.provider_id == null ? null : studioProviderName(row.provider_id);
-  const projectNames = (row.project_ids || []).map(id => {
+function applyStudioListCollapsed() {
+  const collapsed = studioStorageGet(STUDIO_COLLAPSE_KEY) === 'true';
+  el('studios-nav').dataset.collapsed = collapsed ? 'true' : 'false';
+  const button = el('studios-collapse');
+  button.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+  setButtonLabel(button, collapsed ? '展開工作室清單' : '收起工作室清單');
+}
+
+function toggleStudioListCollapsed() {
+  const collapsed = el('studios-nav').dataset.collapsed !== 'true';
+  studioStorageSet(STUDIO_COLLAPSE_KEY, collapsed ? 'true' : null);
+  applyStudioListCollapsed();
+}
+
+// ── 標題列 ──
+
+function studioProjectNames(row) {
+  return (row.project_ids || []).map(id => {
     const project = studioProjects.find(entry => entry.id === id);
     return project ? (project.writable ? `${project.name}（可寫）` : project.name) : `專案 #${id}`;
   });
-  el('studio-setup').textContent = `AI Provider：${providerName || '未選擇'}　專案：${projectNames.length ? projectNames.join('、') : '沒有'}`;
-  const notice = el('studio-provider-notice');
-  notice.hidden = !!providerName || (row.provider_id != null && !studioReferencesLoaded);
-  notice.textContent = row.provider_id == null ? '請先選擇 AI Provider（按「編輯」），選好才能指派。' : 'AI Provider 不存在或不是 claude-code，請按「編輯」重新選擇。';
-
-  const windowSession = (data.sessions || []).find(session => session.role === 'window');
-  const busy = !!windowSession && windowSession.running;
-  el('studio-assign-submit').disabled = busy;
-  el('studio-assign-hint').textContent = busy ? '這個工作室已有任務在跑；等它結束或先停止它。' : '';
-
-  renderStudioSessions(data.sessions || []);
-  renderStudioReports(data.reports || []);
 }
 
-function renderStudioSessions(sessions) {
-  const list = el('studio-sessions');
-  list.replaceChildren();
-  el('studio-sessions-empty').hidden = sessions.length > 0;
-  for (const session of sessions) {
-    const item = document.createElement('li');
-    item.className = 'studio-session';
-    item.dataset.session = String(session.id);
-    item.dataset.role = session.role;
-    item.dataset.status = session.status;
-    const head = document.createElement('div');
-    head.className = 'studio-session-head';
-    const title = document.createElement('b');
-    title.textContent = `${STUDIO_ROLE_LABELS[session.role] || session.role}`;
-    const status = document.createElement('span');
-    status.className = 'studio-session-status';
-    status.textContent = STUDIO_SESSION_LABELS[session.status] || session.status;
-    head.append(title, status);
-    const task = document.createElement('p');
-    task.className = 'studio-session-task';
-    task.textContent = session.task;
-    const last = document.createElement('p');
-    last.className = 'studio-session-last';
-    if (session.last_event) {
-      last.textContent = `${STUDIO_EVENT_LABELS[session.last_event.kind] || session.last_event.kind}：${session.last_event.summary}`;
-    } else {
-      last.textContent = '還沒有事件';
-    }
-    const foot = document.createElement('div');
-    foot.className = 'studio-session-foot';
-    const elapsed = document.createElement('span');
-    elapsed.className = 'studio-session-elapsed';
-    elapsed.dataset.started = session.started_at;
-    elapsed.dataset.running = session.running ? 'true' : 'false';
-    elapsed.textContent = studioSessionElapsed(session);
-    const label = document.createElement('span');
-    label.textContent = session.running ? '已跑' : '共跑';
-    foot.append(label, elapsed);
-    if (session.running) {
-      const stop = iconButton({ icon: 'stop', label: '停止', tone: 'danger', withText: true });
-      stop.classList.add('secondary', 'studio-stop');
-      stop.addEventListener('click', () => confirmStopStudioSession(session));
-      foot.appendChild(stop);
-    }
-    item.append(head, task, last, foot);
-    list.appendChild(item);
+function studioPmStateText(row) {
+  if (row.pm_status === 'running') return 'PM 正在回覆';
+  if (row.pm_status === 'idle') return 'PM 待命';
+  if (row.pm_status === 'blocked') return 'PM 卡住了';
+  if (!row.pm_status) return 'PM 還沒開（傳訊息就會開）';
+  return `PM ${row.pm_status}`;
+}
+
+function renderStudioHead() {
+  const row = selectedStudioRow();
+  if (!row) return;
+  el('studio-title').textContent = row.name;
+  el('studio-title').title = studioRef(row.id);
+  const model = `${row.pm_model || '全域模型'}／${row.pm_effort || '全域強度'}`;
+  const projects = studioProjectNames(row);
+  el('studio-pm-line').textContent = [
+    studioRef(row.id), studioPmStateText(row), model, projects.length ? `專案 ${projects.join('、')}` : '沒有專案',
+  ].join(' · ');
+  const pill = el('studio-need-pill');
+  pill.hidden = !(row.needs_you > 0);
+  pill.textContent = `${row.needs_you} 件需要你`;
+}
+
+// ── 對話 ──
+
+function studioProviderUsable(row) {
+  return row.provider_id != null && !!studioProviders.find(entry => entry.id === row.provider_id);
+}
+
+function renderStudioMain() {
+  const row = selectedStudioRow();
+  const body = el('studio-body');
+  const empty = el('studio-empty');
+  body.hidden = !row;
+  empty.hidden = !!row;
+  empty.textContent = studiosList.length ? '選一個工作室' : '還沒有工作室。按「新增工作室」開一個，再跟它的 PM 說要做什麼。';
+  if (!row) {
+    el('studio-panel').hidden = true;
+    return;
   }
+  const usable = studioProviderUsable(row);
+  const notice = el('studio-provider-notice');
+  notice.hidden = usable || (row.provider_id != null && !studioReferencesLoaded);
+  notice.textContent = row.provider_id == null
+    ? '請先選擇 AI Provider（按「工作室設定」），選好才能跟 PM 說話。'
+    : 'AI Provider 不存在或不是 claude-code，請按「工作室設定」重新選擇。';
+  const blocked = !notice.hidden;
+  el('studio-message').disabled = blocked;
+  el('studio-send').disabled = blocked;
+  el('studio-replying').hidden = row.pm_status !== 'running';
+  renderStudioMessages();
+  renderStudioPanel();
 }
 
-function confirmStopStudioSession(session) {
-  const what = session.role === 'window' ? '窗口（它的 worker 會一起停）' : 'worker';
-  openConfirmDialog({
-    title: `停止這個${session.role === 'window' ? '窗口' : ' worker'}？`,
-    body: `會立刻中斷${what}正在做的事，已做的部分不會回復。`,
-    confirmLabel: '停止',
-    cancelLabel: '先不要',
-    danger: true,
-    onConfirm: () => stopStudioSession(session.id),
+// 選項按鈕只放在帶這件任務的最新一則 PM 訊息的卡片下面。
+function studioChoiceOwners() {
+  const owners = new Map();
+  for (const message of studioMessages) {
+    if (message.role !== 'pm') continue;
+    for (const card of message.cards || []) if (!card.deleted) owners.set(card.task_id, message.id);
+  }
+  return owners;
+}
+
+function renderStudioMessages() {
+  const list = el('studio-messages');
+  list.replaceChildren();
+  el('studio-conversation-empty').hidden = studioMessages.length > 0;
+  el('studio-older').hidden = !studioHasOlder;
+  const owners = studioChoiceOwners();
+  for (const message of studioMessages) list.appendChild(studioMessageItem(message, owners));
+}
+
+function studioMessageItem(message, owners) {
+  const item = document.createElement('li');
+  item.className = 'studio-msg';
+  item.dataset.role = message.role;
+  item.dataset.message = String(message.id);
+  const body = document.createElement('div');
+  body.className = 'studio-msg-body';
+  const time = document.createElement('time');
+  time.className = 'studio-msg-time';
+  time.textContent = studioTimeText(message.created_at);
+  if (message.role === 'owner') {
+    const bubble = document.createElement('p');
+    bubble.className = 'studio-bubble';
+    bubble.textContent = message.body;
+    body.append(bubble, time);
+    item.appendChild(body);
+    return item;
+  }
+  if (message.role === 'system') {
+    body.textContent = message.body;
+    item.appendChild(body);
+    return item;
+  }
+  const avatar = document.createElement('span');
+  avatar.className = 'studio-avatar';
+  avatar.setAttribute('aria-hidden', 'true');
+  avatar.textContent = 'PM';
+  if (message.body) body.appendChild(renderMarkdown(message.body));
+  for (const card of message.cards || []) {
+    body.appendChild(studioCard(card));
+    const waiting = !card.deleted && card.status === 'needs_you' && card.question && (card.options || []).length;
+    if (waiting && owners.get(card.task_id) === message.id) body.appendChild(studioChoices(card.task_id, card.options, '選一個回覆'));
+  }
+  body.appendChild(time);
+  item.append(avatar, body);
+  return item;
+}
+
+function studioCard(card) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'studio-card';
+  button.dataset.task = String(card.task_id);
+  if (card.deleted) {
+    button.dataset.deleted = 'true';
+    button.disabled = true;
+    button.textContent = '這件任務已刪除';
+    return button;
+  }
+  button.setAttribute('aria-current', card.task_id === studioTaskPageId ? 'true' : 'false');
+  const head = document.createElement('span');
+  head.className = 'studio-card-head';
+  const title = document.createElement('span');
+  title.className = 'studio-card-title';
+  title.textContent = card.title;
+  head.append(title, studioPill(card.status));
+  button.appendChild(head);
+  const line = card.status === 'needs_you' && card.question ? `等你：${card.question}` : card.summary;
+  if (line) {
+    const summary = document.createElement('span');
+    summary.className = 'studio-card-summary';
+    summary.textContent = line;
+    button.appendChild(summary);
+  }
+  button.addEventListener('click', () => openStudioTaskPage(card.task_id));
+  return button;
+}
+
+function studioPill(status) {
+  const pill = document.createElement('span');
+  pill.className = 'studio-pill';
+  pill.dataset.status = status;
+  pill.textContent = STUDIO_TASK_LABELS[status] || status;
+  return pill;
+}
+
+function studioChoiceButtons(taskId, options, container) {
+  return options.map((option, index) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    if (index > 0) button.className = 'secondary';
+    button.textContent = option.label;
+    if (option.desc) button.title = option.desc;
+    button.addEventListener('click', () => answerStudioTask(taskId, index + 1, container));
+    return button;
   });
 }
 
-async function stopStudioSession(id) {
+function studioChoices(taskId, options, label) {
+  const group = document.createElement('div');
+  group.className = 'studio-choices';
+  group.setAttribute('role', 'group');
+  group.setAttribute('aria-label', label);
+  group.append(...studioChoiceButtons(taskId, options, group));
+  return group;
+}
+
+async function answerStudioTask(taskId, option, group) {
+  for (const button of group.querySelectorAll('button')) button.disabled = true;
   try {
-    await studioRequestJSON(`/api/studio-sessions/${id}/stop`, { method: 'POST' });
+    await studioRequestJSON(`/api/studio-tasks/${taskId}/answer`, studioJSONBody('POST', { option }));
   } catch (err) {
-    showBanner('error', `停止失敗：${err.message}`);
-  }
-  await refreshStudioDetail().catch(err => toolLoadFailure('studios', err));
-}
-
-function renderStudioReports(reports) {
-  const list = el('studio-reports');
-  list.replaceChildren();
-  el('studio-reports-empty').hidden = reports.length > 0;
-  for (const report of reports) {
-    const item = document.createElement('li');
-    const details = document.createElement('details');
-    details.className = 'studio-report';
-    details.dataset.report = String(report.id);
-    details.dataset.read = report.read_at ? 'true' : 'false';
-    details.open = studioOpenReports.has(report.id);
-    const summary = document.createElement('summary');
-    const when = document.createElement('time');
-    when.textContent = studioTimeText(report.created_at);
-    const conclusion = document.createElement('span');
-    conclusion.className = 'studio-report-conclusion';
-    conclusion.textContent = report.conclusion;
-    summary.append(when, conclusion);
-    if (report.needs_decision) {
-      const flag = document.createElement('span');
-      flag.className = 'studio-badge';
-      flag.textContent = report.read_at ? '需要你決定' : '需要你決定（未讀）';
-      summary.appendChild(flag);
-    }
-    details.appendChild(summary);
-    details.appendChild(studioReportBody(report));
-    details.addEventListener('toggle', () => onStudioReportToggle(report, details));
-    item.appendChild(details);
-    list.appendChild(item);
-  }
-}
-
-function studioReportBody(report) {
-  const box = document.createElement('div');
-  box.className = 'studio-report-body';
-  const body = report.report;
-  if (!body) {
-    const p = document.createElement('p');
-    p.textContent = '這則回報的內容讀不出來。';
-    box.appendChild(p);
-    return box;
-  }
-  const lines = [['摘要', body.summary]];
-  if (body.blocker) lines.push(['卡在哪', body.blocker]);
-  if (body.needs_decision) lines.push(['需要你決定', '是，請在主對話回覆它。']);
-  for (const [label, text] of lines) {
-    const p = document.createElement('p');
-    const strong = document.createElement('b');
-    strong.textContent = label;
-    p.append(strong, '：' + text);
-    box.appendChild(p);
-  }
-  if (body.evidence && body.evidence.length) {
-    const evidence = document.createElement('ul');
-    evidence.className = 'studio-report-evidence';
-    for (const text of body.evidence) {
-      const li = document.createElement('li');
-      li.textContent = text;
-      evidence.appendChild(li);
-    }
-    box.appendChild(evidence);
-  }
-  return box;
-}
-
-// 打開回報就記下已讀，徽章隨資料重讀熄滅；展開狀態留在 studioOpenReports，重畫後不收起。
-function onStudioReportToggle(report, details) {
-  if (details.open) studioOpenReports.add(report.id);
-  else studioOpenReports.delete(report.id);
-  if (!details.open || details.dataset.read === 'true') return;
-  details.dataset.read = 'true';
-  studioRequestJSON(`/api/studios/${selectedStudioId}/reports/${report.id}/read`, { method: 'POST' })
-    .then(() => refreshStudios())
-    .catch(err => showBanner('error', `標記已讀失敗：${err.message}`));
-}
-
-function setStudioAssignError(text) {
-  const error = el('studio-assign-error');
-  error.hidden = !text;
-  error.textContent = text;
-}
-
-async function submitStudioAssign(event) {
-  event.preventDefault();
-  const task = el('studio-task').value.trim();
-  if (!task) {
-    setStudioAssignError('請寫下要交給工作室的任務。');
-    return;
-  }
-  const button = el('studio-assign-submit');
-  button.disabled = true;
-  setStudioAssignError('');
-  try {
-    await studioRequestJSON(`/api/studios/${selectedStudioId}/assign`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ task }),
-    });
-    el('studio-task').value = '';
-    studioOpenReports.clear();
-  } catch (err) {
-    setStudioAssignError(err.message);
+    showBanner('error', `回答失敗：${err.message}`);
+    for (const button of group.querySelectorAll('button')) button.disabled = false;
   }
   await refreshStudios().catch(err => toolLoadFailure('studios', err));
 }
 
-// 設定裡 claude-code 類的 AI Provider 與專案清單；表單、詳情的名稱都由它查。讀不到就留上一份。
+function setStudioFieldError(id, text) {
+  const error = el(id);
+  if (!error) return;
+  error.hidden = !text;
+  error.textContent = text;
+}
+
+async function submitStudioMessage(event) {
+  event.preventDefault();
+  const id = selectedStudioId;
+  const input = el('studio-message');
+  const body = input.value.trim();
+  if (id == null || !body) return;
+  const button = el('studio-send');
+  button.disabled = true;
+  setStudioFieldError('studio-compose-error', '');
+  try {
+    await studioRequestJSON(`/api/studios/${id}/messages`, studioJSONBody('POST', { body }));
+    if (id === selectedStudioId) input.value = '';
+    await refreshStudios();
+    scrollStudioConversationToBottom();
+  } catch (err) {
+    setStudioFieldError('studio-compose-error', err.message);
+  } finally {
+    button.disabled = false;
+    renderStudioMain();
+  }
+}
+
+// Enter 送出、Shift+Enter 換行；選字中的 Enter 不送。
+function studioSubmitOnEnter(form) {
+  return event => {
+    if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    form.requestSubmit();
+  };
+}
+
+// ── 任務面板 ──
+
+function setStudioPanelOpen(open) {
+  studioPanelOpen = open;
+  if (!open) closeStudioTaskPage();
+  renderStudioPanel();
+  renderStudioMessages();
+}
+
+function renderStudioPanel() {
+  const row = selectedStudioRow();
+  const panel = el('studio-panel');
+  panel.hidden = !row || !studioPanelOpen;
+  el('studio-panel-toggle').setAttribute('aria-expanded', panel.hidden ? 'false' : 'true');
+  if (panel.hidden) return;
+  el('studio-task-list').hidden = studioTaskPageId != null;
+  el('studio-task-page').hidden = studioTaskPageId == null;
+  renderStudioTaskGroups();
+}
+
+function renderStudioTaskGroups() {
+  const box = el('studio-task-groups');
+  box.replaceChildren();
+  el('studio-tasks-empty').hidden = studioTasks.length > 0;
+  for (const group of STUDIO_TASK_GROUPS) {
+    const tasks = studioTasks.filter(task => group.statuses.includes(task.status));
+    if (!tasks.length) continue;
+    const section = document.createElement('section');
+    section.className = 'studio-task-group';
+    section.dataset.group = group.key;
+    const folded = studioFoldedGroups.has(group.key);
+    const heading = document.createElement('h3');
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'studio-fold';
+    toggle.setAttribute('aria-expanded', folded ? 'false' : 'true');
+    toggle.innerHTML = '<svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"/></svg>';
+    const label = document.createElement('span');
+    label.textContent = `${group.label}（${tasks.length}）`;
+    toggle.appendChild(label);
+    toggle.addEventListener('click', () => {
+      if (studioFoldedGroups.has(group.key)) studioFoldedGroups.delete(group.key);
+      else studioFoldedGroups.add(group.key);
+      renderStudioTaskGroups();
+    });
+    heading.appendChild(toggle);
+    section.appendChild(heading);
+    const list = document.createElement('ul');
+    list.className = 'studio-task-items';
+    list.hidden = folded;
+    for (const task of tasks) list.appendChild(studioTaskItem(task));
+    section.appendChild(list);
+    box.appendChild(section);
+  }
+}
+
+function studioStepProgress(task) {
+  const steps = task.steps || [];
+  return { done: steps.filter(step => step.mark === 'done').length, total: steps.length };
+}
+
+function studioTaskItem(task) {
+  const item = document.createElement('li');
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'studio-task-item';
+  button.dataset.task = String(task.id);
+  const head = document.createElement('span');
+  head.className = 'studio-task-item-head';
+  const title = document.createElement('span');
+  title.className = 'studio-task-item-title';
+  title.textContent = task.title;
+  head.append(title, studioPill(task.status));
+  button.appendChild(head);
+  let next = task.summary;
+  if (task.status === 'needs_you' && task.question) next = `等你：${task.question}`;
+  else if (task.status === 'running') {
+    const steps = task.steps || [];
+    const step = steps.find(entry => entry.mark === 'doing') || steps.find(entry => entry.mark === 'todo');
+    if (step) next = `下一步：${step.text}`;
+  }
+  if (next) {
+    const line = document.createElement('span');
+    line.className = 'studio-task-item-next';
+    line.textContent = next;
+    button.appendChild(line);
+  }
+  const progress = studioStepProgress(task);
+  if (progress.total && (task.status === 'running' || task.status === 'needs_you')) {
+    const bar = document.createElement('span');
+    bar.className = 'studio-progress';
+    bar.dataset.waiting = task.status === 'needs_you' ? 'true' : 'false';
+    bar.setAttribute('aria-hidden', 'true');
+    const fill = document.createElement('span');
+    fill.style.width = `${Math.round((progress.done / progress.total) * 100)}%`;
+    bar.appendChild(fill);
+    button.appendChild(bar);
+  }
+  const meta = document.createElement('span');
+  meta.className = 'studio-task-item-meta';
+  meta.textContent = [progress.total ? `步驟 ${progress.done}／${progress.total}` : '', studioTimeText(task.created_at)].filter(Boolean).join(' · ');
+  button.appendChild(meta);
+  button.addEventListener('click', () => openStudioTaskPage(task.id));
+  item.appendChild(button);
+  return item;
+}
+
+function openFirstNeedsYouTask() {
+  const task = studioTasks.find(entry => entry.status === 'needs_you');
+  if (task) openStudioTaskPage(task.id);
+  else setStudioPanelOpen(true);
+}
+
+// ── 面板寬度：拖左緣或用方向鍵調，按兩下回到預設；只記在 localStorage ──
+
+function studioPanelMaxWidth() {
+  return Math.max(STUDIO_PANEL_MIN, Math.min(STUDIO_PANEL_MAX, Math.floor(window.innerWidth * 0.7)));
+}
+
+function clampStudioPanelWidth(width) {
+  return Math.min(studioPanelMaxWidth(), Math.max(STUDIO_PANEL_MIN, Math.round(width)));
+}
+
+function studioPanelWidth() {
+  const saved = Number(studioStorageGet(STUDIO_PANEL_KEY));
+  return clampStudioPanelWidth(Number.isFinite(saved) && saved > 0 ? saved : STUDIO_PANEL_DEFAULT);
+}
+
+function applyStudioPanelWidth(width) {
+  const value = width == null ? studioPanelWidth() : clampStudioPanelWidth(width);
+  el('studio-panel').style.width = value + 'px';
+  const handle = el('studio-panel-handle');
+  handle.setAttribute('aria-valuenow', String(value));
+  handle.setAttribute('aria-valuemax', String(studioPanelMaxWidth()));
+  return value;
+}
+
+function saveStudioPanelWidth(width) {
+  const value = applyStudioPanelWidth(width);
+  studioStorageSet(STUDIO_PANEL_KEY, String(value));
+}
+
+function startStudioPanelDrag(event) {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  const handle = el('studio-panel-handle');
+  const startX = event.clientX;
+  const startWidth = el('studio-panel').getBoundingClientRect().width;
+  handle.dataset.dragging = 'true';
+  if (handle.setPointerCapture) handle.setPointerCapture(event.pointerId);
+  const move = moveEvent => applyStudioPanelWidth(startWidth + (startX - moveEvent.clientX));
+  const end = endEvent => {
+    handle.removeEventListener('pointermove', move);
+    handle.removeEventListener('pointerup', end);
+    handle.removeEventListener('pointercancel', end);
+    delete handle.dataset.dragging;
+    saveStudioPanelWidth(startWidth + (startX - endEvent.clientX));
+  };
+  handle.addEventListener('pointermove', move);
+  handle.addEventListener('pointerup', end);
+  handle.addEventListener('pointercancel', end);
+}
+
+function onStudioPanelHandleKey(event) {
+  const current = el('studio-panel').getBoundingClientRect().width;
+  if (event.key === 'ArrowLeft') saveStudioPanelWidth(current + 20);
+  else if (event.key === 'ArrowRight') saveStudioPanelWidth(current - 20);
+  else return;
+  event.preventDefault();
+}
+
+function resetStudioPanelWidth() {
+  studioStorageSet(STUDIO_PANEL_KEY, null);
+  applyStudioPanelWidth(STUDIO_PANEL_DEFAULT);
+}
+
+// ── 任務頁 ──
+
+function openStudioTaskPage(taskId) {
+  if (studioTaskPageId !== taskId) {
+    closeStudioTaskPage();
+    studioTaskPageId = taskId;
+  }
+  studioPanelOpen = true;
+  renderStudioPanel();
+  renderStudioMessages();
+  refreshStudioTaskPage().catch(err => showBanner('error', `讀取任務失敗：${err.message}`));
+}
+
+function closeStudioTaskPage() {
+  studioTaskPageId = null;
+  studioTaskDetail = null;
+  studioTaskRequest++;
+  studioTaskLog = [];
+  studioTaskLogAfter = 0;
+  studioStepsOpen = false;
+  closeStudioTaskMenu();
+  const form = el('studio-task-rename-form');
+  if (form) form.hidden = true;
+  const title = el('studio-task-title');
+  if (title) title.hidden = false;
+  const log = el('studio-task-log');
+  if (log) log.replaceChildren();
+  const input = el('studio-task-message');
+  if (input) input.value = '';
+  setStudioFieldError('studio-task-compose-error', '');
+}
+
+function backToStudioTaskList() {
+  closeStudioTaskPage();
+  renderStudioPanel();
+  renderStudioMessages();
+}
+
+async function refreshStudioTaskPage() {
+  const id = studioTaskPageId;
+  if (id == null) return;
+  const request = ++studioTaskRequest;
+  let body;
+  try {
+    body = await studioRequestJSON(`/api/studio-tasks/${id}`);
+  } catch (err) {
+    if (err.status === 404 && id === studioTaskPageId) {
+      backToStudioTaskList();
+      return;
+    }
+    throw err;
+  }
+  if (request !== studioTaskRequest || id !== studioTaskPageId) return;
+  studioTaskDetail = body;
+  renderStudioTaskPage();
+  await loadStudioTaskLog(id);
+}
+
+async function loadStudioTaskLog(id) {
+  if (studioTaskLogLoading) return;
+  studioTaskLogLoading = true;
+  try {
+    for (;;) {
+      const body = await studioRequestJSON(`/api/studio-tasks/${id}/log?after=${studioTaskLogAfter}`);
+      if (id !== studioTaskPageId) return;
+      const entries = body.entries || [];
+      for (const entry of entries) {
+        if (entry.id <= studioTaskLogAfter) continue;
+        studioTaskLog.push(entry);
+        studioTaskLogAfter = entry.id;
+        el('studio-task-log').appendChild(studioLogItem(entry));
+      }
+      if (entries.length < STUDIO_LOG_PAGE) break;
+    }
+    el('studio-task-log-empty').hidden = studioTaskLog.length > 0;
+  } finally {
+    studioTaskLogLoading = false;
+  }
+}
+
+function studioLogItem(entry) {
+  const item = document.createElement('li');
+  item.className = 'studio-log';
+  item.dataset.kind = entry.kind;
+  item.dataset.entry = String(entry.id);
+  const label = document.createElement('span');
+  label.className = 'studio-log-label';
+  const body = document.createElement('div');
+  body.className = 'studio-log-body';
+  if (entry.kind === 'tool') {
+    label.textContent = '工具';
+    body.textContent = entry.body;
+  } else if (entry.kind === 'owner') {
+    label.textContent = `你 · ${studioTimeText(entry.at)}`;
+    body.textContent = entry.body;
+  } else {
+    label.textContent = entry.sub ? `worker（${entry.sub}）` : 'worker';
+    body.appendChild(renderMarkdown(entry.body));
+  }
+  item.append(label, body);
+  return item;
+}
+
+function renderStudioTaskPage() {
+  const data = studioTaskDetail;
+  if (!data) return;
+  const task = data.task;
+  const running = task.status === 'running' || data.worker_running;
+  el('studio-task-title').textContent = task.title;
+  const status = el('studio-task-status');
+  status.dataset.status = task.status;
+  status.textContent = STUDIO_TASK_LABELS[task.status] || task.status;
+  const summary = el('studio-task-summary');
+  summary.hidden = !task.summary;
+  summary.textContent = task.summary || '';
+  const model = [task.model, task.effort].filter(Boolean).join('／');
+  el('studio-task-meta').textContent = [
+    model ? `worker ${model}` : '',
+    `建立 ${studioTimeText(task.created_at)}`,
+    task.started_at ? `開始 ${studioTimeText(task.started_at)}` : '',
+    task.ended_at ? `結束 ${studioTimeText(task.ended_at)}` : '',
+  ].filter(Boolean).join(' · ');
+
+  const ask = el('studio-task-ask');
+  const waiting = task.status === 'needs_you' && !!task.question;
+  ask.hidden = !waiting;
+  const options = el('studio-task-options');
+  options.replaceChildren();
+  if (waiting) {
+    el('studio-task-question').textContent = task.question;
+    options.append(...studioChoiceButtons(task.id, task.options || [], options));
+    options.hidden = !(task.options || []).length;
+  }
+
+  el('studio-task-text').replaceChildren(renderMarkdown(task.task || ''));
+  renderStudioTaskResult(data.result);
+  renderStudioTaskSteps(task);
+  renderStudioTaskEvents(data.events || []);
+  el('studio-task-log-empty').hidden = studioTaskLog.length > 0;
+
+  const open = task.status === 'running' || task.status === 'needs_you';
+  const input = el('studio-task-message');
+  input.disabled = !open;
+  el('studio-task-send').disabled = !open;
+  const note = el('studio-task-compose-note');
+  note.hidden = open;
+  note.textContent = task.status === 'queued'
+    ? '這件任務還在排隊，開始後才能跟它說話。'
+    : '這件任務已結束，不能再跟 worker 說話；要接著做請跟 PM 說。';
+  input.placeholder = task.status === 'needs_you' ? '回答 worker 的問題，或補充說明' : '跟這件任務說';
+  el('studio-task-stop').hidden = !running;
+}
+
+function renderStudioTaskResult(result) {
+  const section = el('studio-task-result');
+  const box = el('studio-task-result-body');
+  box.replaceChildren();
+  section.hidden = !result;
+  if (!result) return;
+  const report = result.report || {};
+  const conclusion = document.createElement('p');
+  conclusion.className = 'studio-task-question';
+  conclusion.textContent = report.conclusion || result.conclusion;
+  box.appendChild(conclusion);
+  if (report.summary) box.appendChild(renderMarkdown(report.summary));
+  if (report.blocker) {
+    const blocker = document.createElement('p');
+    const strong = document.createElement('b');
+    strong.textContent = '卡在哪';
+    blocker.append(strong, '：' + report.blocker);
+    box.appendChild(blocker);
+  }
+  if (report.evidence && report.evidence.length) {
+    const list = document.createElement('ul');
+    for (const text of report.evidence) {
+      const li = document.createElement('li');
+      li.appendChild(renderMarkdown(text));
+      list.appendChild(li);
+    }
+    box.appendChild(list);
+  }
+}
+
+function renderStudioTaskSteps(task) {
+  const steps = task.steps || [];
+  const progress = studioStepProgress(task);
+  el('studio-steps-label').textContent = steps.length ? `步驟 ${progress.done}／${progress.total}` : '步驟';
+  el('studio-steps-toggle').setAttribute('aria-expanded', studioStepsOpen ? 'true' : 'false');
+  const list = el('studio-task-steps');
+  list.hidden = !studioStepsOpen || !steps.length;
+  el('studio-task-steps-empty').hidden = !studioStepsOpen || steps.length > 0;
+  list.replaceChildren();
+  for (const step of steps) {
+    const item = document.createElement('li');
+    item.dataset.mark = step.mark;
+    const mark = document.createElement('span');
+    mark.className = 'studio-step-mark';
+    mark.title = STUDIO_STEP_NAMES[step.mark] || '有問題';
+    mark.textContent = STUDIO_STEP_MARKS[step.mark] || '!';
+    const text = document.createElement('span');
+    text.className = 'studio-step-text';
+    text.textContent = step.text;
+    item.append(mark, text);
+    list.appendChild(item);
+  }
+}
+
+function renderStudioTaskEvents(events) {
+  const list = el('studio-task-events');
+  list.replaceChildren();
+  el('studio-task-updates').hidden = events.length === 0;
+  for (const event of events) {
+    const item = document.createElement('li');
+    item.dataset.kind = event.kind;
+    const time = document.createElement('time');
+    time.className = 'studio-event-time';
+    time.textContent = studioTimeText(event.at);
+    const text = document.createElement('div');
+    text.className = 'studio-event-text';
+    text.appendChild(renderMarkdown(event.summary || ''));
+    item.append(time, text);
+    list.appendChild(item);
+  }
+}
+
+async function submitStudioTaskMessage(event) {
+  event.preventDefault();
+  const id = studioTaskPageId;
+  const input = el('studio-task-message');
+  const body = input.value.trim();
+  if (id == null || !body || input.disabled) return;
+  el('studio-task-send').disabled = true;
+  setStudioFieldError('studio-task-compose-error', '');
+  try {
+    await studioRequestJSON(`/api/studio-tasks/${id}/messages`, studioJSONBody('POST', { body }));
+    if (id === studioTaskPageId) input.value = '';
+    await refreshStudios();
+  } catch (err) {
+    setStudioFieldError('studio-task-compose-error', err.message);
+    if (studioTaskDetail) renderStudioTaskPage();
+  }
+}
+
+function confirmStopStudioTask() {
+  const data = studioTaskDetail;
+  if (!data) return;
+  const id = data.task.id;
+  openConfirmDialog({
+    title: '停止這件任務？',
+    body: '會立刻中斷 worker 正在做的事，已做的部分不會回復。',
+    confirmLabel: '停止',
+    cancelLabel: '先不要',
+    danger: true,
+    onConfirm: async () => {
+      try {
+        await studioRequestJSON(`/api/studio-tasks/${id}/stop`, { method: 'POST' });
+      } catch (err) {
+        showBanner('error', `停止失敗：${err.message}`);
+      }
+      await refreshStudios().catch(err => toolLoadFailure('studios', err));
+    },
+  });
+}
+
+function toggleStudioTaskMenu() {
+  const menu = el('studio-task-menu');
+  const open = menu.hidden;
+  menu.hidden = !open;
+  el('studio-task-menu-open').setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (open) el('studio-task-rename').focus();
+}
+
+function closeStudioTaskMenu() {
+  const menu = el('studio-task-menu');
+  if (!menu || menu.hidden) return;
+  menu.hidden = true;
+  el('studio-task-menu-open').setAttribute('aria-expanded', 'false');
+}
+
+function startStudioTaskRename() {
+  closeStudioTaskMenu();
+  if (!studioTaskDetail) return;
+  el('studio-task-rename-form').hidden = false;
+  el('studio-task-title').hidden = true;
+  setStudioFieldError('studio-task-rename-error', '');
+  const input = el('studio-task-rename-input');
+  input.value = studioTaskDetail.task.title;
+  input.focus();
+  input.select();
+}
+
+function cancelStudioTaskRename() {
+  el('studio-task-rename-form').hidden = true;
+  el('studio-task-title').hidden = false;
+  setStudioFieldError('studio-task-rename-error', '');
+}
+
+async function submitStudioTaskRename(event) {
+  event.preventDefault();
+  const id = studioTaskPageId;
+  const title = el('studio-task-rename-input').value.trim();
+  if (!title) {
+    setStudioFieldError('studio-task-rename-error', '請輸入任務名稱。');
+    return;
+  }
+  try {
+    await studioRequestJSON(`/api/studio-tasks/${id}`, studioJSONBody('PATCH', { title }));
+    cancelStudioTaskRename();
+    await refreshStudios();
+  } catch (err) {
+    setStudioFieldError('studio-task-rename-error', err.message);
+  }
+}
+
+function confirmDeleteStudioTask() {
+  closeStudioTaskMenu();
+  const data = studioTaskDetail;
+  if (!data) return;
+  const task = data.task;
+  const running = task.status === 'running' || data.worker_running;
+  openConfirmDialog({
+    title: `刪除「${task.title}」？`,
+    body: '這件任務的步驟、更新和 worker 輸出會一起刪掉，刪了不能復原。' + (running ? '正在跑的 worker 會先停止。' : ''),
+    confirmLabel: '刪除',
+    cancelLabel: '先不要',
+    danger: true,
+    onConfirm: async () => {
+      try {
+        await studioRequestJSON(`/api/studio-tasks/${task.id}`, { method: 'DELETE' });
+        if (studioTaskPageId === task.id) backToStudioTaskList();
+      } catch (err) {
+        showBanner('error', `刪除失敗：${err.message}`);
+      }
+      await refreshStudios().catch(err => toolLoadFailure('studios', err));
+    },
+  });
+}
+
+function toggleStudioSteps() {
+  studioStepsOpen = !studioStepsOpen;
+  if (studioTaskDetail) renderStudioTaskSteps(studioTaskDetail.task);
+}
+
+// ── 工作室設定表單 ──
+
+// 設定裡 claude-code 類的 AI Provider 與專案清單；表單、標題列的名稱都由它查。讀不到就留上一份。
 async function loadStudioReferences() {
   const [config, projects] = await Promise.all([
     studioRequestJSON('/settings/api/config').catch(() => null),
@@ -386,24 +1032,19 @@ async function loadStudioReferences() {
   if (projects) studioProjects = projects.projects || [];
 }
 
-function studioProviderName(id) {
-  const provider = studioProviders.find(entry => entry.id === id);
-  return provider ? provider.name : null;
-}
-
-// 新增與編輯共用同一份表單；編輯時名稱不能改，送出用 PATCH。窗口模型取自模型目錄裡 claude-code 已啟用的模型，
+// 新增與設定共用同一份表單；設定時名稱不能改，送出用 PATCH。PM 模型取自模型目錄裡 claude-code 已啟用的模型，
 // 強度是自由輸入，空白就用全域設定。
 async function openStudioForm(row) {
   studioFormTarget = row || null;
-  const form = el('studio-form');
-  form.hidden = false;
+  el('studio-form-overlay').hidden = false;
   el('studio-form-error').hidden = true;
-  el('studio-form-title').textContent = row ? `編輯 ${studioRef(row.id)} ${row.name}` : '新增工作室';
+  el('studio-form-title').textContent = row ? `工作室設定：${studioRef(row.id)} ${row.name}` : '新增工作室';
+  el('studio-form-restart').hidden = !row;
   const name = el('studio-form-name');
   name.value = row ? row.name : '';
   name.disabled = !!row;
   el('studio-form-purpose').value = row ? row.purpose : '';
-  el('studio-form-effort').value = row ? row.window_effort : '';
+  el('studio-form-effort').value = row ? row.pm_effort : '';
   setButtonLabel(el('studio-form-submit'), row ? '儲存' : '新增');
   setButtonIcon(el('studio-form-submit'), row ? 'save' : 'plus');
   el('studio-form-provider').replaceChildren(new Option('請選擇', ''));
@@ -441,16 +1082,16 @@ async function openStudioForm(row) {
   } catch (_) {
     // 讀不到清單時只能用全域設定
   }
-  if (row && row.window_model && ![...select.options].some(option => option.value === row.window_model)) select.appendChild(new Option(row.window_model, row.window_model));
-  select.value = row ? row.window_model : '';
+  if (row && row.pm_model && ![...select.options].some(option => option.value === row.pm_model)) select.appendChild(new Option(row.pm_model, row.pm_model));
+  select.value = row ? row.pm_model : '';
   (row ? el('studio-form-purpose') : name).focus();
 }
 
 function closeStudioForm() {
-  const form = el('studio-form');
-  if (!form) return;
-  form.hidden = true;
-  form.reset();
+  const overlay = el('studio-form-overlay');
+  if (!overlay) return;
+  overlay.hidden = true;
+  el('studio-form').reset();
   studioFormTarget = null;
 }
 
@@ -467,17 +1108,16 @@ async function submitStudioForm(event) {
   const fields = {
     purpose: el('studio-form-purpose').value, provider_id: Number(providerValue),
     project_ids: [...document.querySelectorAll('#studio-form-projects input:checked')].map(input => Number(input.value)),
-    window_model: el('studio-form-model').value, window_effort: el('studio-form-effort').value.trim(),
+    pm_model: el('studio-form-model').value, pm_effort: el('studio-form-effort').value.trim(),
   };
   const editing = studioFormTarget;
   try {
-    const body = await studioRequestJSON(editing ? '/api/studios/' + editing.id : '/api/studios', {
-      method: editing ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(editing ? fields : { name: el('studio-form-name').value, ...fields }),
-    });
+    const body = await studioRequestJSON(editing ? '/api/studios/' + editing.id : '/api/studios', studioJSONBody(
+      editing ? 'PATCH' : 'POST', editing ? fields : { name: el('studio-form-name').value, ...fields },
+    ));
     closeStudioForm();
+    if (body.studio.id !== selectedStudioId) resetStudioView();
     selectedStudioId = body.studio.id;
-    if (!editing) studioOpenReports.clear();
     await refreshStudios();
   } catch (err) {
     error.textContent = err.message;
@@ -485,8 +1125,61 @@ async function submitStudioForm(event) {
   }
 }
 
+function confirmRestartStudioPm() {
+  const row = studioFormTarget;
+  if (!row) return;
+  openConfirmDialog({
+    title: `重開「${row.name}」的 PM？`,
+    body: 'PM 這一輪會停下，下次你傳訊息時從筆記重新開始；正在跑的 worker 不受影響。',
+    confirmLabel: '重開 PM',
+    cancelLabel: '先不要',
+    onConfirm: async () => {
+      try {
+        await studioRequestJSON(`/api/studios/${row.id}/restart-pm`, { method: 'POST' });
+        closeStudioForm();
+        showBanner('info', 'PM 已重開，下次傳訊息時會從筆記接著做。');
+      } catch (err) {
+        showBanner('error', `重開 PM 失敗：${err.message}`);
+      }
+      await refreshStudios().catch(err => toolLoadFailure('studios', err));
+    },
+  });
+}
+
+el('studios-collapse').addEventListener('click', toggleStudioListCollapsed);
 el('studio-new-open').addEventListener('click', () => openStudioForm(null));
-el('studio-edit').addEventListener('click', () => { if (studioDetailData) openStudioForm(studioDetailData.studio); });
+el('studio-edit').addEventListener('click', () => { const row = selectedStudioRow(); if (row) openStudioForm(row); });
+el('studio-need-pill').addEventListener('click', openFirstNeedsYouTask);
+el('studio-panel-toggle').addEventListener('click', () => setStudioPanelOpen(!studioPanelOpen));
+el('studio-panel-close').addEventListener('click', () => setStudioPanelOpen(false));
+el('studio-older').addEventListener('click', loadOlderStudioMessages);
+el('studio-compose').addEventListener('submit', submitStudioMessage);
+el('studio-message').addEventListener('keydown', studioSubmitOnEnter(el('studio-compose')));
+el('studio-panel-handle').addEventListener('pointerdown', startStudioPanelDrag);
+el('studio-panel-handle').addEventListener('keydown', onStudioPanelHandleKey);
+el('studio-panel-handle').addEventListener('dblclick', resetStudioPanelWidth);
+el('studio-task-back').addEventListener('click', backToStudioTaskList);
+el('studio-task-menu-open').addEventListener('click', toggleStudioTaskMenu);
+el('studio-task-rename').addEventListener('click', startStudioTaskRename);
+el('studio-task-delete').addEventListener('click', confirmDeleteStudioTask);
+el('studio-task-rename-form').addEventListener('submit', submitStudioTaskRename);
+el('studio-task-rename-cancel').addEventListener('click', cancelStudioTaskRename);
+el('studio-steps-toggle').addEventListener('click', toggleStudioSteps);
+el('studio-task-compose').addEventListener('submit', submitStudioTaskMessage);
+el('studio-task-message').addEventListener('keydown', studioSubmitOnEnter(el('studio-task-compose')));
+el('studio-task-stop').addEventListener('click', confirmStopStudioTask);
 el('studio-form-cancel').addEventListener('click', () => closeStudioForm());
 el('studio-form').addEventListener('submit', submitStudioForm);
-el('studio-assign').addEventListener('submit', submitStudioAssign);
+el('studio-restart-pm').addEventListener('click', confirmRestartStudioPm);
+el('studio-form-overlay').addEventListener('click', event => { if (event.target === event.currentTarget) closeStudioForm(); });
+el('studio-form-overlay').addEventListener('keydown', event => { if (event.key === 'Escape') closeStudioForm(); });
+document.addEventListener('click', event => {
+  const menu = el('studio-task-menu');
+  if (!menu.hidden && !menu.contains(event.target) && !el('studio-task-menu-open').contains(event.target)) closeStudioTaskMenu();
+});
+el('studio-task-menu').addEventListener('keydown', event => {
+  if (event.key !== 'Escape') return;
+  closeStudioTaskMenu();
+  el('studio-task-menu-open').focus();
+});
+window.addEventListener('resize', () => { if (activeTool === 'studios') applyStudioPanelWidth(); });

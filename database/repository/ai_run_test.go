@@ -90,7 +90,7 @@ func Test_AIRunRepository_RecordsReadsAndPrunes(t *testing.T) {
 //	  When 寫入並讀回
 //	  Then 工作室那筆帶 studio_id 7 與名稱「整理」，另一筆兩欄都是空
 //
-// spectra-scenario: studios / Studio turns are recorded as usage
+// spectra-scenario: studios / Sub-worker turn is recorded
 func Test_AIRunRepository_RecordsTheStudioOfATurn(t *testing.T) {
 	ctx, repository := aiRunDatabase(t)
 	now := time.Date(2026, 12, 18, 10, 0, 0, 0, taipei.Location)

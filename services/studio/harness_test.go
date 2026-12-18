@@ -69,6 +69,41 @@ type fakeSession struct {
 	cancel    sync.Once
 	// holdCancel, when set, makes Cancel wait until it is closed.
 	holdCancel chan struct{}
+	// role is pm, worker or sub, known from the first turn.
+	role string
+	// usage is what the next turns report.
+	usage *agent.Usage
+}
+
+// Roles of the fake sessions, known from their first turn.
+const (
+	rolePM     = "pm"
+	roleWorker = "worker"
+	roleSub    = "sub"
+)
+
+// subMarker is in the first prompt of a sub-worker only.
+const subMarker = "你是工作室 worker 開的子 worker"
+
+// roleOf is the role of the session; empty before its first turn.
+func (session *fakeSession) roleOf() string {
+	session.mutex.Lock()
+	defer session.mutex.Unlock()
+	return session.role
+}
+
+// setUsage makes the next turns report input tokens read.
+func (session *fakeSession) setUsage(input int64) {
+	session.mutex.Lock()
+	defer session.mutex.Unlock()
+	session.usage = &agent.Usage{InputTokens: &input}
+}
+
+// emit sends an update of the session to its sink.
+func (session *fakeSession) emit(event agent.Event) {
+	if session.options.OnEvent != nil {
+		session.options.OnEvent(event)
+	}
 }
 
 func (session *fakeSession) ID() string { return session.id }
@@ -79,15 +114,29 @@ func (session *fakeSession) Prompt(ctx context.Context, text string) (agent.Fini
 	session.kinds = append(session.kinds, agent.RunKindOf(ctx))
 	ref, _ := agent.StudioRefOf(ctx)
 	session.studios = append(session.studios, ref)
+	if session.role == "" {
+		switch {
+		case agent.RunKindOf(ctx) == agent.RunStudioWindow:
+			session.role = rolePM
+		case strings.Contains(text, subMarker):
+			session.role = roleSub
+		default:
+			session.role = roleWorker
+		}
+	}
 	session.mutex.Unlock()
+	session.backend.mutex.Lock()
 	script := session.backend.script
-	if script == nil {
-		return agent.Finished{StopReason: "end_turn"}, nil
+	session.backend.mutex.Unlock()
+	if script != nil {
+		if err := script(session, ctx, text); err != nil {
+			return agent.Finished{}, err
+		}
 	}
-	if err := script(session, ctx, text); err != nil {
-		return agent.Finished{}, err
-	}
-	return agent.Finished{StopReason: "end_turn"}, nil
+	session.mutex.Lock()
+	usage := session.usage
+	session.mutex.Unlock()
+	return agent.Finished{StopReason: "end_turn", Usage: usage}, nil
 }
 
 func (session *fakeSession) Cancel(context.Context) error {
@@ -390,80 +439,189 @@ func (h *harness) running() []studiodomain.Session {
 	return running
 }
 
-const reportArguments = `{"conclusion":"TODO 已整理成 12 項","summary":"整理了三個專案","blocker":"","needs_decision":false,"evidence":["TODO.md"]}`
+// reportOf is the arguments of studio_report for a task.
+func reportOf(taskID int64) string {
+	return fmt.Sprintf(`{"task_id":%d,"conclusion":"TODO 已整理成 12 項","summary":"整理了三個專案","blocker":"","needs_decision":false,"evidence":["TODO.md"]}`, taskID)
+}
 
 type turnScript = func(session *fakeSession, ctx context.Context, prompt string) error
 
-// useScripts runs window for the turns of windows and worker for the turns of workers; nil holds the turn open until it
-// is cancelled.
-func (h *harness) useScripts(window, worker turnScript) {
+// holdTurn keeps the turn open until it is cancelled.
+func holdTurn(session *fakeSession, ctx context.Context, _ string) error { return session.hold(ctx, nil) }
+
+// useScripts runs pm for the turns of PMs, worker for those of workers and sub for those of sub-workers; nil ends the
+// turn at once.
+func (h *harness) useScripts(pm, worker, sub turnScript) {
 	h.t.Helper()
-	hold := func(session *fakeSession, ctx context.Context, _ string) error { return session.hold(ctx, nil) }
-	if window == nil {
-		window = hold
-	}
-	if worker == nil {
-		worker = hold
-	}
+	pick := map[string]turnScript{rolePM: pm, roleWorker: worker, roleSub: sub}
+	h.backend.mutex.Lock()
+	defer h.backend.mutex.Unlock()
 	h.backend.script = func(session *fakeSession, ctx context.Context, prompt string) error {
-		if agent.RunKindOf(ctx) == agent.RunStudioWorker {
-			return worker(session, ctx, prompt)
+		if script := pick[session.roleOf()]; script != nil {
+			return script(session, ctx, prompt)
 		}
-		return window(session, ctx, prompt)
+		return nil
 	}
 }
 
-// assign makes studio "整理" (when it does not exist yet) and gives it a task.
-func (h *harness) assign(task string) (studiodomain.Studio, studiodomain.Session) {
+// say sends an owner message to the PM of the studio.
+func (h *harness) say(studioID int64, text string) studiodomain.Message {
 	h.t.Helper()
-	studios, err := h.repo.Studios(h.ctx)
+	message, err := h.manager.OwnerMessage(h.ctx, studioID, text)
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	created := studiodomain.Studio{}
-	if len(studios) > 0 {
-		created = studios[0]
-	} else {
-		created = h.newStudio("整理")
-	}
-	window, err := h.manager.Assign(h.ctx, created.ID, task)
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	return created, window
+	return message
 }
 
-// workers are the sessions of the studio that are workers.
-func (h *harness) workers(studioID int64) []studiodomain.Session {
+func (h *harness) task(id int64) studiodomain.Task {
+	h.t.Helper()
+	task, err := h.repo.Task(h.ctx, id)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return task
+}
+
+// statusOf is the status of a task, empty while it does not exist.
+func (h *harness) statusOf(id int64) studiodomain.TaskStatus {
+	task, err := h.repo.Task(h.ctx, id)
+	if err != nil {
+		return ""
+	}
+	return task.Status
+}
+
+func (h *harness) tasks(studioID int64) []studiodomain.Task {
+	h.t.Helper()
+	tasks, err := h.repo.Tasks(h.ctx, studioID)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return tasks
+}
+
+// messages are the PM conversation of the studio, oldest first.
+func (h *harness) messages(studioID int64) []studiodomain.Message {
+	h.t.Helper()
+	messages, err := h.repo.Messages(h.ctx, studioID, 0, 100)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return messages
+}
+
+// taskEvents are the events of a task, oldest first.
+func (h *harness) taskEvents(taskID int64) []studiodomain.Event {
+	h.t.Helper()
+	events, err := h.repo.TaskEvents(h.ctx, taskID)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return events
+}
+
+// withRole are the opened sessions that had a turn as role, in the order they opened.
+func (h *harness) withRole(role string) []*fakeSession {
+	h.backend.mutex.Lock()
+	all := append([]*fakeSession(nil), h.backend.sessions...)
+	h.backend.mutex.Unlock()
+	var found []*fakeSession
+	for _, session := range all {
+		if session.roleOf() == role {
+			found = append(found, session)
+		}
+	}
+	return found
+}
+
+// waitRole waits for the n-th session of role, 1-based.
+func (h *harness) waitRole(role string, n int) *fakeSession {
+	h.t.Helper()
+	h.waitFor(fmt.Sprintf("%s %d", role, n), func() bool { return len(h.withRole(role)) >= n })
+	return h.withRole(role)[n-1]
+}
+
+// waitWorker waits for the worker or sub-worker whose first prompt starts with task.
+func (h *harness) waitWorker(task string) *fakeSession {
+	h.t.Helper()
+	var found *fakeSession
+	h.waitFor("the worker of "+task, func() bool {
+		for _, role := range []string{roleWorker, roleSub} {
+			for _, session := range h.withRole(role) {
+				if prompts := session.promptTexts(); len(prompts) > 0 && strings.HasPrefix(prompts[0], task) {
+					found = session
+					return true
+				}
+			}
+		}
+		return false
+	})
+	return found
+}
+
+// waitPrompt waits for a prompt of the session that contains text and returns it.
+func (h *harness) waitPrompt(session *fakeSession, text string) string {
+	h.t.Helper()
+	found := ""
+	h.waitFor(fmt.Sprintf("a prompt with %q", text), func() bool {
+		for _, prompt := range session.promptTexts() {
+			if strings.Contains(prompt, text) {
+				found = prompt
+				return true
+			}
+		}
+		return false
+	})
+	return found
+}
+
+// promptsWith counts the prompts of the session that contain text.
+func promptsWith(session *fakeSession, text string) int {
+	count := 0
+	for _, prompt := range session.promptTexts() {
+		if strings.Contains(prompt, text) {
+			count++
+		}
+	}
+	return count
+}
+
+// once runs action the first time a prompt contains text.
+func once(text string, action func(session *fakeSession)) turnScript {
+	var done sync.Once
+	return func(session *fakeSession, _ context.Context, prompt string) error {
+		if strings.Contains(prompt, text) {
+			done.Do(func() { action(session) })
+		}
+		return nil
+	}
+}
+
+// answers collects the answers of tool calls a script makes.
+type answers struct {
+	mutex sync.Mutex
+	got   []string
+}
+
+func (collected *answers) add(answer string) {
+	collected.mutex.Lock()
+	defer collected.mutex.Unlock()
+	collected.got = append(collected.got, answer)
+}
+
+func (collected *answers) all() []string {
+	collected.mutex.Lock()
+	defer collected.mutex.Unlock()
+	return append([]string(nil), collected.got...)
+}
+
+// sessionsOf are the stored sessions of the studio.
+func (h *harness) sessionsOf(studioID int64) []studiodomain.Session {
 	h.t.Helper()
 	sessions, err := h.repo.Sessions(h.ctx, studioID)
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	var workers []studiodomain.Session
-	for _, row := range sessions {
-		if row.Role == studiodomain.RoleWorker {
-			workers = append(workers, row)
-		}
-	}
-	return workers
-}
-
-// spawnOnce is a window script that opens one worker on its first turn and then keeps every turn open.
-func spawnOnce(h *harness, arguments string, answer *string) turnScript {
-	var once sync.Once
-	return func(session *fakeSession, ctx context.Context, _ string) error {
-		once.Do(func() { *answer = h.call(session, "studio_spawn", arguments) })
-		return session.hold(ctx, nil)
-	}
-}
-
-// spawnThenWait is a window script that opens one worker on its first turn and ends every turn at once, so the window
-// waits for its worker.
-func spawnThenWait(h *harness, arguments string) turnScript {
-	var once sync.Once
-	return func(session *fakeSession, _ context.Context, _ string) error {
-		once.Do(func() { h.call(session, "studio_spawn", arguments) })
-		return nil
-	}
+	return sessions
 }

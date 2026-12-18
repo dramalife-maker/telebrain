@@ -109,6 +109,18 @@ Non-Goals：見 proposal。
 - 重新命名在標題處就地編輯（儲存／取消）；刪除跳出確認，說明會一起刪掉什麼、正在跑的 worker 會先停止。
 - SSE topic `studios` 推訊息、任務狀態、步驟、問題與紀錄；畫面不重新載入。
 
+### 實作時補上的決定
+
+- `studio_tasks` 另有 `model`、`effort` 兩欄，存 PM 開任務時指定的 worker 模型與強度。
+- 名額以「`running` 或 `needs_you` 而且 worker session 還開著」計算。
+- PM 在 worker session 關閉時收到 `done` 事件，不在 `studio_event done` 當下收到。
+- worker 回合結束時沒有呼叫 `done`、沒有待答問題、也沒有執行中的子 worker，就當作完成關閉，並自動寫一則「完成」事件。
+- 任務頁對 worker 已結束的任務送訊息回 409（`ErrWorkerEnded`）。
+- 回答 API 的 `option` 從 1 開始；服務層內部用 0 開始。
+- PM 開場 prompt 接在第一個排隊項目前面一起送出。
+- PM 的佇列放在工作室層級，PM 換新或重開時不會遺失。
+- PM 開不起來時，對話加一則系統訊息「PM 開不起來：…」，佇列清空。
+
 ## Risks / Trade-offs
 
 - 常駐 PM 的對話會變長；換新條件用 24 小時與 150,000 輸入 token，數字之後看實際用量再調。筆記寫得不好，新 PM 會漏掉脈絡；擁有者可以在工作室資料夾直接看、改筆記。

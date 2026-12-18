@@ -40,6 +40,8 @@
   <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5v14l11-7z"/></symbol>
   <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></symbol>
   <symbol id="i-studio" viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5z"/><path d="m3 13 9 5 9-5"/></symbol>
+  <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></symbol>
+  <symbol id="i-tasks" viewBox="0 0 24 24"><path d="m3.5 6.5 2 2 3-3M3.5 15.5l2 2 3-3M12 7h8.5M12 16h8.5"/></symbol>
   <symbol id="i-ask" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/><path d="M10 9.5a2 2 0 1 1 3 1.7c-.7.4-1 .8-1 1.5M12 14.5v.2"/></symbol>
 </svg>
 <div class="shell">
@@ -376,12 +378,116 @@
     </section>
     <section id="view-studios" class="studios-view" data-tool-panel="studios" hidden>
       <div id="tool-state-studios" class="tool-state-container"></div>
-      <nav id="studios-nav" class="studios-list" aria-label="工作室">
+      <nav id="studios-nav" class="studios-list" aria-label="工作室" data-collapsed="false">
         <div class="studios-list-head">
-          <h1>工作室</h1>
-          <button type="button" id="studio-new-open" class="btn-icon-text"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg><span class="btn-label">新增工作室</span></button>
+          <button type="button" id="studios-collapse" class="btn-icon" aria-label="收起工作室清單" data-tip="收起工作室清單" aria-controls="studios-items" aria-expanded="true"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-sidebar"/></svg></button>
+          <button type="button" id="studio-new-open" class="btn-icon" aria-label="新增工作室" data-tip="新增工作室"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg></button>
         </div>
-        <form id="studio-form" class="studio-form" hidden>
+        <ul id="studios-items" class="studios-items"></ul>
+        <p id="studios-empty" class="studios-empty" hidden>還沒有工作室</p>
+      </nav>
+      <div id="studio-main" class="studio-main">
+        <p id="studio-empty" class="studios-empty"></p>
+        <div id="studio-body" class="studio-body" hidden>
+          <header class="studio-head">
+            <div class="studio-head-text">
+              <div class="studio-head-line">
+                <h1 id="studio-title"></h1>
+                <button type="button" id="studio-need-pill" class="studio-need-pill" hidden></button>
+              </div>
+              <p id="studio-pm-line" class="studio-pm-line"></p>
+            </div>
+            <button type="button" id="studio-edit" class="btn-icon boxed" aria-label="工作室設定" data-tip="工作室設定"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-gear"/></svg></button>
+            <button type="button" id="studio-panel-toggle" class="btn-icon boxed" aria-label="任務" data-tip="任務" aria-controls="studio-panel" aria-expanded="false"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-tasks"/></svg></button>
+          </header>
+          <div id="studio-conversation" class="studio-conversation">
+            <p id="studio-provider-notice" class="studio-notice" role="status" hidden></p>
+            <button type="button" id="studio-older" class="secondary small studio-older" hidden>較早的訊息</button>
+            <ol id="studio-messages" class="studio-messages" aria-label="跟 PM 的對話"></ol>
+            <p id="studio-conversation-empty" class="studio-conversation-empty" hidden>還沒有對話。跟 PM 說要做什麼，它會開任務交給 worker。</p>
+            <p id="studio-replying" class="studio-replying" role="status" hidden>正在回覆…</p>
+          </div>
+          <form id="studio-compose" class="studio-compose">
+            <textarea id="studio-message" rows="2" maxlength="4000" aria-label="跟 PM 說" placeholder="補充某件任務，或交代一件新的"></textarea>
+            <p id="studio-compose-error" class="field-error" role="alert" hidden></p>
+            <div class="studio-compose-actions">
+              <button type="submit" id="studio-send" class="btn-icon studio-send" aria-label="送出" data-tip="送出"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-send"/></svg></button>
+            </div>
+          </form>
+        </div>
+      </div>
+      <aside id="studio-panel" class="studio-panel" aria-label="任務" hidden>
+        <div id="studio-panel-handle" class="studio-panel-handle" role="separator" aria-orientation="vertical" aria-label="調整任務面板寬度" aria-valuemin="320" aria-valuemax="760" aria-valuenow="400" tabindex="0" title="拖曳調整寬度，按兩下回到預設"></div>
+        <div id="studio-task-list" class="studio-task-list">
+          <div class="studio-panel-head">
+            <h2>任務</h2>
+            <button type="button" id="studio-panel-close" class="btn-icon" aria-label="關閉任務列表" data-tip="關閉任務列表"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-x"/></svg></button>
+          </div>
+          <div id="studio-task-groups" class="studio-task-groups"></div>
+          <p id="studio-tasks-empty" class="studios-empty" hidden>還沒有任務。跟 PM 說要做什麼，它會開任務。</p>
+        </div>
+        <div id="studio-task-page" class="studio-task-page" hidden>
+          <div class="studio-task-scroll">
+            <div class="studio-task-top">
+              <button type="button" id="studio-task-back" class="btn-icon" aria-label="全部任務" data-tip="全部任務"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"/></svg></button>
+              <button type="button" id="studio-task-menu-open" class="btn-icon" aria-label="更多" data-tip="更多" aria-haspopup="menu" aria-controls="studio-task-menu" aria-expanded="false"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-dots"/></svg></button>
+              <div id="studio-task-menu" class="studio-task-menu" role="menu" hidden>
+                <button type="button" id="studio-task-rename" role="menuitem">重新命名</button>
+                <button type="button" id="studio-task-delete" role="menuitem" class="studio-menu-danger">刪除</button>
+              </div>
+            </div>
+            <div class="studio-task-heading">
+              <h2 id="studio-task-title"></h2>
+              <form id="studio-task-rename-form" class="studio-task-rename" hidden>
+                <input id="studio-task-rename-input" type="text" maxlength="60" autocomplete="off" aria-label="任務名稱">
+                <button type="submit" id="studio-task-rename-save">儲存</button>
+                <button type="button" id="studio-task-rename-cancel" class="secondary">取消</button>
+                <p id="studio-task-rename-error" class="field-error" role="alert" hidden></p>
+              </form>
+              <span id="studio-task-status" class="studio-pill"></span>
+            </div>
+            <p id="studio-task-summary" class="studio-task-summary" hidden></p>
+            <p id="studio-task-meta" class="studio-task-meta"></p>
+            <section id="studio-task-ask" class="studio-task-ask" aria-label="等你回答" hidden>
+              <p id="studio-task-question" class="studio-task-question"></p>
+              <div id="studio-task-options" class="studio-choices" role="group" aria-label="選一個回答"></div>
+            </section>
+            <section class="studio-task-section" aria-labelledby="studio-task-said-title">
+              <h3 id="studio-task-said-title">交代的內容</h3>
+              <div id="studio-task-text" class="studio-task-text"></div>
+            </section>
+            <section id="studio-task-result" class="studio-task-result" aria-labelledby="studio-task-result-title" hidden>
+              <h3 id="studio-task-result-title">結果</h3>
+              <div id="studio-task-result-body"></div>
+            </section>
+            <section class="studio-task-section" aria-label="步驟">
+              <h3><button type="button" id="studio-steps-toggle" class="studio-fold" aria-expanded="false" aria-controls="studio-task-steps"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"/></svg><span id="studio-steps-label">步驟</span></button></h3>
+              <ol id="studio-task-steps" class="studio-task-steps" hidden></ol>
+              <p id="studio-task-steps-empty" class="studio-hint" hidden>worker 還沒列出步驟。</p>
+            </section>
+            <section id="studio-task-updates" class="studio-task-section" aria-labelledby="studio-task-updates-title" hidden>
+              <h3 id="studio-task-updates-title">更新</h3>
+              <ul id="studio-task-events" class="studio-task-events"></ul>
+            </section>
+            <section class="studio-task-section studio-task-output" aria-labelledby="studio-task-log-title">
+              <h3 id="studio-task-log-title">worker 輸出</h3>
+              <ol id="studio-task-log" class="studio-task-log"></ol>
+              <p id="studio-task-log-empty" class="studio-hint" hidden>還沒有輸出。</p>
+            </section>
+          </div>
+          <form id="studio-task-compose" class="studio-compose studio-task-compose">
+            <textarea id="studio-task-message" rows="1" maxlength="2000" aria-label="跟這件任務的 worker 說" placeholder="跟這件任務說"></textarea>
+            <p id="studio-task-compose-note" class="studio-hint" hidden></p>
+            <p id="studio-task-compose-error" class="field-error" role="alert" hidden></p>
+            <div class="studio-compose-actions">
+              <button type="button" id="studio-task-stop" class="btn-icon tone-danger studio-stop" aria-label="停止" data-tip="停止" hidden><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-stop"/></svg></button>
+              <button type="submit" id="studio-task-send" class="btn-icon studio-send" aria-label="送出" data-tip="送出"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-send"/></svg></button>
+            </div>
+          </form>
+        </div>
+      </aside>
+      <div id="studio-form-overlay" class="studio-form-overlay" hidden>
+        <form id="studio-form" class="studio-form" role="dialog" aria-modal="true" aria-labelledby="studio-form-title">
           <h2 id="studio-form-title" class="studio-form-title">新增工作室</h2>
           <label for="studio-form-name">名稱（1–40 字）</label>
           <input id="studio-form-name" type="text" maxlength="40" autocomplete="off" required>
@@ -395,50 +501,20 @@
             <div id="studio-form-projects"></div>
             <p id="studio-form-projects-empty" class="studio-hint" hidden>還沒有專案。</p>
           </fieldset>
-          <label for="studio-form-model">窗口模型</label>
+          <label for="studio-form-model">PM 模型</label>
           <select id="studio-form-model"><option value="">（全域設定）</option></select>
-          <label for="studio-form-effort">窗口強度（選填，空白用全域設定）</label>
+          <label for="studio-form-effort">PM 強度（選填，空白用全域設定）</label>
           <input id="studio-form-effort" type="text" autocomplete="off" placeholder="effort">
           <p id="studio-form-error" class="field-error" role="alert" hidden></p>
+          <div id="studio-form-restart" class="studio-form-restart" hidden>
+            <p class="studio-hint">PM 卡住或想讓它從筆記重新開始時用；正在跑的 worker 不受影響。</p>
+            <button type="button" id="studio-restart-pm" class="secondary btn-icon-text"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-refresh"/></svg><span class="btn-label">重開 PM</span></button>
+          </div>
           <div class="studio-form-actions">
             <button type="button" id="studio-form-cancel" class="secondary btn-icon-text tone-danger"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-x"/></svg><span class="btn-label">取消</span></button>
             <button type="submit" id="studio-form-submit" class="btn-icon-text"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg><span class="btn-label">新增</span></button>
           </div>
         </form>
-        <ul id="studios-items" class="studios-items"></ul>
-        <p id="studios-empty" class="studios-empty" hidden>還沒有工作室</p>
-      </nav>
-      <div id="studio-detail" class="studio-detail">
-        <p id="studio-empty" class="studios-empty"></p>
-        <div id="studio-body" hidden>
-          <div class="studio-head">
-            <h1 id="studio-title"></h1>
-            <span id="studio-state" class="studio-state"></span>
-            <button type="button" id="studio-edit" class="secondary btn-icon-text"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-pencil"/></svg><span class="btn-label">編輯</span></button>
-          </div>
-          <p id="studio-purpose" class="studio-purpose" hidden></p>
-          <p id="studio-setup" class="studio-purpose"></p>
-          <p id="studio-provider-notice" class="studio-notice" role="status" hidden></p>
-          <form id="studio-assign" class="studio-assign">
-            <label for="studio-task">指派任務</label>
-            <textarea id="studio-task" rows="3" maxlength="2000" placeholder="寫下要交給這個工作室的任務（2000 字內）"></textarea>
-            <p id="studio-assign-error" class="field-error" role="alert" hidden></p>
-            <div class="studio-assign-actions">
-              <span id="studio-assign-hint" class="studio-hint"></span>
-              <button type="submit" id="studio-assign-submit" class="btn-icon-text"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-send"/></svg><span class="btn-label">指派</span></button>
-            </div>
-          </form>
-          <section class="studio-section" aria-labelledby="studio-sessions-title">
-            <h2 id="studio-sessions-title">窗口與 worker</h2>
-            <ul id="studio-sessions" class="studio-sessions"></ul>
-            <p id="studio-sessions-empty" class="studios-empty" hidden>還沒有指派過任務</p>
-          </section>
-          <section class="studio-section" aria-labelledby="studio-reports-title">
-            <h2 id="studio-reports-title">回報</h2>
-            <ul id="studio-reports" class="studio-reports"></ul>
-            <p id="studio-reports-empty" class="studios-empty" hidden>還沒有回報</p>
-          </section>
-        </div>
       </div>
     </section>    <div id="view-settings" data-tool-panel="settings" hidden>
       <div id="tool-state-settings" class="tool-state-container"></div>
@@ -1517,6 +1593,7 @@
 <script src="/static/js/data/projects.js"></script>
 <script src="/static/js/data/sessions.js"></script>
 <script src="/static/js/usage/usage.js"></script>
+<script src="/static/js/shared/markdown.js"></script>
 <script src="/static/js/studios/studios.js"></script>
 <script src="/static/js/settings/state.js"></script>
 <script src="/static/js/settings/chat.js"></script>

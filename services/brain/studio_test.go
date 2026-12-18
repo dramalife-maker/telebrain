@@ -70,7 +70,7 @@ func (fixture *fixture) studioPrompts() []string {
 //	  When 通知大腦兩次
 //	  Then agent 依序收到兩則通知 prompt；兩則都標為已送達；沒有送出任何訊息；用途是 studio_result 且帶工作室 W-3「整理」；第二次通知沒有重複
 //
-// spectra-scenario: studios / Report is delivered
+// spectra-scenario: studios / Report finishes a task
 func Test_DeliverStudio_IdleSessionGetsTheNoticesSilently(t *testing.T) {
 	fixture, notices := studioFixture(t)
 	var refs []agent.StudioRef
