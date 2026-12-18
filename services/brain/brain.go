@@ -124,6 +124,8 @@ type Options struct {
 	Advice AdviceDiscussion
 	// Followups gives the sessions the results of finished followups.
 	Followups FollowupNotices
+	// Studios gives the session of the main conversation the reports and failures of the studios.
+	Studios StudioNotices
 	// Turns is told how the turns that answer users end; nil records nothing.
 	Turns onboardingdomain.TurnRecorder
 	// Now is time.Now in production.
@@ -638,6 +640,7 @@ func (brain *Brain) runHeldTurn(ctx context.Context, active *slot, chatID string
 		replyThread = turn.replyThread
 	} else {
 		brain.drainFollowups(ctx, active, chatID, threadID)
+		brain.drainStudios(ctx, active, chatID, threadID)
 	}
 
 	// 1. 佔位訊息

@@ -54,6 +54,10 @@ func NewHandler(todos *TodoTools, messages *MessageTools, memories *MemoryTools,
 			return none
 		case run.Coworker != nil:
 			return coworkerServer(environment.Version(), memories, general, *run.Coworker)
+		case run.StudioWindow != nil:
+			return studioWindowServer(environment.Version(), *run.StudioWindow)
+		case run.StudioWorker != nil:
+			return studioWorkerServer(environment.Version(), *run.StudioWorker)
 		case run.Discussion:
 			return build(discussionAllows, followups.forAdvice(run.AdviceID))
 		case run.Briefing:

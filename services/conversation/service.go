@@ -68,6 +68,7 @@ type Service struct {
 	heartbeat      HeartbeatSetup
 	followups      FollowupSetup
 	coworkers      CoworkerSetup
+	studios        StudioSetup
 	// homes are where the sessions of every agent run.
 	homes agenthome.Homes
 	// current is the brain of the running service, nil while it is stopped.
@@ -249,7 +250,7 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 		Home: brain.AgentHomes(service.homes, config.Agents), Turns: service.turns,
 		MCPServers: []domain.MCPServer{toolServer}, AdviceMCPServers: service.discussion.mcpServers(toolServer),
 		HeartbeatAccess: service.heartbeatAccess(toolServer, rules, service.accessNote(config.Agents)),
-		Advice:          service.adviceDiscussion(), Followups: service.followups.Notices,
+		Advice:          service.adviceDiscussion(), Followups: service.followups.Notices, Studios: service.studios.Notices,
 		Gate: brain.NewToolGate(tools).WithAudit(service.audit), HomeGate: func(agentName, home string) domain.PermissionGate { return rules(agentName, home) },
 	})
 
@@ -266,6 +267,8 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 			Refuses:        func(chatID int64) bool { return config.Chat.Allowed[chatID].IsCoworker() },
 		})
 	}
+	stopStudios := service.startStudios(ctx, toolServer, brain.AgentHomes(service.homes, config.Agents),
+		func(agentName, home string) scheduler.RunRules { return rules(agentName, home) }, conversationBrain)
 	stopSweep := func() {}
 	if service.downloads.Sweep != nil {
 		stopSweep = service.downloads.Sweep.Start(ctx, downloads.Options{})
@@ -355,6 +358,7 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 		detachDiscussion()
 		stopHeartbeat()
 		stopScheduler()
+		stopStudios()
 		stopSweep()
 		detachNotifier()
 		detachFollowups()

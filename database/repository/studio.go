@@ -341,28 +341,33 @@ func (repository *StudioRepository) SetAgentSession(ctx context.Context, id int6
 	return nil
 }
 
+// insertEvent stores the event and moves the last event time of its session forward; it returns the new id.
+func insertEvent(tx *gorm.DB, event studio.Event) (int64, error) {
+	at := stamp(event.CreatedAt)
+	if err := tx.Exec(`INSERT INTO studio_events (studio_id, session_id, kind, summary, report_json, needs_decision, read_at, notify, delivered_at, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		event.StudioID, event.SessionID, string(event.Kind), event.Summary, event.ReportJSON, event.NeedsDecision, optionalStamp(event.ReadAt),
+		event.Notify, optionalStamp(event.DeliveredAt), at).Error; err != nil {
+		return 0, fmt.Errorf("store a studio event: %w", err)
+	}
+	id, err := lastInsertID(tx)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Exec(`UPDATE studio_sessions SET last_event_at = ? WHERE id = ? AND last_event_at < ?`, at, event.SessionID, at).Error; err != nil {
+		return 0, fmt.Errorf("move the last event of studio session %d: %w", event.SessionID, err)
+	}
+	return id, nil
+}
+
 // AppendEvent implements studio.Repository.
 func (repository *StudioRepository) AppendEvent(ctx context.Context, event studio.Event) (studio.Event, error) {
 	if err := event.Validate(); err != nil {
 		return studio.Event{}, err
 	}
-	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		at := stamp(event.CreatedAt)
-		if err := tx.Exec(`INSERT INTO studio_events (studio_id, session_id, kind, summary, report_json, needs_decision, read_at, notify, delivered_at, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			event.StudioID, event.SessionID, string(event.Kind), event.Summary, event.ReportJSON, event.NeedsDecision, optionalStamp(event.ReadAt),
-			event.Notify, optionalStamp(event.DeliveredAt), at).Error; err != nil {
-			return fmt.Errorf("store a studio event: %w", err)
-		}
-		id, err := lastInsertID(tx)
-		if err != nil {
-			return err
-		}
-		event.ID = id
-		if err := tx.Exec(`UPDATE studio_sessions SET last_event_at = ? WHERE id = ? AND last_event_at < ?`, at, event.SessionID, at).Error; err != nil {
-			return fmt.Errorf("move the last event of studio session %d: %w", event.SessionID, err)
-		}
-		return nil
+	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) (err error) {
+		event.ID, err = insertEvent(tx, event)
+		return err
 	})
 	if err != nil {
 		return studio.Event{}, err
@@ -418,4 +423,59 @@ func (repository *StudioRepository) MarkDelivered(ctx context.Context, eventID i
 		return false, fmt.Errorf("mark studio notice %d delivered: %w", eventID, result.Error)
 	}
 	return result.RowsAffected == 1, nil
+}
+
+// InterruptRunning implements studio.Repository.
+func (repository *StudioRepository) InterruptRunning(ctx context.Context, now time.Time) (int, error) {
+	interrupted := 0
+	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var running []struct {
+			ID       int64
+			StudioID int64
+			Role     string
+		}
+		if err := tx.Raw(`SELECT id, studio_id, role FROM studio_sessions WHERE ended_at IS NULL ORDER BY id`).Scan(&running).Error; err != nil {
+			return fmt.Errorf("read the running studio sessions: %w", err)
+		}
+		for _, row := range running {
+			if _, err := insertEvent(tx, studio.Event{
+				StudioID: row.StudioID, SessionID: row.ID, Kind: studio.EventInterrupted, Summary: "程式重啟", Notify: row.Role == string(studio.RoleWindow), CreatedAt: now,
+			}); err != nil {
+				return err
+			}
+			if err := tx.Exec(`UPDATE studio_sessions SET status = 'failed', ended_at = ? WHERE id = ? AND ended_at IS NULL`, stamp(now), row.ID).Error; err != nil {
+				return fmt.Errorf("end studio session %d: %w", row.ID, err)
+			}
+		}
+		interrupted = len(running)
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return interrupted, nil
+}
+
+// Prune implements studio.Repository.
+func (repository *StudioRepository) Prune(ctx context.Context, before time.Time) (events, sessions int64, err error) {
+	cutoff := stamp(before)
+	err = repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Exec(`DELETE FROM studio_events WHERE created_at < ?`, cutoff)
+		if result.Error != nil {
+			return fmt.Errorf("prune studio events: %w", result.Error)
+		}
+		events = result.RowsAffected
+		workers := tx.Exec(`DELETE FROM studio_sessions WHERE role = 'worker' AND ended_at < ?`, cutoff)
+		if workers.Error != nil {
+			return fmt.Errorf("prune studio workers: %w", workers.Error)
+		}
+		windows := tx.Exec(`DELETE FROM studio_sessions WHERE role = 'window' AND ended_at < ?
+			AND NOT EXISTS (SELECT 1 FROM studio_sessions child WHERE child.parent_id = studio_sessions.id)`, cutoff)
+		if windows.Error != nil {
+			return fmt.Errorf("prune studio windows: %w", windows.Error)
+		}
+		sessions = workers.RowsAffected + windows.RowsAffected
+		return nil
+	})
+	return events, sessions, err
 }

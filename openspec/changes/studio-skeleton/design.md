@@ -36,7 +36,7 @@ Non-Goals：見 proposal。
 
 - 資料夾：`<agent home>/studios/<n>/`（n 是編號的整數），建立工作室時建立；窗口與 worker 的 `Cwd` 都是它。
 - skill：擁有者自己放在 `<資料夾>/.claude/skills/<名稱>/SKILL.md`。2026-12-18 實測（tasks 1.4）：用 claude-agent-acp 開 claude-code session，`Cwd` 設在暫存的 `<home>/studios/1/`，資料夾裡放 `.claude/skills/studio-flow-probe/SKILL.md`，請它不呼叫工具、列出可用的 skill，清單裡有 `studio-flow-probe`；`Cwd` 換成沒有 skill 的 `<home>/studios/2/` 就沒有（對照組）。所以專案 skill 會從 `Cwd` 載入，不需要在 `SystemPrompt` 指出位置。同一份清單也有擁有者使用者層級（`~/.claude`）與外掛的 skill，窗口開場 prompt 要寫明名稱才不會挑錯。
-- 窗口開場 prompt 固定：說明它是工作室窗口、照工作室流程 skill 做、能用的工具與回報字數限制，接著是擁有者的任務原文。
+- 窗口開場 prompt 固定：說明它是工作室窗口、能用的工具與回報字數限制，接著是擁有者的任務原文。流程 skill 的名稱由 Go 列出 `<工作室資料夾>/.claude/skills/*/SKILL.md` 的資料夾名稱寫進 prompt（「照工作室流程 skill <名稱> 做」）；一個都沒有時改寫「沒有流程 skill，直接照任務做」。
 
 ### 指派與 session
 

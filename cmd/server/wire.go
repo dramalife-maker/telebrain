@@ -89,6 +89,7 @@ import (
 	scheduledomain "telebrain/domain/schedule"
 	"telebrain/domain/session"
 	settingsdomain "telebrain/domain/settings"
+	studiodomain "telebrain/domain/studio"
 	tododomain "telebrain/domain/todo"
 	todosyncdomain "telebrain/domain/todosync"
 	usagedomain "telebrain/domain/usage"
@@ -106,6 +107,7 @@ import (
 	onboardingservice "telebrain/services/onboarding"
 	reminderservice "telebrain/services/reminder"
 	"telebrain/services/scheduler"
+	studioservice "telebrain/services/studio"
 	"telebrain/services/supervisor"
 	"telebrain/services/telegram"
 	todosyncservice "telebrain/services/todosync"
@@ -169,6 +171,16 @@ var (
 		usageservice.NewWriter,
 		wire.Bind(new(usagedomain.Recorder), new(*usageservice.Writer)),
 		usageservice.NewPruner,
+	)
+
+	// StudioSet provides the studio manager, its notices and the setup the conversation service starts.
+	StudioSet = wire.NewSet(
+		repository.NewStudioRepository,
+		wire.Bind(new(studiodomain.Repository), new(*repository.StudioRepository)),
+		provideStudioDependencies,
+		studioservice.NewNotices,
+		studioservice.NewService,
+		provideStudioSetup,
 	)
 
 	// MemorySet provides the long-term memory use cases and their controller.
@@ -338,6 +350,7 @@ var (
 		provideAgentHomes,
 		wire.Struct(new(agenthomeservice.Files)),
 		wire.Bind(new(agenthomedomain.Files), new(agenthomeservice.Files)),
+		wire.Bind(new(studioservice.Files), new(agenthomeservice.Files)),
 		agenthomequery.NewAgents,
 		agenthomecommand.NewSaveMemory,
 		agenthomecommand.NewManageSkills,
@@ -384,6 +397,7 @@ var (
 		mcp.NewRunRegistry,
 		wire.Bind(new(mcpctrl.RunTokens), new(*mcp.RunRegistry)),
 		wire.Bind(new(scheduler.RunTokens), new(*mcp.RunRegistry)),
+		wire.Bind(new(studioservice.RunTokens), new(*mcp.RunRegistry)),
 		provideGeneralTools,
 		mcp.NewHandler,
 		mcpctrl.NewController,
@@ -574,6 +588,6 @@ var (
 
 // InitializeApp assembles the server for the given startup options.
 func InitializeApp(ctx context.Context, options environment.Options, telegramBaseURL TelegramBaseURL, inboxFeed InboxFeedURL, tickTriggers TestTickTriggers) (*App, func(), error) {
-	wire.Build(DatabaseSet, EventSet, TodoSet, MemorySet, ProjectSet, ScheduleSet, FollowupSet, ConsoleSet, TodoSyncSet, AttachmentSet, ConversationSet, MCPSet, SettingsSet, UserClientSet, InboxSet, RuntimeSet, UpdateSet, RouteSet, NewApp)
+	wire.Build(DatabaseSet, EventSet, TodoSet, MemorySet, ProjectSet, ScheduleSet, FollowupSet, StudioSet, ConsoleSet, TodoSyncSet, AttachmentSet, ConversationSet, MCPSet, SettingsSet, UserClientSet, InboxSet, RuntimeSet, UpdateSet, RouteSet, NewApp)
 	return nil, nil, nil
 }

@@ -19,7 +19,8 @@ const runLogMessage = "ai run"
 // of domain.RunKindOf(ctx), agentName, the model and effort the session was opened with, the duration, ok and the token
 // counts the backend reports. The line carries no prompt, answer or chat. Each turn is also given to recorder as a
 // usage.Run with the tool calls the backend streamed during it (those streamed before the turn, as a resumed session
-// replays its history, do not count) and, for a schedule turn, domain.ScheduleRefOf(ctx), on a context that ignores the
+// replays its history, do not count) and, for a schedule turn, domain.ScheduleRefOf(ctx) and, for a studio turn,
+// domain.StudioRefOf(ctx), on a context that ignores the
 // turn's cancellation; a recorder error is a Warn line and never fails the turn. A nil recorder stores nothing. The
 // returned backend answers the questions domain.RequireGated and domain.RequireAnalysis ask as backend does.
 func Logged(backend domain.Backend, agentName string, recorder usage.Recorder) domain.Backend {
@@ -155,11 +156,19 @@ func (logged *loggedSession) store(ctx context.Context, duration, toolCalls int6
 	if ref, ok := domain.ScheduleRefOf(ctx); ok && kind == domain.RunSchedule {
 		run.ScheduleID, run.ScheduleTitle = &ref.ID, &ref.Title
 	}
+	if ref, ok := domain.StudioRefOf(ctx); ok && isStudioKind(kind) {
+		run.StudioID, run.StudioName = &ref.ID, &ref.Name
+	}
 	run.InputTokens, run.OutputTokens, run.CacheReadTokens, run.CacheWriteTokens = usage.NormalizedUsage(finished.Usage)
 	storeCtx := context.WithoutCancel(ctx)
 	if storeErr := logged.recorder.Record(storeCtx, run); storeErr != nil {
 		slog.WarnContext(storeCtx, "ai run not stored", "kind", string(kind), "error", storeErr)
 	}
+}
+
+// isStudioKind tells whether kind is the job of a studio session or of the turn that reads its report.
+func isStudioKind(kind domain.RunKind) bool {
+	return kind == domain.RunStudioWindow || kind == domain.RunStudioWorker || kind == domain.RunStudioResult
 }
 
 type loggedImageSession struct {

@@ -27,6 +27,9 @@ var kindLabels = map[agentdomain.RunKind]string{
 	agentdomain.RunMemoryNotice:     "記憶提醒",
 	agentdomain.RunCoworker:         "同事群組",
 	agentdomain.RunTodosyncSuggest:  "待辦同步建議",
+	agentdomain.RunStudioWindow:     "工作室窗口",
+	agentdomain.RunStudioWorker:     "工作室 worker",
+	agentdomain.RunStudioResult:     "工作室回報",
 	agentdomain.RunUnknown:          otherLabel,
 }
 

@@ -89,6 +89,7 @@ import (
 	schedule2 "telebrain/domain/schedule"
 	session2 "telebrain/domain/session"
 	settings2 "telebrain/domain/settings"
+	studio2 "telebrain/domain/studio"
 	todo2 "telebrain/domain/todo"
 	todosync3 "telebrain/domain/todosync"
 	usage3 "telebrain/domain/usage"
@@ -108,6 +109,7 @@ import (
 	onboarding2 "telebrain/services/onboarding"
 	"telebrain/services/reminder"
 	"telebrain/services/scheduler"
+	"telebrain/services/studio"
 	"telebrain/services/supervisor"
 	"telebrain/services/telegram"
 	"telebrain/services/todosync"
@@ -414,7 +416,12 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	mcpgatewayService := provideExternalGateway(todoTools, memoryTools, generalTools, mcpClientRepository)
 	coworkerQuestionRepository := repository.NewCoworkerQuestionRepository(db)
 	coworkerSetup := provideCoworkerSetup(coworkerQuestionRepository, runRegistry, deleteSession, addMemory)
-	supervisorConversation := provideConversation(conversationService, turnLog, topicRecord, coworkerSetup, manageClients)
+	studioRepository := repository.NewStudioRepository(db)
+	studioDependencies := provideStudioDependencies(studioRepository, resolver, runRegistry, files, modelCatalogRepository, addAuditLog, v)
+	studioService := studio.NewService(studioDependencies)
+	notices := studio.NewNotices(studioRepository)
+	studioSetup := provideStudioSetup(studioService, notices)
+	supervisorConversation := provideConversation(conversationService, turnLog, topicRecord, coworkerSetup, manageClients, studioSetup)
 	todosyncDependencies := provideTodoSyncDependencies(syncRepository, syncRepository, todoTypeRepository, syncRepository, remote, hub, optionsFetcher, featureSwitch)
 	todosyncService := todosync.NewService(todosyncDependencies, runner)
 	disableUserClient := command13.NewDisableUserClient(settingsRepository, settingsRepository)
@@ -443,6 +450,9 @@ var (
 		provideDatabase, repository.NewSettingsRepository, wire.Bind(new(settings2.Repository), new(*repository.SettingsRepository)), wire.Bind(new(settings2.UserClientStore), new(*repository.SettingsRepository)), repository.NewMCPClientRepository, wire.Bind(new(mcpclient2.Repository), new(*repository.MCPClientRepository)), wire.Bind(new(mcp.ExternalClients), new(*repository.MCPClientRepository)), repository.NewTodoRepository, wire.Bind(new(todo2.Repository), new(*repository.TodoRepository)), wire.Bind(new(inbox2.TodoFinder), new(*repository.TodoRepository)), repository.NewTodoTypeRepository, wire.Bind(new(todo2.TypeRepository), new(*repository.TodoTypeRepository)), repository.NewConnectorRepository, wire.Bind(new(todo2.ConnectorReader), new(*repository.ConnectorRepository)), repository.NewMemoryRepository, wire.Bind(new(query9.SavedMemories), new(*repository.MemoryRepository)), wire.Bind(new(query9.AllMemories), new(*repository.MemoryRepository)), wire.Bind(new(memory2.Repository), new(*repository.MemoryRepository)), repository.NewScheduleRepository, wire.Bind(new(schedule2.Repository), new(*repository.ScheduleRepository)), repository.NewInterestFeedFlagRepository, wire.Bind(new(schedule2.SeedFlag), new(*repository.InterestFeedFlagRepository)), repository.NewFollowupRepository, repository.NewHeartbeatNoticeRepository, wire.Bind(new(heartbeat2.NoticeStore), new(*repository.HeartbeatNoticeRepository)), repository.NewHeartbeatSource, wire.Bind(new(heartbeat2.Source), new(*repository.HeartbeatSource)), repository.NewReminderNoticeRepository, wire.Bind(new(reminder2.Store), new(*repository.ReminderNoticeRepository)), reminder.NewDelivery, repository.NewModelCatalogRepository, wire.Bind(new(modelcatalog2.Repository), new(*repository.ModelCatalogRepository)), wire.Bind(new(followup2.Repository), new(*repository.FollowupRepository)), repository.NewSyncRepository, wire.Bind(new(todosync3.ConnectorStore), new(*repository.SyncRepository)), wire.Bind(new(todosync3.SettingsStore), new(*repository.SyncRepository)), wire.Bind(new(todosync3.LinkStore), new(*repository.SyncRepository)), wire.Bind(new(todosync3.OptionStore), new(*repository.SyncRepository)), repository.NewDownloadRepository, wire.Bind(new(attachment.Repository), new(*repository.DownloadRepository)), repository.NewAuditRepository, wire.Bind(new(audit.Repository), new(*repository.AuditRepository)), repository.NewProjectRepository, wire.Bind(new(project2.Repository), new(*repository.ProjectRepository)), repository.NewSessionRepository, wire.Bind(new(session2.Repository), new(*repository.SessionRepository)), repository.NewAIRunRepository, wire.Bind(new(usage3.Repository), new(*repository.AIRunRepository)), usage.NewWriter, wire.Bind(new(usage3.Recorder), new(*usage.Writer)), usage.NewPruner,
 	)
 
+	// StudioSet provides the studio manager, its notices and the setup the conversation service starts.
+	StudioSet = wire.NewSet(repository.NewStudioRepository, wire.Bind(new(studio2.Repository), new(*repository.StudioRepository)), provideStudioDependencies, studio.NewNotices, studio.NewService, provideStudioSetup)
+
 	// MemorySet provides the long-term memory use cases and their controller.
 	MemorySet = wire.NewSet(command3.NewAddMemory, command3.NewUpdateMemory, command3.NewRemoveMemory, query3.NewListVisibleMemories, query3.NewListActiveMemories, wire.Bind(new(brain2.MemoryReader), new(*query3.ListActiveMemories)), query3.NewListAllMemories, query3.NewListMemoryTags, query12.NewGetChatLabels, wire.Bind(new(memory.LabelProvider), new(*query12.GetChatLabels)), repository.NewInboxHabitRepository, repository.NewCoworkerQuestionRepository, wire.Bind(new(memory.HabitChats), new(*repository.InboxHabitRepository)), memory.NewController, provideMemoryCommands)
 
@@ -462,7 +472,7 @@ var (
 	FollowupSet = wire.NewSet(command7.NewCreateFollowup, command7.NewCancelFollowup, command7.NewCompleteFollowup, command7.NewClaimFollowup, command7.NewAbandonFollowup, command7.NewMarkFollowupNotified, query6.NewListFollowups, query6.NewGetFollowup, query6.NewListDueFollowups, query6.NewListPendingNotices, mcp.NewFollowupTools, followup.NewController)
 
 	// ConversationSet provides the brain conversation: agent sessions, the reply relay and the chat service.
-	ConversationSet = wire.NewSet(query2.NewGetSession, query2.NewListSessions, command2.NewUpsertSession, command2.NewSetSessionSummary, command2.NewDeleteSession, command5.NewAddAuditLog, command5.NewTrimAuditLog, wire.Bind(new(brain2.AuditWriter), new(*command5.AddAuditLog)), wire.Bind(new(brain2.SessionDeleter), new(*command2.DeleteSession)), session.NewController, wire.Bind(new(brain2.SessionReader), new(*query2.GetSession)), wire.Bind(new(query15.SessionReader), new(*query2.GetSession)), wire.Bind(new(brain2.SessionWriter), new(*command2.UpsertSession)), wire.Bind(new(brain2.SummaryWriter), new(*command2.SetSessionSummary)), agent.NewResolver, wire.Bind(new(agent2.Resolver), new(*agent.Resolver)), relay.New, wire.Bind(new(mcp.ReplyQueue), new(*relay.Relay)), wire.Bind(new(mcp.FileQueue), new(*relay.Relay)), wire.Bind(new(command7.ReplyQueue), new(*relay.Relay)), provideBrainWorkdir, conversation.NewFollowupNotifier, wire.Bind(new(followup2.Notifier), new(*conversation.FollowupNotifier)), provideFollowupSetup, conversation.NewMemoryNotifier, wire.Bind(new(mcp.MemoryNotifier), new(*conversation.MemoryNotifier)), wire.Bind(new(command10.MemoryNotice), new(*conversation.MemoryNotifier)), conversation.NewService, provideTurnLog, wire.Bind(new(query16.TurnSource), new(*onboarding2.TurnLog)), provideTopicRecord, query.NewListHomeTopics, hometopics.NewController, provideAgentHomes, wire.Struct(new(agenthome.Files)), wire.Bind(new(agenthome3.Files), new(agenthome.Files)), query17.NewAgents, command15.NewSaveMemory, command15.NewManageSkills, agenthome2.NewController, provideConversation,
+	ConversationSet = wire.NewSet(query2.NewGetSession, query2.NewListSessions, command2.NewUpsertSession, command2.NewSetSessionSummary, command2.NewDeleteSession, command5.NewAddAuditLog, command5.NewTrimAuditLog, wire.Bind(new(brain2.AuditWriter), new(*command5.AddAuditLog)), wire.Bind(new(brain2.SessionDeleter), new(*command2.DeleteSession)), session.NewController, wire.Bind(new(brain2.SessionReader), new(*query2.GetSession)), wire.Bind(new(query15.SessionReader), new(*query2.GetSession)), wire.Bind(new(brain2.SessionWriter), new(*command2.UpsertSession)), wire.Bind(new(brain2.SummaryWriter), new(*command2.SetSessionSummary)), agent.NewResolver, wire.Bind(new(agent2.Resolver), new(*agent.Resolver)), relay.New, wire.Bind(new(mcp.ReplyQueue), new(*relay.Relay)), wire.Bind(new(mcp.FileQueue), new(*relay.Relay)), wire.Bind(new(command7.ReplyQueue), new(*relay.Relay)), provideBrainWorkdir, conversation.NewFollowupNotifier, wire.Bind(new(followup2.Notifier), new(*conversation.FollowupNotifier)), provideFollowupSetup, conversation.NewMemoryNotifier, wire.Bind(new(mcp.MemoryNotifier), new(*conversation.MemoryNotifier)), wire.Bind(new(command10.MemoryNotice), new(*conversation.MemoryNotifier)), conversation.NewService, provideTurnLog, wire.Bind(new(query16.TurnSource), new(*onboarding2.TurnLog)), provideTopicRecord, query.NewListHomeTopics, hometopics.NewController, provideAgentHomes, wire.Struct(new(agenthome.Files)), wire.Bind(new(agenthome3.Files), new(agenthome.Files)), wire.Bind(new(studio.Files), new(agenthome.Files)), query17.NewAgents, command15.NewSaveMemory, command15.NewManageSkills, agenthome2.NewController, provideConversation,
 		provideCoworkerSetup, heartbeat.NewHandle, provideHeartbeatSetup,
 	)
 
@@ -478,7 +488,7 @@ var (
 	)
 
 	// MCPSet provides the MCP todo tools and the guarded endpoint.
-	MCPSet = wire.NewSet(mcp.NewTodoTools, provideMessageTools, mcp.NewMemoryTools, mcp.NewScheduleTools, mcp.NewRunRegistry, wire.Bind(new(mcp2.RunTokens), new(*mcp.RunRegistry)), wire.Bind(new(scheduler.RunTokens), new(*mcp.RunRegistry)), provideGeneralTools, mcp.NewHandler, mcp2.NewController, provideExternalGateway)
+	MCPSet = wire.NewSet(mcp.NewTodoTools, provideMessageTools, mcp.NewMemoryTools, mcp.NewScheduleTools, mcp.NewRunRegistry, wire.Bind(new(mcp2.RunTokens), new(*mcp.RunRegistry)), wire.Bind(new(scheduler.RunTokens), new(*mcp.RunRegistry)), wire.Bind(new(studio.RunTokens), new(*mcp.RunRegistry)), provideGeneralTools, mcp.NewHandler, mcp2.NewController, provideExternalGateway)
 
 	// SettingsSet provides the settings use cases and their controller.
 	SettingsSet = wire.NewSet(query.NewGetConfig, provideSaveConfig, command.NewApplyConfig, command.NewStartSetup, settings.NewController)

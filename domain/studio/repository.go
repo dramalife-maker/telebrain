@@ -73,6 +73,12 @@ type Repository interface {
 	UnreadDecisions(ctx context.Context, studioID int64) (int, error)
 	// MarkRead sets the read time of a report that has none; false when there is nothing to change.
 	MarkRead(ctx context.Context, eventID int64, now time.Time) (bool, error)
+	// InterruptRunning ends every session that has not ended as failed, each with an interrupted event "程式重啟" that is
+	// to be told to the coordinator when the session is a window, in one write; it returns how many it ended.
+	InterruptRunning(ctx context.Context, now time.Time) (int, error)
+	// Prune deletes the events written before the time and the sessions that ended before it, a window only when no
+	// session has it as parent, in one write; it returns how many of each.
+	Prune(ctx context.Context, before time.Time) (events, sessions int64, err error)
 	// Undelivered are the events to tell the coordinator of that were not delivered, oldest first.
 	Undelivered(ctx context.Context) ([]Event, error)
 	// MarkDelivered sets the delivery time of a notice that has none; false when there is nothing to change.

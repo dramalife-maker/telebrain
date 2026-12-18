@@ -1,0 +1,56 @@
+package studio
+
+import (
+	"context"
+	"log/slog"
+	"time"
+
+	"telebrain/domain/studio"
+)
+
+const (
+	// FirstPrune is the wait from the start to the first prune.
+	FirstPrune = time.Minute
+	// PruneInterval is the wait between two prunes.
+	PruneInterval = 24 * time.Hour
+)
+
+// Prune deletes the events older than studio.RetentionDays and the sessions that ended that long ago, and logs how many;
+// a failure is a Warn line and the next prune tries again.
+func (manager *Manager) Prune(ctx context.Context) {
+	events, sessions, err := manager.deps.Repo.Prune(ctx, manager.now().AddDate(0, 0, -studio.RetentionDays))
+	if err != nil {
+		slog.WarnContext(ctx, "studio events not pruned", "error", err)
+		return
+	}
+	slog.InfoContext(ctx, "studio events pruned", "events", events, "sessions", sessions)
+}
+
+// Pruner prunes the studio tables FirstPrune after Run starts and every PruneInterval after that.
+type Pruner struct {
+	manager *Manager
+	wait    func(time.Duration) <-chan time.Time
+}
+
+// NewPruner creates the pruner of the manager.
+func NewPruner(manager *Manager) *Pruner { return &Pruner{manager: manager, wait: time.After} }
+
+// WithWait is the pruner with wait in place of time.After.
+func (pruner *Pruner) WithWait(wait func(time.Duration) <-chan time.Time) *Pruner {
+	pruner.wait = wait
+	return pruner
+}
+
+// Run prunes until ctx ends.
+func (pruner *Pruner) Run(ctx context.Context) {
+	delay := FirstPrune
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-pruner.wait(delay):
+		}
+		pruner.manager.Prune(ctx)
+		delay = PruneInterval
+	}
+}

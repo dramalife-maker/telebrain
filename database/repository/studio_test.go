@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -297,5 +298,108 @@ func Test_StudioRepository_AppendEvent_NeverMovesTheLastEventBack(t *testing.T) 
 
 	if err != nil || !after.LastEventAt.Equal(studioNow.Add(5*time.Minute)) {
 		t.Fatalf("last event %v, %v", after.LastEventAt, err)
+	}
+}
+
+// Feature: 重啟
+//
+//	Scenario: 啟動時沒結束的 session 都標 failed 並寫 interrupted「程式重啟」，只有窗口的那筆要通知；已結束的不動；再跑一次沒有變化
+//	  Given 一個執行中的窗口與 worker、一個已結束的窗口
+//	  When 標記被打斷的 session 兩次
+//	  Then 第一次回 2；兩個都 failed、各一個 interrupted 事件、只有窗口的 notify；已結束的沒有新事件；第二次回 0 且沒有新事件
+//
+// spectra-scenario: studios / Window interrupted by a restart
+func Test_StudioRepository_InterruptRunning(t *testing.T) {
+	ctx, repository := newStudioRepository(t)
+	studioRow, other := repository.mustStudio(ctx, t, "一"), repository.mustStudio(ctx, t, "二")
+	parent := repository.mustOpen(ctx, t, window(studioRow.ID))
+	child := repository.mustOpen(ctx, t, worker(studioRow.ID, parent.ID))
+	finished := repository.mustOpen(ctx, t, window(other.ID))
+	if _, err := repository.SetStatus(ctx, finished.ID, studio.SessionDone, studioNow); err != nil {
+		t.Fatal(err)
+	}
+	later := studioNow.Add(time.Hour)
+
+	first, firstErr := repository.InterruptRunning(ctx, later)
+	second, secondErr := repository.InterruptRunning(ctx, later.Add(time.Minute))
+
+	if firstErr != nil || secondErr != nil || first != 2 || second != 0 {
+		t.Fatalf("interrupted %d %v, then %d %v", first, firstErr, second, secondErr)
+	}
+	for id, notify := range map[int64]bool{parent.ID: true, child.ID: false} {
+		row, _ := repository.Session(ctx, id)
+		events, _ := repository.Events(ctx, id)
+		if row.Status != studio.SessionFailed || row.Running() || !row.EndedAt.Equal(later) || len(events) != 1 || events[0].Kind != studio.EventInterrupted || events[0].Summary != "程式重啟" || events[0].Notify != notify {
+			t.Errorf("session %d: %+v, events %+v", id, row, events)
+		}
+	}
+	if events, _ := repository.Events(ctx, finished.ID); len(events) != 0 {
+		t.Errorf("the ended window got events %+v", events)
+	}
+	if pending, _ := repository.Undelivered(ctx); len(pending) != 1 || pending[0].SessionID != parent.ID {
+		t.Errorf("undelivered %+v", pending)
+	}
+}
+
+// Feature: 清理
+//
+//	Scenario: 刪 90 天前的事件與結束超過 90 天的 session；窗口有 worker 指著時留下；沒結束的不刪
+//	  Given 91 天前結束的 worker 與它的窗口、10 天前結束的窗口、執行中的窗口與它執行中的 worker、91 天前結束但 worker 只結束 10 天的窗口，各有事件
+//	  When 清理 90 天前
+//	  Then 91 天前的事件、worker 與窗口刪掉；其餘留著；回傳刪掉的事件與 session 數
+//
+// spectra-scenario: studios / Old events are removed
+func Test_StudioRepository_Prune(t *testing.T) {
+	ctx, repository := newStudioRepository(t)
+	studioRow := repository.mustStudio(ctx, t, "一")
+	old, recent := studioNow.AddDate(0, 0, -91), studioNow.AddDate(0, 0, -10)
+	oldWindow := repository.mustOpen(ctx, t, window(studioRow.ID))
+	oldWorker := repository.mustOpen(ctx, t, worker(studioRow.ID, oldWindow.ID))
+	for _, id := range []int64{oldWorker.ID, oldWindow.ID} {
+		repository.mustEvent(ctx, t, studioRow.ID, id, old)
+		if _, err := repository.SetStatus(ctx, id, studio.SessionDone, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recentWindow := repository.mustOpen(ctx, t, window(studioRow.ID))
+	repository.mustEvent(ctx, t, studioRow.ID, recentWindow.ID, recent)
+	if _, err := repository.SetStatus(ctx, recentWindow.ID, studio.SessionDone, recent); err != nil {
+		t.Fatal(err)
+	}
+	running := repository.mustOpen(ctx, t, window(studioRow.ID))
+	repository.mustEvent(ctx, t, studioRow.ID, running.ID, old)
+	runningWorker := repository.mustOpen(ctx, t, worker(studioRow.ID, running.ID))
+	other := repository.mustStudio(ctx, t, "二")
+	held := repository.mustOpen(ctx, t, window(other.ID))
+	youngWorker := repository.mustOpen(ctx, t, worker(other.ID, held.ID))
+	for id, at := range map[int64]time.Time{youngWorker.ID: recent, held.ID: old} {
+		if _, err := repository.SetStatus(ctx, id, studio.SessionDone, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	events, sessions, err := repository.Prune(ctx, studioNow.AddDate(0, 0, -90))
+
+	var ids []int64
+	for _, studioID := range []int64{studioRow.ID, other.ID} {
+		left, _ := repository.Sessions(ctx, studioID)
+		for _, row := range left {
+			ids = append(ids, row.ID)
+		}
+	}
+	want := []int64{recentWindow.ID, running.ID, runningWorker.ID, held.ID, youngWorker.ID}
+	if err != nil || events != 3 || sessions != 2 || !slices.Equal(ids, want) {
+		t.Fatalf("pruned %d events, %d sessions, %v; left %v, want %v", events, sessions, err, ids, want)
+	}
+	if kept, _ := repository.Events(ctx, recentWindow.ID); len(kept) != 1 {
+		t.Errorf("the recent events: %+v", kept)
+	}
+}
+
+// mustEvent stores a progress event at the time.
+func (repository *StudioRepository) mustEvent(ctx context.Context, t *testing.T, studioID, sessionID int64, at time.Time) {
+	t.Helper()
+	if _, err := repository.AppendEvent(ctx, studio.Event{StudioID: studioID, SessionID: sessionID, Kind: studio.EventProgress, Summary: "x", CreatedAt: at}); err != nil {
+		t.Fatal(err)
 	}
 }

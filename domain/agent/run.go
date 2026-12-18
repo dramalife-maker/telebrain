@@ -23,6 +23,9 @@ const (
 	RunCoworker         RunKind = "coworker"
 	RunScheduleDraft    RunKind = "schedule_draft"
 	RunTodosyncSuggest  RunKind = "todosync_suggest"
+	RunStudioWindow     RunKind = "studio_window"
+	RunStudioWorker     RunKind = "studio_worker"
+	RunStudioResult     RunKind = "studio_result"
 	RunUnknown          RunKind = "unknown"
 )
 
@@ -30,7 +33,7 @@ const (
 var RunKinds = []RunKind{
 	RunAdviceAnalysis, RunAdviceReeval, RunAdviceDiscussion, RunDigestClassify, RunHabitLearning, RunHeartbeat,
 	RunMemoryNotice, RunFollowupResult, RunFollowupPoll, RunSchedule, RunSessionOpen, RunSessionSummary, RunChat,
-	RunCoworker, RunScheduleDraft, RunTodosyncSuggest, RunUnknown,
+	RunCoworker, RunScheduleDraft, RunTodosyncSuggest, RunStudioWindow, RunStudioWorker, RunStudioResult, RunUnknown,
 }
 
 type runKindKey struct{}
@@ -64,6 +67,25 @@ func WithScheduleRef(ctx context.Context, ref ScheduleRef) context.Context {
 // ScheduleRefOf is the schedule stated for the AI turns of ctx; false when none is.
 func ScheduleRefOf(ctx context.Context) (ScheduleRef, bool) {
 	ref, ok := ctx.Value(scheduleRefKey{}).(ScheduleRef)
+	return ref, ok
+}
+
+// StudioRef is the studio that runs a turn: its id and its name at run time.
+type StudioRef struct {
+	ID   int64
+	Name string
+}
+
+type studioRefKey struct{}
+
+// WithStudioRef returns a context whose AI turns are recorded as run in the studio ref.
+func WithStudioRef(ctx context.Context, ref StudioRef) context.Context {
+	return context.WithValue(ctx, studioRefKey{}, ref)
+}
+
+// StudioRefOf is the studio stated for the AI turns of ctx; false when none is.
+func StudioRefOf(ctx context.Context) (StudioRef, bool) {
+	ref, ok := ctx.Value(studioRefKey{}).(StudioRef)
 	return ref, ok
 }
 

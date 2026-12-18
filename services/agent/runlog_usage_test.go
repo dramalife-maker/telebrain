@@ -211,3 +211,32 @@ func Test_Logged_DoesNotCountReplayedTools(t *testing.T) {
 		})
 	}
 }
+
+// Feature: AI 用量
+//
+//	Scenario: 工作室的回合帶工作室編號與當時的名稱；非工作室的回合沒有；工作室的標記只用在工作室的用途
+//	  Given 工作室 7「整理」的 worker 回合、同一個標記下的主對話回合、沒有標記的回合
+//	  When 各跑一回合
+//	  Then 第一筆 kind studio_worker、studio_id 7、名稱「整理」；第二筆與第三筆沒有工作室
+//
+// spectra-scenario: studios / Worker turn is recorded
+func Test_Logged_StoresTheStudioOfATurn(t *testing.T) {
+	recorder := &recorderFake{}
+	session, err := agent.Logged(&toolFake{}, "claude-code", recorder).Open(t.Context(), domain.OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := domain.StudioRef{ID: 7, Name: "整理"}
+
+	_, _ = session.Prompt(domain.WithStudioRef(domain.WithRunKind(t.Context(), domain.RunStudioWorker), ref), "a")
+	_, _ = session.Prompt(domain.WithStudioRef(domain.WithRunKind(t.Context(), domain.RunChat), ref), "b")
+	_, _ = session.Prompt(domain.WithRunKind(t.Context(), domain.RunStudioResult), "c")
+
+	if len(recorder.runs) != 3 {
+		t.Fatalf("runs %+v", recorder.runs)
+	}
+	first, second, third := recorder.runs[0], recorder.runs[1], recorder.runs[2]
+	if first.Kind != "studio_worker" || first.StudioID == nil || *first.StudioID != 7 || first.StudioName == nil || *first.StudioName != "整理" || second.StudioID != nil || third.StudioID != nil || third.Kind != "studio_result" {
+		t.Errorf("runs %+v", recorder.runs)
+	}
+}

@@ -32,8 +32,8 @@ func provideTopicRecord() *chat.TopicRecord { return chat.NewTopicRecord(nil) }
 
 // provideConversation is the conversation the supervisor starts, with the turns of its brain recorded and the coworker
 // groups served.
-func provideConversation(service *conversation.Service, turns *onboardingservice.TurnLog, topics *chat.TopicRecord, coworkers conversation.CoworkerSetup, externalAIs *mcpclientcommand.ManageClients) supervisor.Conversation {
-	return service.RecordTopics(topics).RecordTurns(turns).WithCoworkers(coworkers).WithExternalLockdown(externalAIs)
+func provideConversation(service *conversation.Service, turns *onboardingservice.TurnLog, topics *chat.TopicRecord, coworkers conversation.CoworkerSetup, externalAIs *mcpclientcommand.ManageClients, studios conversation.StudioSetup) supervisor.Conversation {
+	return service.RecordTopics(topics).RecordTurns(turns).WithCoworkers(coworkers).WithExternalLockdown(externalAIs).WithStudios(studios)
 }
 
 // provideCoworkerSetup gives the coworker groups their store, MCP tokens and the two memory and session commands.

@@ -59,6 +59,7 @@ import (
 	heartbeatdomain "telebrain/domain/heartbeat"
 	inboxdomain "telebrain/domain/inbox"
 	"telebrain/domain/mcpclient"
+	modelcatalogdomain "telebrain/domain/modelcatalog"
 	"telebrain/domain/relay"
 	runtimedomain "telebrain/domain/runtime"
 	scheduledomain "telebrain/domain/schedule"
@@ -69,6 +70,7 @@ import (
 	"telebrain/environment"
 	"telebrain/routers"
 	agentservice "telebrain/services/agent"
+	agenthomeservice "telebrain/services/agenthome"
 	"telebrain/services/brain"
 	"telebrain/services/conversation"
 	"telebrain/services/desktop/selfupdate"
@@ -80,6 +82,7 @@ import (
 	reminderservice "telebrain/services/reminder"
 	scheduledraftservice "telebrain/services/scheduledraft"
 	"telebrain/services/scheduler"
+	studioservice "telebrain/services/studio"
 	"telebrain/services/supervisor"
 	"telebrain/services/telegram"
 	todosyncservice "telebrain/services/todosync"
@@ -596,4 +599,14 @@ func provideMemoryCommands(
 // provideListInbox is the inbox listing, with the automatic questions each advice got.
 func provideListInbox(settings settingsdomain.Repository, candidates inboxdomain.CandidateRepository, state inboxdomain.DigestStateRepository, advice inboxdomain.AdviceRepository, memories inboxquery.SavedMemories, outbound *repository.InboxAdviceOutboundRepository, now func() time.Time) *inboxquery.ListInbox {
 	return inboxquery.NewListInbox(settings, candidates, state, advice, memories, now).WithAutoCounts(outbound)
+}
+
+// provideStudioDependencies gathers what the studio manager runs on.
+func provideStudioDependencies(repo *repository.StudioRepository, resolver domainagent.Resolver, runs *mcp.RunRegistry, files agenthomeservice.Files, catalog modelcatalogdomain.Repository, audit *auditcommand.AddAuditLog, now func() time.Time) studioservice.Dependencies {
+	return studioservice.Dependencies{Repo: repo, Resolver: resolver, Runs: runs, Files: files, Models: studioservice.CatalogModels{Catalog: catalog}, Audit: audit, Now: now}
+}
+
+// provideStudioSetup is the studios the conversation service starts and the notices its brain is given.
+func provideStudioSetup(service *studioservice.Service, notices *studioservice.Notices) conversation.StudioSetup {
+	return conversation.StudioSetup{Manager: service, Notices: brain.StudioNotices{Pending: notices, Marker: notices}}
 }
