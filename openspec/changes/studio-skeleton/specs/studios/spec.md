@@ -6,13 +6,24 @@ Lets the owner hand a task to a studio: an AI window session that opens worker s
 
 ### Requirement: Studio records
 
-A studio SHALL have an integer id shown with prefix `W-`, a name of 1 to 40 characters unique without regard to letter case, a purpose of 0 to 200 characters, a window model and a window effort (empty meaning the global setting) and a status. Creating a studio SHALL create its folder `<agent home>/studios/<number>/`, where number is the integer of its id. Ids with prefix `W` SHALL be read wherever entity ids are read, and an id of another kind SHALL be refused naming the expected kind. Every studio session SHALL use the `claude-code` agent.
+A studio SHALL have an integer id shown with prefix `W-`, a name of 1 to 40 characters unique without regard to letter case, a purpose of 0 to 200 characters, an AI Provider whose kind is `claude-code`, the projects it may use, a window model and a window effort (empty meaning the global setting) and a status. A studio SHALL NOT depend on any configured agent. Creating a studio SHALL create its folder `<data folder>/studios/<number>/` in the folder that holds the database, where number is the integer of its id. Ids with prefix `W` SHALL be read wherever entity ids are read, and an id of another kind SHALL be refused naming the expected kind. Every studio session SHALL use the `claude-code` agent.
 
 #### Scenario: Creating a studio makes its folder
 
 - **WHEN** the owner creates studio `整理` with purpose `整理專案 TODO`
 - **THEN** a studio with id `W-1` exists
-- **AND** the folder `<agent home>/studios/1/` exists
+- **AND** the folder `<data folder>/studios/1/` exists
+
+#### Scenario: Studio works without an agent named claude-code
+
+- **GIVEN** no configured agent is named `claude-code` and provider `Claude` has kind `claude-code`
+- **WHEN** the owner creates studio `整理` with provider `Claude` and assigns it a task
+- **THEN** a window session opens with the launch of provider `Claude`
+
+#### Scenario: Provider of another kind is refused
+
+- **WHEN** the owner creates a studio with a provider whose kind is `codex`
+- **THEN** the request fails with 400 and no studio is added
 
 #### Scenario: Duplicate name is refused
 
@@ -28,7 +39,7 @@ Assigning a task (1 to 2000 characters) to a studio SHALL store the task text an
 
 - **GIVEN** studio `W-1` with window model `opus` and effort `high` and no running session
 - **WHEN** the owner assigns `整理 telebrain 的 TODO 清單`
-- **THEN** a window session of studio `W-1` is running with model `opus` and effort `high` and working folder `<agent home>/studios/1/`
+- **THEN** a window session of studio `W-1` is running with model `opus` and effort `high` and working folder `<data folder>/studios/1/`
 - **AND** studio `W-1` has events `assigned` and `started`
 
 #### Scenario: Second assignment while a window runs
@@ -39,7 +50,7 @@ Assigning a task (1 to 2000 characters) to a studio SHALL store the task text an
 
 ### Requirement: Studio tools by role
 
-Each studio session SHALL receive a run token that allows only the tools of its role: a window session SHALL be able to call `studio_spawn` and `studio_report` only, and a worker session SHALL be able to call `studio_event` only. Studio sessions SHALL NOT be able to call `send_message` or any other telebrain tool outside their role. Every other tool request SHALL be decided by the same permission gate as an agent schedule: reading files and the read-only web tools are allowed, file changes stay in the agent home and the writable projects and may not change the CLI configuration, and commands run only when the owner has a writable project. A run token SHALL be revoked when its session ends, is stopped or times out.
+Each studio session SHALL receive a run token that allows only the tools of its role: a window session SHALL be able to call `studio_spawn` and `studio_report` only, and a worker session SHALL be able to call `studio_event` only. Studio sessions SHALL NOT be able to call `send_message` or any other telebrain tool outside their role. Every other tool request SHALL be decided by the same permission gate as an agent schedule: reading files and the read-only web tools are allowed, file changes stay in the studio folder and the writable projects among the studio's projects and may not change the CLI configuration, and commands run only when the studio's projects include a writable project. A run token SHALL be revoked when its session ends, is stopped or times out.
 
 #### Scenario: Worker cannot spawn
 
@@ -219,3 +230,19 @@ When telebrain starts, before it accepts an assignment, every studio session tha
 - **GIVEN** a report of `W-1` was stored but not delivered before telebrain stopped
 - **WHEN** telebrain starts
 - **THEN** the home session receives that report once and the event records when it was delivered
+
+### Requirement: Editing a studio
+
+`PATCH /api/studios/{id}` SHALL change the purpose, AI Provider, window model, window effort and projects of a studio, with the same checks as creating one; the name SHALL NOT change. A change SHALL take effect at the next assignment and SHALL NOT affect running sessions. Assigning a task to a studio whose provider is missing or not of kind `claude-code` SHALL fail with 409 naming the provider and SHALL open no session.
+
+#### Scenario: Adding a writable project allows commands
+
+- **GIVEN** studio `W-1` has no project
+- **WHEN** the owner adds the writable project `telebrain` to it and assigns a task
+- **THEN** the window and its workers may run commands and change files in `telebrain`
+
+#### Scenario: Removed provider blocks assignment
+
+- **GIVEN** the provider of studio `W-1` was deleted
+- **WHEN** the owner assigns a task to `W-1`
+- **THEN** the request fails with 409 naming the provider and no session opens

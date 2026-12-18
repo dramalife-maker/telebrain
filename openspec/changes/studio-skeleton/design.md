@@ -34,14 +34,14 @@ Non-Goals：見 proposal。
 
 ### 工作室資料夾與 skill
 
-- 資料夾：`<agent home>/studios/<n>/`（n 是編號的整數），建立工作室時建立；窗口與 worker 的 `Cwd` 都是它。
+- 資料夾：`<資料目錄>/studios/<n>/`（資料目錄是資料庫所在的資料夾，n 是編號的整數），建立工作室時建立；窗口與 worker 的 `Cwd` 都是它。
 - skill：擁有者自己放在 `<資料夾>/.claude/skills/<名稱>/SKILL.md`。2026-12-18 實測（tasks 1.4）：用 claude-agent-acp 開 claude-code session，`Cwd` 設在暫存的 `<home>/studios/1/`，資料夾裡放 `.claude/skills/studio-flow-probe/SKILL.md`，請它不呼叫工具、列出可用的 skill，清單裡有 `studio-flow-probe`；`Cwd` 換成沒有 skill 的 `<home>/studios/2/` 就沒有（對照組）。所以專案 skill 會從 `Cwd` 載入，不需要在 `SystemPrompt` 指出位置。同一份清單也有擁有者使用者層級（`~/.claude`）與外掛的 skill，窗口開場 prompt 要寫明名稱才不會挑錯。
 - 窗口開場 prompt 固定：說明它是工作室窗口、能用的工具與回報字數限制，接著是擁有者的任務原文。流程 skill 的名稱由 Go 列出 `<工作室資料夾>/.claude/skills/*/SKILL.md` 的資料夾名稱寫進 prompt（「照工作室流程 skill <名稱> 做」）；一個都沒有時改寫「沒有流程 skill，直接照任務做」。
 
 ### 指派與 session
 
 - `POST /api/studios/{id}/assign`（任務 1–2000 字）：檢查上限，開窗口 session（`role=window`、`model`／`effort` 取工作室設定），寫 `assigned` 與 `started` 事件，送開場 prompt。每次指派都新開窗口；同一個工作室同時只能有一個執行中的窗口，有的話回 409。
-- 窗口與 worker 都用 claude-code，閘門跟排程相同（`scheduler.NewRunGate`，規則是 claude-code agent home 的 `HomeGate`）：讀檔不限位置、可用讀網頁的工具、寫檔限 agent home 與可寫專案、不能改 CLI 設定；擁有者有可寫專案時可執行指令。`AskBeforeEveryTool` 照排程取 `domain.AsksBeforeEveryTool(resolved)`。telebrain MCP 工具只允許自己角色的那幾個，其他 telebrain 工具（含 `send_message`）列為保留標題一律拒絕。這是擁有者 2026-12-18 的決定：交給工作室的內容由擁有者先過濾、與協調者確認後才指派。
+- 窗口與 worker 用工作室的 AI Provider（見「AI Provider 與專案」），閘門跟排程相同（`scheduler.NewRunGate`，規則是 `NewHomeGate(工作室資料夾, 工作室的專案)`）：讀檔不限位置、可用讀網頁的工具、寫檔限工作室資料夾與工作室專案中可寫的專案、不能改 CLI 設定；工作室專案中有可寫的專案時可執行指令。`AskBeforeEveryTool` 照排程取 `domain.AsksBeforeEveryTool(resolved)`。telebrain MCP 工具只允許自己角色的那幾個，其他 telebrain 工具（含 `send_message`）列為保留標題一律拒絕。這是擁有者 2026-12-18 的決定：交給工作室的內容由擁有者先過濾、與協調者確認後才指派。
 - 每回合用 `agent.WithRunKind`：窗口 `studio_window`，worker `studio_worker`，並帶工作室 id 與名稱（照 PR #19 帶排程編號與名稱的做法），用量頁就能分工作室看。
 
 ### MCP 工具與 run token
@@ -88,3 +88,15 @@ Non-Goals：見 proposal。
 - claude-code 從 `Cwd` 載入 `.claude/skills` 已實測（見「工作室資料夾與 skill」）；之後 claude-code 升級若改變載入行為，要重測。
 - 全部 3 個 session 的上限下，一個工作室開滿 2 個 worker 時，其他工作室不能再指派；超過就拒絕，不排隊。
 - 回報送進 home session 會跟擁有者的對話搶同一個大腦回合；沿用 followup 結果的排隊方式。
+
+### AI Provider 與專案（2026-12-18 部署後修正）
+
+部署後發現程式把「claude-code」當成 agent 名稱（`services/conversation/studio.go` 的 `studioAgent`），正式環境沒有這個名稱的 agent，指派一定失敗。擁有者決定工作室直接選 AI Provider，不借用 agent，並可指定專案；參考 Orca 的 bot。
+
+- `studios` 新 migration 加 `provider_id INTEGER`（可空；正式環境此表目前沒有列，可空是為了 ADD COLUMN），不設外鍵：Provider 被刪或改成別的 kind 時，指派回 409「這個工作室的 AI Provider 不存在或不是 claude-code，請重新選擇」，不開任何 session。新增與編輯一定要帶 kind 為 claude-code 的 Provider。
+- `studio_projects(studio_id, project_id)`：照 `agent_projects` 的寫法（主鍵兩欄、外鍵；專案刪除時連帶刪掉這一列，工作室刪除時一起刪）。
+- 開 session：新增「依 Provider 解析」的路徑：用 `ProviderConfig.Launch()` 與工作室的模型、強度建 backend，外面一樣包 `Logged`；`ai_runs.agent` 記 Provider 名稱，`studio_id`／`studio_name` 照舊。移除 `studioAgent` 常數，工作室不再查 `config.Agents`，也不用 `AgentHomes`。
+- 權限：`HomeGate` 的 home 是工作室資料夾、accessible 是工作室的專案；可寫與否照專案本身的設定。
+- 編輯：`PATCH /api/studios/{id}` 可改用途、Provider、窗口模型與強度、專案；有執行中的窗口時也可以改，下一次指派才生效。名稱不在這次可改。
+- 控制台：新增與編輯表單多「AI Provider」下拉（只列 kind 為 claude-code 的 Provider）與「專案」複選（列出所有專案，可寫的標示「可寫」）；工作室詳情顯示 Provider 與專案。
+- 既有沒有 Provider 的工作室：清單照常顯示，詳情提示「請先選擇 AI Provider」，指派回 409。
