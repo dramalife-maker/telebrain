@@ -111,7 +111,7 @@ Every studio turn SHALL be recorded as an AI turn with kind `studio_window` for 
 
 ### Requirement: Studios tool in the control panel
 
-The control panel SHALL have a Studios tool (`view=studios`, `section=W-<n>`) laid out as: a left studio list that can be collapsed to icons, with a borderless add button and a count of tasks that need the owner per studio; a full-width PM conversation with a floating header and an input fixed at the bottom; and a task panel that opens from the right. The header SHALL show the studio name, one line of PM state, a pill with the number of tasks that need the owner when there are any, and a button that opens the task panel. Owner messages SHALL show as bubbles on the right and PM messages without a frame on the left; a PM message SHALL show its task cards with title, status and one line of summary, and opening a card SHALL open that task's page. While the PM is in a turn the conversation SHALL show `正在回覆…`. The task panel SHALL group tasks under `需要你`, `進行中`, `排隊中` and `已完成`, each group foldable and `已完成` folded by default. A task page SHALL show an icon-only back button, the title, a menu with rename and delete, the status, any open question with its option buttons, the owner's words with time, the steps folded by default with progress, the updates, the result, the worker output and a stop button while it runs. The tool SHALL update from the server-sent event topic `studios` without reloading. Sub-worker sessions SHALL NOT appear as cards.
+The control panel SHALL have a Studios tool (`view=studios`, `section=W-<n>`) laid out as: a left studio list that can be collapsed to icons, with a borderless add button and a count of tasks that need the owner per studio; a full-width PM conversation with a floating header and an input fixed at the bottom; and a task panel that opens from the right. The header SHALL show the studio name, one line of PM state, a pill with the number of tasks that need the owner when there are any, and a button that opens the task panel. Owner messages SHALL show as bubbles on the right and PM messages without a frame on the left; a PM message SHALL show its task cards with title, status and one line of summary, and opening a card SHALL open that task's page. While the PM is in a turn the conversation SHALL show `正在回覆…`. The task panel SHALL group tasks under `需要你`, `進行中`, `排隊中` and `已完成`, each group foldable and `已完成` folded by default. A task page SHALL show an icon-only back button, the title, a menu with rename and delete, the status, any open question with its option buttons, the owner's words with time, the steps folded by default with progress, the updates, the result, the worker output, and an input fixed at the bottom for talking to the task's worker with a stop button beside it while the worker runs. The tool SHALL update from the server-sent event topic `studios` without reloading. Sub-worker sessions SHALL NOT appear as cards.
 
 #### Scenario: Status follows events
 
@@ -338,6 +338,30 @@ The system SHALL write a `started` event when a worker turn starts and a `done` 
 - **GIVEN** task `整理 TODO` has no open question
 - **WHEN** the owner posts an answer for it
 - **THEN** the request fails with 409
+
+### Requirement: Owner talks to a worker from the task page
+
+`POST /api/studio-tasks/{id}/messages` SHALL take an owner message of 1 to 2000 characters for a task that is `running` or `needs_you` and send it to the task's worker as its next prompt, as the owner's own words outside any untrusted block; when the worker is in a turn it SHALL wait in order. The message SHALL be stored in the task's worker output marked as the owner's, and the PM SHALL receive a notice that the owner spoke to that task, with the message. Sent to a `needs_you` task it SHALL count as the answer: the question SHALL be cleared, the wait recorded and the task set to `running`. A task in any other status SHALL fail with 409 naming the status, and the task page SHALL disable the input and say why.
+
+#### Scenario: Owner adds a detail on the task page
+
+- **GIVEN** task `Windows 測試變慢` of `W-1` is running and its worker is idle
+- **WHEN** the owner sends `只看 Windows 就好` from the task page
+- **THEN** the worker receives `只看 Windows 就好` as its next prompt outside any untrusted block
+- **AND** the task's worker output shows the message as the owner's
+- **AND** the PM receives a notice that the owner spoke to `Windows 測試變慢`
+
+#### Scenario: Message on a task that needs the owner counts as the answer
+
+- **GIVEN** task `整理 TODO` has an open question
+- **WHEN** the owner sends `合併，但保留 inbox 那組` from the task page
+- **THEN** the question is cleared, the option buttons disappear and the task is `running`
+
+#### Scenario: Queued task refuses messages
+
+- **GIVEN** task `整理 CHANGELOG` of `W-1` is queued
+- **WHEN** the owner sends a message to it from the task page
+- **THEN** the request fails with 409 naming the status `queued`
 
 ### Requirement: PM reports each task to the coordinator
 

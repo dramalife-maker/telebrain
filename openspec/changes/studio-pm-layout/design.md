@@ -24,7 +24,7 @@ Non-Goals：見 proposal。
 - `studio_tasks`：`id`（整數）、`studio_id`、`title`（1–60 字）、`task_text`（1–2000 字）、`status`（`queued`、`running`、`needs_you`、`done`、`failed`、`stopped`）、`steps_json`（≤20 步，每步 `{text ≤80, mark}`，mark 為 `done`／`doing`／`todo`）、`question`（0–120 字）、`options_json`（2–4 個 `{label ≤30, desc ≤80}`，有問題時才有）、`asked_at`、`answer`（選到的序號）、`waited_seconds`（等擁有者回答累計秒數）、`result_event_id`（回報事件）、`created_at`、`started_at`、`ended_at`。`CHECK ((status IN ('done','failed','stopped')) = (ended_at IS NOT NULL))`、`CHECK ((status='needs_you') = (question <> ''))`。外鍵 `studio_id` RESTRICT。
 - `studio_sessions` 加 `task_id INTEGER`（可空，外鍵 `ON DELETE CASCADE`；PM 為 NULL，worker 與子 worker 指向任務）。worker 的 `parent_id` 是開它的 PM session；子 worker 的 `parent_id` 是父 worker。現有 CHECK 不動。
 - `studio_messages`：`id`、`studio_id`、`role`（`owner`、`pm`、`system`）、`body`（1–4000 字，Markdown 原文）、`task_ids_json`（0–5 個任務 id）、`created_at`。`system` 是 Go 寫的一行通知（重啟、刪除）。
-- `studio_logs`：`id`、`session_id`（CASCADE）、`kind`（`text`、`tool`）、`body`（≤4000 字，超過截斷並標「…（截斷）」）、`created_at`。只給畫面看，不送進任何 AI。
+- `studio_logs`：`id`、`session_id`（CASCADE）、`kind`（`text`、`tool`、`owner`）、`body`（≤4000 字，超過截斷並標「…（截斷）」）、`created_at`。只給畫面看，不送進任何 AI。
 - `studio_events` 重建：`kind` 加 `queued`、`steps`、`asked`、`answered`、`renamed`、`renewed`；加 `task_id`（可空，CASCADE）。重建用 SQLite 建新表、搬資料、改名的標準做法，先派 dev:dba 審。
 - 索引：`studio_tasks(studio_id, status)`、`studio_tasks(studio_id, created_at) WHERE status='queued'`、`studio_messages(studio_id, id)`、`studio_logs(session_id, id)`、`studio_logs(created_at)`、`studio_sessions(task_id) WHERE task_id IS NOT NULL`。
 
@@ -39,6 +39,7 @@ Non-Goals：見 proposal。
 
 - PM 用 `studio_task_new` 開任務；有空位就立刻開 worker，沒有就 `queued`。一個 worker 結束（任何狀態）或任務被刪掉時，依 `created_at` 開下一件排隊中的任務。
 - PM 用 `studio_task_send` 把擁有者的補充轉給進行中或需要你的任務；送到需要你的任務時算是回答，問題清掉、任務回到 `running`。
+- 擁有者也可以在任務頁的輸入框直接跟 worker 說（`POST /api/studio-tasks/{id}/messages`，1–2000 字）：照原文送給 worker 當下一個 prompt（擁有者自己的話，不包不可信區塊），worker 忙時排在它的佇列；寫進 worker 紀錄（標「你」）；PM 收到一則通知「擁有者直接跟任務 <標題> 說了：…」。對需要你的任務算是回答。排隊中或已結束的任務回 409，輸入框停用並說明原因。
 - worker 的開場 prompt：任務原文、能用的工具、「先用 `studio_steps` 列步驟」。worker 回合中的文字與工具呼叫（名稱與參數摘要）寫進 `studio_logs` 並推 SSE。
 - worker 回合結束且呼叫過 `studio_event` 的 `done` 時，worker 關閉，任務等 PM 回報；PM 收到 `done` 後用 `studio_report(task_id, …)` 交回報，任務變 `done`。worker 失敗時任務變 `failed`，PM 收到通知。
 - 沿用 skeleton 的「沒交回報」做法，改成以任務為單位：worker 已結束、PM 回合結束時這件任務還沒回報，提醒 PM 一次；提醒後仍沒交，任務標 `failed`（「沒有交回報」）並通知協調者。
@@ -92,7 +93,7 @@ Non-Goals：見 proposal。
 ### API
 
 - `GET /api/studios/{id}/messages?before=<id>`（新的在後，一次 50 則）、`POST /api/studios/{id}/messages`（擁有者訊息 1–4000 字）。
-- `GET /api/studios/{id}/tasks`、`GET /api/studio-tasks/{id}`（含步驟、問題、更新、結果）、`PATCH`、`DELETE`、`POST …/answer`、`POST …/stop`、`GET /api/studio-tasks/{id}/log?after=<id>`。
+- `GET /api/studios/{id}/tasks`、`GET /api/studio-tasks/{id}`（含步驟、問題、更新、結果）、`PATCH`、`DELETE`、`POST …/answer`、`POST …/messages`、`POST …/stop`、`GET /api/studio-tasks/{id}/log?after=<id>`。
 - 拿掉 `POST /api/studios/{id}/assign`。Origin 檢查照其他寫入路由。
 
 ### Markdown
@@ -104,7 +105,7 @@ Non-Goals：見 proposal。
 - 左側導覽：工作室清單（名稱縮寫圖示＋名稱，有需要你時顯示數字），頂端是收起鈕與「新增工作室」＋（無外框）；收起後只剩圖示。底部是工作室設定（齒輪）。
 - 中間 PM 對話佔滿寬度：浮在上方的標題列（工作室名稱、PM 狀態一行、「N 件需要你」膠囊、任務面板開關）；擁有者訊息靠右的氣泡，PM 訊息靠左不加框；任務卡片顯示標題、狀態與一行摘要，點了打開任務頁；選項按鈕在卡片下方。輸入框固定在底部，送出鈕是紙飛機圖示，提示文字「補充某件任務，或交代一件新的」。PM 回合中顯示「正在回覆…」。
 - 右側任務面板：分組「需要你」「進行中」「排隊中」「已完成」，每組可折疊，「已完成」預設折疊；左緣可拖曳調整寬度 320–760 px（預設 400，最多視窗 70%），方向鍵每次 20 px，雙擊回到預設；寬度存在 `localStorage`。
-- 任務頁（在面板裡打開）：只有圖示的返回鈕、標題、⋯ 選單（重新命名、刪除）；狀態與時間；問題與選項按鈕；「交代」（擁有者原話與時間）；步驟（預設折疊，顯示進度）；更新；結果；worker 回覆（即時，含工具呼叫與子 worker）；停止鈕。
+- 任務頁（在面板裡打開）：只有圖示的返回鈕、標題、⋯ 選單（重新命名、刪除）；狀態與時間；問題與選項按鈕；「交代」（擁有者原話與時間）；步驟（預設折疊，顯示進度）；更新；結果；worker 回覆（即時，含工具呼叫與子 worker）；底部固定的輸入框（提示文字「跟這件任務說」），worker 在跑時旁邊有停止鈕。
 - 重新命名在標題處就地編輯（儲存／取消）；刪除跳出確認，說明會一起刪掉什麼、正在跑的 worker 會先停止。
 - SSE topic `studios` 推訊息、任務狀態、步驟、問題與紀錄；畫面不重新載入。
 

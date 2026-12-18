@@ -1,7 +1,7 @@
 ## 0. 前置
 
 - [ ] 0.1 擁有者跑完 `studio-skeleton` 的 5.6；依序封存 `ai-usage-page`、`studio-skeleton`，確認 `openspec/specs/studios/spec.md` 存在且有本變更 MODIFIED／REMOVED 的每一條需求。
-- [ ] 0.2 擁有者決定任務頁直接跟 worker 說話的輸入框（proposal「待確認」）；要留就補需求與任務。
+- [x] 0.2 擁有者決定任務頁直接跟 worker 說話的輸入框：留著（2026-12-18 14:38）。
 
 ## 1. 資料與領域
 
@@ -15,6 +15,7 @@
 - [ ] 2.2 [after: 2.1] 落實「PM opens tasks」「Tasks run one worker each」「Studio limits」：開任務、排隊、依序開始、`studio_task_send`、逾時扣掉等待時間。驗證：第三件排隊、依序開始、等待不計時、逾時連子 worker 一起停的測試。
 - [ ] 2.3 [after: 2.2] 落實「Worker events reach the PM by push」與「Workers open sub-workers」。驗證：子 worker 事件只送父 worker、父結束時子 worker 停止的測試。
 - [ ] 2.4 [after: 2.2] 落實「Worker asks the owner」：`studio_ask`、回答 API、對話訊息、通知 PM。驗證：已有問題時再問被拒、沒有問題時回答 409、回答後任務回到 running 的測試。
+- [ ] 2.7 [after: 2.4] 落實「Owner talks to a worker from the task page」：任務頁訊息 API、送給 worker、通知 PM、需要你時算回答。驗證：排隊中與已結束回 409、worker 忙時排隊、PM 收到一則通知、問題清掉的測試。
 - [ ] 2.5 [after: 2.3] 落實「PM reports each task to the coordinator」與「Task that ends without a report」。驗證：worker 還在跑時回報被拒、回報後 PM 仍在、提醒一次後標失敗的測試。
 - [ ] 2.6 [after: 2.1] 落實「Studio tools by role」：三種 run token 與工具授權。驗證：`services/mcp` 測試（子 worker 呼叫 spawn、worker 呼叫 task_new、PM 呼叫 send_message、指到別的工作室的任務都被拒）。
 
@@ -28,9 +29,9 @@
 
 ## 4. API 與控制台
 
-- [ ] 4.1 [after: 2.4, 3.1] 工作室路由：對話、任務清單與詳情、改名、刪除、回答、停止、紀錄；拿掉 assign。驗證：`controllers` 測試與契約測試。
+- [ ] 4.1 [after: 2.4, 2.7, 3.1] 工作室路由：對話、任務清單與詳情、任務頁訊息、改名、刪除、回答、停止、紀錄；拿掉 assign。驗證：`controllers` 測試與契約測試。
 - [ ] 4.2 [after: 4.1] 落實「Studio messages render limited Markdown」：`views/js/shared/markdown.js`。驗證：跳脫 HTML、只接受 http／https 連結、不支援的語法維持文字的測試。
-- [ ] 4.3 [after: 4.2] 落實「Studios tool in the control panel」與「Task panel width is remembered」：照 design「控制台」與原型重寫 `views/js/studios/`。驗證：`scripts/test-views.cjs`，含 390px、面板寬度記住、已完成預設折疊、選項按鈕在任務卡片下方。
+- [ ] 4.3 [after: 4.2] 落實「Studios tool in the control panel」與「Task panel width is remembered」：照 design「控制台」與原型重寫 `views/js/studios/`。驗證：`scripts/test-views.cjs`，含 390px、面板寬度記住、已完成預設折疊、選項按鈕在任務卡片下方、任務頁輸入框與停止鈕。
 
 ## 5. 驗證與文件
 
