@@ -182,9 +182,9 @@ func Test_Controller_List_ShowsStateAndBadge(t *testing.T) {
 	f := newFixture(t)
 	f.studio("閒置")
 	busy := f.studio("忙碌")
-	f.open(studio.NewSession{StudioID: busy.ID, Role: studio.RoleWindow, TaskText: "整理"})
+	f.open(studio.NewSession{StudioID: busy.ID, Role: studio.RolePM, TaskText: "整理"})
 	stuck := f.studio("卡住")
-	window := f.open(studio.NewSession{StudioID: stuck.ID, Role: studio.RoleWindow, TaskText: "整理"})
+	window := f.open(studio.NewSession{StudioID: stuck.ID, Role: studio.RolePM, TaskText: "整理"})
 	parent := window.ID
 	worker := f.open(studio.NewSession{StudioID: stuck.ID, Role: studio.RoleWorker, ParentID: &parent, TaskText: "掃描"})
 	if _, err := f.repo.SetStatus(context.Background(), worker.ID, studio.SessionBlocked, f.now); err != nil {
@@ -222,7 +222,7 @@ func Test_Controller_List_ShowsStateAndBadge(t *testing.T) {
 func Test_Controller_Get_ShowsTheLatestAssignmentAndReports(t *testing.T) {
 	f := newFixture(t)
 	row := f.studio("整理")
-	oldWindow := f.open(studio.NewSession{StudioID: row.ID, Role: studio.RoleWindow, TaskText: "舊任務"})
+	oldWindow := f.open(studio.NewSession{StudioID: row.ID, Role: studio.RolePM, TaskText: "舊任務"})
 	oldReport := f.report(row.ID, oldWindow.ID, false)
 	oldParent := oldWindow.ID
 	f.open(studio.NewSession{StudioID: row.ID, Role: studio.RoleWorker, ParentID: &oldParent, TaskText: "舊的 worker"})
@@ -232,7 +232,7 @@ func Test_Controller_Get_ShowsTheLatestAssignmentAndReports(t *testing.T) {
 	if _, err := f.repo.MarkRead(context.Background(), oldReport.ID, f.now); err != nil {
 		t.Fatal(err)
 	}
-	window := f.open(studio.NewSession{StudioID: row.ID, Role: studio.RoleWindow, TaskText: "整理 TODO\n第二行", Model: "opus", Effort: "high"})
+	window := f.open(studio.NewSession{StudioID: row.ID, Role: studio.RolePM, TaskText: "整理 TODO\n第二行", Model: "opus", Effort: "high"})
 	parent := window.ID
 	worker := f.open(studio.NewSession{StudioID: row.ID, Role: studio.RoleWorker, ParentID: &parent, TaskText: "掃描專案"})
 	f.event(studio.Event{StudioID: row.ID, SessionID: worker.ID, Kind: studio.EventProgress, Summary: "掃描到一半"})
@@ -273,7 +273,7 @@ func Test_Controller_Get_RefusesWhatIsNotThere(t *testing.T) {
 	f := newFixture(t)
 	f.studio("一")
 	second := f.studio("二")
-	window := f.open(studio.NewSession{StudioID: second.ID, Role: studio.RoleWindow, TaskText: "整理"})
+	window := f.open(studio.NewSession{StudioID: second.ID, Role: studio.RolePM, TaskText: "整理"})
 	report := f.report(second.ID, window.ID, true)
 
 	missing, _ := f.request(http.MethodGet, "/api/studios/99", "")

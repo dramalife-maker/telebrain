@@ -350,7 +350,7 @@ func Test_Restart_InterruptsRunningSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	limits := studiodomain.Limits{Sessions: 10, WorkersPerStudio: 10}
-	window, _ := h.repo.OpenSession(h.ctx, studiodomain.NewSession{StudioID: created.ID, Role: studiodomain.RoleWindow, TaskText: "任務"}, limits, h.clock.Now())
+	window, _ := h.repo.OpenSession(h.ctx, studiodomain.NewSession{StudioID: created.ID, Role: studiodomain.RolePM, TaskText: "任務"}, limits, h.clock.Now())
 	worker, _ := h.repo.OpenSession(h.ctx, studiodomain.NewSession{StudioID: created.ID, Role: studiodomain.RoleWorker, ParentID: &window.ID, TaskText: "子任務"}, limits, h.clock.Now())
 	report := `{"conclusion":"舊回報","summary":"x","blocker":"","needs_decision":false,"evidence":[]}`
 	if _, err := h.repo.AppendEvent(h.ctx, studiodomain.Event{StudioID: created.ID, SessionID: window.ID, Kind: studiodomain.EventReport, Summary: "舊回報", ReportJSON: &report, Notify: true, CreatedAt: h.clock.Now()}); err != nil {
@@ -401,7 +401,7 @@ func Test_Prune_RemovesWhatIsOlderThanNinetyDays(t *testing.T) {
 	limits := studiodomain.Limits{Sessions: 10, WorkersPerStudio: 10}
 	old := h.clock.Now().AddDate(0, 0, -91)
 	recent := h.clock.Now().AddDate(0, 0, -10)
-	window, _ := h.repo.OpenSession(h.ctx, studiodomain.NewSession{StudioID: created.ID, Role: studiodomain.RoleWindow, TaskText: "舊任務"}, limits, old)
+	window, _ := h.repo.OpenSession(h.ctx, studiodomain.NewSession{StudioID: created.ID, Role: studiodomain.RolePM, TaskText: "舊任務"}, limits, old)
 	worker, _ := h.repo.OpenSession(h.ctx, studiodomain.NewSession{StudioID: created.ID, Role: studiodomain.RoleWorker, ParentID: &window.ID, TaskText: "舊子任務"}, limits, old)
 	for _, id := range []int64{worker.ID, window.ID} {
 		if _, err := h.repo.SetStatus(h.ctx, id, studiodomain.SessionDone, old.Add(time.Minute)); err != nil {
@@ -411,7 +411,7 @@ func Test_Prune_RemovesWhatIsOlderThanNinetyDays(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	young, _ := h.repo.OpenSession(h.ctx, studiodomain.NewSession{StudioID: created.ID, Role: studiodomain.RoleWindow, TaskText: "新任務"}, limits, recent)
+	young, _ := h.repo.OpenSession(h.ctx, studiodomain.NewSession{StudioID: created.ID, Role: studiodomain.RolePM, TaskText: "新任務"}, limits, recent)
 	if _, err := h.repo.AppendEvent(h.ctx, studiodomain.Event{StudioID: created.ID, SessionID: young.ID, Kind: studiodomain.EventProgress, Summary: "新", CreatedAt: recent}); err != nil {
 		t.Fatal(err)
 	}

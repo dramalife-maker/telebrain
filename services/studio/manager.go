@@ -363,7 +363,7 @@ func (manager *Manager) Assign(ctx context.Context, studioID int64, taskText str
 		return studio.Session{}, err
 	}
 	opened, err := manager.deps.Repo.OpenSession(ctx, studio.NewSession{
-		StudioID: row.ID, Role: studio.RoleWindow, TaskText: task, Model: row.WindowModel, Effort: row.WindowEffort,
+		StudioID: row.ID, Role: studio.RolePM, TaskText: task, Model: row.WindowModel, Effort: row.WindowEffort,
 	}, manager.options.Limits, manager.now())
 	if err != nil {
 		return studio.Session{}, err
@@ -399,7 +399,7 @@ func (manager *Manager) launch(row studio.Session, config studio.Studio, folder 
 	session := &live{row: row, studio: agent.StudioRef{ID: row.StudioID, Name: config.Name}, config: config, ctx: ctx, cancel: cancel, wake: make(chan struct{}, 1)}
 	var role []string
 	var token string
-	if row.Role == studio.RoleWindow {
+	if row.Role == studio.RolePM {
 		role = mcp.StudioWindowTools()
 		token, session.endRun = manager.deps.Runs.BeginStudioWindow(mcp.StudioWindowRun{
 			Spawn: func(ctx context.Context, arguments mcp.StudioSpawnArguments) string {

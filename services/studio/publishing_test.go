@@ -44,7 +44,7 @@ func Test_PublishingRepository_AnnouncesOnlyWhatChanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	window, err := repo.OpenSession(h.ctx, studiodomain.NewSession{StudioID: created.ID, Role: studiodomain.RoleWindow, TaskText: "整理"}, studiodomain.DefaultLimits, now)
+	window, err := repo.OpenSession(h.ctx, studiodomain.NewSession{StudioID: created.ID, Role: studiodomain.RolePM, TaskText: "整理"}, studiodomain.DefaultLimits, now)
 	if err != nil {
 		t.Fatal(err)
 	}

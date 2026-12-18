@@ -142,7 +142,7 @@ func (query *GetStudio) Handle(ctx context.Context, id int64) (Detail, error) {
 func latestAssignment(sessions []studio.Session) []studio.Session {
 	var window *studio.Session
 	for position := len(sessions) - 1; position >= 0; position-- {
-		if sessions[position].Role == studio.RoleWindow {
+		if sessions[position].Role == studio.RolePM {
 			window = &sessions[position]
 			break
 		}

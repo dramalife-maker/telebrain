@@ -25,7 +25,7 @@ func (manager *Manager) Stop(ctx context.Context, sessionID int64) (bool, error)
 		return manager.stopUnlive(ctx, row)
 	}
 	tell := ""
-	if row.Role == studio.RoleWindow {
+	if row.Role == studio.RolePM {
 		manager.stopWorkers(session, "窗口被擁有者停止")
 	} else {
 		tell = studio.EventPrompt(row.ID, studio.EventStopped, "被擁有者停止")
@@ -52,7 +52,7 @@ func (manager *Manager) CheckTimeouts(_ context.Context) {
 	manager.mutex.Unlock()
 	slices.SortFunc(all, func(left, right *live) int { return int(left.row.ID - right.row.ID) })
 	for _, session := range all {
-		if session.row.Role == studio.RoleWindow && now.Sub(session.row.StartedAt) >= studio.WindowTimeout {
+		if session.row.Role == studio.RolePM && now.Sub(session.row.StartedAt) >= studio.WindowTimeout {
 			manager.stopWorkers(session, "窗口逾時")
 			if manager.conclude(session, studio.SessionFailed, &studio.Event{Kind: studio.EventFailed, Summary: "逾時", Notify: true}, true, "") {
 				manager.notify()

@@ -1,0 +1,703 @@
+package repository
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"telebrain/database/models"
+	"telebrain/domain/studio"
+
+	"gorm.io/gorm"
+)
+
+type studioTaskRow struct {
+	ID            int64
+	StudioID      int64
+	Title         string
+	TaskText      string
+	Model         string
+	Effort        string
+	Status        string
+	StepsJSON     string `gorm:"column:steps_json"`
+	Question      string
+	OptionsJSON   *string `gorm:"column:options_json"`
+	AskedAt       *models.Time
+	Answer        *int
+	WaitedSeconds int64
+	ResultEventID *int64
+	CreatedAt     models.Time
+	StartedAt     *models.Time
+	EndedAt       *models.Time
+}
+
+func (row studioTaskRow) task() studio.Task {
+	task := studio.Task{
+		ID: row.ID, StudioID: row.StudioID, Title: row.Title, TaskText: row.TaskText, Model: row.Model, Effort: row.Effort,
+		Status: studio.TaskStatus(row.Status), Steps: []studio.Step{}, Question: row.Question, Answer: row.Answer, WaitedSeconds: row.WaitedSeconds,
+		ResultEventID: row.ResultEventID, CreatedAt: row.CreatedAt.Time,
+	}
+	_ = json.Unmarshal([]byte(row.StepsJSON), &task.Steps)
+	if row.OptionsJSON != nil {
+		_ = json.Unmarshal([]byte(*row.OptionsJSON), &task.Options)
+	}
+	task.AskedAt = timeOf(row.AskedAt)
+	task.StartedAt = timeOf(row.StartedAt)
+	task.EndedAt = timeOf(row.EndedAt)
+	return task
+}
+
+func timeOf(at *models.Time) *time.Time {
+	if at == nil {
+		return nil
+	}
+	value := at.Time
+	return &value
+}
+
+type studioMessageRow struct {
+	ID          int64
+	StudioID    int64
+	Role        string
+	Body        string
+	TaskIDsJSON string `gorm:"column:task_ids_json"`
+	CreatedAt   models.Time
+}
+
+func (row studioMessageRow) message() studio.Message {
+	message := studio.Message{ID: row.ID, StudioID: row.StudioID, Role: studio.MessageRole(row.Role), Body: row.Body, TaskIDs: []int64{}, CreatedAt: row.CreatedAt.Time}
+	_ = json.Unmarshal([]byte(row.TaskIDsJSON), &message.TaskIDs)
+	return message
+}
+
+type studioLogRow struct {
+	ID        int64
+	SessionID int64
+	Kind      string
+	Body      string
+	Sub       bool
+	CreatedAt models.Time
+}
+
+const (
+	taskColumns = `id, studio_id, title, task_text, model, effort, status, steps_json, question, options_json, asked_at, answer, waited_seconds,
+		result_event_id, created_at, started_at, ended_at`
+	messageColumns = `id, studio_id, role, body, task_ids_json, created_at`
+	// slotTasks counts the tasks of a studio that hold a slot: running or waiting for the owner, with a worker that runs.
+	slotTasks = `SELECT count(*) FROM studio_tasks t WHERE t.studio_id = ? AND t.status IN ('running','needs_you')
+		AND EXISTS (SELECT 1 FROM studio_sessions s WHERE s.task_id = t.id AND s.role = 'worker' AND s.ended_at IS NULL)`
+)
+
+func mustJSON(value any) string {
+	text, err := json.Marshal(value)
+	if err != nil {
+		panic(err)
+	}
+	return string(text)
+}
+
+// cutSummary is the text on one line cut to the summary limit of an event; blank is the fallback.
+func cutSummary(text, fallback string) string {
+	text = strings.Join(strings.Fields(text), " ")
+	if text == "" {
+		text = fallback
+	}
+	if runes := []rune(text); len(runes) > studio.MaxSummaryChars {
+		return string(runes[:studio.MaxSummaryChars])
+	}
+	return text
+}
+
+func readTask(tx *gorm.DB, id int64) (studio.Task, error) {
+	var rows []studioTaskRow
+	if err := tx.Raw(`SELECT `+taskColumns+` FROM studio_tasks WHERE id = ?`, id).Scan(&rows).Error; err != nil {
+		return studio.Task{}, fmt.Errorf("read studio task %d: %w", id, err)
+	}
+	if len(rows) == 0 {
+		return studio.Task{}, studio.ErrNotFound
+	}
+	return rows[0].task(), nil
+}
+
+func (repository *StudioRepository) tasks(ctx context.Context, statement string, arguments ...any) ([]studio.Task, error) {
+	var rows []studioTaskRow
+	if err := repository.db.WithContext(ctx).Raw(statement, arguments...).Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("read studio tasks: %w", err)
+	}
+	tasks := make([]studio.Task, 0, len(rows))
+	for _, row := range rows {
+		tasks = append(tasks, row.task())
+	}
+	return tasks, nil
+}
+
+// CreateTask implements studio.Repository.
+func (repository *StudioRepository) CreateTask(ctx context.Context, newTask studio.NewTask, pmSessionID int64, now time.Time) (studio.Task, error) {
+	cleaned, err := newTask.Clean()
+	if err != nil {
+		return studio.Task{}, err
+	}
+	var created studio.Task
+	err = repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if exists, err := count(tx, `SELECT count(*) FROM studios WHERE id = ?`, cleaned.StudioID); err != nil || exists == 0 {
+			if err != nil {
+				return err
+			}
+			return studio.ErrNotFound
+		}
+		if err := tx.Exec(`INSERT INTO studio_tasks (studio_id, title, task_text, model, effort, status, created_at) VALUES (?, ?, ?, ?, ?, 'queued', ?)`,
+			cleaned.StudioID, cleaned.Title, cleaned.TaskText, cleaned.Model, cleaned.Effort, stamp(now)).Error; err != nil {
+			return fmt.Errorf("create a studio task: %w", err)
+		}
+		id, err := lastInsertID(tx)
+		if err != nil {
+			return err
+		}
+		if _, err := insertEvent(tx, studio.Event{StudioID: cleaned.StudioID, SessionID: pmSessionID, TaskID: &id, Kind: studio.EventAssigned, Summary: cutSummary(cleaned.Title, "任務"), CreatedAt: now}); err != nil {
+			return err
+		}
+		created, err = readTask(tx, id)
+		return err
+	})
+	if err != nil {
+		return studio.Task{}, err
+	}
+	return created, nil
+}
+
+// StartNext implements studio.Repository.
+func (repository *StudioRepository) StartNext(ctx context.Context, studioID int64, limits studio.Limits, now time.Time) (studio.Started, bool, error) {
+	var started studio.Started
+	found := false
+	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		holding, err := count(tx, slotTasks, studioID)
+		if err != nil {
+			return err
+		}
+		if holding >= limits.TasksPerStudio {
+			return nil
+		}
+		var next []int64
+		if err := tx.Raw(`SELECT id FROM studio_tasks WHERE studio_id = ? AND status = 'queued' ORDER BY created_at, id LIMIT 1`, studioID).Scan(&next).Error; err != nil {
+			return fmt.Errorf("read the queued tasks of studio %d: %w", studioID, err)
+		}
+		if len(next) == 0 {
+			return nil
+		}
+		var pms []int64
+		if err := tx.Raw(`SELECT id FROM studio_sessions WHERE studio_id = ? AND role = 'window' ORDER BY id DESC LIMIT 1`, studioID).Scan(&pms).Error; err != nil {
+			return fmt.Errorf("read the PM of studio %d: %w", studioID, err)
+		}
+		if len(pms) == 0 {
+			return fmt.Errorf("start a task of studio %d: the studio has no PM session", studioID)
+		}
+		if err := tx.Exec(`UPDATE studio_tasks SET status = 'running', started_at = ? WHERE id = ? AND status = 'queued'`, stamp(now), next[0]).Error; err != nil {
+			return fmt.Errorf("start studio task %d: %w", next[0], err)
+		}
+		task, err := readTask(tx, next[0])
+		if err != nil {
+			return err
+		}
+		worker, err := insertSession(tx, studio.NewSession{
+			StudioID: studioID, Role: studio.RoleWorker, ParentID: &pms[0], TaskID: &task.ID, TaskText: task.TaskText, Model: task.Model, Effort: task.Effort,
+		}, now)
+		if err != nil {
+			return err
+		}
+		if _, err := insertEvent(tx, studio.Event{StudioID: studioID, SessionID: worker.ID, TaskID: &task.ID, Kind: studio.EventStarted, Summary: "worker 開始", CreatedAt: now}); err != nil {
+			return err
+		}
+		started, found = studio.Started{Task: task, Worker: worker}, true
+		return nil
+	})
+	if err != nil {
+		return studio.Started{}, false, err
+	}
+	return started, found, nil
+}
+
+// Task implements studio.Repository.
+func (repository *StudioRepository) Task(ctx context.Context, id int64) (studio.Task, error) {
+	return readTask(repository.db.WithContext(ctx), id)
+}
+
+// Tasks implements studio.Repository.
+func (repository *StudioRepository) Tasks(ctx context.Context, studioID int64) ([]studio.Task, error) {
+	return repository.tasks(ctx, `SELECT `+taskColumns+` FROM studio_tasks WHERE studio_id = ? ORDER BY id`, studioID)
+}
+
+// OpenTasks implements studio.Repository.
+func (repository *StudioRepository) OpenTasks(ctx context.Context) ([]studio.Task, error) {
+	return repository.tasks(ctx, `SELECT `+taskColumns+` FROM studio_tasks WHERE status IN ('running','needs_you') ORDER BY id`)
+}
+
+// QueuedStudios implements studio.Repository.
+func (repository *StudioRepository) QueuedStudios(ctx context.Context) ([]int64, error) {
+	var ids []int64
+	if err := repository.db.WithContext(ctx).Raw(`SELECT DISTINCT studio_id FROM studio_tasks WHERE status = 'queued' ORDER BY studio_id`).Scan(&ids).Error; err != nil {
+		return nil, fmt.Errorf("read the studios with queued tasks: %w", err)
+	}
+	return ids, nil
+}
+
+// openTaskError is the error of a write that needs an open task, for the task as it is.
+func openTaskError(tx *gorm.DB, id int64) error {
+	task, err := readTask(tx, id)
+	if err != nil {
+		return err
+	}
+	if task.Status == studio.TaskNeedsYou {
+		return studio.ErrQuestionPending
+	}
+	return studio.ErrTaskNotOpen
+}
+
+// SetSteps implements studio.Repository.
+func (repository *StudioRepository) SetSteps(ctx context.Context, taskID, sessionID int64, steps []studio.Step, now time.Time) (studio.Task, error) {
+	cleaned, err := studio.CleanSteps(steps)
+	if err != nil {
+		return studio.Task{}, err
+	}
+	var updated studio.Task
+	err = repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Exec(`UPDATE studio_tasks SET steps_json = ? WHERE id = ? AND status IN ('running','needs_you')`, mustJSON(cleaned), taskID)
+		if result.Error != nil {
+			return fmt.Errorf("set the steps of studio task %d: %w", taskID, result.Error)
+		}
+		if result.RowsAffected != 1 {
+			if _, err := readTask(tx, taskID); err != nil {
+				return err
+			}
+			return studio.ErrTaskNotOpen
+		}
+		if updated, err = readTask(tx, taskID); err != nil {
+			return err
+		}
+		done := 0
+		for _, step := range cleaned {
+			if step.Mark == studio.StepDone {
+				done++
+			}
+		}
+		_, err = insertEvent(tx, studio.Event{StudioID: updated.StudioID, SessionID: sessionID, TaskID: &taskID, Kind: studio.EventSteps,
+			Summary: fmt.Sprintf("步驟 %d 項，完成 %d 項", len(cleaned), done), CreatedAt: now})
+		return err
+	})
+	if err != nil {
+		return studio.Task{}, err
+	}
+	return updated, nil
+}
+
+// Ask implements studio.Repository.
+func (repository *StudioRepository) Ask(ctx context.Context, taskID, sessionID int64, question string, options []studio.Option, now time.Time) (studio.Task, error) {
+	question, cleaned, err := studio.CleanQuestion(question, options)
+	if err != nil {
+		return studio.Task{}, err
+	}
+	var updated studio.Task
+	err = repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Exec(`UPDATE studio_tasks SET status = 'needs_you', question = ?, options_json = ?, asked_at = ? WHERE id = ? AND status = 'running'`,
+			question, mustJSON(cleaned), stamp(now), taskID)
+		if result.Error != nil {
+			return fmt.Errorf("ask on studio task %d: %w", taskID, result.Error)
+		}
+		if result.RowsAffected != 1 {
+			return openTaskError(tx, taskID)
+		}
+		if updated, err = readTask(tx, taskID); err != nil {
+			return err
+		}
+		_, err = insertEvent(tx, studio.Event{StudioID: updated.StudioID, SessionID: sessionID, TaskID: &taskID, Kind: studio.EventAsked, Summary: cutSummary(question, "問題"), CreatedAt: now})
+		return err
+	})
+	if err != nil {
+		return studio.Task{}, err
+	}
+	return updated, nil
+}
+
+// Answer implements studio.Repository.
+func (repository *StudioRepository) Answer(ctx context.Context, taskID int64, choice *int, summary string, now time.Time) (studio.Task, error) {
+	var updated studio.Task
+	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		task, err := readTask(tx, taskID)
+		if err != nil {
+			return err
+		}
+		if task.Status != studio.TaskNeedsYou || task.AskedAt == nil {
+			return studio.ErrNoQuestion
+		}
+		if choice != nil && (*choice < 0 || *choice >= len(task.Options)) {
+			return studio.ErrChoice
+		}
+		waited := int64(max(0, now.Sub(*task.AskedAt)/time.Second))
+		answer := task.Answer
+		if choice != nil {
+			answer = choice
+		}
+		result := tx.Exec(`UPDATE studio_tasks SET status = 'running', question = '', options_json = NULL, asked_at = NULL, answer = ?, waited_seconds = waited_seconds + ?
+			WHERE id = ? AND status = 'needs_you'`, answer, waited, taskID)
+		if result.Error != nil {
+			return fmt.Errorf("answer studio task %d: %w", taskID, result.Error)
+		}
+		if result.RowsAffected != 1 {
+			return studio.ErrNoQuestion
+		}
+		if updated, err = readTask(tx, taskID); err != nil {
+			return err
+		}
+		_, err = insertEvent(tx, studio.Event{StudioID: task.StudioID, TaskID: &taskID, Kind: studio.EventAnswered, Summary: cutSummary(summary, "已回答"), CreatedAt: now})
+		return err
+	})
+	if err != nil {
+		return studio.Task{}, err
+	}
+	return updated, nil
+}
+
+// Rename implements studio.Repository.
+func (repository *StudioRepository) Rename(ctx context.Context, taskID int64, title string, now time.Time) (studio.Task, error) {
+	title, err := studio.CleanTitle(title)
+	if err != nil {
+		return studio.Task{}, err
+	}
+	var updated studio.Task
+	err = repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Exec(`UPDATE studio_tasks SET title = ? WHERE id = ?`, title, taskID)
+		if result.Error != nil {
+			return fmt.Errorf("rename studio task %d: %w", taskID, result.Error)
+		}
+		if result.RowsAffected != 1 {
+			return studio.ErrNotFound
+		}
+		if updated, err = readTask(tx, taskID); err != nil {
+			return err
+		}
+		_, err = insertEvent(tx, studio.Event{StudioID: updated.StudioID, TaskID: &taskID, Kind: studio.EventRenamed, Summary: cutSummary("改名為「"+title+"」", "改名"), CreatedAt: now})
+		return err
+	})
+	if err != nil {
+		return studio.Task{}, err
+	}
+	return updated, nil
+}
+
+// endTask ends a task that has not ended, clearing its question; false when it had ended.
+func endTask(tx *gorm.DB, taskID int64, status studio.TaskStatus, now time.Time) (bool, error) {
+	if !status.Ended() {
+		return false, fmt.Errorf("end studio task %d: status %q is not an ended one", taskID, status)
+	}
+	result := tx.Exec(`UPDATE studio_tasks SET status = ?, ended_at = ?, question = '', options_json = NULL, asked_at = NULL WHERE id = ? AND ended_at IS NULL`,
+		string(status), stamp(now), taskID)
+	if result.Error != nil {
+		return false, fmt.Errorf("end studio task %d: %w", taskID, result.Error)
+	}
+	return result.RowsAffected == 1, nil
+}
+
+// EndTask implements studio.Repository.
+func (repository *StudioRepository) EndTask(ctx context.Context, taskID int64, status studio.TaskStatus, last studio.Event, now time.Time) (bool, error) {
+	last.TaskID = &taskID
+	if err := last.Validate(); err != nil {
+		return false, err
+	}
+	ended := false
+	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		changed, err := endTask(tx, taskID, status, now)
+		if err != nil || !changed {
+			return err
+		}
+		ended = true
+		_, err = insertEvent(tx, last)
+		return err
+	})
+	return ended, err
+}
+
+// ReportTask implements studio.Repository.
+func (repository *StudioRepository) ReportTask(ctx context.Context, taskID int64, report studio.Event, now time.Time) (bool, error) {
+	report.TaskID = &taskID
+	if err := report.Validate(); err != nil {
+		return false, err
+	}
+	stored := false
+	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		task, err := readTask(tx, taskID)
+		if err != nil {
+			return err
+		}
+		if task.ResultEventID != nil {
+			return nil
+		}
+		eventID, err := insertEvent(tx, report)
+		if err != nil {
+			return err
+		}
+		if _, err := endTask(tx, taskID, studio.TaskDone, now); err != nil {
+			return err
+		}
+		if err := tx.Exec(`UPDATE studio_tasks SET result_event_id = ? WHERE id = ?`, eventID, taskID).Error; err != nil {
+			return fmt.Errorf("keep the result of studio task %d: %w", taskID, err)
+		}
+		stored = true
+		return nil
+	})
+	return stored, err
+}
+
+// deleteTaskSessions deletes the sessions of the tasks the condition selects, sub-workers before workers, whose ended_at
+// is set; tasks are selected by "task_id IN (<condition>)".
+func deleteTaskSessions(tx *gorm.DB, condition string, arguments ...any) (int64, error) {
+	subs := tx.Exec(`DELETE FROM studio_sessions WHERE task_id IN (`+condition+`) AND ended_at IS NOT NULL
+		AND parent_id IN (SELECT id FROM studio_sessions WHERE role = 'worker')`, arguments...)
+	if subs.Error != nil {
+		return 0, fmt.Errorf("delete studio sub-workers: %w", subs.Error)
+	}
+	workers := tx.Exec(`DELETE FROM studio_sessions WHERE task_id IN (`+condition+`) AND ended_at IS NOT NULL
+		AND NOT EXISTS (SELECT 1 FROM studio_sessions child WHERE child.parent_id = studio_sessions.id)`, arguments...)
+	if workers.Error != nil {
+		return 0, fmt.Errorf("delete studio workers: %w", workers.Error)
+	}
+	return subs.RowsAffected + workers.RowsAffected, nil
+}
+
+// DeleteTask implements studio.Repository.
+func (repository *StudioRepository) DeleteTask(ctx context.Context, taskID int64) error {
+	return repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if _, err := readTask(tx, taskID); err != nil {
+			return err
+		}
+		running, err := count(tx, `SELECT count(*) FROM studio_sessions WHERE task_id = ? AND ended_at IS NULL`, taskID)
+		if err != nil {
+			return err
+		}
+		if running > 0 {
+			return fmt.Errorf("delete studio task %d: %d of its sessions still run", taskID, running)
+		}
+		if _, err := deleteTaskSessions(tx, `?`, taskID); err != nil {
+			return err
+		}
+		if err := tx.Exec(`DELETE FROM studio_tasks WHERE id = ?`, taskID).Error; err != nil {
+			return fmt.Errorf("delete studio task %d: %w", taskID, err)
+		}
+		return nil
+	})
+}
+
+// AppendMessage implements studio.Repository.
+func (repository *StudioRepository) AppendMessage(ctx context.Context, message studio.Message) (studio.Message, error) {
+	body, err := studio.CleanMessage(message.Body)
+	if err != nil {
+		return studio.Message{}, err
+	}
+	ids, err := studio.CleanTaskIDs(message.TaskIDs)
+	if err != nil {
+		return studio.Message{}, err
+	}
+	if message.Role != studio.MessageOwner && message.Role != studio.MessagePM && message.Role != studio.MessageSystem {
+		return studio.Message{}, fmt.Errorf("store a studio message: unknown role %q", message.Role)
+	}
+	message.Body, message.TaskIDs = body, ids
+	err = repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if exists, err := count(tx, `SELECT count(*) FROM studios WHERE id = ?`, message.StudioID); err != nil || exists == 0 {
+			if err != nil {
+				return err
+			}
+			return studio.ErrNotFound
+		}
+		if len(ids) > 0 {
+			own, err := count(tx, `SELECT count(*) FROM studio_tasks WHERE studio_id = ? AND id IN ?`, message.StudioID, ids)
+			if err != nil {
+				return err
+			}
+			if own != len(ids) {
+				return studio.ErrMessageTasks
+			}
+		}
+		if err := tx.Exec(`INSERT INTO studio_messages (studio_id, role, body, task_ids_json, created_at) VALUES (?, ?, ?, ?, ?)`,
+			message.StudioID, string(message.Role), body, mustJSON(ids), stamp(message.CreatedAt)).Error; err != nil {
+			return fmt.Errorf("store a studio message: %w", err)
+		}
+		message.ID, err = lastInsertID(tx)
+		return err
+	})
+	if err != nil {
+		return studio.Message{}, err
+	}
+	return message, nil
+}
+
+// Messages implements studio.Repository.
+func (repository *StudioRepository) Messages(ctx context.Context, studioID, beforeID int64, limit int) ([]studio.Message, error) {
+	var rows []studioMessageRow
+	statement := `SELECT ` + messageColumns + ` FROM studio_messages WHERE studio_id = ? ORDER BY id DESC LIMIT ?`
+	arguments := []any{studioID, limit}
+	if beforeID > 0 {
+		statement = `SELECT ` + messageColumns + ` FROM studio_messages WHERE studio_id = ? AND id < ? ORDER BY id DESC LIMIT ?`
+		arguments = []any{studioID, beforeID, limit}
+	}
+	if err := repository.db.WithContext(ctx).Raw(statement, arguments...).Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("read the messages of studio %d: %w", studioID, err)
+	}
+	slices.Reverse(rows)
+	messages := make([]studio.Message, 0, len(rows))
+	for _, row := range rows {
+		messages = append(messages, row.message())
+	}
+	return messages, nil
+}
+
+// AppendLog implements studio.Repository.
+func (repository *StudioRepository) AppendLog(ctx context.Context, entry studio.LogEntry) (studio.LogEntry, error) {
+	entry.Body = studio.CutLog(entry.Body)
+	if entry.Body == "" {
+		return entry, nil
+	}
+	if entry.Kind != studio.LogText && entry.Kind != studio.LogTool && entry.Kind != studio.LogOwner {
+		return studio.LogEntry{}, fmt.Errorf("store a studio log line: unknown kind %q", entry.Kind)
+	}
+	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) (err error) {
+		if err := tx.Exec(`INSERT INTO studio_logs (session_id, kind, body, created_at) VALUES (?, ?, ?, ?)`,
+			entry.SessionID, string(entry.Kind), entry.Body, stamp(entry.CreatedAt)).Error; err != nil {
+			return translateForeignKey(fmt.Errorf("store a studio log line: %w", err), studio.ErrNotFound)
+		}
+		entry.ID, err = lastInsertID(tx)
+		return err
+	})
+	if err != nil {
+		return studio.LogEntry{}, err
+	}
+	return entry, nil
+}
+
+// Logs implements studio.Repository.
+func (repository *StudioRepository) Logs(ctx context.Context, taskID, afterID int64, limit int) ([]studio.LogEntry, error) {
+	var rows []studioLogRow
+	if err := repository.db.WithContext(ctx).Raw(`SELECT l.id, l.session_id, l.kind, l.body, l.created_at, coalesce(p.role = 'worker', 0) AS sub
+		FROM studio_logs l JOIN studio_sessions s ON s.id = l.session_id LEFT JOIN studio_sessions p ON p.id = s.parent_id
+		WHERE s.task_id = ? AND l.id > ? ORDER BY l.id LIMIT ?`, taskID, afterID, limit).Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("read the log of studio task %d: %w", taskID, err)
+	}
+	entries := make([]studio.LogEntry, 0, len(rows))
+	for _, row := range rows {
+		entries = append(entries, studio.LogEntry{ID: row.ID, SessionID: row.SessionID, Kind: studio.LogKind(row.Kind), Body: row.Body, Sub: row.Sub, CreatedAt: row.CreatedAt.Time})
+	}
+	return entries, nil
+}
+
+// InterruptRunning implements studio.Repository.
+func (repository *StudioRepository) InterruptRunning(ctx context.Context, now time.Time) (studio.Interrupted, error) {
+	var interrupted studio.Interrupted
+	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var running []struct {
+			ID       int64
+			StudioID int64
+			TaskID   *int64
+		}
+		if err := tx.Raw(`SELECT id, studio_id, task_id FROM studio_sessions WHERE ended_at IS NULL ORDER BY id`).Scan(&running).Error; err != nil {
+			return fmt.Errorf("read the running studio sessions: %w", err)
+		}
+		for _, row := range running {
+			if _, err := insertEvent(tx, studio.Event{StudioID: row.StudioID, SessionID: row.ID, TaskID: row.TaskID, Kind: studio.EventInterrupted, Summary: "程式重啟", CreatedAt: now}); err != nil {
+				return err
+			}
+			if err := tx.Exec(`UPDATE studio_sessions SET status = 'failed', ended_at = ? WHERE id = ? AND ended_at IS NULL`, stamp(now), row.ID).Error; err != nil {
+				return fmt.Errorf("end studio session %d: %w", row.ID, err)
+			}
+		}
+		interrupted.Sessions = len(running)
+		var open []studioTaskRow
+		if err := tx.Raw(`SELECT ` + taskColumns + ` FROM studio_tasks WHERE status IN ('running','needs_you') ORDER BY studio_id, id`).Scan(&open).Error; err != nil {
+			return fmt.Errorf("read the open studio tasks: %w", err)
+		}
+		byStudio := map[int64][]studio.Task{}
+		var studios []int64
+		for _, row := range open {
+			task := row.task()
+			if _, err := endTask(tx, task.ID, studio.TaskFailed, now); err != nil {
+				return err
+			}
+			if _, err := insertEvent(tx, studio.Event{StudioID: task.StudioID, TaskID: &task.ID, Kind: studio.EventFailed, Summary: "程式重啟", CreatedAt: now}); err != nil {
+				return err
+			}
+			task.Status = studio.TaskFailed
+			interrupted.Tasks = append(interrupted.Tasks, task)
+			if _, seen := byStudio[task.StudioID]; !seen {
+				studios = append(studios, task.StudioID)
+			}
+			byStudio[task.StudioID] = append(byStudio[task.StudioID], task)
+		}
+		for _, studioID := range studios {
+			tasks := byStudio[studioID]
+			titles := make([]string, 0, len(tasks))
+			for _, task := range tasks {
+				titles = append(titles, "「"+task.Title+"」")
+			}
+			line := fmt.Sprintf("程式重啟，%d 件進行中的任務中斷了：%s", len(tasks), strings.Join(titles, "、"))
+			if _, err := insertEvent(tx, studio.Event{StudioID: studioID, TaskID: &tasks[0].ID, Kind: studio.EventInterrupted, Summary: cutSummary(line, "程式重啟"), Notify: true, CreatedAt: now}); err != nil {
+				return err
+			}
+			if utf8.RuneCountInString(line) > studio.MaxMessageChars {
+				line = string([]rune(line)[:studio.MaxMessageChars])
+			}
+			if err := tx.Exec(`INSERT INTO studio_messages (studio_id, role, body, task_ids_json, created_at) VALUES (?, 'system', ?, '[]', ?)`, studioID, line, stamp(now)).Error; err != nil {
+				return fmt.Errorf("store the restart line of studio %d: %w", studioID, err)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return studio.Interrupted{}, err
+	}
+	return interrupted, nil
+}
+
+// Prune implements studio.Repository.
+func (repository *StudioRepository) Prune(ctx context.Context, logsBefore, before time.Time) (studio.Pruned, error) {
+	var pruned studio.Pruned
+	cutoff := stamp(before)
+	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		deleted := func(target *int64, what, statement string, arguments ...any) error {
+			result := tx.Exec(statement, arguments...)
+			if result.Error != nil {
+				return fmt.Errorf("prune %s: %w", what, result.Error)
+			}
+			*target += result.RowsAffected
+			return nil
+		}
+		ended := `SELECT id FROM studio_tasks WHERE ended_at < ?
+			AND NOT EXISTS (SELECT 1 FROM studio_sessions s WHERE s.task_id = studio_tasks.id AND s.ended_at IS NULL)`
+		steps := []error{
+			deleted(&pruned.Logs, "studio logs", `DELETE FROM studio_logs WHERE created_at < ?`, stamp(logsBefore)),
+			deleted(&pruned.Events, "studio events", `DELETE FROM studio_events WHERE created_at < ?`, cutoff),
+			deleted(&pruned.Messages, "studio messages", `DELETE FROM studio_messages WHERE created_at < ?`, cutoff),
+		}
+		if err := errors.Join(steps...); err != nil {
+			return err
+		}
+		sessions, err := deleteTaskSessions(tx, ended, cutoff)
+		if err != nil {
+			return err
+		}
+		pruned.Sessions += sessions
+		if err := deleted(&pruned.Tasks, "studio tasks", `DELETE FROM studio_tasks WHERE id IN (`+ended+`)
+			AND NOT EXISTS (SELECT 1 FROM studio_sessions s WHERE s.task_id = studio_tasks.id)`, cutoff); err != nil {
+			return err
+		}
+		return errors.Join(
+			deleted(&pruned.Sessions, "studio workers", `DELETE FROM studio_sessions WHERE role = 'worker' AND task_id IS NULL AND ended_at < ?`, cutoff),
+			deleted(&pruned.Sessions, "studio PMs", `DELETE FROM studio_sessions WHERE role = 'window' AND ended_at < ?
+				AND NOT EXISTS (SELECT 1 FROM studio_sessions child WHERE child.parent_id = studio_sessions.id)`, cutoff),
+		)
+	})
+	if err != nil {
+		return studio.Pruned{}, err
+	}
+	return pruned, nil
+}

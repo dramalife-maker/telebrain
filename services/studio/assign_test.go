@@ -76,7 +76,7 @@ func Test_Manager_Assign_StartsAWindow(t *testing.T) {
 	h.waitFor("the opening prompt", func() bool { return len(session.promptTexts()) == 1 })
 	prompt := session.promptTexts()[0]
 	row := h.session(window.ID)
-	if row.Role != studiodomain.RoleWindow || !row.Running() || row.Model != "opus" || row.Effort != "high" || row.Task != "整理 telebrain 的 TODO 清單" || !strings.Contains(row.TaskText, "細節見 README") {
+	if row.Role != studiodomain.RolePM || !row.Running() || row.Model != "opus" || row.Effort != "high" || row.Task != "整理 telebrain 的 TODO 清單" || !strings.Contains(row.TaskText, "細節見 README") {
 		t.Fatalf("window %+v", row)
 	}
 	options := session.options

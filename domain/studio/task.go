@@ -1,0 +1,213 @@
+package studio
+
+import (
+	"errors"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// Limits of a task, in characters or items.
+const (
+	MaxTaskTitleChars = 60
+	MaxSteps          = 20
+	MaxStepChars      = 80
+	MaxQuestionChars  = 120
+	MinOptions        = 2
+	MaxOptions        = 4
+	MaxOptionChars    = 30
+	MaxOptionDesc     = 80
+)
+
+var (
+	// ErrTitle is a task title that is blank or longer than MaxTaskTitleChars.
+	ErrTitle = errors.New("任務名稱必須是 1 到 60 字")
+	// ErrSteps is a step list that breaks a limit.
+	ErrSteps = errors.New("步驟最多 20 步，每步 1 到 80 字，標記只能是 done、doing 或 todo")
+	// ErrQuestion is a question or options that break a limit.
+	ErrQuestion = errors.New("問題必須是 1 到 120 字，選項 2 到 4 個，標籤 1 到 30 字，說明最多 80 字")
+	// ErrQuestionPending is a question asked while another one waits for the owner.
+	ErrQuestionPending = errors.New("這件任務已有問題在等擁有者回答")
+	// ErrNoQuestion is an answer to a task that has no question waiting.
+	ErrNoQuestion = errors.New("這件任務沒有等你回答的問題")
+	// ErrChoice is an answer that is not the number of an option.
+	ErrChoice = errors.New("選項不存在")
+	// ErrTaskNotOpen is a write that needs a running task, or one that waits for the owner, on a task that is queued
+	// or has ended.
+	ErrTaskNotOpen = errors.New("這件任務沒有在進行")
+)
+
+// TaskStatus is where a task stands.
+type TaskStatus string
+
+// Statuses of a task. Running and needs-you tasks hold a slot of their studio.
+const (
+	TaskQueued   TaskStatus = "queued"
+	TaskRunning  TaskStatus = "running"
+	TaskNeedsYou TaskStatus = "needs_you"
+	TaskDone     TaskStatus = "done"
+	TaskFailed   TaskStatus = "failed"
+	TaskStopped  TaskStatus = "stopped"
+)
+
+// Valid reports whether the status is one of the six.
+func (status TaskStatus) Valid() bool {
+	switch status {
+	case TaskQueued, TaskRunning, TaskNeedsYou, TaskDone, TaskFailed, TaskStopped:
+		return true
+	}
+	return false
+}
+
+// Ended reports whether the status is done, failed or stopped.
+func (status TaskStatus) Ended() bool {
+	return status == TaskDone || status == TaskFailed || status == TaskStopped
+}
+
+// Open reports whether the task holds a slot: running or waiting for the owner.
+func (status TaskStatus) Open() bool { return status == TaskRunning || status == TaskNeedsYou }
+
+// StepMark is how far a step is.
+type StepMark string
+
+// Marks of a step.
+const (
+	StepDone  StepMark = "done"
+	StepDoing StepMark = "doing"
+	StepTodo  StepMark = "todo"
+)
+
+// Step is one line of the plan a worker lists.
+type Step struct {
+	Text string   `json:"text"`
+	Mark StepMark `json:"mark"`
+}
+
+// Option is one answer a worker offers the owner; the first is the one it suggests.
+type Option struct {
+	Label string `json:"label"`
+	Desc  string `json:"desc"`
+}
+
+// Task is one row of studio_tasks. Model and Effort are those of its worker, empty for the global setting. Question,
+// Options and AskedAt are set while the task waits for the owner; Answer is the number, from 0, of the option chosen
+// last, nil when none was. WaitedSeconds is the time spent waiting for the owner, which the worker clock leaves out.
+type Task struct {
+	ID            int64
+	StudioID      int64
+	Title         string
+	TaskText      string
+	Model         string
+	Effort        string
+	Status        TaskStatus
+	Steps         []Step
+	Question      string
+	Options       []Option
+	AskedAt       *time.Time
+	Answer        *int
+	WaitedSeconds int64
+	ResultEventID *int64
+	CreatedAt     time.Time
+	StartedAt     *time.Time
+	EndedAt       *time.Time
+}
+
+// NewTask is a task the PM opens; an empty Title is made from the text.
+type NewTask struct {
+	StudioID int64
+	Title    string
+	TaskText string
+	Model    string
+	Effort   string
+}
+
+// CleanTitle returns the title on one line without the spaces around it, or ErrTitle.
+func CleanTitle(title string) (string, error) {
+	title = strings.Join(strings.Fields(title), " ")
+	if length := utf8.RuneCountInString(title); length < 1 || length > MaxTaskTitleChars {
+		return "", ErrTitle
+	}
+	return title, nil
+}
+
+// TitleOf is the first non-blank line of the text, cut to MaxTaskTitleChars characters.
+func TitleOf(text string) string {
+	for line := range strings.SplitSeq(text, "\n") {
+		if line = strings.Join(strings.Fields(line), " "); line != "" {
+			return string([]rune(line)[:min(MaxTaskTitleChars, utf8.RuneCountInString(line))])
+		}
+	}
+	return ""
+}
+
+// Clean returns the new task with its text trimmed and its title cleaned or made from the text, or ErrTask or
+// ErrTitle.
+func (task NewTask) Clean() (NewTask, error) {
+	text, err := CleanTask(task.TaskText)
+	if err != nil {
+		return NewTask{}, err
+	}
+	task.TaskText = text
+	if strings.TrimSpace(task.Title) == "" {
+		task.Title = TitleOf(text)
+	}
+	if task.Title, err = CleanTitle(task.Title); err != nil {
+		return NewTask{}, err
+	}
+	task.Model, task.Effort = strings.TrimSpace(task.Model), strings.TrimSpace(task.Effort)
+	return task, nil
+}
+
+// CleanSteps returns the steps with their texts on one line, or ErrSteps.
+func CleanSteps(steps []Step) ([]Step, error) {
+	if len(steps) > MaxSteps {
+		return nil, ErrSteps
+	}
+	cleaned := make([]Step, 0, len(steps))
+	for _, step := range steps {
+		text := strings.Join(strings.Fields(step.Text), " ")
+		if length := utf8.RuneCountInString(text); length < 1 || length > MaxStepChars {
+			return nil, ErrSteps
+		}
+		mark := StepMark(strings.TrimSpace(string(step.Mark)))
+		if mark != StepDone && mark != StepDoing && mark != StepTodo {
+			return nil, ErrSteps
+		}
+		cleaned = append(cleaned, Step{Text: text, Mark: mark})
+	}
+	return cleaned, nil
+}
+
+// CleanQuestion returns the question and its options on one line each, or ErrQuestion.
+func CleanQuestion(question string, options []Option) (string, []Option, error) {
+	question = strings.Join(strings.Fields(question), " ")
+	if length := utf8.RuneCountInString(question); length < 1 || length > MaxQuestionChars {
+		return "", nil, ErrQuestion
+	}
+	if len(options) < MinOptions || len(options) > MaxOptions {
+		return "", nil, ErrQuestion
+	}
+	cleaned := make([]Option, 0, len(options))
+	for _, option := range options {
+		label := strings.Join(strings.Fields(option.Label), " ")
+		desc := strings.Join(strings.Fields(option.Desc), " ")
+		if length := utf8.RuneCountInString(label); length < 1 || length > MaxOptionChars || utf8.RuneCountInString(desc) > MaxOptionDesc {
+			return "", nil, ErrQuestion
+		}
+		cleaned = append(cleaned, Option{Label: label, Desc: desc})
+	}
+	return question, cleaned, nil
+}
+
+// WorkerClock is how long the worker of a started task has run toward WorkerTimeout at now: the time since it started
+// without the time it waited for the owner, the wait that is still going included.
+func (task Task) WorkerClock(now time.Time) time.Duration {
+	if task.StartedAt == nil {
+		return 0
+	}
+	waited := time.Duration(task.WaitedSeconds) * time.Second
+	if task.AskedAt != nil && now.After(*task.AskedAt) {
+		waited += now.Sub(*task.AskedAt)
+	}
+	return now.Sub(*task.StartedAt) - waited
+}
