@@ -25,9 +25,10 @@ type Run struct {
 	Coworker *CoworkerRun
 	// Heartbeat marks a heartbeat run, and Briefing the run of the daily briefing among them.
 	Heartbeat, Briefing bool
-	// StudioWindow and StudioWorker, when set, mark a session of a studio and bind its tools.
-	StudioWindow *StudioWindowRun
-	StudioWorker *StudioWorkerRun
+	// StudioPM, StudioWorker and StudioSubWorker, when set, mark a session of a studio and bind its tools.
+	StudioPM        *StudioPMRun
+	StudioWorker    *StudioWorkerRun
+	StudioSubWorker *StudioSubWorkerRun
 }
 
 // RunRegistry issues the credentials of the agent sessions that get fewer tools than the resident brain: the runs of

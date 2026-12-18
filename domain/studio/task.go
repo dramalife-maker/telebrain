@@ -211,3 +211,13 @@ func (task Task) WorkerClock(now time.Time) time.Duration {
 	}
 	return now.Sub(*task.StartedAt) - waited
 }
+
+// ErrWorkerEnded is a message for a task whose worker has ended and which waits for the PM's report.
+var ErrWorkerEnded = errors.New("這件任務的 worker 已結束，正在等 PM 回報")
+
+// TaskStatusError is a request a task in its status cannot take; the message names the status.
+type TaskStatusError struct {
+	Status TaskStatus
+}
+
+func (err *TaskStatusError) Error() string { return "任務的狀態是 " + string(err.Status) + "，不能這樣做" }

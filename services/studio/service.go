@@ -61,20 +61,47 @@ func (service *Service) UpdateStudio(ctx context.Context, id int64, edit studio.
 	return manager.UpdateStudio(ctx, id, edit)
 }
 
-// Assign is Manager.Assign of the manager that runs; ErrNotRunning when there is none.
-func (service *Service) Assign(ctx context.Context, studioID int64, taskText string) (studio.Session, error) {
-	manager, ok := service.Active()
-	if !ok {
-		return studio.Session{}, ErrNotRunning
-	}
-	return manager.Assign(ctx, studioID, taskText)
+// OwnerMessage is Manager.OwnerMessage of the manager that runs; ErrNotRunning when there is none.
+func (service *Service) OwnerMessage(ctx context.Context, studioID int64, body string) (studio.Message, error) {
+	return withManager(service, func(manager *Manager) (studio.Message, error) { return manager.OwnerMessage(ctx, studioID, body) })
 }
 
-// Stop is Manager.Stop of the manager that runs; ErrNotRunning when there is none.
-func (service *Service) Stop(ctx context.Context, sessionID int64) (bool, error) {
+// RestartPM is Manager.RestartPM of the manager that runs; ErrNotRunning when there is none.
+func (service *Service) RestartPM(ctx context.Context, studioID int64) (bool, error) {
+	return withManager(service, func(manager *Manager) (bool, error) { return manager.RestartPM(ctx, studioID) })
+}
+
+// Answer is Manager.Answer of the manager that runs; ErrNotRunning when there is none.
+func (service *Service) Answer(ctx context.Context, taskID int64, choice int) (studio.Task, error) {
+	return withManager(service, func(manager *Manager) (studio.Task, error) { return manager.Answer(ctx, taskID, choice) })
+}
+
+// OwnerToTask is Manager.OwnerToTask of the manager that runs; ErrNotRunning when there is none.
+func (service *Service) OwnerToTask(ctx context.Context, taskID int64, text string) (studio.Task, error) {
+	return withManager(service, func(manager *Manager) (studio.Task, error) { return manager.OwnerToTask(ctx, taskID, text) })
+}
+
+// RenameTask is Manager.RenameTask of the manager that runs; ErrNotRunning when there is none.
+func (service *Service) RenameTask(ctx context.Context, taskID int64, title string) (studio.Task, error) {
+	return withManager(service, func(manager *Manager) (studio.Task, error) { return manager.RenameTask(ctx, taskID, title) })
+}
+
+// StopTask is Manager.StopTask of the manager that runs; ErrNotRunning when there is none.
+func (service *Service) StopTask(ctx context.Context, taskID int64) (bool, error) {
+	return withManager(service, func(manager *Manager) (bool, error) { return manager.StopTask(ctx, taskID) })
+}
+
+// DeleteTask is Manager.DeleteTask of the manager that runs; ErrNotRunning when there is none.
+func (service *Service) DeleteTask(ctx context.Context, taskID int64) error {
+	_, err := withManager(service, func(manager *Manager) (struct{}, error) { return struct{}{}, manager.DeleteTask(ctx, taskID) })
+	return err
+}
+
+func withManager[T any](service *Service, call func(*Manager) (T, error)) (T, error) {
 	manager, ok := service.Active()
 	if !ok {
-		return false, ErrNotRunning
+		var zero T
+		return zero, ErrNotRunning
 	}
-	return manager.Stop(ctx, sessionID)
+	return call(manager)
 }

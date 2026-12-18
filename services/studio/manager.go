@@ -1,6 +1,6 @@
-// Package studio runs the sessions of the studios: a window the owner assigns a task to, the workers it opens, the events
-// they push to it, the one report it hands to the coordinator, and the limits and stops that Go keeps whatever the agents
-// do.
+// Package studio runs the sessions of the studios: one PM per studio that the owner talks to, the tasks it opens, the
+// worker of each task and the sub-workers a worker opens, the events they push, the reports the PM hands to the
+// coordinator, and the limits and stops that Go keeps whatever the agents do.
 package studio
 
 import (
@@ -23,7 +23,7 @@ import (
 // ErrNotRunning is a request made while the manager is not started: before it starts, restart handling is not done.
 var ErrNotRunning = studio.ErrNotRunning
 
-// DefaultTick is how often a started manager checks the time limits and offers the undelivered notices again.
+// DefaultTick is how often a started manager checks the time limits, the PM renewals and the undelivered notices.
 const DefaultTick = 30 * time.Second
 
 // Notifier is told that events wait for the coordinator; *brain.Brain implements it.
@@ -34,8 +34,9 @@ type Notifier interface {
 
 // RunTokens issues the credentials of studio sessions; *mcp.RunRegistry implements it.
 type RunTokens interface {
-	BeginStudioWindow(run mcp.StudioWindowRun) (token string, end func())
+	BeginStudioPM(run mcp.StudioPMRun) (token string, end func())
 	BeginStudioWorker(run mcp.StudioWorkerRun) (token string, end func())
+	BeginStudioSubWorker(run mcp.StudioSubWorkerRun) (token string, end func())
 }
 
 // Files is the file system of the studio folders.
@@ -44,7 +45,7 @@ type Files interface {
 	Skills(home string) ([]agenthome.Skill, error)
 }
 
-// ModelRules decides whether a worker may be opened with a model and an effort; nil means the global setting.
+// ModelRules decides whether a session may be opened with a model and an effort; nil means the global setting.
 type ModelRules interface {
 	Check(ctx context.Context, model, effort *string) error
 }
@@ -83,28 +84,44 @@ type Options struct {
 	// Notifier tells the coordinator of the events that wait for it; nil tells nobody.
 	Notifier Notifier
 	Limits   studio.Limits
-	// Tick is how often the time limits are checked and the notices offered again; 0 checks only when asked.
+	// Tick is how often the time limits and renewals are checked and the notices offered again; 0 checks only when asked.
 	Tick time.Duration
 }
+
+// sessionKind is what a live session does.
+type sessionKind int
+
+const (
+	kindPM sessionKind = iota
+	kindWorker
+	kindSub
+)
 
 // live is a session that runs in this process.
 type live struct {
 	row    studio.Session
+	kind   sessionKind
 	studio agent.StudioRef
-	// config is the studio as it was when its window opened; its workers run on it.
-	config studio.Studio
 	agent  agent.Session
 	ctx    context.Context
 	cancel context.CancelFunc
 	endRun func()
-	skills []string
-	wake   chan struct{}
+	logs   *logBuffer
+	// opening is the opening prompt of a PM, sent with its first item.
+	opening string
 	// guarded by Manager.mutex
-	queue     []string
-	ended     bool
-	reported  bool
-	reminded  bool
-	doneKnown bool
+	queue       []string
+	pumping     bool
+	ended       bool
+	doneKnown   bool
+	doneSummary string
+}
+
+func (session *live) taskID() int64 {
+	if session.row.TaskID == nil {
+		return 0
+	}
+	return *session.row.TaskID
 }
 
 // Manager runs the studio sessions of the running configuration.
@@ -116,6 +133,7 @@ type Manager struct {
 	base      context.Context
 	accepting bool
 	sessions  map[int64]*live
+	studios   map[int64]*studioRun
 	group     sync.WaitGroup
 }
 
@@ -127,14 +145,15 @@ func NewManager(deps Dependencies, options Options) *Manager {
 	if options.Limits == (studio.Limits{}) {
 		options.Limits = studio.DefaultLimits
 	}
-	return &Manager{deps: deps, options: options, sessions: map[int64]*live{}}
+	return &Manager{deps: deps, options: options, sessions: map[int64]*live{}, studios: map[int64]*studioRun{}}
 }
 
 func (manager *Manager) now() time.Time { return manager.deps.Now() }
 
-// Start ends the sessions the last run left, offers the notices it left, and only then accepts assignments; with a Tick
-// it also keeps the time limits and the notices and prunes what is old. The returned function stops the sessions that run
-// without recording an end for them: the next start marks them interrupted.
+// Start ends the sessions the last run left, offers the notices it left, starts the queued tasks, and only then accepts
+// messages; with a Tick it also keeps the time limits, the renewals and the notices and prunes what is old. The
+// returned function stops the sessions that run without recording an end for them: the next start marks them
+// interrupted.
 func (manager *Manager) Start(parent context.Context) (stop func()) {
 	ctx, cancel := context.WithCancel(parent)
 	manager.mutex.Lock()
@@ -146,6 +165,7 @@ func (manager *Manager) Start(parent context.Context) (stop func()) {
 	manager.mutex.Lock()
 	manager.accepting = true
 	manager.mutex.Unlock()
+	manager.startQueuedStudios(ctx)
 	looping := make(chan struct{})
 	go func() {
 		defer close(looping)
@@ -162,7 +182,8 @@ func (manager *Manager) Start(parent context.Context) (stop func()) {
 	}
 }
 
-// loop keeps the time limits and the notices every Tick, and prunes one minute after the start and every day.
+// loop keeps the time limits, the renewals and the notices every Tick, and prunes one minute after the start and every
+// day.
 func (manager *Manager) loop(ctx context.Context) {
 	tick := manager.options.Tick
 	if tick <= 0 {
@@ -183,23 +204,36 @@ func (manager *Manager) loop(ctx context.Context) {
 			return
 		case <-ticker.C:
 			manager.CheckTimeouts(ctx)
+			manager.CheckRenewals()
 			manager.RetryNotices(ctx)
 		}
 	}
 }
 
-// Recover marks every session that had not ended as failed with an interrupted event, and offers the notices that were
-// not delivered. It writes nothing when no session had not ended.
+// Recover marks every session that had not ended as failed with an interrupted event and the open tasks as failed,
+// and offers the notices that were not delivered.
 func (manager *Manager) Recover(ctx context.Context) error {
 	interrupted, err := manager.deps.Repo.InterruptRunning(ctx, manager.now())
 	if err != nil {
 		return fmt.Errorf("end the studio sessions of the last run: %w", err)
 	}
-	if interrupted > 0 {
-		slog.InfoContext(ctx, "studio sessions interrupted by the restart", "count", interrupted)
+	if interrupted.Sessions > 0 || len(interrupted.Tasks) > 0 {
+		slog.InfoContext(ctx, "studio sessions interrupted by the restart", "sessions", interrupted.Sessions, "tasks", len(interrupted.Tasks))
 	}
 	manager.notify()
 	return nil
+}
+
+// startQueuedStudios starts the queued tasks of every studio.
+func (manager *Manager) startQueuedStudios(ctx context.Context) {
+	studios, err := manager.deps.Repo.QueuedStudios(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "could not read the studios with queued tasks", "error", err)
+		return
+	}
+	for _, studioID := range studios {
+		manager.startQueued(studioID)
+	}
 }
 
 func (manager *Manager) baseContext() (context.Context, error) {
@@ -221,12 +255,15 @@ func (manager *Manager) work() context.Context {
 	return manager.base
 }
 
+// store is the context of a write that outlives the request that caused it.
+func (manager *Manager) store() context.Context { return context.WithoutCancel(manager.work()) }
+
 // notify offers the pending notices to the coordinator in the background.
 func (manager *Manager) notify() {
 	if manager.options.Notifier == nil {
 		return
 	}
-	ctx := context.WithoutCancel(manager.work())
+	ctx := manager.store()
 	manager.group.Add(1)
 	go func() {
 		defer manager.group.Done()
@@ -250,6 +287,9 @@ func (manager *Manager) closeAll() {
 		all = append(all, session)
 	}
 	manager.sessions = map[int64]*live{}
+	for _, run := range manager.studios {
+		run.pm = nil
+	}
 	manager.mutex.Unlock()
 	closing := context.Background()
 	for _, session := range all {
@@ -260,37 +300,49 @@ func (manager *Manager) closeAll() {
 	}
 }
 
-// ModelRefused is a window model or effort the model rules refuse.
+// ModelRefused is a PM model or effort the model rules refuse.
 type ModelRefused = studio.ModelRefused
 
-// checkEditable checks what a studio is made or edited with: a provider that can run it (studio.ErrProviderRequired for none,
-// *studio.ProviderRefused otherwise) and a window model and effort the model rules accept (*ModelRefused).
-func (manager *Manager) checkEditable(ctx context.Context, providerID int64, windowModel, windowEffort string) error {
+// checkEditable checks what a studio is made or edited with: a provider that can run it (studio.ErrProviderRequired for
+// none, *studio.ProviderRefused otherwise) and a PM model and effort the model rules accept (*ModelRefused).
+func (manager *Manager) checkEditable(ctx context.Context, providerID int64, pmModel, pmEffort string) error {
 	if providerID == 0 {
 		return studio.ErrProviderRequired
 	}
 	if err := manager.deps.Providers.CheckProvider(ctx, providerID); err != nil {
 		return &studio.ProviderRefused{Cause: err}
 	}
-	if manager.deps.Models == nil {
-		return nil
-	}
-	var model, effort *string
-	if windowModel != "" {
-		model = &windowModel
-	}
-	if windowEffort != "" {
-		effort = &windowEffort
-	}
-	if err := manager.deps.Models.Check(ctx, model, effort); err != nil {
+	if err := manager.checkModel(ctx, optional(pmModel), optional(pmEffort)); err != nil {
 		return &ModelRefused{Cause: err}
 	}
 	return nil
 }
 
-// CreateStudio stores a studio and creates its folder. A provider that cannot run it is a *studio.ProviderRefused, a window
+// checkModel checks a model and an effort with the model rules.
+func (manager *Manager) checkModel(ctx context.Context, model, effort *string) error {
+	if manager.deps.Models == nil {
+		return nil
+	}
+	return manager.deps.Models.Check(ctx, model, effort)
+}
+
+func optional(text string) *string {
+	if text == "" {
+		return nil
+	}
+	return &text
+}
+
+func trimmed(text *string) string {
+	if text == nil {
+		return ""
+	}
+	return strings.TrimSpace(*text)
+}
+
+// CreateStudio stores a studio and creates its folder. A provider that cannot run it is a *studio.ProviderRefused, a PM
 // model or effort the model rules refuse is a *ModelRefused, and either stores nothing. A folder that cannot be made
-// leaves the studio, and the next assignment makes it again.
+// leaves the studio, and the next PM makes it again.
 func (manager *Manager) CreateStudio(ctx context.Context, draft studio.Draft) (studio.Studio, error) {
 	cleaned, err := draft.Clean()
 	if err != nil {
@@ -309,8 +361,8 @@ func (manager *Manager) CreateStudio(ctx context.Context, draft studio.Draft) (s
 	return created, nil
 }
 
-// UpdateStudio replaces the purpose, provider, window model, window effort and projects of a studio, with the checks
-// of CreateStudio. Running sessions keep what they opened with.
+// UpdateStudio replaces the purpose, provider, PM model, PM effort and projects of a studio, with the checks of
+// CreateStudio. Running sessions keep what they opened with.
 func (manager *Manager) UpdateStudio(ctx context.Context, id int64, edit studio.Edit) (studio.Studio, error) {
 	cleaned, err := edit.Clean()
 	if err != nil {
@@ -339,103 +391,78 @@ func (manager *Manager) resolve(ctx context.Context, config studio.Studio) (agen
 	return manager.deps.Providers.ResolveProvider(ctx, *config.ProviderID)
 }
 
-// Assign opens a new window for the studio with the task. The errors are studio.ErrTask, studio.ErrNotFound,
-// studio.ErrWindowRunning, studio.ErrSessionLimit, ErrNotRunning, an error that wraps agent.ErrProviderUnusable (nothing
-// is opened) and the errors of opening the agent.
-func (manager *Manager) Assign(ctx context.Context, studioID int64, taskText string) (studio.Session, error) {
-	if _, err := manager.baseContext(); err != nil {
-		return studio.Session{}, err
-	}
-	task, err := studio.CleanTask(taskText)
-	if err != nil {
-		return studio.Session{}, err
-	}
-	row, err := manager.deps.Repo.Studio(ctx, studioID)
-	if err != nil {
-		return studio.Session{}, err
-	}
-	resolved, err := manager.resolve(ctx, row)
-	if err != nil {
-		return studio.Session{}, err
-	}
-	folder, err := manager.folder(row.ID)
-	if err != nil {
-		return studio.Session{}, err
-	}
-	opened, err := manager.deps.Repo.OpenSession(ctx, studio.NewSession{
-		StudioID: row.ID, Role: studio.RolePM, TaskText: task, Model: row.WindowModel, Effort: row.WindowEffort,
-	}, manager.options.Limits, manager.now())
-	if err != nil {
-		return studio.Session{}, err
-	}
-	window, err := manager.launch(opened, row, folder, resolved)
-	if err != nil {
-		manager.abandon(opened, err)
-		return studio.Session{}, err
-	}
-	manager.record(window, studio.EventAssigned, "已指派任務", false)
-	manager.record(window, studio.EventStarted, "窗口開始", false)
-	prompt := studio.OpeningPrompt(row.Name, window.skills, task)
-	manager.group.Add(1)
-	go manager.runWindow(window, prompt)
-	return opened, nil
-}
-
 // abandon ends a session whose agent could not be opened.
 func (manager *Manager) abandon(row studio.Session, cause error) {
-	ctx := context.WithoutCancel(manager.work())
+	ctx := manager.store()
 	_, err := manager.deps.Repo.EndSession(ctx, row.ID, studio.SessionFailed, &studio.Event{
-		StudioID: row.StudioID, SessionID: row.ID, Kind: studio.EventFailed, Summary: oneLine("沒能開起來："+cause.Error(), studio.MaxSummaryChars), CreatedAt: manager.now(),
+		StudioID: row.StudioID, SessionID: row.ID, TaskID: row.TaskID, Kind: studio.EventFailed, Summary: oneLine("沒能開起來："+cause.Error(), studio.MaxSummaryChars), CreatedAt: manager.now(),
 	}, manager.now())
 	if err != nil {
 		slog.WarnContext(ctx, "could not end a studio session that did not open", "session", row.ID, "error", err)
 	}
 }
 
-// launch opens the agent session of a stored session with the token and the gate of its role and registers it.
-func (manager *Manager) launch(row studio.Session, config studio.Studio, folder string, resolved agent.Resolved) (*live, error) {
-	work := manager.work()
-	ctx, cancel := context.WithCancel(work)
-	session := &live{row: row, studio: agent.StudioRef{ID: row.StudioID, Name: config.Name}, config: config, ctx: ctx, cancel: cancel, wake: make(chan struct{}, 1)}
-	var role []string
-	var token string
-	if row.Role == studio.RolePM {
-		role = mcp.StudioWindowTools()
-		token, session.endRun = manager.deps.Runs.BeginStudioWindow(mcp.StudioWindowRun{
-			Spawn: func(ctx context.Context, arguments mcp.StudioSpawnArguments) string {
-				return manager.spawn(ctx, session, arguments)
-			},
-			Report: func(ctx context.Context, arguments mcp.StudioReportArguments) string {
-				return manager.report(ctx, session, arguments)
-			},
-		})
-		if skills, err := manager.deps.Files.Skills(folder); err == nil {
-			for _, skill := range skills {
-				if !slices.Contains(session.skills, skill.Ref.Folder) {
-					session.skills = append(session.skills, skill.Ref.Folder)
+// open resolves the provider of the studio, makes its folder and opens the agent of a stored session; a failure ends the
+// stored session as failed.
+func (manager *Manager) open(row studio.Session, kind sessionKind) (*live, studio.Studio, string, error) {
+	ctx := manager.store()
+	config, err := manager.deps.Repo.Studio(ctx, row.StudioID)
+	if err == nil {
+		var resolved agent.Resolved
+		if resolved, err = manager.resolve(ctx, config); err == nil {
+			var folder string
+			if folder, err = manager.folder(row.StudioID); err == nil {
+				var session *live
+				if session, err = manager.launch(row, kind, config, folder, resolved); err == nil {
+					return session, config, folder, nil
 				}
 			}
 		}
-	} else {
-		role = mcp.StudioWorkerTools()
-		token, session.endRun = manager.deps.Runs.BeginStudioWorker(mcp.StudioWorkerRun{
-			Event: func(ctx context.Context, arguments mcp.StudioEventArguments) string {
-				return manager.workerEvent(ctx, session, arguments)
-			},
+	}
+	manager.abandon(row, err)
+	return nil, studio.Studio{}, "", err
+}
+
+// launch opens the agent session of a stored session with the token and the gate of its role and registers it.
+func (manager *Manager) launch(row studio.Session, kind sessionKind, config studio.Studio, folder string, resolved agent.Resolved) (*live, error) {
+	work := manager.work()
+	ctx, cancel := context.WithCancel(work)
+	session := &live{row: row, kind: kind, studio: agent.StudioRef{ID: row.StudioID, Name: config.Name}, ctx: ctx, cancel: cancel}
+	var tools []string
+	var token string
+	switch kind {
+	case kindPM:
+		tools = mcp.StudioPMTools()
+		token, session.endRun = manager.deps.Runs.BeginStudioPM(mcp.StudioPMRun{
+			Say:      func(ctx context.Context, arguments mcp.StudioSayArguments) string { return manager.say(ctx, session, arguments) },
+			TaskNew:  func(ctx context.Context, arguments mcp.StudioTaskNewArguments) string { return manager.taskNew(ctx, session, arguments) },
+			TaskSend: func(ctx context.Context, arguments mcp.StudioTaskSendArguments) string { return manager.taskSend(ctx, session, arguments) },
+			Report:   func(ctx context.Context, arguments mcp.StudioReportArguments) string { return manager.report(ctx, session, arguments) },
 		})
+	case kindWorker:
+		tools = mcp.StudioWorkerTools()
+		token, session.endRun = manager.deps.Runs.BeginStudioWorker(mcp.StudioWorkerRun{
+			Steps: func(ctx context.Context, arguments mcp.StudioStepsArguments) string { return manager.steps(ctx, session, arguments) },
+			Event: func(ctx context.Context, arguments mcp.StudioEventArguments) string { return manager.event(ctx, session, arguments) },
+			Ask:   func(ctx context.Context, arguments mcp.StudioAskArguments) string { return manager.ask(ctx, session, arguments) },
+			Spawn: func(ctx context.Context, arguments mcp.StudioSpawnArguments) string { return manager.spawn(ctx, session, arguments) },
+		})
+	default:
+		tools = mcp.StudioSubWorkerTools()
+		token, session.endRun = manager.deps.Runs.BeginStudioSubWorker(mcp.StudioSubWorkerRun{
+			Event: func(ctx context.Context, arguments mcp.StudioEventArguments) string { return manager.event(ctx, session, arguments) },
+		})
+	}
+	var onEvent agent.EventSink
+	if kind != kindPM {
+		session.logs = newLogBuffer(manager, row.ID)
+		onEvent = session.logs.add
 	}
 	server := manager.options.MCPServer
 	server.Token = token
-	var model, effort *string
-	if row.Model != "" {
-		model = &row.Model
-	}
-	if row.Effort != "" {
-		effort = &row.Effort
-	}
 	opened, err := resolved.Backend.Open(ctx, agent.OpenOptions{
-		Cwd: folder, Mode: agent.ModeAuto, Gate: manager.gate(role, folder, config.ProjectIDs), AskBeforeEveryTool: agent.AsksBeforeEveryTool(resolved),
-		Model: model, Effort: effort, MCPServers: []agent.MCPServer{server},
+		Cwd: folder, Mode: agent.ModeAuto, Gate: manager.gate(tools, folder, config.ProjectIDs), AskBeforeEveryTool: agent.AsksBeforeEveryTool(resolved),
+		Model: optional(row.Model), Effort: optional(row.Effort), MCPServers: []agent.MCPServer{server}, OnEvent: onEvent,
 	})
 	if err != nil {
 		session.endRun()
@@ -454,9 +481,9 @@ func (manager *Manager) launch(row studio.Session, config studio.Studio, folder 
 	return session, nil
 }
 
-// gate is the gate of a session offered role: the one of a schedule, with the tools of the role allowed and every other
-// telebrain tool reserved. Its files are those of the folder and of the projects.
-func (manager *Manager) gate(role []string, folder string, projectIDs []int64) agent.PermissionGate {
+// gate is the gate of a session offered tools: the one of a schedule, with the tools allowed and every other telebrain
+// tool reserved. Its files are those of the folder and of the projects.
+func (manager *Manager) gate(tools []string, folder string, projectIDs []int64) agent.PermissionGate {
 	titles := func(tools []string) []string {
 		var all []string
 		for _, tool := range tools {
@@ -464,16 +491,26 @@ func (manager *Manager) gate(role []string, folder string, projectIDs []int64) a
 		}
 		return all
 	}
-	return scheduler.NewRunGate(titles(role), titles(mcp.StudioReservedTools(role)), manager.options.MCPServer.Name, manager.options.Rules(folder, projectIDs), manager.deps.Audit)
+	return scheduler.NewRunGate(titles(tools), titles(mcp.StudioReservedTools(tools)), manager.options.MCPServer.Name, manager.options.Rules(folder, projectIDs), manager.deps.Audit)
 }
 
 // record stores an event of a live session.
-func (manager *Manager) record(session *live, kind studio.EventKind, summary string, notify bool) {
-	_, err := manager.deps.Repo.AppendEvent(context.WithoutCancel(manager.work()), studio.Event{
-		StudioID: session.row.StudioID, SessionID: session.row.ID, Kind: kind, Summary: summary, Notify: notify, CreatedAt: manager.now(),
+func (manager *Manager) record(session *live, kind studio.EventKind, summary string) {
+	_, err := manager.deps.Repo.AppendEvent(manager.store(), studio.Event{
+		StudioID: session.row.StudioID, SessionID: session.row.ID, TaskID: session.row.TaskID, Kind: kind, Summary: summary, CreatedAt: manager.now(),
 	})
 	if err != nil {
 		slog.WarnContext(manager.work(), "could not store a studio event", "session", session.row.ID, "kind", kind, "error", err)
+	}
+}
+
+// system adds a system line to the PM conversation of a studio.
+func (manager *Manager) system(studioID int64, line string) {
+	_, err := manager.deps.Repo.AppendMessage(manager.store(), studio.Message{
+		StudioID: studioID, Role: studio.MessageSystem, Body: oneLine(line, studio.MaxMessageChars), CreatedAt: manager.now(),
+	})
+	if err != nil {
+		slog.WarnContext(manager.work(), "could not add a system line to a studio", "studio", studioID, "error", err)
 	}
 }
 
@@ -482,13 +519,27 @@ func (manager *Manager) turnContext(session *live, kind agent.RunKind) context.C
 	return agent.WithStudioRef(agent.WithRunKind(session.ctx, kind), session.studio)
 }
 
-// turn runs one turn of the session.
-func (manager *Manager) turn(session *live, kind agent.RunKind, prompt string) error {
-	if _, err := manager.deps.Repo.SetStatus(context.WithoutCancel(manager.work()), session.row.ID, studio.SessionRunning, manager.now()); err != nil {
-		slog.WarnContext(manager.work(), "could not mark a studio session running", "session", session.row.ID, "error", err)
+// turn runs one turn of the session and leaves it idle.
+func (manager *Manager) turn(session *live, prompt string) (agent.Finished, error) {
+	manager.setStatus(session, studio.SessionRunning)
+	kind := agent.RunStudioWorker
+	if session.kind == kindPM {
+		kind = agent.RunStudioWindow
 	}
-	_, err := session.agent.Prompt(manager.turnContext(session, kind), prompt)
-	return err
+	finished, err := session.agent.Prompt(manager.turnContext(session, kind), prompt)
+	if session.logs != nil {
+		session.logs.flush()
+	}
+	if err == nil && !manager.isEnded(session) {
+		manager.setStatus(session, studio.SessionIdle)
+	}
+	return finished, err
+}
+
+func (manager *Manager) setStatus(session *live, status studio.SessionStatus) {
+	if _, err := manager.deps.Repo.SetStatus(manager.store(), session.row.ID, status, manager.now()); err != nil {
+		slog.WarnContext(manager.work(), "could not move a studio session to a new status", "session", session.row.ID, "status", status, "error", err)
+	}
 }
 
 // isEnded tells whether the session has ended.
@@ -499,32 +550,32 @@ func (manager *Manager) isEnded(session *live) bool {
 }
 
 // conclude ends a live session once: its token is revoked, its turn cancelled when abort is set, its status and last
-// event stored, its agent session closed. tell, when not empty, is queued for the window of a worker in the same step
-// that takes the worker out of the running ones. It returns false when the session had ended already, whether in this
-// process or by another writer of its status.
-func (manager *Manager) conclude(session *live, status studio.SessionStatus, event *studio.Event, abort bool, tell string) bool {
+// event stored, its agent session closed. It returns false when the session had ended already, whether in this process
+// or by another writer of its status.
+func (manager *Manager) conclude(session *live, status studio.SessionStatus, event *studio.Event, abort bool) bool {
 	manager.mutex.Lock()
 	if session.ended {
 		manager.mutex.Unlock()
 		return false
 	}
 	session.ended = true
+	session.queue = nil
 	delete(manager.sessions, session.row.ID)
-	if tell != "" && session.row.ParentID != nil {
-		if window, found := manager.sessions[*session.row.ParentID]; found && !window.ended {
-			window.queue = append(window.queue, tell)
-			wake(window)
-		}
+	if run := manager.studios[session.row.StudioID]; run != nil && run.pm == session {
+		run.pm = nil
 	}
 	manager.mutex.Unlock()
-	ctx := context.WithoutCancel(manager.work())
+	ctx := manager.store()
 	session.endRun()
 	session.cancel()
 	if abort {
 		_ = session.agent.Cancel(ctx)
 	}
+	if session.logs != nil {
+		session.logs.flush()
+	}
 	if event != nil {
-		event.StudioID, event.SessionID, event.CreatedAt = session.row.StudioID, session.row.ID, manager.now()
+		event.StudioID, event.SessionID, event.TaskID, event.CreatedAt = session.row.StudioID, session.row.ID, session.row.TaskID, manager.now()
 	}
 	changed, err := manager.deps.Repo.EndSession(ctx, session.row.ID, status, event, manager.now())
 	if err != nil {
@@ -535,41 +586,28 @@ func (manager *Manager) conclude(session *live, status studio.SessionStatus, eve
 		}
 	}
 	_ = session.agent.Close(ctx)
-	if session.row.Role == studio.RoleWorker {
-		manager.mutex.Lock()
-		if parent := manager.sessions[*session.row.ParentID]; parent != nil {
-			wake(parent)
-		}
-		manager.mutex.Unlock()
-	}
 	return changed || err != nil
 }
 
-func wake(session *live) {
-	select {
-	case session.wake <- struct{}{}:
-	default:
-	}
-}
-
-// workersOf are the live workers of a window.
-func (manager *Manager) workersOf(window *live) []*live {
+// childrenOf are the live sessions a session opened: the sub-workers of a worker or of a sub-worker.
+func (manager *Manager) childrenOf(parent *live) []*live {
 	manager.mutex.Lock()
 	defer manager.mutex.Unlock()
-	var workers []*live
+	var children []*live
 	for _, session := range manager.sessions {
-		if session.row.ParentID != nil && *session.row.ParentID == window.row.ID && !session.ended {
-			workers = append(workers, session)
+		if session.kind != kindPM && session.row.ParentID != nil && *session.row.ParentID == parent.row.ID && !session.ended {
+			children = append(children, session)
 		}
 	}
-	slices.SortFunc(workers, func(left, right *live) int { return int(left.row.ID - right.row.ID) })
-	return workers
+	slices.SortFunc(children, func(left, right *live) int { return int(left.row.ID - right.row.ID) })
+	return children
 }
 
-// stopWorkers stops the live workers of a window, each with a stopped event with the reason.
-func (manager *Manager) stopWorkers(window *live, reason string) {
-	for _, worker := range manager.workersOf(window) {
-		manager.conclude(worker, studio.SessionStopped, &studio.Event{Kind: studio.EventStopped, Summary: reason}, true, "")
+// stopTree stops the live sub-workers under a session, deepest first, each with a stopped event with the reason.
+func (manager *Manager) stopTree(parent *live, reason string) {
+	for _, child := range manager.childrenOf(parent) {
+		manager.stopTree(child, reason)
+		manager.conclude(child, studio.SessionStopped, &studio.Event{Kind: studio.EventStopped, Summary: reason}, true)
 	}
 }
 

@@ -2,6 +2,7 @@ package studio
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -35,7 +36,17 @@ func (notices *Notices) Pending(ctx context.Context) ([]studio.Notice, error) {
 			name = row.Name
 			names[event.StudioID] = name
 		}
-		pending = append(pending, studio.Notice{Event: event, StudioName: name})
+		notice := studio.Notice{Event: event, StudioName: name}
+		if event.TaskID != nil {
+			task, err := notices.repo.Task(ctx, *event.TaskID)
+			switch {
+			case err == nil:
+				notice.TaskTitle = task.Title
+			case !errors.Is(err, studio.ErrNotFound):
+				return nil, fmt.Errorf("read the task of notice %d: %w", event.ID, err)
+			}
+		}
+		pending = append(pending, notice)
 	}
 	return pending, nil
 }

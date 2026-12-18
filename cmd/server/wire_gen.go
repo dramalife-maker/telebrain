@@ -411,10 +411,14 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	publishingRepository := providePublishingStudioRepository(studioRepository, hub)
 	listStudios := query20.NewListStudios(publishingRepository)
 	getStudio := query20.NewGetStudio(publishingRepository)
+	listMessages := query20.NewListMessages(publishingRepository)
+	listTasks := query20.NewListTasks(publishingRepository)
+	getTask := query20.NewGetTask(publishingRepository)
+	taskLog := query20.NewTaskLog(publishingRepository)
 	studioDependencies := provideStudioDependencies(publishingRepository, resolver, runRegistry, files, modelCatalogRepository, addAuditLog, v)
 	studioService := studio.NewService(studioDependencies)
 	manageStudios := command16.NewManageStudios(studioService, publishingRepository)
-	studioController := studio2.NewController(listStudios, getStudio, manageStudios)
+	studioController := studio2.NewController(listStudios, getStudio, listMessages, listTasks, getTask, taskLog, manageStudios)
 	sendToken, err := provideSendToken()
 	if err != nil {
 		cleanup2()
@@ -532,7 +536,7 @@ var (
 	ConsoleSet = wire.NewSet(
 		provideScheduleDrafter, scheduledraft.NewDraftSchedule, scheduledraft2.NewController, query14.NewGetCalendar, calendar.NewController, provideHeartbeatController,
 		provideChangelogController,
-		provideModelLister, wire.Bind(new(modelcatalog2.CLIReader), new(*agent.ModelLister)), modelcatalog.NewListModels, modelcatalog.NewToggleModel, models.NewController, query15.NewGetBrainInfo, brain.NewController, portcheck.NewController, provideBrainProber, wire.Bind(new(settings2.BrainProbe), new(*agent.Prober)), query.NewListBrainProfiles, query.NewGetBrainHandshake, provideChatDetector, wire.Bind(new(settings2.ChatDetector), new(*telegram.ChatDetector)), query.NewListSetupChats, query.NewGetAssistantName, command.NewUseFreePort, command.NewSaveInboxWatch, provideAutoStartReader, query16.NewGetChecklist, repository.NewDismissalRepository, wire.Bind(new(onboarding3.DismissalRepository), new(*repository.DismissalRepository)), query16.NewGetDismissal, command14.NewDismissChecklist, onboarding.NewController, setup.NewController, query18.NewListClients, provideManageMCPClients, mcpclient.NewController, query20.NewListStudios, query20.NewGetStudio, command16.NewManageStudios, studio2.NewController, query19.NewGetUsage, usage2.NewController, provideConsoleExtras,
+		provideModelLister, wire.Bind(new(modelcatalog2.CLIReader), new(*agent.ModelLister)), modelcatalog.NewListModels, modelcatalog.NewToggleModel, models.NewController, query15.NewGetBrainInfo, brain.NewController, portcheck.NewController, provideBrainProber, wire.Bind(new(settings2.BrainProbe), new(*agent.Prober)), query.NewListBrainProfiles, query.NewGetBrainHandshake, provideChatDetector, wire.Bind(new(settings2.ChatDetector), new(*telegram.ChatDetector)), query.NewListSetupChats, query.NewGetAssistantName, command.NewUseFreePort, command.NewSaveInboxWatch, provideAutoStartReader, query16.NewGetChecklist, repository.NewDismissalRepository, wire.Bind(new(onboarding3.DismissalRepository), new(*repository.DismissalRepository)), query16.NewGetDismissal, command14.NewDismissChecklist, onboarding.NewController, setup.NewController, query18.NewListClients, provideManageMCPClients, mcpclient.NewController, query20.NewListStudios, query20.NewGetStudio, query20.NewListMessages, query20.NewListTasks, query20.NewGetTask, query20.NewTaskLog, command16.NewManageStudios, studio2.NewController, query19.NewGetUsage, usage2.NewController, provideConsoleExtras,
 	)
 
 	// UpdateSet provides the update of the tray build and its API.

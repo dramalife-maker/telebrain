@@ -86,7 +86,7 @@ func Test_AIRunRepository_RecordsReadsAndPrunes(t *testing.T) {
 // Feature: AI 用量資料表
 //
 //	Scenario: 工作室的回合帶工作室編號與名稱，其他回合讀回仍是空
-//	  Given 一筆工作室窗口的回合與一筆主對話的回合
+//	  Given 一筆工作室 PM 的回合與一筆主對話的回合
 //	  When 寫入並讀回
 //	  Then 工作室那筆帶 studio_id 7 與名稱「整理」，另一筆兩欄都是空
 //
