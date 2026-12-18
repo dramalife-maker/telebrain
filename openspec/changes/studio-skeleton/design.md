@@ -35,7 +35,7 @@ Non-Goals：見 proposal。
 ### 工作室資料夾與 skill
 
 - 資料夾：`<agent home>/studios/<n>/`（n 是編號的整數），建立工作室時建立；窗口與 worker 的 `Cwd` 都是它。
-- skill：擁有者自己放在 `<資料夾>/.claude/skills/<名稱>/SKILL.md`。claude-code 從 `Cwd` 的 `.claude/skills` 載入專案 skill；這點要在實作時實測（tasks 1.4），沒載入就改成在 `SystemPrompt` 列出 skill 位置。
+- skill：擁有者自己放在 `<資料夾>/.claude/skills/<名稱>/SKILL.md`。2026-12-18 實測（tasks 1.4）：用 claude-agent-acp 開 claude-code session，`Cwd` 設在暫存的 `<home>/studios/1/`，資料夾裡放 `.claude/skills/studio-flow-probe/SKILL.md`，請它不呼叫工具、列出可用的 skill，清單裡有 `studio-flow-probe`；`Cwd` 換成沒有 skill 的 `<home>/studios/2/` 就沒有（對照組）。所以專案 skill 會從 `Cwd` 載入，不需要在 `SystemPrompt` 指出位置。同一份清單也有擁有者使用者層級（`~/.claude`）與外掛的 skill，窗口開場 prompt 要寫明名稱才不會挑錯。
 - 窗口開場 prompt 固定：說明它是工作室窗口、照工作室流程 skill 做、能用的工具與回報字數限制，接著是擁有者的任務原文。
 
 ### 指派與 session
@@ -85,6 +85,6 @@ Non-Goals：見 proposal。
 
 ## Risks / Trade-offs
 
-- claude-code 是否從 `Cwd` 載入 `.claude/skills` 還沒實測；沒有的話改用 `SystemPrompt` 指出 skill 位置。
+- claude-code 從 `Cwd` 載入 `.claude/skills` 已實測（見「工作室資料夾與 skill」）；之後 claude-code 升級若改變載入行為，要重測。
 - 全部 3 個 session 的上限下，一個工作室開滿 2 個 worker 時，其他工作室不能再指派；超過就拒絕，不排隊。
 - 回報送進 home session 會跟擁有者的對話搶同一個大腦回合；沿用 followup 結果的排隊方式。

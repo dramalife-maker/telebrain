@@ -1,0 +1,421 @@
+package repository
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"telebrain/database/models"
+	"telebrain/domain/studio"
+
+	"gorm.io/gorm"
+)
+
+// StudioRepository stores the studios, studio_sessions and studio_events tables. A condition on a partial index of those
+// tables is a literal in the statement, so the index is used.
+type StudioRepository struct {
+	db *gorm.DB
+}
+
+var _ studio.Repository = (*StudioRepository)(nil)
+
+// NewStudioRepository creates the repository on db.
+func NewStudioRepository(db *gorm.DB) *StudioRepository {
+	return &StudioRepository{db: db}
+}
+
+type studioRow struct {
+	ID           int64
+	Name         string
+	Purpose      string
+	WindowModel  string
+	WindowEffort string
+	Status       string
+	CreatedAt    models.Time
+	UpdatedAt    models.Time
+}
+
+func (row studioRow) studio() studio.Studio {
+	return studio.Studio{
+		ID: row.ID, Name: row.Name, Purpose: row.Purpose, WindowModel: row.WindowModel, WindowEffort: row.WindowEffort,
+		Status: studio.Status(row.Status), CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time,
+	}
+}
+
+type studioSessionRow struct {
+	ID           int64
+	StudioID     int64
+	Role         string
+	ParentID     *int64
+	Task         string
+	TaskText     string
+	Model        string
+	Effort       string
+	ACPSessionID *string `gorm:"column:acp_session_id"`
+	Status       string
+	StartedAt    models.Time
+	EndedAt      *models.Time
+	LastEventAt  models.Time
+}
+
+func (row studioSessionRow) session() studio.Session {
+	session := studio.Session{
+		ID: row.ID, StudioID: row.StudioID, Role: studio.Role(row.Role), ParentID: row.ParentID, Task: row.Task, TaskText: row.TaskText,
+		Model: row.Model, Effort: row.Effort, ACPSessionID: row.ACPSessionID, Status: studio.SessionStatus(row.Status),
+		StartedAt: row.StartedAt.Time, LastEventAt: row.LastEventAt.Time,
+	}
+	if row.EndedAt != nil {
+		session.EndedAt = &row.EndedAt.Time
+	}
+	return session
+}
+
+type studioEventRow struct {
+	ID            int64
+	StudioID      int64
+	SessionID     int64
+	Kind          string
+	Summary       string
+	ReportJSON    *string `gorm:"column:report_json"`
+	NeedsDecision bool
+	ReadAt        *models.Time
+	Notify        bool
+	DeliveredAt   *models.Time
+	CreatedAt     models.Time
+}
+
+func (row studioEventRow) event() studio.Event {
+	event := studio.Event{
+		ID: row.ID, StudioID: row.StudioID, SessionID: row.SessionID, Kind: studio.EventKind(row.Kind), Summary: row.Summary,
+		ReportJSON: row.ReportJSON, NeedsDecision: row.NeedsDecision, Notify: row.Notify, CreatedAt: row.CreatedAt.Time,
+	}
+	if row.ReadAt != nil {
+		event.ReadAt = &row.ReadAt.Time
+	}
+	if row.DeliveredAt != nil {
+		event.DeliveredAt = &row.DeliveredAt.Time
+	}
+	return event
+}
+
+const (
+	studioColumns  = `id, name, purpose, window_model, window_effort, status, created_at, updated_at`
+	sessionColumns = `id, studio_id, role, parent_id, task, task_text, model, effort, acp_session_id, status, started_at, ended_at, last_event_at`
+	eventColumns   = `id, studio_id, session_id, kind, summary, report_json, needs_decision, read_at, notify, delivered_at, created_at`
+)
+
+// lastInsertID is the id of the row the transaction inserted last.
+func lastInsertID(tx *gorm.DB) (int64, error) {
+	var id int64
+	if err := tx.Raw(`SELECT last_insert_rowid()`).Scan(&id).Error; err != nil {
+		return 0, fmt.Errorf("read the new id: %w", err)
+	}
+	return id, nil
+}
+
+func isUniqueViolation(err error) bool {
+	return err != nil && strings.Contains(err.Error(), uniqueViolationText)
+}
+
+// CreateStudio implements studio.Repository. SQLite folds only ASCII letters in the name index, so the names are also
+// compared here with Unicode case folding, in the write that inserts.
+func (repository *StudioRepository) CreateStudio(ctx context.Context, draft studio.Draft, now time.Time) (studio.Studio, error) {
+	cleaned, err := draft.Clean()
+	if err != nil {
+		return studio.Studio{}, err
+	}
+	var created studio.Studio
+	err = repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var names []string
+		if err := tx.Raw(`SELECT name FROM studios`).Scan(&names).Error; err != nil {
+			return fmt.Errorf("read the studio names: %w", err)
+		}
+		for _, name := range names {
+			if strings.EqualFold(name, cleaned.Name) {
+				return studio.ErrNameTaken
+			}
+		}
+		at := stamp(now)
+		if err := tx.Exec(`INSERT INTO studios (name, purpose, window_model, window_effort, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'active', ?, ?)`,
+			cleaned.Name, cleaned.Purpose, cleaned.WindowModel, cleaned.WindowEffort, at, at).Error; err != nil {
+			if isUniqueViolation(err) {
+				return studio.ErrNameTaken
+			}
+			return fmt.Errorf("create a studio: %w", err)
+		}
+		id, err := lastInsertID(tx)
+		if err != nil {
+			return err
+		}
+		created = studio.Studio{
+			ID: id, Name: cleaned.Name, Purpose: cleaned.Purpose, WindowModel: cleaned.WindowModel, WindowEffort: cleaned.WindowEffort,
+			Status: studio.StatusActive, CreatedAt: now, UpdatedAt: now,
+		}
+		return nil
+	})
+	if err != nil {
+		return studio.Studio{}, err
+	}
+	return created, nil
+}
+
+// Studio implements studio.Repository.
+func (repository *StudioRepository) Studio(ctx context.Context, id int64) (studio.Studio, error) {
+	var rows []studioRow
+	if err := repository.db.WithContext(ctx).Raw(`SELECT `+studioColumns+` FROM studios WHERE id = ?`, id).Scan(&rows).Error; err != nil {
+		return studio.Studio{}, fmt.Errorf("read studio %d: %w", id, err)
+	}
+	if len(rows) == 0 {
+		return studio.Studio{}, studio.ErrNotFound
+	}
+	return rows[0].studio(), nil
+}
+
+// Studios implements studio.Repository.
+func (repository *StudioRepository) Studios(ctx context.Context) ([]studio.Studio, error) {
+	var rows []studioRow
+	if err := repository.db.WithContext(ctx).Raw(`SELECT ` + studioColumns + ` FROM studios ORDER BY id`).Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("list studios: %w", err)
+	}
+	studios := make([]studio.Studio, 0, len(rows))
+	for _, row := range rows {
+		studios = append(studios, row.studio())
+	}
+	return studios, nil
+}
+
+// count reads one number of a statement that selects count(*).
+func count(tx *gorm.DB, statement string, arguments ...any) (int, error) {
+	var number int
+	if err := tx.Raw(statement, arguments...).Scan(&number).Error; err != nil {
+		return 0, fmt.Errorf("count the studio sessions: %w", err)
+	}
+	return number, nil
+}
+
+// OpenSession implements studio.Repository. The checks and the insert are one transaction, which takes the write lock
+// first; the unique index on running windows is the last guard of the window check.
+func (repository *StudioRepository) OpenSession(ctx context.Context, newSession studio.NewSession, limits studio.Limits, now time.Time) (studio.Session, error) {
+	taskText, err := studio.CleanTask(newSession.TaskText)
+	if err != nil {
+		return studio.Session{}, err
+	}
+	var opened studio.Session
+	err = repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if exists, err := count(tx, `SELECT count(*) FROM studios WHERE id = ?`, newSession.StudioID); err != nil || exists == 0 {
+			if err != nil {
+				return err
+			}
+			return studio.ErrNotFound
+		}
+		if err := checkRoom(tx, newSession, limits); err != nil {
+			return err
+		}
+		at := stamp(now)
+		if err := tx.Exec(`INSERT INTO studio_sessions (studio_id, role, parent_id, task, task_text, model, effort, status, started_at, last_event_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, 'running', ?, ?)`,
+			newSession.StudioID, string(newSession.Role), newSession.ParentID, studio.TaskTitle(taskText), taskText, newSession.Model, newSession.Effort, at, at).Error; err != nil {
+			if isUniqueViolation(err) && newSession.Role == studio.RoleWindow {
+				return studio.ErrWindowRunning
+			}
+			return fmt.Errorf("open a studio session: %w", err)
+		}
+		id, err := lastInsertID(tx)
+		if err != nil {
+			return err
+		}
+		opened = studio.Session{
+			ID: id, StudioID: newSession.StudioID, Role: newSession.Role, ParentID: newSession.ParentID, Task: studio.TaskTitle(taskText), TaskText: taskText,
+			Model: newSession.Model, Effort: newSession.Effort, Status: studio.SessionRunning, StartedAt: now, LastEventAt: now,
+		}
+		return nil
+	})
+	if err != nil {
+		return studio.Session{}, err
+	}
+	return opened, nil
+}
+
+// checkRoom is the error of the first rule the new session breaks: a second running window, a worker without a running
+// window of its studio, too many sessions, too many workers.
+func checkRoom(tx *gorm.DB, newSession studio.NewSession, limits studio.Limits) error {
+	switch newSession.Role {
+	case studio.RoleWindow:
+		windows, err := count(tx, `SELECT count(*) FROM studio_sessions WHERE studio_id = ? AND role = 'window' AND ended_at IS NULL`, newSession.StudioID)
+		if err != nil {
+			return err
+		}
+		if windows > 0 {
+			return studio.ErrWindowRunning
+		}
+	case studio.RoleWorker:
+		if newSession.ParentID == nil {
+			return studio.ErrWindowEnded
+		}
+		windows, err := count(tx, `SELECT count(*) FROM studio_sessions WHERE id = ? AND studio_id = ? AND role = 'window' AND ended_at IS NULL`, *newSession.ParentID, newSession.StudioID)
+		if err != nil {
+			return err
+		}
+		if windows == 0 {
+			return studio.ErrWindowEnded
+		}
+	default:
+		return fmt.Errorf("open a studio session: unknown role %q", newSession.Role)
+	}
+	running, err := count(tx, `SELECT count(*) FROM studio_sessions WHERE ended_at IS NULL`)
+	if err != nil {
+		return err
+	}
+	if running >= limits.Sessions {
+		return studio.ErrSessionLimit
+	}
+	if newSession.Role == studio.RoleWorker {
+		workers, err := count(tx, `SELECT count(*) FROM studio_sessions WHERE studio_id = ? AND role = 'worker' AND ended_at IS NULL`, newSession.StudioID)
+		if err != nil {
+			return err
+		}
+		if workers >= limits.WorkersPerStudio {
+			return studio.ErrWorkerLimit
+		}
+	}
+	return nil
+}
+
+func (repository *StudioRepository) sessions(ctx context.Context, statement string, arguments ...any) ([]studio.Session, error) {
+	var rows []studioSessionRow
+	if err := repository.db.WithContext(ctx).Raw(statement, arguments...).Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("read studio sessions: %w", err)
+	}
+	sessions := make([]studio.Session, 0, len(rows))
+	for _, row := range rows {
+		sessions = append(sessions, row.session())
+	}
+	return sessions, nil
+}
+
+// Session implements studio.Repository.
+func (repository *StudioRepository) Session(ctx context.Context, id int64) (studio.Session, error) {
+	sessions, err := repository.sessions(ctx, `SELECT `+sessionColumns+` FROM studio_sessions WHERE id = ?`, id)
+	if err != nil {
+		return studio.Session{}, err
+	}
+	if len(sessions) == 0 {
+		return studio.Session{}, studio.ErrNotFound
+	}
+	return sessions[0], nil
+}
+
+// Sessions implements studio.Repository.
+func (repository *StudioRepository) Sessions(ctx context.Context, studioID int64) ([]studio.Session, error) {
+	return repository.sessions(ctx, `SELECT `+sessionColumns+` FROM studio_sessions WHERE studio_id = ? ORDER BY id`, studioID)
+}
+
+// RunningSessions implements studio.Repository.
+func (repository *StudioRepository) RunningSessions(ctx context.Context) ([]studio.Session, error) {
+	return repository.sessions(ctx, `SELECT `+sessionColumns+` FROM studio_sessions WHERE ended_at IS NULL ORDER BY id`)
+}
+
+// SetStatus implements studio.Repository.
+func (repository *StudioRepository) SetStatus(ctx context.Context, id int64, status studio.SessionStatus, now time.Time) (bool, error) {
+	if !status.Valid() {
+		return false, fmt.Errorf("set the status of studio session %d: unknown status %q", id, status)
+	}
+	var result *gorm.DB
+	if status.Ended() {
+		result = repository.db.WithContext(ctx).Exec(`UPDATE studio_sessions SET status = ?, ended_at = ? WHERE id = ? AND ended_at IS NULL`, string(status), stamp(now), id)
+	} else {
+		result = repository.db.WithContext(ctx).Exec(`UPDATE studio_sessions SET status = ? WHERE id = ? AND ended_at IS NULL`, string(status), id)
+	}
+	if result.Error != nil {
+		return false, fmt.Errorf("set the status of studio session %d: %w", id, result.Error)
+	}
+	return result.RowsAffected == 1, nil
+}
+
+// SetAgentSession implements studio.Repository.
+func (repository *StudioRepository) SetAgentSession(ctx context.Context, id int64, agentSessionID string) error {
+	if err := repository.db.WithContext(ctx).Exec(`UPDATE studio_sessions SET acp_session_id = ? WHERE id = ?`, agentSessionID, id).Error; err != nil {
+		return fmt.Errorf("record the agent session of studio session %d: %w", id, err)
+	}
+	return nil
+}
+
+// AppendEvent implements studio.Repository.
+func (repository *StudioRepository) AppendEvent(ctx context.Context, event studio.Event) (studio.Event, error) {
+	if err := event.Validate(); err != nil {
+		return studio.Event{}, err
+	}
+	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		at := stamp(event.CreatedAt)
+		if err := tx.Exec(`INSERT INTO studio_events (studio_id, session_id, kind, summary, report_json, needs_decision, read_at, notify, delivered_at, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			event.StudioID, event.SessionID, string(event.Kind), event.Summary, event.ReportJSON, event.NeedsDecision, optionalStamp(event.ReadAt),
+			event.Notify, optionalStamp(event.DeliveredAt), at).Error; err != nil {
+			return fmt.Errorf("store a studio event: %w", err)
+		}
+		id, err := lastInsertID(tx)
+		if err != nil {
+			return err
+		}
+		event.ID = id
+		if err := tx.Exec(`UPDATE studio_sessions SET last_event_at = ? WHERE id = ? AND last_event_at < ?`, at, event.SessionID, at).Error; err != nil {
+			return fmt.Errorf("move the last event of studio session %d: %w", event.SessionID, err)
+		}
+		return nil
+	})
+	if err != nil {
+		return studio.Event{}, err
+	}
+	return event, nil
+}
+
+func (repository *StudioRepository) events(ctx context.Context, statement string, arguments ...any) ([]studio.Event, error) {
+	var rows []studioEventRow
+	if err := repository.db.WithContext(ctx).Raw(statement, arguments...).Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("read studio events: %w", err)
+	}
+	events := make([]studio.Event, 0, len(rows))
+	for _, row := range rows {
+		events = append(events, row.event())
+	}
+	return events, nil
+}
+
+// Events implements studio.Repository.
+func (repository *StudioRepository) Events(ctx context.Context, sessionID int64) ([]studio.Event, error) {
+	return repository.events(ctx, `SELECT `+eventColumns+` FROM studio_events WHERE session_id = ? ORDER BY id`, sessionID)
+}
+
+// Reports implements studio.Repository.
+func (repository *StudioRepository) Reports(ctx context.Context, studioID int64, limit int) ([]studio.Event, error) {
+	return repository.events(ctx, `SELECT `+eventColumns+` FROM studio_events WHERE studio_id = ? AND kind = 'report' ORDER BY id DESC LIMIT ?`, studioID, limit)
+}
+
+// UnreadDecisions implements studio.Repository.
+func (repository *StudioRepository) UnreadDecisions(ctx context.Context, studioID int64) (int, error) {
+	return count(repository.db.WithContext(ctx), `SELECT count(*) FROM studio_events WHERE studio_id = ? AND kind = 'report' AND needs_decision = 1 AND read_at IS NULL`, studioID)
+}
+
+// MarkRead implements studio.Repository.
+func (repository *StudioRepository) MarkRead(ctx context.Context, eventID int64, now time.Time) (bool, error) {
+	result := repository.db.WithContext(ctx).Exec(`UPDATE studio_events SET read_at = ? WHERE id = ? AND kind = 'report' AND read_at IS NULL`, stamp(now), eventID)
+	if result.Error != nil {
+		return false, fmt.Errorf("mark studio report %d read: %w", eventID, result.Error)
+	}
+	return result.RowsAffected == 1, nil
+}
+
+// Undelivered implements studio.Repository.
+func (repository *StudioRepository) Undelivered(ctx context.Context) ([]studio.Event, error) {
+	return repository.events(ctx, `SELECT `+eventColumns+` FROM studio_events WHERE notify = 1 AND delivered_at IS NULL ORDER BY id`)
+}
+
+// MarkDelivered implements studio.Repository.
+func (repository *StudioRepository) MarkDelivered(ctx context.Context, eventID int64, now time.Time) (bool, error) {
+	result := repository.db.WithContext(ctx).Exec(`UPDATE studio_events SET delivered_at = ? WHERE id = ? AND notify = 1 AND delivered_at IS NULL`, stamp(now), eventID)
+	if result.Error != nil {
+		return false, fmt.Errorf("mark studio notice %d delivered: %w", eventID, result.Error)
+	}
+	return result.RowsAffected == 1, nil
+}

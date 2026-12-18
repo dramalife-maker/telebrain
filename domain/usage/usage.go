@@ -13,12 +13,15 @@ import (
 const RetentionDays = 90
 
 // Run is one AI turn. A nil token count was not reported; InputTokens holds the input that was not read from the cache.
-// ScheduleID and ScheduleTitle are set for the turns of an agent schedule only.
+// ScheduleID and ScheduleTitle are set for the turns of an agent schedule only, StudioID and StudioName (the name when the
+// turn ran) for the turns of a studio session only.
 type Run struct {
 	EndedAt          time.Time
 	Kind             string
 	ScheduleID       *int64
 	ScheduleTitle    *string
+	StudioID         *int64
+	StudioName       *string
 	Agent            string
 	Model            string
 	Effort           string

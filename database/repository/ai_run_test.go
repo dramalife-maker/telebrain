@@ -82,3 +82,31 @@ func Test_AIRunRepository_RecordsReadsAndPrunes(t *testing.T) {
 		t.Errorf("first after prune = %v", first)
 	}
 }
+
+// Feature: AI 用量資料表
+//
+//	Scenario: 工作室的回合帶工作室編號與名稱，其他回合讀回仍是空
+//	  Given 一筆工作室窗口的回合與一筆主對話的回合
+//	  When 寫入並讀回
+//	  Then 工作室那筆帶 studio_id 7 與名稱「整理」，另一筆兩欄都是空
+//
+// spectra-scenario: studios / Studio turns are recorded as usage
+func Test_AIRunRepository_RecordsTheStudioOfATurn(t *testing.T) {
+	ctx, repository := aiRunDatabase(t)
+	now := time.Date(2026, 12, 18, 10, 0, 0, 0, taipei.Location)
+	studioID, studioName := int64(7), "整理"
+	for _, run := range []usage.Run{
+		{EndedAt: now, Kind: "studio_window", StudioID: &studioID, StudioName: &studioName, Agent: "claude-code", OK: true},
+		{EndedAt: now.Add(time.Minute), Kind: "chat", Agent: "claude-code", OK: true},
+	} {
+		if err := repository.Record(ctx, run); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	runs, err := repository.Since(ctx, now.Add(-time.Hour))
+
+	if err != nil || len(runs) != 2 || runs[0].StudioID == nil || *runs[0].StudioID != 7 || runs[0].StudioName == nil || *runs[0].StudioName != "整理" || runs[1].StudioID != nil || runs[1].StudioName != nil {
+		t.Fatalf("runs %+v, %v", runs, err)
+	}
+}

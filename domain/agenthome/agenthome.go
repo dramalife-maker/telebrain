@@ -39,6 +39,15 @@ func (homes Homes) Of(id int64, homeDir string) string {
 	return filepath.Join(filepath.Dir(homes.DatabasePath), defaultHomes, strconv.FormatInt(id, 10))
 }
 
+// studiosFolder is the folder of home that holds a folder for each studio.
+const studiosFolder = "studios"
+
+// StudioFolder is the working folder of a studio: <home>\studios\<studio id>. The windows and workers of the studio
+// open there, and its flow skills are in its .claude\skills.
+func StudioFolder(home string, studioID int64) string {
+	return filepath.Join(home, studiosFolder, strconv.FormatInt(studioID, 10))
+}
+
 // IsFolder tells whether path is an existing folder.
 func IsFolder(path string) bool {
 	info, err := os.Stat(path)
@@ -63,6 +72,9 @@ type Files interface {
 	SaveSkill(home string, ref SkillRef, draft SkillDraft) (Skill, error)
 	// DeleteSkill removes the folder of the skill.
 	DeleteSkill(home string, ref SkillRef) error
+	// CreateStudioFolder creates the folder StudioFolder gives, and home with it when there is none, and returns its path;
+	// a folder that is there stays as it is. A studio id that is not positive, or a path a file holds, is an error.
+	CreateStudioFolder(home string, studioID int64) (string, error)
 	// IsMemoryUnignored is true only when git reports that home is in a working tree that does not ignore the memory file.
 	IsMemoryUnignored(ctx context.Context, home string) bool
 }

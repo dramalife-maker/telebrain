@@ -4,11 +4,11 @@
 
 ## 1. 資料與領域
 
-- [ ] 1.1 落實「Studio records」：`domain/studio` 的工作室、session、事件型別與欄位限制；`domain/entityref` 與 `views/js/shared/entity-ref.js` 加 `W`（工作室）。驗證：名稱長度、重複名稱、狀態值的表格測試；`W-1` 解析、`S-1` 當工作室編號被拒。
-- [ ] 1.2 [after: 1.1] migration 建 `studios`、`studio_sessions`、`studio_events`（design「資料」的欄位、CHECK、外鍵與索引）；`database/repository` 的 repository；先派 dev:dba 審 migration。驗證：暫存資料庫的 repository 測試，含同時兩次指派只成功一次、狀態與 `ended_at` 不一致被 CHECK 擋下。
-- [ ] 1.5 [after: 1.2] `ai_runs` 新 migration 加 `studio_id`、`studio_name`，`usage.Run`、`Record`、`Since` 同步。驗證：migration 重跑、舊資料為 NULL 的測試。
-- [ ] 1.3 [after: 1.1] `services/agenthome` 建工作室資料夾 `<agent home>/studios/<id>/`。驗證：建立工作室後資料夾存在的測試。
-- [ ] 1.4 [after: 1.3] 實測 claude-code 開在工作室資料夾時會載入 `.claude/skills/<名稱>/SKILL.md`；沒有就改在 `SystemPrompt` 指出 skill 位置，並更新 design。驗證：本機用 claude-code 開一次窗口，看 skill 是否列出。
+- [x] 1.1 落實「Studio records」：`domain/studio` 的工作室、session、事件型別與欄位限制；`domain/entityref` 與 `views/js/shared/entity-ref.js` 加 `W`（工作室）。驗證：名稱長度、重複名稱、狀態值的表格測試；`W-1` 解析、`S-1` 當工作室編號被拒。
+- [x] 1.2 [after: 1.1] migration 建 `studios`、`studio_sessions`、`studio_events`（design「資料」的欄位、CHECK、外鍵與索引）；`database/repository` 的 repository；先派 dev:dba 審 migration。驗證：暫存資料庫的 repository 測試，含同時兩次指派只成功一次、狀態與 `ended_at` 不一致被 CHECK 擋下。
+- [x] 1.5 [after: 1.2] `ai_runs` 新 migration 加 `studio_id`、`studio_name`，`usage.Run`、`Record`、`Since` 同步。驗證：migration 重跑、舊資料為 NULL 的測試。
+- [x] 1.3 [after: 1.1] `services/agenthome` 建工作室資料夾 `<agent home>/studios/<id>/`。驗證：建立工作室後資料夾存在的測試。
+- [x] 1.4 [after: 1.3] 實測 claude-code 開在工作室資料夾時會載入 `.claude/skills/<名稱>/SKILL.md`；沒有就改在 `SystemPrompt` 指出 skill 位置，並更新 design。驗證：本機用 claude-code 開一次窗口，看 skill 是否列出。
 
 ## 2. Session 與工具
 

@@ -71,6 +71,18 @@ func (Files) WriteMemory(home, content string) error {
 	return nil
 }
 
+// CreateStudioFolder implements agenthome.Files.
+func (Files) CreateStudioFolder(home string, studioID int64) (string, error) {
+	if studioID <= 0 {
+		return "", fmt.Errorf("create the studio folder: studio id %d is not positive", studioID)
+	}
+	folder := domain.StudioFolder(home, studioID)
+	if err := os.MkdirAll(folder, 0o750); err != nil {
+		return "", fmt.Errorf("create the studio folder: %w", err)
+	}
+	return folder, nil
+}
+
 // IsMemoryUnignored implements agenthome.Files. A home outside a working tree, or no git, is false.
 func (Files) IsMemoryUnignored(ctx context.Context, home string) bool {
 	if !domain.IsFolder(home) {

@@ -10,15 +10,15 @@ import (
 // Feature: 實體編號前綴
 //
 //	Scenario: 每種類型以一個大寫字母、連字號與整數顯示（entity-id-prefix: Entity ids are shown with a one-letter prefix）
-//	  Given 六種類型
+//	  Given 七種類型
 //	  When 格式化編號 42
-//	  Then 待辦 T-42、排程 S-42、建議 A-42、followup F-42、記憶 M-42、專案 P-42
+//	  Then 待辦 T-42、排程 S-42、建議 A-42、followup F-42、記憶 M-42、專案 P-42、工作室 W-42
 //
 // spectra-scenario: entity-id-prefix / Todo list line uses the prefix
 func Test_Format_UsesTheLetterOfTheKind(t *testing.T) {
 	for kind, want := range map[entityref.Kind]string{
 		entityref.Todo: "T-42", entityref.Schedule: "S-42", entityref.Advice: "A-42",
-		entityref.Followup: "F-42", entityref.Memory: "M-42", entityref.Project: "P-42",
+		entityref.Followup: "F-42", entityref.Memory: "M-42", entityref.Project: "P-42", entityref.Studio: "W-42",
 	} {
 		if got := entityref.Format(kind, 42); got != want {
 			t.Errorf("Format(%v, 42) = %q, want %q", kind, got, want)
@@ -33,7 +33,7 @@ func Test_Format_UsesTheLetterOfTheKind(t *testing.T) {
 //	  When 輸出表的文字
 //	  Then 與 views/js/shared/entity-ref.js 的 entityRefTableText 比對用的固定字串相同
 func Test_Table_IsTheFixedTextTheScriptIsComparedWith(t *testing.T) {
-	const want = "T:待辦;S:排程;A:建議;F:followup;M:記憶;P:專案"
+	const want = "T:待辦;S:排程;A:建議;F:followup;M:記憶;P:專案;W:工作室"
 	if got := entityref.Table(); got != want {
 		t.Fatalf("Table() = %q, want %q", got, want)
 	}
@@ -111,10 +111,36 @@ func Test_Parse_RejectsWhatIsNotAPositiveInteger(t *testing.T) {
 func Test_Parse_NamesTheExpectedKindInTheError(t *testing.T) {
 	for kind, want := range map[entityref.Kind]string{
 		entityref.Todo: "無法辨識的待辦編號：abc", entityref.Schedule: "無法辨識的排程編號：abc", entityref.Advice: "無法辨識的建議編號：abc",
-		entityref.Followup: "無法辨識的followup編號：abc", entityref.Memory: "無法辨識的記憶編號：abc", entityref.Project: "無法辨識的專案編號：abc",
+		entityref.Followup: "無法辨識的followup編號：abc", entityref.Memory: "無法辨識的記憶編號：abc", entityref.Project: "無法辨識的專案編號：abc", entityref.Studio: "無法辨識的工作室編號：abc",
 	} {
 		if _, err := entityref.Parse(kind, "abc"); err == nil || err.Error() != want {
 			t.Errorf("Parse(%v, abc) error = %v, want %q", kind, err, want)
 		}
+	}
+}
+
+// Feature: 工作室編號
+//
+//	Scenario: 工作室編號以 W 顯示，W-1、w-1、#1、1 都讀成 1；別種類型的字母被拒並說明要工作室編號
+//	  Given 工作室編號 1 的各種寫法與 S-1、T-1
+//	  When 以工作室類型解析，並以排程、待辦類型解析 W-1
+//	  Then 工作室寫法都得到 1；S-1 回「S-1 是排程編號，這裡要工作室編號（W-…）」；W-1 在排程位置回「W-1 是工作室編號，這裡要排程編號（S-…）」
+//
+// spectra-scenario: studios / Creating a studio makes its folder
+func Test_Parse_ReadsStudioIds(t *testing.T) {
+	for _, input := range []string{"W-1", "w-1", "#1", "1", " W-001 "} {
+		if got, err := entityref.Parse(entityref.Studio, input); err != nil || got != 1 {
+			t.Errorf("Parse(Studio, %q) = %d, %v; want 1", input, got, err)
+		}
+	}
+	var mismatch *entityref.MismatchError
+	if _, err := entityref.Parse(entityref.Studio, "S-1"); !errors.As(err, &mismatch) || err.Error() != "S-1 是排程編號，這裡要工作室編號（W-…）" {
+		t.Errorf("a schedule id as a studio id: %v", err)
+	}
+	if _, err := entityref.Parse(entityref.Studio, "T-1"); !errors.As(err, &mismatch) || mismatch.Given != entityref.Todo {
+		t.Errorf("a todo id as a studio id: %v", err)
+	}
+	if _, err := entityref.Parse(entityref.Schedule, "W-1"); err == nil || err.Error() != "W-1 是工作室編號，這裡要排程編號（S-…）" {
+		t.Errorf("a studio id as a schedule id: %v", err)
 	}
 }

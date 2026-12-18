@@ -1,0 +1,139 @@
+package migrate
+
+import (
+	"io"
+	"strings"
+	"testing"
+)
+
+const (
+	// studioTablesVersion is the migration that creates the studio tables, studioRunsVersion the one that adds the studio
+	// to ai_runs.
+	studioTablesVersion = 1797900000
+	studioRunsVersion   = 1798000000
+)
+
+// Feature: 工作室資料表
+//
+//	Scenario: 前一版資料庫升級後有三張表，重跑沒有變化；名稱不分大小寫不可重複、狀態與結束時間要一致、窗口沒有 parent 而 worker 有、同一個工作室只能有一個執行中的窗口、事件欄位各有限制
+//	  Given 前一版的資料庫
+//	  When 遷移兩次，再寫入各種列
+//	  Then 第二次沒有改結構；合法列可寫入；不合格的列被拒；窗口結束後可以再開一個；刪除有 session 的工作室被拒、刪除 session 帶走它的事件
+//
+// spectra-scenario: studios / Duplicate name is refused
+// spectra-scenario: studios / Second assignment while a window runs
+func Test_Migrate_StudioTables_CreatedWithTheirChecks(t *testing.T) {
+	ctx, db := openTemporaryDatabase(t)
+	if err := runVersions(ctx, db, io.Discard, versionsThrough(studioTablesVersion-1)); err != nil {
+		t.Fatalf("migrate to the former version: %v", err)
+	}
+
+	err := runVersions(ctx, db, io.Discard, versionsThrough(studioTablesVersion))
+	schema := func() string {
+		return strings.Join(scanTexts(ctx, t, db, `SELECT sql FROM sqlite_master WHERE tbl_name LIKE 'studio%' AND sql IS NOT NULL ORDER BY name`), "\n")
+	}
+	first := schema()
+	againErr := runVersions(ctx, db, io.Discard, versionsThrough(studioTablesVersion))
+
+	if err != nil || againErr != nil || first != schema() {
+		t.Fatalf("run %v, again %v, schema changed %v", err, againErr, first != schema())
+	}
+	assertRows(ctx, t, db, `SELECT group_concat(name) FROM (SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name LIKE 'studio%' AND sql IS NOT NULL ORDER BY name)`,
+		"idx_studio_events_created_at,idx_studio_events_reports,idx_studio_events_session,idx_studio_events_undelivered,idx_studio_events_unread_decisions,"+
+			"idx_studio_sessions_one_window,idx_studio_sessions_parent,idx_studio_sessions_running")
+	at := "'2026-12-18 10:00:00+08:00'"
+	session := func(studio, role, parent, status, ended string) string {
+		return `INSERT INTO studio_sessions (studio_id, role, parent_id, task, task_text, status, started_at, ended_at, last_event_at)
+			VALUES (` + studio + `, '` + role + `', ` + parent + `, '整理', '整理 TODO', '` + status + `', ` + at + `, ` + ended + `, ` + at + `)`
+	}
+	event := func(columns, values string) string {
+		return `INSERT INTO studio_events (studio_id, session_id, created_at, ` + columns + `) VALUES (1, 1, ` + at + `, ` + values + `)`
+	}
+	execAll(ctx, t, db,
+		`INSERT INTO studios (name, purpose, created_at, updated_at) VALUES ('整理 Ops', '整理專案 TODO', `+at+`, `+at+`)`,
+		`INSERT INTO studios (name, purpose, created_at, updated_at) VALUES ('`+strings.Repeat("名", 40)+`', '`+strings.Repeat("用", 200)+`', `+at+`, `+at+`)`,
+		session("1", "window", "NULL", "running", "NULL"),
+		session("1", "worker", "1", "idle", "NULL"),
+		event("kind, summary", `'progress', '`+strings.Repeat("摘", 200)+`'`),
+		event("kind, summary, report_json", `'report', 'x', '"`+strings.Repeat("x", 3998)+`"'`),
+		event("kind, summary", `'assigned', '指派'`),
+		event("kind, summary, report_json, needs_decision, notify", `'report', '完成', '{"conclusion":"完成"}', 1, 1`),
+		event("kind, summary, notify, delivered_at", `'failed', '沒有交回報', 1, `+at),
+	)
+	rejected := map[string]string{
+		"same name in another letter case":         `INSERT INTO studios (name, created_at, updated_at) VALUES ('整理 OPS', ` + at + `, ` + at + `)`,
+		"blank name":                               `INSERT INTO studios (name, created_at, updated_at) VALUES (' ', ` + at + `, ` + at + `)`,
+		"padded name":                              `INSERT INTO studios (name, created_at, updated_at) VALUES (' x', ` + at + `, ` + at + `)`,
+		"name of 41 characters":                    `INSERT INTO studios (name, created_at, updated_at) VALUES ('` + strings.Repeat("名", 41) + `', ` + at + `, ` + at + `)`,
+		"unknown studio status":                    `UPDATE studios SET status = 'archived'`,
+		"time without a zone":                      `INSERT INTO studios (name, created_at, updated_at) VALUES ('z', '2026-12-18 10:00:00', ` + at + `)`,
+		"window with a parent":                     session("1", "window", "1", "running", "NULL"),
+		"worker without a parent":                  session("1", "worker", "NULL", "running", "NULL"),
+		"done without an end":                      session("1", "worker", "1", "done", "NULL"),
+		"running with an end":                      session("1", "worker", "1", "running", at),
+		"unknown session status":                   session("1", "worker", "1", "paused", "NULL"),
+		"second running window":                    session("1", "window", "NULL", "idle", "NULL"),
+		"session of no studio":                     session("99", "window", "NULL", "running", "NULL"),
+		"worker of no window":                      session("1", "worker", "99", "running", "NULL"),
+		"empty task":                               `INSERT INTO studio_sessions (studio_id, role, task, task_text, status, started_at, last_event_at) VALUES (1, 'window', '', 'x', 'idle', ` + at + `, ` + at + `)`,
+		"unknown event kind":                       event("kind, summary", `'chat', 'x'`),
+		"empty summary":                            event("kind, summary", `'progress', ''`),
+		"summary of 201 characters":                event("kind, summary", `'progress', '`+strings.Repeat("摘", 201)+`'`),
+		"report without json":                      event("kind, summary", `'report', 'x'`),
+		"json on a progress":                       event("kind, summary, report_json", `'progress', 'x', '{}'`),
+		"report json that is not json":             event("kind, summary, report_json", `'report', 'x', '{'`),
+		"report json over 4000":                    event("kind, summary, report_json", `'report', 'x', '"`+strings.Repeat("x", 3999)+`"'`),
+		"needs decision on a progress":             event("kind, summary, needs_decision", `'progress', 'x', 1`),
+		"read a progress":                          event("kind, summary, read_at", `'progress', 'x', `+at),
+		"notice of a progress":                     event("kind, summary, notify", `'progress', 'x', 1`),
+		"delivery without a notice":                event("kind, summary, delivered_at", `'failed', 'x', `+at),
+		"event of no session":                      `INSERT INTO studio_events (studio_id, session_id, kind, summary, created_at) VALUES (1, 99, 'progress', 'x', ` + at + `)`,
+		"worker of a window of another studio":     session("2", "worker", "1", "running", "NULL"),
+		"event of another studio than its session": `INSERT INTO studio_events (studio_id, session_id, kind, summary, created_at) VALUES (2, 1, 'progress', 'x', ` + at + `)`,
+		"empty agent session id":                   `UPDATE studio_sessions SET acp_session_id = '' WHERE id = 1`,
+		"delete a studio with sessions":            `DELETE FROM studios WHERE id = 1`,
+		"delete a window with its workers":         `DELETE FROM studio_sessions WHERE id = 1`,
+	}
+	for name, statement := range rejected {
+		if db.WithContext(ctx).Exec(statement).Error == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	execAll(ctx, t, db,
+		`UPDATE studio_sessions SET status = 'done', ended_at = `+at+` WHERE id = 2`,
+		`UPDATE studio_sessions SET status = 'failed', ended_at = `+at+` WHERE id = 1`,
+		session("1", "window", "NULL", "running", "NULL"),
+	)
+	assertRows(ctx, t, db, `SELECT count(*) FROM studio_sessions WHERE role = 'window' AND ended_at IS NULL`, "1")
+	execAll(ctx, t, db, `DELETE FROM studio_sessions WHERE id = 2`)
+	assertRows(ctx, t, db, `SELECT count(*) FROM studio_events WHERE session_id = 2`, "0")
+}
+
+// Feature: 工作室用量欄位
+//
+//	Scenario: ai_runs 多 studio_id 與 studio_name，舊資料為空，重跑不出錯；工作室名稱不可是空字串
+//	  Given 已有一筆用量的前一版資料庫
+//	  When 遷移兩次
+//	  Then 舊資料兩欄為空；新資料可帶工作室；空字串的工作室名稱被拒
+//
+// spectra-scenario: studios / Studio turns are recorded as usage
+func Test_Migrate_AIRunsStudio_AddedOnce(t *testing.T) {
+	ctx, db := openTemporaryDatabase(t)
+	if err := runVersions(ctx, db, io.Discard, versionsThrough(studioRunsVersion-1)); err != nil {
+		t.Fatalf("migrate to the former version: %v", err)
+	}
+	execAll(ctx, t, db, `INSERT INTO ai_runs (ended_at, kind, ok) VALUES ('2026-12-17 10:00:00+08:00', 'chat', 1)`)
+
+	err := runVersions(ctx, db, io.Discard, versionsThrough(studioRunsVersion))
+	againErr := runVersions(ctx, db, io.Discard, versionsThrough(studioRunsVersion))
+
+	if err != nil || againErr != nil {
+		t.Fatalf("run %v, again %v", err, againErr)
+	}
+	assertRows(ctx, t, db, `SELECT count(*) FROM ai_runs WHERE studio_id IS NULL AND studio_name IS NULL`, "1")
+	assertRows(ctx, t, db, `SELECT count(*) FROM pragma_table_info('ai_runs') WHERE name IN ('studio_id', 'studio_name')`, "2")
+	execAll(ctx, t, db, `INSERT INTO ai_runs (ended_at, kind, ok, studio_id, studio_name) VALUES ('2026-12-18 10:00:00+08:00', 'studio_window', 1, 3, '整理')`)
+	if db.WithContext(ctx).Exec(`INSERT INTO ai_runs (ended_at, kind, ok, studio_id, studio_name) VALUES ('2026-12-18 10:00:00+08:00', 'studio_window', 1, 3, '')`).Error == nil {
+		t.Error("an empty studio name was accepted")
+	}
+}

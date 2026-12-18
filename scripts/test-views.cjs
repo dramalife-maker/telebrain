@@ -12004,8 +12004,8 @@ async function check(name, body) {
       await page.goto('http://telebrain.test/?view=overview');
       await page.locator('#schedule-nav, nav.tools').first().waitFor();
       // 與 domain/entityref 的 Test_Table_IsTheFixedTextTheScriptIsComparedWith 同一個字串
-      assert.equal(await page.evaluate(() => entityRefTableText()), 'T:待辦;S:排程;A:建議;F:followup;M:記憶;P:專案');
-      assert.deepEqual(await page.evaluate(() => ['todo', 'schedule', 'advice', 'followup', 'memory', 'project'].map(kind => formatEntityRef(kind, 42))), ['T-42', 'S-42', 'A-42', 'F-42', 'M-42', 'P-42']);
+      assert.equal(await page.evaluate(() => entityRefTableText()), 'T:待辦;S:排程;A:建議;F:followup;M:記憶;P:專案;W:工作室');
+      assert.deepEqual(await page.evaluate(() => ['todo', 'schedule', 'advice', 'followup', 'memory', 'project', 'studio'].map(kind => formatEntityRef(kind, 42))), ['T-42', 'S-42', 'A-42', 'F-42', 'M-42', 'P-42', 'W-42']);
       assert.equal(await page.evaluate(() => { try { formatEntityRef('habit', 1); return ''; } catch (error) { return error.message; } }), '沒有這種編號類型：habit');
       assert.deepEqual(errors, []);
       await context.close();

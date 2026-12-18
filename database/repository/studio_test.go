@@ -1,0 +1,301 @@
+package repository
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"telebrain/domain/studio"
+)
+
+var studioNow = time.Date(2026, 12, 18, 10, 0, 0, 0, time.FixedZone("CST", 8*3600))
+
+func newStudioRepository(t *testing.T) (context.Context, *StudioRepository) {
+	t.Helper()
+	ctx, db, _ := adviceDatabase(t)
+	return ctx, NewStudioRepository(db)
+}
+
+func (repository *StudioRepository) mustStudio(ctx context.Context, t *testing.T, name string) studio.Studio {
+	t.Helper()
+	created, err := repository.CreateStudio(ctx, studio.Draft{Name: name}, studioNow)
+	if err != nil {
+		t.Fatalf("create studio %q: %v", name, err)
+	}
+	return created
+}
+
+func (repository *StudioRepository) mustOpen(ctx context.Context, t *testing.T, session studio.NewSession) studio.Session {
+	t.Helper()
+	opened, err := repository.OpenSession(ctx, session, studio.Limits{Sessions: 100, WorkersPerStudio: 100}, studioNow)
+	if err != nil {
+		t.Fatalf("open %+v: %v", session, err)
+	}
+	return opened
+}
+
+func window(studioID int64) studio.NewSession {
+	return studio.NewSession{StudioID: studioID, Role: studio.RoleWindow, TaskText: "整理 TODO", Model: "opus", Effort: "high"}
+}
+
+func worker(studioID, parent int64) studio.NewSession {
+	return studio.NewSession{StudioID: studioID, Role: studio.RoleWorker, ParentID: &parent, TaskText: "列出 TODO"}
+}
+
+// Feature: 工作室
+//
+//	Scenario: 建立工作室存下清理後的欄位；名稱不分大小寫重複被拒，不合格的名稱與用途被拒
+//	  Given 一個工作室「整理 Ops」
+//	  When 建立「  整理 OPS 」、「Éa」後再建「éA」、空白名稱、41 字名稱、201 字用途
+//	  Then 第一個回 ErrNameTaken；「Éa」與「éA」也算同名；其餘回 ErrName 或 ErrPurpose；清單只有成功的那些，由舊到新
+//
+// spectra-scenario: studios / Duplicate name is refused
+func Test_StudioRepository_CreateStudio_NamesAreUniqueIgnoringCase(t *testing.T) {
+	ctx, repository := newStudioRepository(t)
+	first, err := repository.CreateStudio(ctx, studio.Draft{Name: "整理 Ops", Purpose: " 整理專案 TODO ", WindowModel: "opus", WindowEffort: "high"}, studioNow)
+	if err != nil || first.ID != 1 || first.Status != studio.StatusActive || first.Purpose != "整理專案 TODO" || first.WindowModel != "opus" || !first.CreatedAt.Equal(studioNow) {
+		t.Fatalf("first studio %+v, %v", first, err)
+	}
+	if _, err := repository.CreateStudio(ctx, studio.Draft{Name: "Éa"}, studioNow); err != nil {
+		t.Fatal(err)
+	}
+
+	for draft, want := range map[studio.Draft]error{
+		{Name: "  整理 OPS "}:             studio.ErrNameTaken,
+		{Name: "éA"}:                    studio.ErrNameTaken,
+		{Name: " "}:                     studio.ErrName,
+		{Name: strings.Repeat("名", 41)}: studio.ErrName,
+		{Name: "新的", Purpose: strings.Repeat("用", 201)}: studio.ErrPurpose,
+	} {
+		if _, err := repository.CreateStudio(ctx, draft, studioNow); !errors.Is(err, want) {
+			t.Errorf("CreateStudio(%+v) = %v, want %v", draft, err, want)
+		}
+	}
+	studios, err := repository.Studios(ctx)
+	if err != nil || len(studios) != 2 || studios[0].Name != "整理 Ops" || studios[1].Name != "Éa" {
+		t.Fatalf("studios %+v, %v", studios, err)
+	}
+	if _, err := repository.Studio(ctx, 99); !errors.Is(err, studio.ErrNotFound) {
+		t.Errorf("a studio that is not there: %v", err)
+	}
+}
+
+// Feature: 指派任務
+//
+//	Scenario: 開窗口存任務原文與標題、模型與強度，狀態是執行中；已有執行中的窗口就回 ErrWindowRunning，同時兩次只成功一次；窗口結束後可以再開
+//	  Given 工作室 W-1 與 W-2
+//	  When 對 W-1 開窗口，再開一次；對 W-2 同時開兩個窗口；W-1 的窗口結束後再開
+//	  Then 第一次成功，session 帶標題「整理 TODO」、模型 opus、強度 high；第二次 ErrWindowRunning；W-2 兩個同時開的恰好一個成功；結束後再開成功
+//
+// spectra-scenario: studios / Assignment starts a window
+// spectra-scenario: studios / Second assignment while a window runs
+func Test_StudioRepository_OpenSession_OneRunningWindowPerStudio(t *testing.T) {
+	ctx, repository := newStudioRepository(t)
+	first, second := repository.mustStudio(ctx, t, "一"), repository.mustStudio(ctx, t, "二")
+
+	opened := repository.mustOpen(ctx, t, window(first.ID))
+	_, again := repository.OpenSession(ctx, window(first.ID), studio.DefaultLimits, studioNow)
+
+	if opened.Role != studio.RoleWindow || opened.Status != studio.SessionRunning || opened.Task != "整理 TODO" || opened.TaskText != "整理 TODO" || opened.Model != "opus" ||
+		opened.Effort != "high" || opened.ParentID != nil || opened.EndedAt != nil || !opened.StartedAt.Equal(studioNow) || !opened.LastEventAt.Equal(studioNow) || !opened.Running() {
+		t.Fatalf("opened %+v", opened)
+	}
+	if !errors.Is(again, studio.ErrWindowRunning) {
+		t.Fatalf("second window: %v", again)
+	}
+
+	results := make(chan error, 2)
+	var start sync.WaitGroup
+	start.Add(1)
+	for range 2 {
+		go func() {
+			start.Wait()
+			_, err := repository.OpenSession(ctx, window(second.ID), studio.DefaultLimits, studioNow)
+			results <- err
+		}()
+	}
+	start.Done()
+	first1, first2 := <-results, <-results
+	if succeeded := btoi(first1 == nil) + btoi(first2 == nil); succeeded != 1 || (first1 != nil && !errors.Is(first1, studio.ErrWindowRunning)) || (first2 != nil && !errors.Is(first2, studio.ErrWindowRunning)) {
+		t.Fatalf("simultaneous windows: %v, %v", first1, first2)
+	}
+
+	if changed, err := repository.SetStatus(ctx, opened.ID, studio.SessionDone, studioNow.Add(time.Minute)); err != nil || !changed {
+		t.Fatalf("end the window: %v %v", changed, err)
+	}
+	if _, err := repository.OpenSession(ctx, window(first.ID), studio.DefaultLimits, studioNow); err != nil {
+		t.Fatalf("a window after the first ended: %v", err)
+	}
+	if _, err := repository.OpenSession(ctx, window(99), studio.DefaultLimits, studioNow); !errors.Is(err, studio.ErrNotFound) {
+		t.Errorf("a window of no studio: %v", err)
+	}
+	if _, err := repository.OpenSession(ctx, studio.NewSession{StudioID: first.ID, Role: studio.RoleWindow, TaskText: " "}, studio.DefaultLimits, studioNow); !errors.Is(err, studio.ErrTask) {
+		t.Errorf("a blank task: %v", err)
+	}
+}
+
+func btoi(value bool) int {
+	if value {
+		return 1
+	}
+	return 0
+}
+
+// Feature: 上限
+//
+//	Scenario: 全部執行中的 session 最多 3 個、每個工作室的 worker 最多 2 個；結束的不算；worker 要有同一個工作室的執行中窗口
+//	  Given 三個工作室各有一個執行中的窗口（上限 3 個 session），另一個工作室上限 8 個 session、2 個 worker
+//	  When 再開第四個窗口；對有窗口的工作室開三個 worker；worker 的窗口已結束或在別的工作室
+//	  Then 第四個窗口 ErrSessionLimit；第三個 worker ErrWorkerLimit，前兩個成功；結束一個 worker 後可再開；窗口已結束或別的工作室的窗口回 ErrWindowEnded
+//
+// spectra-scenario: studios / Fourth session is refused
+func Test_StudioRepository_OpenSession_Limits(t *testing.T) {
+	ctx, repository := newStudioRepository(t)
+	for _, name := range []string{"一", "二", "三"} {
+		repository.mustOpen(ctx, t, window(repository.mustStudio(ctx, t, name).ID))
+	}
+	fourth := repository.mustStudio(ctx, t, "四")
+	if _, err := repository.OpenSession(ctx, window(fourth.ID), studio.Limits{Sessions: 3, WorkersPerStudio: 2}, studioNow); !errors.Is(err, studio.ErrSessionLimit) {
+		t.Fatalf("the fourth session: %v", err)
+	}
+
+	limits := studio.Limits{Sessions: 8, WorkersPerStudio: 2}
+	parent := repository.mustOpen(ctx, t, window(fourth.ID))
+	one, errOne := repository.OpenSession(ctx, worker(fourth.ID, parent.ID), limits, studioNow)
+	_, errTwo := repository.OpenSession(ctx, worker(fourth.ID, parent.ID), limits, studioNow)
+	_, errThree := repository.OpenSession(ctx, worker(fourth.ID, parent.ID), limits, studioNow)
+	if errOne != nil || errTwo != nil || !errors.Is(errThree, studio.ErrWorkerLimit) || one.ParentID == nil || *one.ParentID != parent.ID || one.Role != studio.RoleWorker {
+		t.Fatalf("workers: %v %v %v, first %+v", errOne, errTwo, errThree, one)
+	}
+	if _, err := repository.SetStatus(ctx, one.ID, studio.SessionStopped, studioNow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repository.OpenSession(ctx, worker(fourth.ID, parent.ID), studio.Limits{Sessions: 8, WorkersPerStudio: 2}, studioNow); err != nil {
+		t.Errorf("a worker after one ended: %v", err)
+	}
+
+	other := repository.mustStudio(ctx, t, "五")
+	if _, err := repository.OpenSession(ctx, worker(other.ID, parent.ID), studio.Limits{Sessions: 10, WorkersPerStudio: 10}, studioNow); !errors.Is(err, studio.ErrWindowEnded) {
+		t.Errorf("a worker of a window of another studio: %v", err)
+	}
+	if _, err := repository.SetStatus(ctx, parent.ID, studio.SessionFailed, studioNow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repository.OpenSession(ctx, worker(fourth.ID, parent.ID), studio.Limits{Sessions: 10, WorkersPerStudio: 10}, studioNow); !errors.Is(err, studio.ErrWindowEnded) {
+		t.Errorf("a worker of an ended window: %v", err)
+	}
+}
+
+// Feature: session 狀態
+//
+//	Scenario: 狀態在執行中之間轉換；轉到結束的狀態會寫結束時間，結束後不能再改；不認得的狀態被拒
+//	  Given 一個執行中的窗口
+//	  When 設為 blocked、設為 done、再設為 running、對不存在的 session 設狀態、設為不認得的狀態
+//	  Then blocked 仍執行中；done 之後有結束時間且不再執行中；之後的設定回 false；不認得的狀態回錯誤；agent session id 可記錄
+func Test_StudioRepository_SetStatus_EndsOnce(t *testing.T) {
+	ctx, repository := newStudioRepository(t)
+	opened := repository.mustOpen(ctx, t, window(repository.mustStudio(ctx, t, "一").ID))
+
+	blocked, _ := repository.SetStatus(ctx, opened.ID, studio.SessionBlocked, studioNow.Add(time.Minute))
+	afterBlocked, _ := repository.Session(ctx, opened.ID)
+	done, _ := repository.SetStatus(ctx, opened.ID, studio.SessionDone, studioNow.Add(2*time.Minute))
+	afterDone, _ := repository.Session(ctx, opened.ID)
+	again, againErr := repository.SetStatus(ctx, opened.ID, studio.SessionRunning, studioNow.Add(3*time.Minute))
+	endedAgain, endedAgainErr := repository.SetStatus(ctx, opened.ID, studio.SessionFailed, studioNow.Add(4*time.Minute))
+	missing, missingErr := repository.SetStatus(ctx, 99, studio.SessionDone, studioNow)
+	_, badErr := repository.SetStatus(ctx, opened.ID, "paused", studioNow)
+	acpErr := repository.SetAgentSession(ctx, opened.ID, "acp-1")
+	final, _ := repository.Session(ctx, opened.ID)
+
+	if !blocked || afterBlocked.Status != studio.SessionBlocked || !afterBlocked.Running() || !done || afterDone.Status != studio.SessionDone || afterDone.Running() ||
+		!afterDone.EndedAt.Equal(studioNow.Add(2*time.Minute)) || again || againErr != nil || endedAgain || endedAgainErr != nil || missing || missingErr != nil || badErr == nil || acpErr != nil ||
+		final.ACPSessionID == nil || *final.ACPSessionID != "acp-1" || final.Status != studio.SessionDone {
+		t.Fatalf("blocked %v %+v, done %v %+v, again %v %v, missing %v %v, bad %v, acp %v %+v", blocked, afterBlocked, done, afterDone, again, againErr, missing, missingErr, badErr, acpErr, final)
+	}
+	running, err := repository.RunningSessions(ctx)
+	all, allErr := repository.Sessions(ctx, afterDone.StudioID)
+	if err != nil || len(running) != 0 || allErr != nil || len(all) != 1 {
+		t.Fatalf("running %+v %v, all %+v %v", running, err, all, allErr)
+	}
+}
+
+// Feature: 工作室事件
+//
+//	Scenario: 事件存進資料庫並更新 session 的最後事件時間；不合格的事件被拒；回報、未讀決定、已讀與通知送達各自的查詢
+//	  Given 一個工作室與窗口
+//	  When 寫 assigned、一筆需要決定並要通知的回報、一筆不需要決定的回報、一筆不合格的事件
+//	  Then 事件依序可讀、最後事件時間是最後一筆的時間；不合格的被拒且沒寫入；回報新到舊；未讀決定 1，標已讀後 0；未送達的通知只有那一筆，標送達後沒有；已讀、送達只會成功一次
+//
+// spectra-scenario: studios / Worker events reach the window by push
+func Test_StudioRepository_Events(t *testing.T) {
+	ctx, repository := newStudioRepository(t)
+	studioRow := repository.mustStudio(ctx, t, "一")
+	opened := repository.mustOpen(ctx, t, window(studioRow.ID))
+	report := `{"conclusion":"完成"}`
+	event := func(kind studio.EventKind, minutes int, change func(*studio.Event)) studio.Event {
+		made := studio.Event{StudioID: studioRow.ID, SessionID: opened.ID, Kind: kind, Summary: "摘要", CreatedAt: studioNow.Add(time.Duration(minutes) * time.Minute)}
+		change(&made)
+		return made
+	}
+	assigned, err := repository.AppendEvent(ctx, event(studio.EventAssigned, 1, func(*studio.Event) {}))
+	needing, needErr := repository.AppendEvent(ctx, event(studio.EventReport, 2, func(e *studio.Event) { e.ReportJSON, e.NeedsDecision, e.Notify = &report, true, true }))
+	plain, plainErr := repository.AppendEvent(ctx, event(studio.EventReport, 3, func(e *studio.Event) { e.ReportJSON = &report }))
+	_, badErr := repository.AppendEvent(ctx, event(studio.EventProgress, 4, func(e *studio.Event) { e.NeedsDecision = true }))
+	_, otherErr := repository.AppendEvent(ctx, studio.Event{StudioID: studioRow.ID + 1, SessionID: opened.ID, Kind: studio.EventProgress, Summary: "x", CreatedAt: studioNow})
+	if err != nil || needErr != nil || plainErr != nil || badErr == nil || otherErr == nil || assigned.ID == 0 || needing.ID <= assigned.ID || plain.ID <= needing.ID {
+		t.Fatalf("append: %v %v %v, bad %v, other studio %v", err, needErr, plainErr, badErr, otherErr)
+	}
+
+	events, _ := repository.Events(ctx, opened.ID)
+	after, _ := repository.Session(ctx, opened.ID)
+	reports, _ := repository.Reports(ctx, studioRow.ID, 10)
+	limited, _ := repository.Reports(ctx, studioRow.ID, 1)
+	unread, _ := repository.UnreadDecisions(ctx, studioRow.ID)
+	if len(events) != 3 || events[0].Kind != studio.EventAssigned || events[2].ID != plain.ID || !after.LastEventAt.Equal(studioNow.Add(3*time.Minute)) ||
+		len(reports) != 2 || reports[0].ID != plain.ID || len(limited) != 1 || limited[0].ID != plain.ID || unread != 1 || !events[1].NeedsDecision || !events[1].Notify || events[1].ReportJSON == nil {
+		t.Fatalf("events %+v, session %+v, reports %+v, unread %d", events, after, reports, unread)
+	}
+
+	read, _ := repository.MarkRead(ctx, needing.ID, studioNow.Add(time.Hour))
+	readAgain, _ := repository.MarkRead(ctx, needing.ID, studioNow.Add(2*time.Hour))
+	readProgress, readProgressErr := repository.MarkRead(ctx, assigned.ID, studioNow)
+	unreadAfter, _ := repository.UnreadDecisions(ctx, studioRow.ID)
+	if !read || readAgain || readProgress || readProgressErr != nil || unreadAfter != 0 {
+		t.Fatalf("read %v %v %v, unread after %d", read, readAgain, readProgress, unreadAfter)
+	}
+
+	pending, _ := repository.Undelivered(ctx)
+	delivered, _ := repository.MarkDelivered(ctx, needing.ID, studioNow.Add(time.Hour))
+	deliveredAgain, _ := repository.MarkDelivered(ctx, needing.ID, studioNow.Add(2*time.Hour))
+	deliveredPlain, deliveredPlainErr := repository.MarkDelivered(ctx, plain.ID, studioNow)
+	pendingAfter, _ := repository.Undelivered(ctx)
+	if len(pending) != 1 || pending[0].ID != needing.ID || !delivered || deliveredAgain || deliveredPlain || deliveredPlainErr != nil || len(pendingAfter) != 0 {
+		t.Fatalf("pending %+v, delivered %v %v %v, after %+v", pending, delivered, deliveredAgain, deliveredPlain, pendingAfter)
+	}
+}
+
+// Feature: 工作室事件
+//
+//	Scenario: 比 session 最後事件時間更早的事件不會把它往回移
+//	  Given 最後事件在第 5 分鐘的窗口
+//	  When 寫一筆第 1 分鐘的事件
+//	  Then 最後事件時間仍是第 5 分鐘
+func Test_StudioRepository_AppendEvent_NeverMovesTheLastEventBack(t *testing.T) {
+	ctx, repository := newStudioRepository(t)
+	studioRow := repository.mustStudio(ctx, t, "一")
+	opened := repository.mustOpen(ctx, t, window(studioRow.ID))
+	for _, minutes := range []int{5, 1} {
+		if _, err := repository.AppendEvent(ctx, studio.Event{StudioID: studioRow.ID, SessionID: opened.ID, Kind: studio.EventProgress, Summary: "x", CreatedAt: studioNow.Add(time.Duration(minutes) * time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	after, err := repository.Session(ctx, opened.ID)
+
+	if err != nil || !after.LastEventAt.Equal(studioNow.Add(5*time.Minute)) {
+		t.Fatalf("last event %v, %v", after.LastEventAt, err)
+	}
+}

@@ -1,5 +1,5 @@
-// Package entityref is the one place that knows how the ids of todos, schedules, advice, followups, memories and
-// projects are shown (a letter, a hyphen and the integer: T-42) and read back. Stored ids stay integers.
+// Package entityref is the one place that knows how the ids of todos, schedules, advice, followups, memories, projects and
+// studios are shown (a letter, a hyphen and the integer: T-42) and read back. Stored ids stay integers.
 package entityref
 
 import (
@@ -19,6 +19,7 @@ const (
 	Followup
 	Memory
 	Project
+	Studio
 )
 
 type description struct {
@@ -35,6 +36,7 @@ var kinds = [...]description{
 	Followup: {"F", "followup"},
 	Memory:   {"M", "記憶"},
 	Project:  {"P", "專案"},
+	Studio:   {"W", "工作室"},
 }
 
 // Letter is the uppercase letter of the kind.
