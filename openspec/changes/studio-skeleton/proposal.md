@@ -13,7 +13,9 @@
 5. 對話紀錄原文存 7 天，摘要、事件與回報存 90 天（對話紀錄表在第二步）。
 6. 「需要你決定」的回報只交給協調者，由協調者在主對話問；控制台亮徽章；不直接推 Telegram。
 7. 工作室可以在自己的資料夾工作，也可以指定一個標為可寫的專案（指定專案在第二步）。
-8. 上限：每個工作室 2 個 worker、全部 3 個 session、單一 session 60 分鐘、每日 token 先只提醒（第一步就照這些數字做；每日 token 提醒在第二步）。
+8. 上限：每個工作室 2 個 worker、全部 3 個 session、每日 token 先只提醒（第一步就照這些數字做；每日 token 提醒在第二步）。
+9. 權限（2026-12-18）：窗口與 worker 跟現在的排程一樣：可讀整台電腦、可用讀網頁的工具；擁有者有可寫專案時可執行指令。交給工作室的內容由擁有者先過濾，並由擁有者與協調者確認後才指派。
+10. 逾時（2026-12-18）：每個 worker 最多 60 分鐘，窗口最多 120 分鐘；穩定後可能拿掉。
 
 ## What Changes
 
@@ -27,9 +29,10 @@
 - 回報：窗口的回報照字數限制驗證，存成事件，等這個窗口回合結束後才關閉窗口；用跟 followup 結果一樣的不可信區塊交給協調者；「需要你決定」為是時，協調者在主對話問擁有者，控制台的工作室列亮徽章。
 - 窗口沒交回報：回合結束時沒交回報、也沒有 worker 在跑，Go 提醒一次；提醒後仍沒交就標失敗，並通知協調者。
 - 停止：每張 session 卡片的「停止」只走 Go：取消回合、關閉 session、撤銷 run token、寫 stopped 事件；停 worker 時告訴窗口，停窗口時連它的 worker 一起停。
-- 上限（Go 檢查，AI 改不動）：每個工作室最多 2 個 worker、全部工作室同時最多 3 個 session（含窗口）、單一 session 60 分鐘逾時自動取消並寫 failed。
-- 權限：窗口與 worker 沒有 `send_message` 或任何對外動作的工具，受 HomeGate／無人值守閘門管。
-- 用量：`ai_runs` 多三種 RunKind：`studio_window`、`studio_worker`、`studio_result`（協調者讀回報的回合），帶工作室 id（依賴 PR #19）。
+- 上限（Go 檢查，AI 改不動）：每個工作室最多 2 個 worker、全部工作室同時最多 3 個 session（含窗口）；worker 60 分鐘、窗口 120 分鐘逾時自動取消並寫 failed。
+- 重啟：程式啟動時把沒結束的 session 標成 failed（事件 `interrupted`），被打斷的窗口通知協調者；沒送達的回報與通知重送。
+- 權限：跟排程同一套無人值守閘門（決定 9）。telebrain 的 MCP 工具只給自己角色的那幾個，沒有 `send_message` 或其他會發訊息、改 telebrain 資料的工具；讀檔、讀網頁與（有可寫專案時）執行指令照排程的規則。
+- 用量：`ai_runs` 多三種 RunKind：`studio_window`、`studio_worker`、`studio_result`（協調者讀回報的回合），並新增 `studio_id`、`studio_name` 兩欄記錄工作室（依賴 PR #19）。
 - 控制台：頂端導覽在「用量」與「設定」之間多一個「工作室」分頁：工作室清單、每個 session 的狀態與最後事件、回報歷史、「停止」按鈕；狀態用 SSE topic `studios` 即時更新。
 
 ## Non-Goals
@@ -63,4 +66,5 @@
   - 服務：新套件 `services/studio`（指派、開 session、事件佇列、逾時、停止、清理）；`services/mcp`（三個工具與兩種 run token）；`services/agenthome`（工作室資料夾）；回報交給大腦沿用 `domain/followup.ResultPrompt` 的不可信區塊做法
   - API：`controllers` 新的 `/api/studios` 路由
   - 畫面：`views/js/studios/`、`index.html` 的 `#view-studios`、`url.js`
+  - 編號：`domain/entityref` 與 `views/js/shared/entity-ref.js` 加工作室 `W`
   - 文件：新檔 `docs/subsystems/studios.md` 與 `AGENTS.md` 表格一列；`CHANGELOG.md`

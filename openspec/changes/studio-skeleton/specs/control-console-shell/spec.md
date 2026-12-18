@@ -27,5 +27,5 @@ The control panel SHALL show a top bar on every tool containing, in order, the `
 
 #### Scenario: Studios tool is restored from the URL
 
-- **WHEN** the operator opens `/?view=studios&section=ST-1`
-- **THEN** the Studios tool is active with studio `ST-1` selected
+- **WHEN** the operator opens `/?view=studios&section=W-1`
+- **THEN** the Studios tool is active with studio `W-1` selected
