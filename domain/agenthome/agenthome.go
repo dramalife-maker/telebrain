@@ -39,6 +39,11 @@ func (homes Homes) Of(id int64, homeDir string) string {
 	return filepath.Join(filepath.Dir(homes.DatabasePath), defaultHomes, strconv.FormatInt(id, 10))
 }
 
+// DataDir is the folder that holds the database; the folders of the studios are in its studios folder.
+func (homes Homes) DataDir() string {
+	return filepath.Dir(homes.DatabasePath)
+}
+
 // studiosFolder is the folder of home that holds a folder for each studio.
 const studiosFolder = "studios"
 

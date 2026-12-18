@@ -41,11 +41,15 @@ type NewSession struct {
 
 // Repository stores the studio tables.
 type Repository interface {
-	// CreateStudio stores a studio with a cleaned draft as active. ErrName, ErrPurpose or ErrNameTaken otherwise.
+	// CreateStudio stores a studio with a cleaned draft as active. ErrName, ErrPurpose, ErrNameTaken or
+	// ErrProjectNotFound otherwise.
 	CreateStudio(ctx context.Context, draft Draft, now time.Time) (Studio, error)
-	// Studio is the studio with the id; ErrNotFound when there is none.
+	// UpdateStudio replaces the purpose, provider, window model, window effort and projects of a studio with a cleaned
+	// edit and returns it; ErrNotFound, ErrPurpose or ErrProjectNotFound otherwise.
+	UpdateStudio(ctx context.Context, id int64, edit Edit, now time.Time) (Studio, error)
+	// Studio is the studio with the id, with its projects; ErrNotFound when there is none.
 	Studio(ctx context.Context, id int64) (Studio, error)
-	// Studios are all studios, oldest first.
+	// Studios are all studios with their projects, oldest first.
 	Studios(ctx context.Context) ([]Studio, error)
 
 	// OpenSession stores a running session and checks limits in the same write: ErrWindowRunning, ErrSessionLimit,

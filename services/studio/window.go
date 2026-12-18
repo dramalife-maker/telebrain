@@ -191,13 +191,16 @@ func (manager *Manager) spawn(ctx context.Context, window *live, arguments mcp.S
 	case err != nil:
 		return "錯誤：開不了 worker：" + err.Error()
 	}
-	folder, err := manager.folder(window.row.StudioID)
+	resolved, err := manager.resolve(ctx, window.config)
 	if err == nil {
-		var worker *live
-		if worker, err = manager.launch(row, window.studio.Name, folder); err == nil {
-			manager.group.Add(1)
-			go manager.runWorker(worker)
-			return fmt.Sprintf("已開 worker %d，它做完或卡住會主動通知你。", row.ID)
+		var folder string
+		if folder, err = manager.folder(window.row.StudioID); err == nil {
+			var worker *live
+			if worker, err = manager.launch(row, window.config, folder, resolved); err == nil {
+				manager.group.Add(1)
+				go manager.runWorker(worker)
+				return fmt.Sprintf("已開 worker %d，它做完或卡住會主動通知你。", row.ID)
+			}
 		}
 	}
 	manager.abandon(row, err)

@@ -4,6 +4,8 @@ import (
 	"io"
 	"strings"
 	"testing"
+
+	"telebrain/cmd/rdbms/migrate/files"
 )
 
 const (
@@ -11,6 +13,8 @@ const (
 	// to ai_runs.
 	studioTablesVersion = 1797900000
 	studioRunsVersion   = 1798000000
+	// studioProviderVersion is the migration that adds the provider and the projects of a studio.
+	studioProviderVersion = 1798100000
 )
 
 // Feature: 工作室資料表
@@ -136,4 +140,71 @@ func Test_Migrate_AIRunsStudio_AddedOnce(t *testing.T) {
 	if db.WithContext(ctx).Exec(`INSERT INTO ai_runs (ended_at, kind, ok, studio_id, studio_name) VALUES ('2026-12-18 10:00:00+08:00', 'studio_window', 1, 3, '')`).Error == nil {
 		t.Error("an empty studio name was accepted")
 	}
+}
+
+// Feature: 工作室的 AI Provider 與專案
+//
+//	Scenario: 前一版有工作室的資料庫升級後，既有工作室的 provider_id 是空的；重跑沒有變化；專案清單隨專案或工作室刪除而消失
+//	  Given 已有一個工作室的前一版資料庫與兩個專案
+//	  When 遷移兩次，再把專案加進工作室
+//	  Then provider_id 為空；同一個專案不能加兩次；刪專案帶走它的列、刪沒有 session 的工作室帶走它的列；provider_id 不可為 0
+//
+// spectra-scenario: studios / Removed provider blocks assignment
+// spectra-scenario: studios / Adding a writable project allows commands
+func Test_Migrate_StudioProviderAndProjects_AddedOnce(t *testing.T) {
+	ctx, db := openTemporaryDatabase(t)
+	if err := runVersions(ctx, db, io.Discard, versionsThrough(studioProviderVersion-1)); err != nil {
+		t.Fatalf("migrate to the former version: %v", err)
+	}
+	at := "'2026-12-18 10:00:00+08:00'"
+	execAll(ctx, t, db,
+		`INSERT INTO studios (name, created_at, updated_at) VALUES ('舊的', `+at+`, `+at+`)`,
+		`INSERT INTO projects (name, path, description, enabled, writable) VALUES ('a', 'C:\a', '', 1, 1)`,
+		`INSERT INTO projects (name, path, description, enabled, writable) VALUES ('b', 'C:\b', '', 1, 0)`,
+	)
+
+	err := runVersions(ctx, db, io.Discard, versionsThrough(studioProviderVersion))
+	schema := func() string {
+		return strings.Join(scanTexts(ctx, t, db, `SELECT sql FROM sqlite_master WHERE tbl_name IN ('studios', 'studio_projects') AND sql IS NOT NULL ORDER BY name`), "\n")
+	}
+	first := schema()
+	againErr := runVersions(ctx, db, io.Discard, versionsThrough(studioProviderVersion))
+
+	if err != nil || againErr != nil || first != schema() {
+		t.Fatalf("run %v, again %v, schema changed %v", err, againErr, first != schema())
+	}
+	assertRows(ctx, t, db, `SELECT count(*) FROM studios WHERE provider_id IS NULL`, "1")
+	execAll(ctx, t, db,
+		`UPDATE studios SET provider_id = 1 WHERE id = 1`,
+		`INSERT INTO studios (name, provider_id, created_at, updated_at) VALUES ('新的', 5, `+at+`, `+at+`)`,
+		`INSERT INTO studio_projects (studio_id, project_id) VALUES (1, 1), (1, 2), (2, 1)`,
+	)
+	if db.WithContext(ctx).Exec(`INSERT INTO studio_projects (studio_id, project_id) VALUES (1, 1)`).Error == nil {
+		t.Error("a project was added to a studio twice")
+	}
+	if db.WithContext(ctx).Exec(`INSERT INTO studio_projects (studio_id, project_id) VALUES (1, 99)`).Error == nil {
+		t.Error("a project that does not exist was added to a studio")
+	}
+	for _, bad := range []string{"0", "-1", "'abc'", "1.5"} {
+		if db.WithContext(ctx).Exec(`UPDATE studios SET provider_id = `+bad+` WHERE id = 1`).Error == nil {
+			t.Errorf("provider %s was accepted", bad)
+		}
+	}
+	if db.WithContext(ctx).Exec(`INSERT INTO studio_projects (studio_id, project_id) VALUES (99, 1)`).Error == nil {
+		t.Error("a project was added to a studio that does not exist")
+	}
+	if err := (&files.Migrate1798100000{}).Up(db.WithContext(ctx)); err != nil || first != schema() {
+		t.Errorf("running the migration itself again: %v, schema changed %v", err, first != schema())
+	}
+	execAll(ctx, t, db, `INSERT INTO studio_sessions (studio_id, role, task, task_text, status, started_at, last_event_at) VALUES (2, 'window', 't', 't', 'idle', `+at+`, `+at+`)`)
+	if db.WithContext(ctx).Exec(`DELETE FROM studios WHERE id = 2`).Error == nil {
+		t.Error("a studio with a session was deleted")
+	}
+	assertRows(ctx, t, db, `SELECT count(*) FROM studio_projects WHERE studio_id = 2`, "1")
+	execAll(ctx, t, db, `DELETE FROM studio_sessions WHERE studio_id = 2`)
+	execAll(ctx, t, db, `DELETE FROM projects WHERE id = 2`)
+	assertRows(ctx, t, db, `SELECT count(*) FROM studio_projects`, "2")
+	execAll(ctx, t, db, `DELETE FROM studios WHERE id = 2`)
+	assertRows(ctx, t, db, `SELECT studio_id || '>' || project_id FROM studio_projects`, "1>1")
+	assertRows(ctx, t, db, `SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_studio_projects_project'`, "idx_studio_projects_project")
 }

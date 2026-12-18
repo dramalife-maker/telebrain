@@ -10,9 +10,6 @@ import (
 	studioservice "telebrain/services/studio"
 )
 
-// studioAgent is the configured agent every studio session uses.
-const studioAgent = "claude-code"
-
 // StudioStarter runs the studio manager of the running configuration; the returned function stops it.
 type StudioStarter interface {
 	Start(ctx context.Context, options studioservice.Options) (stop func())
@@ -31,14 +28,26 @@ func (service *Service) WithStudios(setup StudioSetup) *Service {
 	return service
 }
 
-// startStudios runs the studio manager with the home, the rules and the tool server of the running configuration, and
-// the brain as the one its notices go to; the returned function stops it.
-func (service *Service) startStudios(ctx context.Context, server agent.MCPServer, home func(string) (string, error), rules func(agentName, home string) scheduler.RunRules, notifier studioservice.Notifier) (stop func()) {
+// studioRules makes the gate of a studio session: its folder and the projects of its studio count, when the service has
+// the project use cases.
+func (service *Service) studioRules() func(folder string, projectIDs []int64) scheduler.RunRules {
+	var lister brain.ProjectLister
+	if service.projects.List != nil {
+		lister = service.projects.List
+	}
+	return func(folder string, projectIDs []int64) scheduler.RunRules {
+		return brain.NewHomeGate(folder, projectIDs, lister, service.audit)
+	}
+}
+
+// startStudios runs the studio manager with the data folder, the rules and the tool server of the running configuration,
+// and the brain as the one its notices go to; the returned function stops it.
+func (service *Service) startStudios(ctx context.Context, server agent.MCPServer, notifier studioservice.Notifier) (stop func()) {
 	if service.studios.Manager == nil {
 		return func() {}
 	}
 	server.Token = ""
 	return service.studios.Manager.Start(ctx, studioservice.Options{
-		AgentName: studioAgent, Home: home, Rules: rules, MCPServer: server, Notifier: notifier, Limits: studio.DefaultLimits, Tick: studioservice.DefaultTick,
+		DataDir: service.homes.DataDir(), Rules: service.studioRules(), MCPServer: server, Notifier: notifier, Limits: studio.DefaultLimits, Tick: studioservice.DefaultTick,
 	})
 }

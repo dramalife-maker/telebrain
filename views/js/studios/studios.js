@@ -9,6 +9,10 @@ let studiosRequest = 0;
 let studioDetailRequest = 0;
 const studioOpenReports = new Set();
 let studioClock = null;
+let studioProviders = [];
+let studioProjects = [];
+let studioFormTarget = null;
+let studioReferencesLoaded = false;
 
 const STUDIO_STATE_LABELS = { idle: '閒置', working: '工作中', stuck: '卡住' };
 const STUDIO_SESSION_LABELS = { idle: '等待中', running: '執行中', blocked: '卡住', done: '完成', failed: '失敗', stopped: '已停止' };
@@ -46,7 +50,10 @@ function showStudios(section) {
   const match = /^W-(\d+)$/i.exec(section || '');
   selectedStudioId = match ? Number(match[1]) : null;
   closeStudioForm();
-  withToolLoading('studios', () => refreshStudios()).catch(err => toolLoadFailure('studios', err));
+  withToolLoading('studios', async () => {
+    await loadStudioReferences();
+    await refreshStudios();
+  }).catch(err => toolLoadFailure('studios', err));
   startStudioClock();
 }
 
@@ -173,6 +180,15 @@ function renderStudioDetail() {
   const model = [row.window_model, row.window_effort].filter(Boolean).join(' · ');
   purpose.textContent = [row.purpose, model ? `窗口 ${model}` : ''].filter(Boolean).join('　');
   purpose.hidden = !purpose.textContent;
+  const providerName = row.provider_id == null ? null : studioProviderName(row.provider_id);
+  const projectNames = (row.project_ids || []).map(id => {
+    const project = studioProjects.find(entry => entry.id === id);
+    return project ? (project.writable ? `${project.name}（可寫）` : project.name) : `專案 #${id}`;
+  });
+  el('studio-setup').textContent = `AI Provider：${providerName || '未選擇'}　專案：${projectNames.length ? projectNames.join('、') : '沒有'}`;
+  const notice = el('studio-provider-notice');
+  notice.hidden = !!providerName || (row.provider_id != null && !studioReferencesLoaded);
+  notice.textContent = row.provider_id == null ? '請先選擇 AI Provider（按「編輯」），選好才能指派。' : 'AI Provider 不存在或不是 claude-code，請按「編輯」重新選擇。';
 
   const windowSession = (data.sessions || []).find(session => session.role === 'window');
   const busy = !!windowSession && windowSession.running;
@@ -357,11 +373,66 @@ async function submitStudioAssign(event) {
   await refreshStudios().catch(err => toolLoadFailure('studios', err));
 }
 
-// 新增工作室：窗口模型取自模型目錄裡 claude-code 已啟用的模型，強度是自由輸入，空白就用全域設定。
-async function openStudioForm() {
+// 設定裡 claude-code 類的 AI Provider 與專案清單；表單、詳情的名稱都由它查。讀不到就留上一份。
+async function loadStudioReferences() {
+  const [config, projects] = await Promise.all([
+    studioRequestJSON('/settings/api/config').catch(() => null),
+    studioRequestJSON('/api/projects').catch(() => null),
+  ]);
+  if (config && config.config) {
+    studioProviders = (config.config.providers || []).filter(provider => provider.kind === 'claude-code');
+    studioReferencesLoaded = true;
+  }
+  if (projects) studioProjects = projects.projects || [];
+}
+
+function studioProviderName(id) {
+  const provider = studioProviders.find(entry => entry.id === id);
+  return provider ? provider.name : null;
+}
+
+// 新增與編輯共用同一份表單；編輯時名稱不能改，送出用 PATCH。窗口模型取自模型目錄裡 claude-code 已啟用的模型，
+// 強度是自由輸入，空白就用全域設定。
+async function openStudioForm(row) {
+  studioFormTarget = row || null;
   const form = el('studio-form');
   form.hidden = false;
   el('studio-form-error').hidden = true;
+  el('studio-form-title').textContent = row ? `編輯 ${studioRef(row.id)} ${row.name}` : '新增工作室';
+  const name = el('studio-form-name');
+  name.value = row ? row.name : '';
+  name.disabled = !!row;
+  el('studio-form-purpose').value = row ? row.purpose : '';
+  el('studio-form-effort').value = row ? row.window_effort : '';
+  setButtonLabel(el('studio-form-submit'), row ? '儲存' : '新增');
+  setButtonIcon(el('studio-form-submit'), row ? 'save' : 'plus');
+  el('studio-form-provider').replaceChildren(new Option('請選擇', ''));
+  el('studio-form-projects').replaceChildren();
+  el('studio-form-model').replaceChildren(new Option('（全域設定）', ''));
+
+  await loadStudioReferences();
+  const provider = el('studio-form-provider');
+  provider.replaceChildren(new Option('請選擇', ''));
+  for (const entry of studioProviders) provider.appendChild(new Option(entry.name, String(entry.id)));
+  if (row && row.provider_id != null && studioProviders.some(entry => entry.id === row.provider_id)) provider.value = String(row.provider_id);
+  else if (studioProviders.length === 1) provider.value = String(studioProviders[0].id);
+  el('studio-form-provider-hint').hidden = studioProviders.length > 0;
+  el('studio-form-submit').disabled = studioProviders.length === 0;
+
+  const chosen = new Set(row ? row.project_ids : []);
+  const box = el('studio-form-projects');
+  box.replaceChildren();
+  el('studio-form-projects-empty').hidden = studioProjects.length > 0;
+  for (const project of studioProjects) {
+    const label = document.createElement('label');
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.value = String(project.id);
+    input.checked = chosen.has(project.id);
+    label.append(input, project.writable ? `${project.name}（可寫）` : project.name);
+    box.appendChild(label);
+  }
+
   const select = el('studio-form-model');
   select.replaceChildren(new Option('（全域設定）', ''));
   try {
@@ -370,7 +441,9 @@ async function openStudioForm() {
   } catch (_) {
     // 讀不到清單時只能用全域設定
   }
-  el('studio-form-name').focus();
+  if (row && row.window_model && ![...select.options].some(option => option.value === row.window_model)) select.appendChild(new Option(row.window_model, row.window_model));
+  select.value = row ? row.window_model : '';
+  (row ? el('studio-form-purpose') : name).focus();
 }
 
 function closeStudioForm() {
@@ -378,23 +451,33 @@ function closeStudioForm() {
   if (!form) return;
   form.hidden = true;
   form.reset();
+  studioFormTarget = null;
 }
 
 async function submitStudioForm(event) {
   event.preventDefault();
   const error = el('studio-form-error');
   error.hidden = true;
+  const providerValue = el('studio-form-provider').value;
+  if (!providerValue) {
+    error.textContent = '請選擇 AI Provider。';
+    error.hidden = false;
+    return;
+  }
+  const fields = {
+    purpose: el('studio-form-purpose').value, provider_id: Number(providerValue),
+    project_ids: [...document.querySelectorAll('#studio-form-projects input:checked')].map(input => Number(input.value)),
+    window_model: el('studio-form-model').value, window_effort: el('studio-form-effort').value.trim(),
+  };
+  const editing = studioFormTarget;
   try {
-    const body = await studioRequestJSON('/api/studios', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: el('studio-form-name').value, purpose: el('studio-form-purpose').value,
-        window_model: el('studio-form-model').value, window_effort: el('studio-form-effort').value.trim(),
-      }),
+    const body = await studioRequestJSON(editing ? '/api/studios/' + editing.id : '/api/studios', {
+      method: editing ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(editing ? fields : { name: el('studio-form-name').value, ...fields }),
     });
     closeStudioForm();
     selectedStudioId = body.studio.id;
-    studioOpenReports.clear();
+    if (!editing) studioOpenReports.clear();
     await refreshStudios();
   } catch (err) {
     error.textContent = err.message;
@@ -402,7 +485,8 @@ async function submitStudioForm(event) {
   }
 }
 
-el('studio-new-open').addEventListener('click', () => openStudioForm());
+el('studio-new-open').addEventListener('click', () => openStudioForm(null));
+el('studio-edit').addEventListener('click', () => { if (studioDetailData) openStudioForm(studioDetailData.studio); });
 el('studio-form-cancel').addEventListener('click', () => closeStudioForm());
 el('studio-form').addEventListener('submit', submitStudioForm);
 el('studio-assign').addEventListener('submit', submitStudioAssign);

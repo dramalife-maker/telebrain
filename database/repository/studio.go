@@ -29,6 +29,7 @@ type studioRow struct {
 	ID           int64
 	Name         string
 	Purpose      string
+	ProviderID   *int64
 	WindowModel  string
 	WindowEffort string
 	Status       string
@@ -38,7 +39,7 @@ type studioRow struct {
 
 func (row studioRow) studio() studio.Studio {
 	return studio.Studio{
-		ID: row.ID, Name: row.Name, Purpose: row.Purpose, WindowModel: row.WindowModel, WindowEffort: row.WindowEffort,
+		ID: row.ID, Name: row.Name, Purpose: row.Purpose, ProviderID: row.ProviderID, WindowModel: row.WindowModel, WindowEffort: row.WindowEffort,
 		Status: studio.Status(row.Status), CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time,
 	}
 }
@@ -100,7 +101,7 @@ func (row studioEventRow) event() studio.Event {
 }
 
 const (
-	studioColumns  = `id, name, purpose, window_model, window_effort, status, created_at, updated_at`
+	studioColumns  = `id, name, purpose, provider_id, window_model, window_effort, status, created_at, updated_at`
 	sessionColumns = `id, studio_id, role, parent_id, task, task_text, model, effort, acp_session_id, status, started_at, ended_at, last_event_at`
 	eventColumns   = `id, studio_id, session_id, kind, summary, report_json, needs_decision, read_at, notify, delivered_at, created_at`
 )
@@ -137,8 +138,8 @@ func (repository *StudioRepository) CreateStudio(ctx context.Context, draft stud
 			}
 		}
 		at := stamp(now)
-		if err := tx.Exec(`INSERT INTO studios (name, purpose, window_model, window_effort, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'active', ?, ?)`,
-			cleaned.Name, cleaned.Purpose, cleaned.WindowModel, cleaned.WindowEffort, at, at).Error; err != nil {
+		if err := tx.Exec(`INSERT INTO studios (name, purpose, provider_id, window_model, window_effort, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'active', ?, ?)`,
+			cleaned.Name, cleaned.Purpose, providerValue(cleaned.ProviderID), cleaned.WindowModel, cleaned.WindowEffort, at, at).Error; err != nil {
 			if isUniqueViolation(err) {
 				return studio.ErrNameTaken
 			}
@@ -148,9 +149,12 @@ func (repository *StudioRepository) CreateStudio(ctx context.Context, draft stud
 		if err != nil {
 			return err
 		}
+		if err := replaceProjects(tx, id, cleaned.ProjectIDs); err != nil {
+			return err
+		}
 		created = studio.Studio{
-			ID: id, Name: cleaned.Name, Purpose: cleaned.Purpose, WindowModel: cleaned.WindowModel, WindowEffort: cleaned.WindowEffort,
-			Status: studio.StatusActive, CreatedAt: now, UpdatedAt: now,
+			ID: id, Name: cleaned.Name, Purpose: cleaned.Purpose, ProviderID: providerPointer(cleaned.ProviderID), ProjectIDs: nonNil(cleaned.ProjectIDs),
+			WindowModel: cleaned.WindowModel, WindowEffort: cleaned.WindowEffort, Status: studio.StatusActive, CreatedAt: now, UpdatedAt: now,
 		}
 		return nil
 	})
@@ -158,6 +162,63 @@ func (repository *StudioRepository) CreateStudio(ctx context.Context, draft stud
 		return studio.Studio{}, err
 	}
 	return created, nil
+}
+
+// providerValue is the provider id to store: NULL for none.
+func providerValue(id int64) any {
+	if id <= 0 {
+		return nil
+	}
+	return id
+}
+
+func providerPointer(id int64) *int64 {
+	if id <= 0 {
+		return nil
+	}
+	return &id
+}
+
+func nonNil(ids []int64) []int64 {
+	if ids == nil {
+		return []int64{}
+	}
+	return ids
+}
+
+// replaceProjects makes projectIDs the projects of the studio; a project that does not exist is ErrProjectNotFound.
+func replaceProjects(tx *gorm.DB, studioID int64, projectIDs []int64) error {
+	if err := tx.Exec(`DELETE FROM studio_projects WHERE studio_id = ?`, studioID).Error; err != nil {
+		return fmt.Errorf("clear the projects of studio %d: %w", studioID, err)
+	}
+	for _, projectID := range projectIDs {
+		if err := tx.Exec(`INSERT INTO studio_projects (studio_id, project_id) VALUES (?, ?)`, studioID, projectID).Error; err != nil {
+			return translateForeignKey(fmt.Errorf("add project %d to studio %d: %w", projectID, studioID, err), studio.ErrProjectNotFound)
+		}
+	}
+	return nil
+}
+
+// projectsOf reads the project ids of the studios, ascending, by studio id.
+func projectsOf(tx *gorm.DB, studioIDs ...int64) (map[int64][]int64, error) {
+	var rows []struct {
+		StudioID  int64
+		ProjectID int64
+	}
+	statement := `SELECT studio_id, project_id FROM studio_projects ORDER BY studio_id, project_id`
+	arguments := []any{}
+	if len(studioIDs) > 0 {
+		statement = `SELECT studio_id, project_id FROM studio_projects WHERE studio_id IN ? ORDER BY studio_id, project_id`
+		arguments = append(arguments, studioIDs)
+	}
+	if err := tx.Raw(statement, arguments...).Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("read the projects of the studios: %w", err)
+	}
+	projects := map[int64][]int64{}
+	for _, row := range rows {
+		projects[row.StudioID] = append(projects[row.StudioID], row.ProjectID)
+	}
+	return projects, nil
 }
 
 // Studio implements studio.Repository.
@@ -169,7 +230,13 @@ func (repository *StudioRepository) Studio(ctx context.Context, id int64) (studi
 	if len(rows) == 0 {
 		return studio.Studio{}, studio.ErrNotFound
 	}
-	return rows[0].studio(), nil
+	projects, err := projectsOf(repository.db.WithContext(ctx), id)
+	if err != nil {
+		return studio.Studio{}, err
+	}
+	found := rows[0].studio()
+	found.ProjectIDs = nonNil(projects[id])
+	return found, nil
 }
 
 // Studios implements studio.Repository.
@@ -178,11 +245,40 @@ func (repository *StudioRepository) Studios(ctx context.Context) ([]studio.Studi
 	if err := repository.db.WithContext(ctx).Raw(`SELECT ` + studioColumns + ` FROM studios ORDER BY id`).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("list studios: %w", err)
 	}
+	projects, err := projectsOf(repository.db.WithContext(ctx))
+	if err != nil {
+		return nil, err
+	}
 	studios := make([]studio.Studio, 0, len(rows))
 	for _, row := range rows {
-		studios = append(studios, row.studio())
+		found := row.studio()
+		found.ProjectIDs = nonNil(projects[row.ID])
+		studios = append(studios, found)
 	}
 	return studios, nil
+}
+
+// UpdateStudio implements studio.Repository.
+func (repository *StudioRepository) UpdateStudio(ctx context.Context, id int64, edit studio.Edit, now time.Time) (studio.Studio, error) {
+	cleaned, err := edit.Clean()
+	if err != nil {
+		return studio.Studio{}, err
+	}
+	err = repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Exec(`UPDATE studios SET purpose = ?, provider_id = ?, window_model = ?, window_effort = ?, updated_at = ? WHERE id = ?`,
+			cleaned.Purpose, providerValue(cleaned.ProviderID), cleaned.WindowModel, cleaned.WindowEffort, stamp(now), id)
+		if result.Error != nil {
+			return fmt.Errorf("update studio %d: %w", id, result.Error)
+		}
+		if result.RowsAffected != 1 {
+			return studio.ErrNotFound
+		}
+		return replaceProjects(tx, id, cleaned.ProjectIDs)
+	})
+	if err != nil {
+		return studio.Studio{}, err
+	}
+	return repository.Studio(ctx, id)
 }
 
 // count reads one number of a statement that selects count(*).

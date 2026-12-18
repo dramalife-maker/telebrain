@@ -382,10 +382,19 @@
           <button type="button" id="studio-new-open" class="btn-icon-text"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg><span class="btn-label">新增工作室</span></button>
         </div>
         <form id="studio-form" class="studio-form" hidden>
+          <h2 id="studio-form-title" class="studio-form-title">新增工作室</h2>
           <label for="studio-form-name">名稱（1–40 字）</label>
           <input id="studio-form-name" type="text" maxlength="40" autocomplete="off" required>
           <label for="studio-form-purpose">用途（選填，200 字內）</label>
           <input id="studio-form-purpose" type="text" maxlength="200" autocomplete="off">
+          <label for="studio-form-provider">AI Provider</label>
+          <select id="studio-form-provider"></select>
+          <p id="studio-form-provider-hint" class="studio-hint" hidden>設定裡還沒有 claude-code 類的 AI Provider，請先到「設定」新增。</p>
+          <fieldset class="studio-projects">
+            <legend>可用的專案</legend>
+            <div id="studio-form-projects"></div>
+            <p id="studio-form-projects-empty" class="studio-hint" hidden>還沒有專案。</p>
+          </fieldset>
           <label for="studio-form-model">窗口模型</label>
           <select id="studio-form-model"><option value="">（全域設定）</option></select>
           <label for="studio-form-effort">窗口強度（選填，空白用全域設定）</label>
@@ -405,8 +414,11 @@
           <div class="studio-head">
             <h1 id="studio-title"></h1>
             <span id="studio-state" class="studio-state"></span>
+            <button type="button" id="studio-edit" class="secondary btn-icon-text"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-pencil"/></svg><span class="btn-label">編輯</span></button>
           </div>
           <p id="studio-purpose" class="studio-purpose" hidden></p>
+          <p id="studio-setup" class="studio-purpose"></p>
+          <p id="studio-provider-notice" class="studio-notice" role="status" hidden></p>
           <form id="studio-assign" class="studio-assign">
             <label for="studio-task">指派任務</label>
             <textarea id="studio-task" rows="3" maxlength="2000" placeholder="寫下要交給這個工作室的任務（2000 字內）"></textarea>

@@ -609,8 +609,8 @@ func providePublishingStudioRepository(repo *repository.StudioRepository, publis
 }
 
 // provideStudioDependencies gathers what the studio manager runs on.
-func provideStudioDependencies(repo studiodomain.Repository, resolver domainagent.Resolver, runs *mcp.RunRegistry, files agenthomeservice.Files, catalog modelcatalogdomain.Repository, audit *auditcommand.AddAuditLog, now func() time.Time) studioservice.Dependencies {
-	return studioservice.Dependencies{Repo: repo, Resolver: resolver, Runs: runs, Files: files, Models: studioservice.CatalogModels{Catalog: catalog}, Audit: audit, Now: now}
+func provideStudioDependencies(repo studiodomain.Repository, providers studioservice.Providers, runs *mcp.RunRegistry, files agenthomeservice.Files, catalog modelcatalogdomain.Repository, audit *auditcommand.AddAuditLog, now func() time.Time) studioservice.Dependencies {
+	return studioservice.Dependencies{Repo: repo, Providers: providers, Runs: runs, Files: files, Models: studioservice.CatalogModels{Catalog: catalog}, Audit: audit, Now: now}
 }
 
 // provideStudioSetup is the studios the conversation service starts and the notices its brain is given.

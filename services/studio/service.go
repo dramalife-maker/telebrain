@@ -52,6 +52,15 @@ func (service *Service) CreateStudio(ctx context.Context, draft studio.Draft) (s
 	return manager.CreateStudio(ctx, draft)
 }
 
+// UpdateStudio is Manager.UpdateStudio of the manager that runs; ErrNotRunning when there is none.
+func (service *Service) UpdateStudio(ctx context.Context, id int64, edit studio.Edit) (studio.Studio, error) {
+	manager, ok := service.Active()
+	if !ok {
+		return studio.Studio{}, ErrNotRunning
+	}
+	return manager.UpdateStudio(ctx, id, edit)
+}
+
 // Assign is Manager.Assign of the manager that runs; ErrNotRunning when there is none.
 func (service *Service) Assign(ctx context.Context, studioID int64, taskText string) (studio.Session, error) {
 	manager, ok := service.Active()

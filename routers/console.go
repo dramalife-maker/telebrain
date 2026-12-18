@@ -275,6 +275,7 @@ func (console *Console) Register(app *fiber.App) {
 			studios.Get("", handler.ResponseHandler(console.extras.Studios.List))
 			studios.Post("", handler.BodyHandler(console.extras.Studios.Create, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 			studios.Get("/:id", handler.ResponseHandler(console.extras.Studios.Get))
+			studios.Patch("/:id", handler.BodyHandler(console.extras.Studios.Update, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 			studios.Post("/:id/assign", handler.BodyHandler(console.extras.Studios.Assign, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 			studios.Post("/:id/reports/:event/read", handler.ResponseHandler(console.extras.Studios.MarkRead))
 		}

@@ -75,7 +75,7 @@ views/
     ├── usage/          # 用量工具（URL `view=usage`，section 是期間 today｜7d｜30d）
     │   └── usage.js    # GET /api/usage 的四張卡、依用途表格、後端與模型、趨勢長條圖；只在顯示分頁與切換期間時讀，token 沒回報寫「未回報」
     ├── studios/        # 工作室工具（URL `view=studios`，section 是 W-<n>）
-    │   └── studios.js  # GET /api/studios 的左欄清單與新增表單、GET /api/studios/{id} 的指派框、窗口與 worker 卡片（停止先確認）、回報清單（打開未讀回報送已讀）；收到即時事件 `studios` 重讀，保留輸入中的任務與展開的回報；不顯示 AI 即時輸出；800px 以下單欄、沒有 drill-down
+    │   └── studios.js  # GET /api/studios 的左欄清單與新增／編輯表單（AI Provider 下拉取自 /settings/api/config 的 claude-code Provider、專案複選取自 /api/projects）、GET /api/studios/{id} 的指派框、窗口與 worker 卡片（停止先確認）、回報清單（打開未讀回報送已讀）；收到即時事件 `studios` 重讀，保留輸入中的任務與展開的回報；不顯示 AI 即時輸出；800px 以下單欄、沒有 drill-down
     ├── settings/       # 設定工具
     │   ├── state.js    # 設定工具狀態（dirty 檢查、快照比較、表單變更監聽與未儲存提示）
     │   ├── chat.js     # 設定側欄分類切換（showSection）、聊天分類、允許名單收合列與摘要

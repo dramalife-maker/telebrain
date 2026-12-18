@@ -9,6 +9,10 @@ import (
 // untrusted content.
 var ErrUngatedAgent = errors.New("agent does not enforce the permission gate")
 
+// ErrProviderUnusable is an AI Provider that does not exist or is not of the kind a caller may use; the wrapping error
+// names it.
+var ErrProviderUnusable = errors.New("AI Provider 不能用")
+
 // GateAware is implemented by a Backend that says whether it asks the permission gate before it runs a tool. A Backend
 // that does not implement it is not trusted with untrusted content: a new Backend must declare it.
 type GateAware interface {

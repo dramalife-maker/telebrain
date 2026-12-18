@@ -335,6 +335,7 @@ var (
 		wire.Bind(new(brain.SummaryWriter), new(*sessioncommand.SetSessionSummary)),
 		agent.NewResolver,
 		wire.Bind(new(domainagent.Resolver), new(*agent.Resolver)),
+		wire.Bind(new(studioservice.Providers), new(*agent.Resolver)),
 		relay.New,
 		wire.Bind(new(mcp.ReplyQueue), new(*relay.Relay)),
 		wire.Bind(new(mcp.FileQueue), new(*relay.Relay)),

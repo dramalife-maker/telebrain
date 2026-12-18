@@ -37,6 +37,15 @@ func (repo *PublishingRepository) CreateStudio(ctx context.Context, draft studio
 	return created, err
 }
 
+// UpdateStudio implements studio.Repository.
+func (repo *PublishingRepository) UpdateStudio(ctx context.Context, id int64, edit studio.Edit, now time.Time) (studio.Studio, error) {
+	updated, err := repo.Repository.UpdateStudio(ctx, id, edit, now)
+	if err == nil {
+		repo.publish()
+	}
+	return updated, err
+}
+
 // OpenSession implements studio.Repository.
 func (repo *PublishingRepository) OpenSession(ctx context.Context, session studio.NewSession, limits studio.Limits, now time.Time) (studio.Session, error) {
 	opened, err := repo.Repository.OpenSession(ctx, session, limits, now)

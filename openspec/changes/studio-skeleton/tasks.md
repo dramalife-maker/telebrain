@@ -43,8 +43,8 @@
 
 ## 6. 部署後修正：選 AI Provider 與專案（2026-12-18）
 
-- [ ] 6.1 migration：`studios.provider_id` 與 `studio_projects`（照 design「AI Provider 與專案」），先派 dev:dba 審。驗證：暫存資料庫升級、重跑，既有工作室的 `provider_id` 為 NULL。
-- [ ] 6.2 [after: 6.1] 依 Provider 開 session，移除 `studioAgent`，資料夾改到資料目錄的 `studios/`，閘門用工作室的專案。驗證：「Studio works without an agent named claude-code」——測試環境的 agent 不可以叫 claude-code；寫入非工作室專案被拒、沒有可寫專案時指令被拒、加了可寫專案後允許。
-- [ ] 6.3 [after: 6.2] 落實「Editing a studio」與新增的 Provider 檢查：`PATCH /api/studios/{id}`、Provider kind 檢查、Provider 不存在時 409。驗證：controller 與服務測試。
-- [ ] 6.4 [after: 6.3] 控制台新增與編輯表單的 AI Provider 下拉與專案複選、詳情顯示、沒有 Provider 時的提示。驗證：`scripts/test-views.cjs`，含 390px。
-- [ ] 6.5 [after: 6.4] 契約測試的工作室流程改成 agent 名稱不是 claude-code 的設定；`docs/subsystems/studios.md` 同步；`make test`、`make linter`、`make wire`、`test-views`、`test-mini`、契約測試全綠。
+- [x] 6.1 migration：`studios.provider_id` 與 `studio_projects`（照 design「AI Provider 與專案」），先派 dev:dba 審。驗證：暫存資料庫升級、重跑，既有工作室的 `provider_id` 為 NULL。
+- [x] 6.2 [after: 6.1] 依 Provider 開 session，移除 `studioAgent`，資料夾改到資料目錄的 `studios/`，閘門用工作室的專案。驗證：「Studio works without an agent named claude-code」——測試環境的 agent 不可以叫 claude-code；寫入非工作室專案被拒、沒有可寫專案時指令被拒、加了可寫專案後允許。
+- [x] 6.3 [after: 6.2] 落實「Editing a studio」與新增的 Provider 檢查：`PATCH /api/studios/{id}`、Provider kind 檢查、Provider 不存在時 409。驗證：controller 與服務測試。
+- [x] 6.4 [after: 6.3] 控制台新增與編輯表單的 AI Provider 下拉與專案複選、詳情顯示、沒有 Provider 時的提示。驗證：`scripts/test-views.cjs`，含 390px。
+- [x] 6.5 [after: 6.4] 契約測試的工作室流程改成 agent 名稱不是 claude-code 的設定；`docs/subsystems/studios.md` 同步；`make test`、`make linter`、`make wire`、`test-views`、`test-mini`、契約測試全綠。

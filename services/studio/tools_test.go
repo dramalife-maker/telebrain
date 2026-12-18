@@ -47,9 +47,9 @@ func Test_Manager_ToolsFollowTheRole(t *testing.T) {
 
 // Feature: 工作室工具與權限
 //
-//	Scenario: 閘門跟排程一樣：窗口與 worker 只能呼叫自己角色的 telebrain 工具，其他 telebrain 工具是保留標題一律拒絕；寫檔限 agent home 與可寫專案；沒有可寫專案不能執行指令
-//	  Given 一個窗口與它開的 worker，沒有可寫專案
-//	  When 對兩者的閘門問各種請求，再加入一個可寫專案
+//	Scenario: 閘門跟排程一樣：窗口與 worker 只能呼叫自己角色的 telebrain 工具，其他 telebrain 工具是保留標題一律拒絕；寫檔限工作室資料夾與工作室的可寫專案；沒有可寫專案不能執行指令
+//	  Given 一個窗口與它開的 worker，工作室沒有專案
+//	  When 對兩者的閘門問各種請求，再讓專案清單裡出現一個可寫專案（不在工作室的專案裡）
 //	  Then 窗口：studio_spawn、studio_report 允許，send_message、studio_event、mytodo_add 拒絕；worker：studio_event 允許，studio_spawn、send_message 拒絕；agent home 裡寫檔允許、外面拒絕、可寫專案裡允許；沒有可寫專案時指令拒絕、有就允許；讀檔允許
 //
 // spectra-scenario: studios / Worker cannot spawn
@@ -66,7 +66,7 @@ func Test_Manager_GateIsTheOneOfASchedule(t *testing.T) {
 	tool := func(name string) agent.PermissionAsk {
 		return agent.PermissionAsk{Kind: "other", Title: "mcp__telebrain__" + name}
 	}
-	inside := agent.PermissionAsk{Kind: "edit", Title: "Write", Paths: []string{h.home + `\studios\1\notes.md`}}
+	inside := agent.PermissionAsk{Kind: "edit", Title: "Write", Paths: []string{h.dataDir + `\studios\1\notes.md`}}
 	outside := agent.PermissionAsk{Kind: "edit", Title: "Write", Paths: []string{`C:\elsewhere\notes.md`}}
 	command := agent.PermissionAsk{Kind: "execute", Title: "dir", Command: "dir"}
 	read := agent.PermissionAsk{Kind: "read", Title: "Read", Paths: []string{`C:\elsewhere\notes.md`}}
@@ -78,14 +78,14 @@ func Test_Manager_GateIsTheOneOfASchedule(t *testing.T) {
 		"write inside home": windowGate.Allow(ctx, inside), "write outside": windowGate.Allow(ctx, outside), "read": workerGate.Allow(ctx, read), "command without a project": workerGate.Allow(ctx, command),
 	}
 	h.projects.projects = []project.Project{{ID: 1, Enabled: true, Writable: true, Path: `C:\writable`}}
-	got["command with a writable project"] = workerGate.Allow(ctx, command)
-	got["write in the project"] = workerGate.Allow(ctx, agent.PermissionAsk{Kind: "edit", Title: "Write", Paths: []string{`C:\writable\a.md`}})
+	got["command with a project the studio does not have"] = workerGate.Allow(ctx, command)
+	got["write in a project the studio does not have"] = workerGate.Allow(ctx, agent.PermissionAsk{Kind: "edit", Title: "Write", Paths: []string{`C:\writable\a.md`}})
 
 	want := map[string]bool{
 		"window spawn": true, "window report": true, "window send_message": false, "window event": false, "window todo": false,
 		"worker event": true, "worker spawn": false, "worker send_message": false,
 		"write inside home": true, "write outside": false, "read": true, "command without a project": false,
-		"command with a writable project": true, "write in the project": true,
+		"command with a project the studio does not have": false, "write in a project the studio does not have": false,
 	}
 	for name, allowed := range want {
 		if got[name] != allowed {
@@ -124,7 +124,7 @@ func Test_Manager_TokensEndWithTheirSessions(t *testing.T) {
 //	Scenario: spawn 帶模型與強度時 worker 照它開；沒帶就用全域設定；worker 在工作室資料夾、第一個 prompt 帶任務；寫 started 事件；回合記為 studio_worker
 //	  Given 窗口呼叫 studio_spawn 兩次（一次帶 sonnet 與 low，一次什麼都不帶）
 //	  When worker 開起來
-//	  Then 第一個 worker 的模型 sonnet、強度 low，第二個用全域 default-model 與 medium；工作資料夾是 studios/1；第一個 prompt 含任務；事件有 started；回合用途 studio_worker 且帶工作室
+//	  Then 第一個 worker 的模型 sonnet、強度 low，第二個不指定（交給 Provider 的預設）；工作資料夾是 studios/1；第一個 prompt 含任務；事件有 started；回合用途 studio_worker 且帶工作室
 //
 // spectra-scenario: studios / Worker with its own model
 func Test_Spawn_OpensWorkersWithTheirModels(t *testing.T) {
@@ -147,10 +147,10 @@ func Test_Spawn_OpensWorkersWithTheirModels(t *testing.T) {
 	if !strings.Contains(first, "已開") || !strings.Contains(second, "已開") {
 		t.Fatalf("answers %s / %s", first, second)
 	}
-	if *one.options.Model != "sonnet" || *one.options.Effort != "low" || *two.options.Model != "default-model" || *two.options.Effort != "medium" {
-		t.Errorf("models %v %v / %v %v", *one.options.Model, *one.options.Effort, *two.options.Model, *two.options.Effort)
+	if *one.options.Model != "sonnet" || *one.options.Effort != "low" || two.options.Model != nil || two.options.Effort != nil {
+		t.Errorf("models %v %v / %v %v", *one.options.Model, *one.options.Effort, two.options.Model, two.options.Effort)
 	}
-	folder := h.home + `\studios\1`
+	folder := h.dataDir + `\studios\1`
 	if one.options.Cwd != folder || two.options.Cwd != folder || !strings.Contains(one.promptTexts()[0], "列出 TODO") {
 		t.Errorf("cwd %q, prompt %q", one.options.Cwd, one.promptTexts())
 	}

@@ -267,8 +267,7 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 			Refuses:        func(chatID int64) bool { return config.Chat.Allowed[chatID].IsCoworker() },
 		})
 	}
-	stopStudios := service.startStudios(ctx, toolServer, brain.AgentHomes(service.homes, config.Agents),
-		func(agentName, home string) scheduler.RunRules { return rules(agentName, home) }, conversationBrain)
+	stopStudios := service.startStudios(ctx, toolServer, conversationBrain)
 	stopSweep := func() {}
 	if service.downloads.Sweep != nil {
 		stopSweep = service.downloads.Sweep.Start(ctx, downloads.Options{})

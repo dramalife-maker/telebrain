@@ -1,6 +1,7 @@
 package studio_test
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -30,11 +31,14 @@ func Test_Draft_Clean_Table(t *testing.T) {
 		{"empty purpose", studio.Draft{Name: "a"}, studio.Draft{Name: "a"}, nil},
 		{"purpose of 200 characters", studio.Draft{Name: "a", Purpose: strings.Repeat("用", 200)}, studio.Draft{Name: "a", Purpose: strings.Repeat("用", 200)}, nil},
 		{"purpose of 201 characters", studio.Draft{Name: "a", Purpose: strings.Repeat("用", 201)}, studio.Draft{}, studio.ErrPurpose},
+		{"projects sorted without repeats", studio.Draft{Name: "a", ProviderID: 5, ProjectIDs: []int64{3, 1, 3, 2}}, studio.Draft{Name: "a", ProviderID: 5, ProjectIDs: []int64{1, 2, 3}}, nil},
+		{"project id that is not positive", studio.Draft{Name: "a", ProjectIDs: []int64{2, 0}}, studio.Draft{}, studio.ErrProjectNotFound},
+		{"negative provider", studio.Draft{Name: "a", ProviderID: -1}, studio.Draft{}, studio.ErrProviderRequired},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			got, err := testCase.draft.Clean()
-			if err != testCase.wantErr || got != testCase.want {
+			if err != testCase.wantErr || !reflect.DeepEqual(got, testCase.want) {
 				t.Fatalf("Clean() = %+v, %v; want %+v, %v", got, err, testCase.want, testCase.wantErr)
 			}
 		})

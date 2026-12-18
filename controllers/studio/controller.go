@@ -11,6 +11,7 @@ import (
 	"telebrain/application/studio/command"
 	"telebrain/application/studio/query"
 	"telebrain/controllers/handler"
+	domainagent "telebrain/domain/agent"
 	"telebrain/domain/studio"
 
 	errorpkg "pkg/error"
@@ -32,17 +33,19 @@ func NewController(list *query.ListStudios, get *query.GetStudio, manage *comman
 }
 
 // Studio is a studio of the list. State is idle, working or stuck; NeedsDecision counts the reports that ask for a
-// decision and have not been opened.
+// decision and have not been opened. ProviderID is null for a studio that was made before the provider was kept.
 type Studio struct {
-	ID            int64  `json:"id"`
-	Name          string `json:"name"`
-	Purpose       string `json:"purpose"`
-	WindowModel   string `json:"window_model"`
-	WindowEffort  string `json:"window_effort"`
-	State         string `json:"state"`
-	Running       int    `json:"running_sessions"`
-	NeedsDecision int    `json:"needs_decision"`
-	CreatedAt     string `json:"created_at"`
+	ID            int64   `json:"id"`
+	Name          string  `json:"name"`
+	Purpose       string  `json:"purpose"`
+	ProviderID    *int64  `json:"provider_id"`
+	ProjectIDs    []int64 `json:"project_ids"`
+	WindowModel   string  `json:"window_model"`
+	WindowEffort  string  `json:"window_effort"`
+	State         string  `json:"state"`
+	Running       int     `json:"running_sessions"`
+	NeedsDecision int     `json:"needs_decision"`
+	CreatedAt     string  `json:"created_at"`
 }
 
 // ListResponse is the body of GET /api/studios.
@@ -103,10 +106,21 @@ type DetailResponse struct {
 
 // CreateRequest is the body of POST /api/studios.
 type CreateRequest struct {
-	Name         string `json:"name"`
-	Purpose      string `json:"purpose"`
-	WindowModel  string `json:"window_model"`
-	WindowEffort string `json:"window_effort"`
+	Name         string  `json:"name"`
+	Purpose      string  `json:"purpose"`
+	ProviderID   int64   `json:"provider_id"`
+	ProjectIDs   []int64 `json:"project_ids"`
+	WindowModel  string  `json:"window_model"`
+	WindowEffort string  `json:"window_effort"`
+}
+
+// UpdateRequest is the body of PATCH /api/studios/{id}; a field that is left out stays as it is.
+type UpdateRequest struct {
+	Purpose      *string  `json:"purpose"`
+	ProviderID   *int64   `json:"provider_id"`
+	ProjectIDs   *[]int64 `json:"project_ids"`
+	WindowModel  *string  `json:"window_model"`
+	WindowEffort *string  `json:"window_effort"`
 }
 
 // AssignRequest is the body of POST /api/studios/{id}/assign.
@@ -173,7 +187,8 @@ func (controller *Controller) Get(req *handler.EmptyRequest) (DetailResponse, er
 // Create adds a studio.
 func (controller *Controller) Create(req *handler.BodyRequest[CreateRequest]) error {
 	created, err := controller.manage.Create(req.Ctx.Context(), studio.Draft{
-		Name: req.Body.Name, Purpose: req.Body.Purpose, WindowModel: req.Body.WindowModel, WindowEffort: req.Body.WindowEffort,
+		Name: req.Body.Name, Purpose: req.Body.Purpose, ProviderID: req.Body.ProviderID, ProjectIDs: req.Body.ProjectIDs,
+		WindowModel: req.Body.WindowModel, WindowEffort: req.Body.WindowEffort,
 	})
 	if err != nil {
 		if created.ID != 0 {
@@ -182,6 +197,21 @@ func (controller *Controller) Create(req *handler.BodyRequest[CreateRequest]) er
 		return describe(err, "新增工作室失敗")
 	}
 	return req.Ctx.JSON(CreateResponse{OK: true, Studio: newStudio(query.Summary{Studio: created, State: studio.StateIdle})})
+}
+
+// Update changes a studio; the name stays.
+func (controller *Controller) Update(req *handler.BodyRequest[UpdateRequest]) error {
+	id, err := idParameter(req.Ctx, "id")
+	if err != nil {
+		return err
+	}
+	updated, err := controller.manage.Update(req.Ctx.Context(), id, command.Patch{
+		Purpose: req.Body.Purpose, ProviderID: req.Body.ProviderID, WindowModel: req.Body.WindowModel, WindowEffort: req.Body.WindowEffort, ProjectIDs: req.Body.ProjectIDs,
+	})
+	if err != nil {
+		return describe(err, "修改工作室失敗")
+	}
+	return req.Ctx.JSON(CreateResponse{OK: true, Studio: newStudio(query.Summary{Studio: updated})})
 }
 
 // Assign gives the studio a task.
@@ -241,11 +271,18 @@ func conflict(format string, arguments ...any) error {
 // describe maps a failure to the error the console shows; unexpected failures answer failedMessage.
 func describe(err error, failedMessage string) error {
 	var modelRefused *studio.ModelRefused
+	var providerRefused *studio.ProviderRefused
 	var reportError *studio.ReportError
 	limits := studio.DefaultLimits
 	switch {
 	case errors.Is(err, studio.ErrName), errors.Is(err, studio.ErrPurpose), errors.Is(err, studio.ErrTask):
 		return errorpkg.ErrInvalidParameter.Err().WithMessage("%s", err.Error())
+	case errors.Is(err, studio.ErrProviderRequired), errors.Is(err, studio.ErrProjectNotFound):
+		return errorpkg.ErrInvalidParameter.Err().WithMessage("%s", err.Error())
+	case errors.As(err, &providerRefused):
+		return errorpkg.ErrInvalidParameter.Err().WithMessage("%s", providerRefused.Error())
+	case errors.Is(err, domainagent.ErrProviderUnusable):
+		return conflict("%s", err.Error())
 	case errors.As(err, &modelRefused):
 		return errorpkg.ErrInvalidParameter.Err().WithMessage("%s", modelRefused.Error())
 	case errors.As(err, &reportError):
@@ -270,9 +307,18 @@ func describe(err error, failedMessage string) error {
 
 func newStudio(summary query.Summary) Studio {
 	return Studio{
-		ID: summary.ID, Name: summary.Name, Purpose: summary.Purpose, WindowModel: summary.WindowModel, WindowEffort: summary.WindowEffort,
+		ID: summary.ID, Name: summary.Name, Purpose: summary.Purpose, ProviderID: summary.ProviderID, ProjectIDs: nonNilIDs(summary.ProjectIDs),
+		WindowModel: summary.WindowModel, WindowEffort: summary.WindowEffort,
 		State: string(summary.State), Running: summary.Running, NeedsDecision: summary.UnreadDecision, CreatedAt: rfc3339(summary.CreatedAt),
 	}
+}
+
+// nonNilIDs is ids, or an empty list for none, so the body never carries null.
+func nonNilIDs(ids []int64) []int64 {
+	if ids == nil {
+		return []int64{}
+	}
+	return ids
 }
 
 func newSession(view query.SessionView) Session {

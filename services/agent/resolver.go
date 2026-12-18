@@ -47,3 +47,44 @@ func (resolver *Resolver) Resolve(ctx context.Context, name string) (domain.Reso
 	}
 	return domain.Resolved{Backend: Logged(factory(provider.Launch()), name, resolver.recorder), Provider: provider.Name, Model: config.Model, Effort: config.Effort}, nil
 }
+
+// claudeProvider is the AI Provider with the id when its kind is claude-code; the error wraps
+// domain.ErrProviderUnusable and names the provider otherwise.
+func (resolver *Resolver) claudeProvider(ctx context.Context, id int64) (settingsdomain.ProviderConfig, error) {
+	result, err := resolver.repository.Load(ctx)
+	if err != nil {
+		return settingsdomain.ProviderConfig{}, fmt.Errorf("load settings: %w", err)
+	}
+	if result.State != settingsdomain.LoadStateLoaded {
+		return settingsdomain.ProviderConfig{}, fmt.Errorf("load settings: 設定尚未載入")
+	}
+	provider, found := result.Config.Provider(id)
+	if !found {
+		return settingsdomain.ProviderConfig{}, fmt.Errorf("%w：AI Provider #%d 不存在，請重新選擇", domain.ErrProviderUnusable, id)
+	}
+	if provider.Kind != settingsdomain.ProfileClaudeCode {
+		return settingsdomain.ProviderConfig{}, fmt.Errorf("%w：AI Provider「%s」的類型是 %s，這裡只能用 claude-code，請重新選擇", domain.ErrProviderUnusable, provider.Name, provider.Kind)
+	}
+	return provider, nil
+}
+
+// CheckProvider tells whether the AI Provider with the id exists and is of kind claude-code.
+func (resolver *Resolver) CheckProvider(ctx context.Context, id int64) error {
+	_, err := resolver.claudeProvider(ctx, id)
+	return err
+}
+
+// ResolveProvider builds the backend of the AI Provider with the id, of kind claude-code, with no agent in between: the
+// launch is the one of the provider and the turns are recorded under the name of the provider. Its model and effort are
+// nil, for the caller to set.
+func (resolver *Resolver) ResolveProvider(ctx context.Context, id int64) (domain.Resolved, error) {
+	provider, err := resolver.claudeProvider(ctx, id)
+	if err != nil {
+		return domain.Resolved{}, err
+	}
+	factory, isRegistered := resolver.registry[provider.Kind]
+	if !isRegistered {
+		return domain.Resolved{}, fmt.Errorf("agent profile %q 尚未支援", provider.Kind)
+	}
+	return domain.Resolved{Backend: Logged(factory(provider.Launch()), provider.Name, resolver.recorder), Provider: provider.Name}, nil
+}

@@ -5,6 +5,7 @@ package studio
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -48,13 +49,22 @@ type ModelRules interface {
 	Check(ctx context.Context, model, effort *string) error
 }
 
+// Providers finds the AI Providers the studios run on; *agent.Resolver of the services implements it. Both methods fail
+// with an error that wraps agent.ErrProviderUnusable for a provider that does not exist or is not of kind claude-code.
+type Providers interface {
+	// ResolveProvider builds the backend of the provider; its Model and Effort are nil.
+	ResolveProvider(ctx context.Context, id int64) (agent.Resolved, error)
+	// CheckProvider only checks that the provider can be resolved.
+	CheckProvider(ctx context.Context, id int64) error
+}
+
 // Dependencies are what a Manager runs on.
 type Dependencies struct {
-	Repo     studio.Repository
-	Resolver agent.Resolver
-	Runs     RunTokens
-	Files    Files
-	Models   ModelRules
+	Repo      studio.Repository
+	Providers Providers
+	Runs      RunTokens
+	Files     Files
+	Models    ModelRules
 	// Audit records the permission requests the gates refuse; nil records none.
 	Audit scheduler.AuditWriter
 	// Now is time.Now in production.
@@ -63,12 +73,11 @@ type Dependencies struct {
 
 // Options are what a started manager is configured with.
 type Options struct {
-	// AgentName is the configured agent every studio session uses.
-	AgentName string
-	// Home is the home folder of an agent; the folders of the studios are in it.
-	Home func(agentName string) (string, error)
-	// Rules are the rules of an agent in its home, as a schedule has them.
-	Rules func(agentName, home string) scheduler.RunRules
+	// DataDir is the folder that holds the database; the folders of the studios are in its studios folder.
+	DataDir string
+	// Rules are the rules of a session whose working folder is folder and whose studio may use the projects, as a
+	// schedule has them.
+	Rules func(folder string, projectIDs []int64) scheduler.RunRules
 	// MCPServer is the server the sessions call; each session connects with the token of its own run.
 	MCPServer agent.MCPServer
 	// Notifier tells the coordinator of the events that wait for it; nil tells nobody.
@@ -82,6 +91,8 @@ type Options struct {
 type live struct {
 	row    studio.Session
 	studio agent.StudioRef
+	// config is the studio as it was when its window opened; its workers run on it.
+	config studio.Studio
 	agent  agent.Session
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -252,27 +263,43 @@ func (manager *Manager) closeAll() {
 // ModelRefused is a window model or effort the model rules refuse.
 type ModelRefused = studio.ModelRefused
 
-// CreateStudio stores a studio and creates its folder. A window model or effort the model rules refuse is a
-// *ModelRefused and stores nothing. A folder that cannot be made leaves the studio, and the next assignment makes it
-// again.
-func (manager *Manager) CreateStudio(ctx context.Context, draft studio.Draft) (studio.Studio, error) {
-	if manager.deps.Models != nil {
-		cleaned, err := draft.Clean()
-		if err != nil {
-			return studio.Studio{}, err
-		}
-		var model, effort *string
-		if cleaned.WindowModel != "" {
-			model = &cleaned.WindowModel
-		}
-		if cleaned.WindowEffort != "" {
-			effort = &cleaned.WindowEffort
-		}
-		if err := manager.deps.Models.Check(ctx, model, effort); err != nil {
-			return studio.Studio{}, &ModelRefused{Cause: err}
-		}
+// checkEditable checks what a studio is made or edited with: a provider that can run it (studio.ErrProviderRequired for none,
+// *studio.ProviderRefused otherwise) and a window model and effort the model rules accept (*ModelRefused).
+func (manager *Manager) checkEditable(ctx context.Context, providerID int64, windowModel, windowEffort string) error {
+	if providerID == 0 {
+		return studio.ErrProviderRequired
 	}
-	created, err := manager.deps.Repo.CreateStudio(ctx, draft, manager.now())
+	if err := manager.deps.Providers.CheckProvider(ctx, providerID); err != nil {
+		return &studio.ProviderRefused{Cause: err}
+	}
+	if manager.deps.Models == nil {
+		return nil
+	}
+	var model, effort *string
+	if windowModel != "" {
+		model = &windowModel
+	}
+	if windowEffort != "" {
+		effort = &windowEffort
+	}
+	if err := manager.deps.Models.Check(ctx, model, effort); err != nil {
+		return &ModelRefused{Cause: err}
+	}
+	return nil
+}
+
+// CreateStudio stores a studio and creates its folder. A provider that cannot run it is a *studio.ProviderRefused, a window
+// model or effort the model rules refuse is a *ModelRefused, and either stores nothing. A folder that cannot be made
+// leaves the studio, and the next assignment makes it again.
+func (manager *Manager) CreateStudio(ctx context.Context, draft studio.Draft) (studio.Studio, error) {
+	cleaned, err := draft.Clean()
+	if err != nil {
+		return studio.Studio{}, err
+	}
+	if err := manager.checkEditable(ctx, cleaned.ProviderID, cleaned.WindowModel, cleaned.WindowEffort); err != nil {
+		return studio.Studio{}, err
+	}
+	created, err := manager.deps.Repo.CreateStudio(ctx, cleaned, manager.now())
 	if err != nil {
 		return studio.Studio{}, err
 	}
@@ -282,17 +309,39 @@ func (manager *Manager) CreateStudio(ctx context.Context, draft studio.Draft) (s
 	return created, nil
 }
 
+// UpdateStudio replaces the purpose, provider, window model, window effort and projects of a studio, with the checks
+// of CreateStudio. Running sessions keep what they opened with.
+func (manager *Manager) UpdateStudio(ctx context.Context, id int64, edit studio.Edit) (studio.Studio, error) {
+	cleaned, err := edit.Clean()
+	if err != nil {
+		return studio.Studio{}, err
+	}
+	if err := manager.checkEditable(ctx, cleaned.ProviderID, cleaned.WindowModel, cleaned.WindowEffort); err != nil {
+		return studio.Studio{}, err
+	}
+	return manager.deps.Repo.UpdateStudio(ctx, id, cleaned, manager.now())
+}
+
 // folder makes the folder of the studio and returns it.
 func (manager *Manager) folder(studioID int64) (string, error) {
-	home, err := manager.options.Home(manager.options.AgentName)
-	if err != nil {
-		return "", fmt.Errorf("find the home of the studio agent: %w", err)
+	if manager.options.DataDir == "" {
+		return "", errors.New("the folder of the data is not known")
 	}
-	return manager.deps.Files.CreateStudioFolder(home, studioID)
+	return manager.deps.Files.CreateStudioFolder(manager.options.DataDir, studioID)
+}
+
+// resolve builds the backend of the provider of the studio; the error wraps agent.ErrProviderUnusable for a studio whose
+// provider is not set, does not exist or is not of kind claude-code.
+func (manager *Manager) resolve(ctx context.Context, config studio.Studio) (agent.Resolved, error) {
+	if config.ProviderID == nil {
+		return agent.Resolved{}, fmt.Errorf("%w：工作室「%s」還沒選 AI Provider，請先選擇", agent.ErrProviderUnusable, config.Name)
+	}
+	return manager.deps.Providers.ResolveProvider(ctx, *config.ProviderID)
 }
 
 // Assign opens a new window for the studio with the task. The errors are studio.ErrTask, studio.ErrNotFound,
-// studio.ErrWindowRunning, studio.ErrSessionLimit, ErrNotRunning and the errors of opening the agent.
+// studio.ErrWindowRunning, studio.ErrSessionLimit, ErrNotRunning, an error that wraps agent.ErrProviderUnusable (nothing
+// is opened) and the errors of opening the agent.
 func (manager *Manager) Assign(ctx context.Context, studioID int64, taskText string) (studio.Session, error) {
 	if _, err := manager.baseContext(); err != nil {
 		return studio.Session{}, err
@@ -302,6 +351,10 @@ func (manager *Manager) Assign(ctx context.Context, studioID int64, taskText str
 		return studio.Session{}, err
 	}
 	row, err := manager.deps.Repo.Studio(ctx, studioID)
+	if err != nil {
+		return studio.Session{}, err
+	}
+	resolved, err := manager.resolve(ctx, row)
 	if err != nil {
 		return studio.Session{}, err
 	}
@@ -315,7 +368,7 @@ func (manager *Manager) Assign(ctx context.Context, studioID int64, taskText str
 	if err != nil {
 		return studio.Session{}, err
 	}
-	window, err := manager.launch(opened, row.Name, folder)
+	window, err := manager.launch(opened, row, folder, resolved)
 	if err != nil {
 		manager.abandon(opened, err)
 		return studio.Session{}, err
@@ -340,18 +393,10 @@ func (manager *Manager) abandon(row studio.Session, cause error) {
 }
 
 // launch opens the agent session of a stored session with the token and the gate of its role and registers it.
-func (manager *Manager) launch(row studio.Session, studioName, folder string) (*live, error) {
+func (manager *Manager) launch(row studio.Session, config studio.Studio, folder string, resolved agent.Resolved) (*live, error) {
 	work := manager.work()
-	resolved, err := manager.deps.Resolver.Resolve(work, manager.options.AgentName)
-	if err != nil {
-		return nil, err
-	}
-	home, err := manager.options.Home(manager.options.AgentName)
-	if err != nil {
-		return nil, fmt.Errorf("find the home of the studio agent: %w", err)
-	}
 	ctx, cancel := context.WithCancel(work)
-	session := &live{row: row, studio: agent.StudioRef{ID: row.StudioID, Name: studioName}, ctx: ctx, cancel: cancel, wake: make(chan struct{}, 1)}
+	session := &live{row: row, studio: agent.StudioRef{ID: row.StudioID, Name: config.Name}, config: config, ctx: ctx, cancel: cancel, wake: make(chan struct{}, 1)}
 	var role []string
 	var token string
 	if row.Role == studio.RoleWindow {
@@ -381,7 +426,7 @@ func (manager *Manager) launch(row studio.Session, studioName, folder string) (*
 	}
 	server := manager.options.MCPServer
 	server.Token = token
-	model, effort := resolved.Model, resolved.Effort
+	var model, effort *string
 	if row.Model != "" {
 		model = &row.Model
 	}
@@ -389,7 +434,7 @@ func (manager *Manager) launch(row studio.Session, studioName, folder string) (*
 		effort = &row.Effort
 	}
 	opened, err := resolved.Backend.Open(ctx, agent.OpenOptions{
-		Cwd: folder, Mode: agent.ModeAuto, Gate: manager.gate(role, home), AskBeforeEveryTool: agent.AsksBeforeEveryTool(resolved),
+		Cwd: folder, Mode: agent.ModeAuto, Gate: manager.gate(role, folder, config.ProjectIDs), AskBeforeEveryTool: agent.AsksBeforeEveryTool(resolved),
 		Model: model, Effort: effort, MCPServers: []agent.MCPServer{server},
 	})
 	if err != nil {
@@ -410,8 +455,8 @@ func (manager *Manager) launch(row studio.Session, studioName, folder string) (*
 }
 
 // gate is the gate of a session offered role: the one of a schedule, with the tools of the role allowed and every other
-// telebrain tool reserved.
-func (manager *Manager) gate(role []string, home string) agent.PermissionGate {
+// telebrain tool reserved. Its files are those of the folder and of the projects.
+func (manager *Manager) gate(role []string, folder string, projectIDs []int64) agent.PermissionGate {
 	titles := func(tools []string) []string {
 		var all []string
 		for _, tool := range tools {
@@ -419,7 +464,7 @@ func (manager *Manager) gate(role []string, home string) agent.PermissionGate {
 		}
 		return all
 	}
-	return scheduler.NewRunGate(titles(role), titles(mcp.StudioReservedTools(role)), manager.options.MCPServer.Name, manager.options.Rules(manager.options.AgentName, home), manager.deps.Audit)
+	return scheduler.NewRunGate(titles(role), titles(mcp.StudioReservedTools(role)), manager.options.MCPServer.Name, manager.options.Rules(folder, projectIDs), manager.deps.Audit)
 }
 
 // record stores an event of a live session.

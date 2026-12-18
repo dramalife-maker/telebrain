@@ -33,6 +33,11 @@ func (counter *callCounter) CreateStudio(context.Context, studio.Draft) (studio.
 	return studio.Studio{}, studio.ErrNotRunning
 }
 
+func (counter *callCounter) UpdateStudio(context.Context, int64, studio.Edit) (studio.Studio, error) {
+	counter.calls++
+	return studio.Studio{}, studio.ErrNotRunning
+}
+
 func (counter *callCounter) Assign(context.Context, int64, string) (studio.Session, error) {
 	counter.calls++
 	return studio.Session{}, studio.ErrNotRunning
@@ -47,6 +52,10 @@ func (counter *callCounter) Stop(context.Context, int64) (bool, error) {
 type emptyStudios struct{ studio.Repository }
 
 func (emptyStudios) Studios(context.Context) ([]studio.Studio, error) { return nil, nil }
+
+func (emptyStudios) Studio(context.Context, int64) (studio.Studio, error) {
+	return studio.Studio{ID: 1, Name: "整理"}, nil
+}
 
 func (emptyStudios) RunningSessions(context.Context) ([]studio.Session, error) { return nil, nil }
 
@@ -80,21 +89,22 @@ func Test_Console_Studios_WritesAreSameOriginOnly(t *testing.T) {
 		raw, _ := io.ReadAll(response.Body)
 		return response.StatusCode, string(raw)
 	}
-	writes := []struct{ path, body string }{
-		{"/api/studios", `{"name":"整理"}`},
-		{"/api/studios/1/assign", `{"task":"整理"}`},
-		{"/api/studio-sessions/1/stop", ``},
+	writes := []struct{ method, path, body string }{
+		{http.MethodPost, "/api/studios", `{"name":"整理"}`},
+		{http.MethodPatch, "/api/studios/1", `{"purpose":"新用途"}`},
+		{http.MethodPost, "/api/studios/1/assign", `{"task":"整理"}`},
+		{http.MethodPost, "/api/studio-sessions/1/stop", ``},
 	}
 
 	listStatus, listBody := send(http.MethodGet, "/api/studios", "", "")
 	var foreign, same []int
 	for _, write := range writes {
-		status, _ := send(http.MethodPost, write.path, write.body, "http://evil.com")
+		status, _ := send(write.method, write.path, write.body, "http://evil.com")
 		foreign = append(foreign, status)
 	}
 	callsAfterForeign := counter.calls
 	for _, write := range writes {
-		status, _ := send(http.MethodPost, write.path, write.body, "")
+		status, _ := send(write.method, write.path, write.body, "")
 		same = append(same, status)
 	}
 
@@ -106,7 +116,7 @@ func Test_Console_Studios_WritesAreSameOriginOnly(t *testing.T) {
 			t.Errorf("%s: cross origin %d, same origin %d", writes[index].path, foreign[index], same[index])
 		}
 	}
-	if callsAfterForeign != 0 || counter.calls != 3 {
+	if callsAfterForeign != 0 || counter.calls != 4 {
 		t.Errorf("calls after the cross-origin writes %d, after all %d", callsAfterForeign, counter.calls)
 	}
 }

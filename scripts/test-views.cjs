@@ -119,12 +119,19 @@ function studiosServer({ studios = [], details = {}, refuse = {}, models } = {})
       if (url.pathname === '/api/studios' && request.method() === 'GET') return answer({ studios: state.studios });
       if (url.pathname === '/api/studios' && request.method() === 'POST') {
         const body = JSON.parse(request.postData());
-        const created = { id: state.studios.length + 1, name: body.name, purpose: body.purpose, window_model: body.window_model, window_effort: body.window_effort, state: 'idle', running_sessions: 0, needs_decision: 0, created_at: '2026-12-18T10:00:00+08:00' };
+        const created = { id: state.studios.length + 1, name: body.name, purpose: body.purpose, provider_id: body.provider_id, project_ids: body.project_ids, window_model: body.window_model, window_effort: body.window_effort, state: 'idle', running_sessions: 0, needs_decision: 0, created_at: '2026-12-18T10:00:00+08:00' };
         state.studios = [...state.studios, created];
         state.details[created.id] = { studio: created, sessions: [], reports: [] };
         return answer({ ok: true, studio: created });
       }
       const id = Number(url.pathname.split('/')[3]);
+      if (request.method() === 'PATCH') {
+        const patch = JSON.parse(request.postData());
+        const changed = { ...state.details[id].studio, ...patch };
+        state.details[id] = { ...state.details[id], studio: changed };
+        state.studios = state.studios.map(row => row.id === id ? { ...row, ...patch } : row);
+        return answer({ ok: true, studio: changed });
+      }
       if (/\/reports\/\d+\/read$/.test(url.pathname)) {
         state.reads++;
         for (const report of state.details[id].reports) if (report.id === Number(url.pathname.split('/')[5])) report.read_at = '2026-12-18T10:30:00+08:00';
@@ -140,7 +147,11 @@ function studiosServer({ studios = [], details = {}, refuse = {}, models } = {})
 }
 
 // studioRow 與 studioSession 是 API 回傳的欄位，帶預設值。
-const studioRow = (id, name, extra = {}) => ({ id, name, purpose: '整理專案 TODO', window_model: 'opus', window_effort: 'high', state: 'idle', running_sessions: 0, needs_decision: 0, created_at: '2026-12-18T09:00:00+08:00', ...extra });
+const studioProjectsFixture = [
+  { id: 1, name: 'telebrain', path: 'C:\\\\telebrain', aliases: [], writable: true, enabled: true, description: '' },
+  { id: 2, name: 'docs', path: 'C:\\\\docs', aliases: [], writable: false, enabled: true, description: '' },
+];
+const studioRow = (id, name, extra = {}) => ({ id, name, purpose: '整理專案 TODO', provider_id: 1, project_ids: [], window_model: 'opus', window_effort: 'high', state: 'idle', running_sessions: 0, needs_decision: 0, created_at: '2026-12-18T09:00:00+08:00', ...extra });
 const studioSession = (id, role, status, extra = {}) => ({
   id, role, parent_id: role === 'worker' ? 1 : null, task: role === 'window' ? '整理專案 TODO' : '掃描專案', model: 'opus', effort: 'high', status,
   running: !['done', 'failed', 'stopped'].includes(status), started_at: '2026-12-18T09:30:00+08:00', ended_at: null,
@@ -7735,15 +7746,19 @@ async function check(name, body) {
     // spectra-scenario: studios / Duplicate name is refused
     await check('studios tool: adding a studio offers the enabled models and shows a duplicate refusal', async () => {
       const server = studiosServer({ studios: [], refuse: { 'POST /api/studios': '已經有同名的工作室' } });
-      const { context, page, errors } = await fixture(browser);
+      const { context, page, errors } = await fixture(browser, { projects: studioProjectsFixture });
       await server.routes(context);
       await page.goto('http://telebrain.test/?view=studios');
       await page.locator('#studio-empty').waitFor();
       assert.equal(await page.locator('#studio-empty').textContent(), '還沒有工作室。按「新增工作室」開一個，再把任務交給它。');
       assert.equal(await page.locator('#studio-new-open use').getAttribute('href'), '#i-plus');
       await page.locator('#studio-new-open').click();
-      await page.locator('#studio-form-name').waitFor();
+      await page.locator('#studio-form-model option').nth(2).waitFor({ state: 'attached' });
       assert.deepEqual(await page.locator('#studio-form-model option').allInnerTexts(), ['（全域設定）', 'Opus', 'Sonnet']);
+      assert.deepEqual(await page.locator('#studio-form-provider option').allInnerTexts(), ['請選擇', 'Claude Code'], 'only claude-code providers are offered');
+      assert.equal(await page.locator('#studio-form-provider').inputValue(), '1', 'a single provider is chosen for the owner');
+      assert.deepEqual(await page.locator('#studio-form-projects label').allInnerTexts(), ['telebrain（可寫）', 'docs']);
+      await page.locator('#studio-form-projects label', { hasText: 'docs' }).locator('input').check();
       await page.locator('#studio-form-name').fill('整理');
       await page.locator('#studio-form-purpose').fill('整理專案 TODO');
       await page.locator('#studio-form-model').selectOption('sonnet');
@@ -7755,13 +7770,85 @@ async function check(name, body) {
       delete server.refuse['POST /api/studios'];
       await page.locator('#studio-form-submit').click();
       await page.locator('#studio-title').filter({ hasText: 'W-1 整理' }).waitFor();
-      assert.deepEqual(JSON.parse(server.calls.at(-1)[2]), { name: '整理', purpose: '整理專案 TODO', window_model: 'sonnet', window_effort: 'high' });
+      assert.deepEqual(JSON.parse(server.calls.at(-1)[2]), { name: '整理', purpose: '整理專案 TODO', provider_id: 1, project_ids: [2], window_model: 'sonnet', window_effort: 'high' });
       assert.equal(await page.locator('#studio-form').isVisible(), false);
+      assert.equal(await page.locator('#studio-setup').textContent(), 'AI Provider：Claude Code　專案：docs');
       assert.equal(new URL(page.url()).searchParams.get('section'), 'W-1');
       assert.deepEqual(errors, []);
       await context.close();
     });
 
+    // spectra-scenario: studios / Provider of another kind is refused
+    await check('studios tool: without a claude-code provider the form says so and cannot save', async () => {
+      const server = studiosServer({ studios: [] });
+      const noClaude = { ...config, providers: config.providers.filter(provider => provider.kind !== 'claude-code') };
+      const { context, page, errors } = await fixture(browser, { config: noClaude });
+      await server.routes(context);
+      await page.goto('http://telebrain.test/?view=studios');
+      await page.locator('#studio-empty').waitFor();
+      await page.locator('#studio-new-open').click();
+      await page.locator('#studio-form-provider-hint').waitFor();
+      assert.equal(await page.locator('#studio-form-provider-hint').textContent(), '設定裡還沒有 claude-code 類的 AI Provider，請先到「設定」新增。');
+      assert.deepEqual(await page.locator('#studio-form-provider option').allInnerTexts(), ['請選擇']);
+      assert.equal(await page.locator('#studio-form-submit').isDisabled(), true);
+      assert.deepEqual(server.calls, []);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: studios / Adding a writable project allows commands
+    // spectra-scenario: studios / Removed provider blocks assignment
+    await check('studios tool: editing keeps the name, shows the provider and projects, and warns about a studio without a provider', async () => {
+      const server = studiosServer({
+        studios: [studioRow(1, '整理', { project_ids: [1] }), studioRow(2, '舊的', { provider_id: null })],
+        details: { 1: { studio: studioRow(1, '整理', { project_ids: [1] }), sessions: [], reports: [] }, 2: { studio: studioRow(2, '舊的', { provider_id: null }), sessions: [], reports: [] } },
+      });
+      const { context, page, errors } = await fixture(browser, { projects: studioProjectsFixture });
+      await server.routes(context);
+      await page.goto('http://telebrain.test/?view=studios&section=W-1');
+      await page.locator('#studio-setup').filter({ hasText: 'telebrain（可寫）' }).waitFor();
+      assert.equal(await page.locator('#studio-setup').textContent(), 'AI Provider：Claude Code　專案：telebrain（可寫）');
+      assert.equal(await page.locator('#studio-provider-notice').isVisible(), false);
+
+      await page.locator('#studio-edit').click();
+      await page.locator('#studio-form-model option').nth(2).waitFor({ state: 'attached' });
+      assert.equal(await page.locator('#studio-form-title').textContent(), '編輯 W-1 整理');
+      assert.equal(await page.locator('#studio-form-name').isDisabled(), true, 'the name cannot change');
+      assert.equal(await page.locator('#studio-form-name').inputValue(), '整理');
+      assert.equal(await page.locator('#studio-form-provider').inputValue(), '1');
+      assert.deepEqual(await page.locator('#studio-form-projects input').evaluateAll(nodes => nodes.map(node => [node.value, node.checked])), [['1', true], ['2', false]]);
+      assert.equal(await page.locator('#studio-form-submit .btn-label').textContent(), '儲存');
+      await page.locator('#studio-form-projects label', { hasText: 'telebrain' }).locator('input').uncheck();
+      await page.locator('#studio-form-projects label', { hasText: 'docs' }).locator('input').check();
+      await page.locator('#studio-form-effort').fill('low');
+      await page.locator('#studio-form-submit').click();
+      await page.locator('#studio-setup').filter({ hasText: '專案：docs' }).waitFor();
+      assert.deepEqual([server.calls.at(-1)[0], server.calls.at(-1)[1]], ['PATCH', '/api/studios/1']);
+      assert.deepEqual(JSON.parse(server.calls.at(-1)[2]), { purpose: '整理專案 TODO', provider_id: 1, project_ids: [2], window_model: 'opus', window_effort: 'low' });
+      assert.equal(await page.locator('#studio-form').isVisible(), false);
+
+      await page.locator('#studios-items .studio-item', { hasText: '舊的' }).click();
+      await page.locator('#studio-provider-notice').waitFor();
+      assert.equal(await page.locator('#studio-provider-notice').textContent(), '請先選擇 AI Provider（按「編輯」），選好才能指派。');
+      assert.equal(await page.locator('#studio-setup').textContent(), 'AI Provider：未選擇　專案：沒有');
+      await page.locator('#studio-edit').click();
+      await page.locator('#studio-form-model option').nth(2).waitFor({ state: 'attached' });
+      assert.equal(await page.locator('#studio-form-provider').inputValue(), '1', 'a single claude-code provider is offered as the default');
+      await page.locator('#studio-form-provider').selectOption('');
+      await page.locator('#studio-form-submit').click();
+      assert.equal(await page.locator('#studio-form-error').textContent(), '請選擇 AI Provider。');
+      assert.equal(server.calls.filter(call => call[0] === 'PATCH').length, 1, 'no request without a provider');
+
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await settleLayout(page);
+      await page.screenshot({ path: path.join(output, 'studios-form-1440.png'), fullPage: true });
+      await page.setViewportSize({ width: 390, height: 900 });
+      await settleLayout(page);
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the studio form overflows at 390');
+      await page.screenshot({ path: path.join(output, 'studios-form-390.png'), fullPage: true });
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
     // spectra-scenario: studios / Status follows events
     await check('studios tool: takes no space while another tool is active, and fits 1440 and 390 wide', async () => {
       const running = {

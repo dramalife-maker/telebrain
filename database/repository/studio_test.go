@@ -64,15 +64,18 @@ func Test_StudioRepository_CreateStudio_NamesAreUniqueIgnoringCase(t *testing.T)
 		t.Fatal(err)
 	}
 
-	for draft, want := range map[studio.Draft]error{
-		{Name: "  整理 OPS "}:             studio.ErrNameTaken,
-		{Name: "éA"}:                    studio.ErrNameTaken,
-		{Name: " "}:                     studio.ErrName,
-		{Name: strings.Repeat("名", 41)}: studio.ErrName,
-		{Name: "新的", Purpose: strings.Repeat("用", 201)}: studio.ErrPurpose,
+	for _, refused := range []struct {
+		draft studio.Draft
+		want  error
+	}{
+		{studio.Draft{Name: "  整理 OPS "}, studio.ErrNameTaken},
+		{studio.Draft{Name: "éA"}, studio.ErrNameTaken},
+		{studio.Draft{Name: " "}, studio.ErrName},
+		{studio.Draft{Name: strings.Repeat("名", 41)}, studio.ErrName},
+		{studio.Draft{Name: "新的", Purpose: strings.Repeat("用", 201)}, studio.ErrPurpose},
 	} {
-		if _, err := repository.CreateStudio(ctx, draft, studioNow); !errors.Is(err, want) {
-			t.Errorf("CreateStudio(%+v) = %v, want %v", draft, err, want)
+		if _, err := repository.CreateStudio(ctx, refused.draft, studioNow); !errors.Is(err, refused.want) {
+			t.Errorf("CreateStudio(%+v) = %v, want %v", refused.draft, err, refused.want)
 		}
 	}
 	studios, err := repository.Studios(ctx)
@@ -430,6 +433,88 @@ func Test_StudioRepository_EndSession_WritesTheStatusAndTheEventTogether(t *test
 	none, noneErr := repository.EndSession(ctx, second.ID, studio.SessionDone, nil, studioNow)
 	if noneErr != nil || !none {
 		t.Errorf("ending without an event: %v %v", none, noneErr)
+	}
+}
+
+// mustProject stores a project row and returns its id.
+func (repository *StudioRepository) mustProject(ctx context.Context, t *testing.T, name string) int64 {
+	t.Helper()
+	if err := repository.db.WithContext(ctx).Exec(`INSERT INTO projects (name, path, description, enabled, writable) VALUES (?, ?, '', 1, 1)`, name, `C:\`+name).Error; err != nil {
+		t.Fatal(err)
+	}
+	var id int64
+	if err := repository.db.WithContext(ctx).Raw(`SELECT id FROM projects WHERE name = ?`, name).Scan(&id).Error; err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// Feature: 工作室
+//
+//	Scenario: 工作室存下 AI Provider 與專案；專案清單不重複、由小到大；沒有 Provider 的工作室 provider 是空的；不存在的專案被拒且什麼都不存
+//	  Given 兩個專案
+//	  When 建立帶 Provider 5 與專案（亂序、重複）的工作室、建立沒有 Provider 的工作室、建立帶不存在專案的工作室
+//	  Then 讀回 Provider 5 與去重排序的專案；另一個 provider 為 nil、專案是空清單；不存在的專案回 ErrProjectNotFound 且沒有那個工作室
+//
+// spectra-scenario: studios / Adding a writable project allows commands
+func Test_StudioRepository_CreateStudio_KeepsTheProviderAndTheProjects(t *testing.T) {
+	ctx, repository := newStudioRepository(t)
+	first, second := repository.mustProject(ctx, t, "a"), repository.mustProject(ctx, t, "b")
+
+	created, err := repository.CreateStudio(ctx, studio.Draft{Name: "整理", ProviderID: 5, ProjectIDs: []int64{second, first, second}}, studioNow)
+	bare, bareErr := repository.CreateStudio(ctx, studio.Draft{Name: "空的"}, studioNow)
+	_, missing := repository.CreateStudio(ctx, studio.Draft{Name: "壞的", ProviderID: 5, ProjectIDs: []int64{first, 999}}, studioNow)
+
+	read, _ := repository.Studio(ctx, created.ID)
+	readBare, _ := repository.Studio(ctx, bare.ID)
+	all, _ := repository.Studios(ctx)
+	if err != nil || bareErr != nil || created.ProviderID == nil || *created.ProviderID != 5 || !slices.Equal(created.ProjectIDs, []int64{first, second}) ||
+		read.ProviderID == nil || *read.ProviderID != 5 || !slices.Equal(read.ProjectIDs, []int64{first, second}) {
+		t.Fatalf("created %+v %v, read %+v", created, err, read)
+	}
+	if readBare.ProviderID != nil || readBare.ProjectIDs == nil || len(readBare.ProjectIDs) != 0 {
+		t.Errorf("a studio with none: %+v", readBare)
+	}
+	if !errors.Is(missing, studio.ErrProjectNotFound) || len(all) != 2 || !slices.Equal(all[0].ProjectIDs, []int64{first, second}) || len(all[1].ProjectIDs) != 0 {
+		t.Errorf("missing project %v, studios %+v", missing, all)
+	}
+}
+
+// Feature: 工作室
+//
+//	Scenario: 編輯換掉用途、Provider、窗口模型、強度與整份專案清單，名稱不變；不存在的工作室與專案被拒且原樣保留
+//	  Given 一個帶 Provider 與專案的工作室
+//	  When 編輯成另一個 Provider 與另一個專案、改成沒有 Provider 與專案、編輯不存在的工作室、編輯成不存在的專案、用途超過 200 字
+//	  Then 每次讀回的是新值；後三者回 ErrNotFound、ErrProjectNotFound、ErrPurpose，工作室仍是上一次成功的樣子
+//
+// spectra-scenario: studios / Adding a writable project allows commands
+func Test_StudioRepository_UpdateStudio_ReplacesTheEditableFields(t *testing.T) {
+	ctx, repository := newStudioRepository(t)
+	first, second := repository.mustProject(ctx, t, "a"), repository.mustProject(ctx, t, "b")
+	created, err := repository.CreateStudio(ctx, studio.Draft{Name: "整理", Purpose: "舊用途", ProviderID: 1, WindowModel: "opus", ProjectIDs: []int64{first}}, studioNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := studioNow.Add(time.Hour)
+
+	changed, err := repository.UpdateStudio(ctx, created.ID, studio.Edit{Purpose: " 新用途 ", ProviderID: 5, WindowModel: "sonnet", WindowEffort: "high", ProjectIDs: []int64{second}}, later)
+	cleared, clearedErr := repository.UpdateStudio(ctx, created.ID, studio.Edit{}, later)
+	changedAgain, _ := repository.UpdateStudio(ctx, created.ID, studio.Edit{Purpose: "又一次", ProviderID: 5, ProjectIDs: []int64{first, second}}, later)
+	_, notFound := repository.UpdateStudio(ctx, 99, studio.Edit{ProviderID: 5}, later)
+	_, noProject := repository.UpdateStudio(ctx, created.ID, studio.Edit{Purpose: "不該存", ProviderID: 5, ProjectIDs: []int64{999}}, later)
+	_, longPurpose := repository.UpdateStudio(ctx, created.ID, studio.Edit{Purpose: strings.Repeat("用", 201)}, later)
+
+	if err != nil || changed.Name != "整理" || changed.Purpose != "新用途" || *changed.ProviderID != 5 || changed.WindowModel != "sonnet" || changed.WindowEffort != "high" ||
+		!slices.Equal(changed.ProjectIDs, []int64{second}) || !changed.UpdatedAt.Equal(later) || !changed.CreatedAt.Equal(studioNow) {
+		t.Fatalf("changed %+v, %v", changed, err)
+	}
+	if clearedErr != nil || cleared.ProviderID != nil || len(cleared.ProjectIDs) != 0 || cleared.WindowModel != "" {
+		t.Errorf("cleared %+v, %v", cleared, clearedErr)
+	}
+	kept, _ := repository.Studio(ctx, created.ID)
+	if !errors.Is(notFound, studio.ErrNotFound) || !errors.Is(noProject, studio.ErrProjectNotFound) || !errors.Is(longPurpose, studio.ErrPurpose) ||
+		kept.Purpose != changedAgain.Purpose || !slices.Equal(kept.ProjectIDs, []int64{first, second}) {
+		t.Errorf("not found %v, no project %v, long purpose %v, kept %+v", notFound, noProject, longPurpose, kept)
 	}
 }
 

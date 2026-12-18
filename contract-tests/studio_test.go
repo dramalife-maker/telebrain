@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -13,6 +15,12 @@ import (
 const (
 	ownerTaskMark  = "OWNER-TASK-MARK"
 	workerTaskMark = "WORKER-TASK-MARK"
+	// studioTestAgent is the one configured agent; no agent is named claude-code, so a studio that borrowed an agent by
+	// that name would fail. claudeProviderID is the default claude-code AI Provider, which runs the fake agent, and
+	// codexProviderID the default codex one.
+	studioTestAgent  = "debugger"
+	claudeProviderID = 1
+	codexProviderID  = 5
 )
 
 // studioScript is a window that opens one worker and, when the worker's event reaches it, reports; the worker answers
@@ -34,9 +42,14 @@ func studioScript() harness.Script {
 	}}
 }
 
-func createStudio(ctx context.Context, t *testing.T, inst *harness.Instance, name string) int {
+func createStudio(ctx context.Context, t *testing.T, inst *harness.Instance, name string, projectIDs ...int) int {
 	t.Helper()
-	body := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, "/api/studios", map[string]any{"name": name, "purpose": "契約測試"}).DecodeObject(t)
+	if projectIDs == nil {
+		projectIDs = []int{}
+	}
+	body := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, "/api/studios", map[string]any{
+		"name": name, "purpose": "契約測試", "provider_id": claudeProviderID, "project_ids": projectIDs,
+	}).DecodeObject(t)
 	return int(readNumber(t, readObject(t, body, "studio"), "id"))
 }
 
@@ -61,7 +74,7 @@ func sessionsOf(t *testing.T, detail map[string]any, role string) []map[string]a
 func Test_Studios_AssignToReportReachesTheHomeSession(t *testing.T) {
 	verifies(t, "studios", "Assignment starts a window")
 	verifies(t, "studios", "Report is delivered")
-	ctx, inst := startWith(t, harness.Options{AgentNames: []string{"claude-code"}})
+	ctx, inst := startWith(t, harness.Options{AgentNames: []string{studioTestAgent}})
 	inst.Agent.SetScript(t, studioScript())
 	id := createStudio(ctx, t, inst, "整理")
 
@@ -108,12 +121,78 @@ func Test_Studios_AssignToReportReachesTheHomeSession(t *testing.T) {
 	if readNumber(t, readObject(t, opened, "studio"), "needs_decision") != 0 || readList(t, opened, "reports")[0].(map[string]any)["read_at"] == nil {
 		t.Fatalf("after opening: %v", opened)
 	}
+	if info, err := os.Stat(filepath.Join(inst.Dir, "studios", fmt.Sprint(id))); err != nil || !info.IsDir() {
+		t.Errorf("the studio folder is not in the data folder: %v", err)
+	}
+	usage := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet, "/api/usage?range=today", nil).DecodeObject(t)
+	backends := map[string]bool{}
+	for _, element := range readList(t, usage, "by_backend") {
+		backends[readString(t, element.(map[string]any), "agent")] = true
+	}
+	if !backends["Claude Code"] || backends["claude-code"] {
+		t.Errorf("the studio turns are not recorded under the name of their provider: %v", backends)
+	}
+}
+
+// Feature: studios — the AI Provider and the projects of a studio
+func Test_Studios_ProviderAndProjectsDecideWhatRuns(t *testing.T) {
+	verifies(t, "studios", "Studio works without an agent named claude-code")
+	verifies(t, "studios", "Provider of another kind is refused")
+	verifies(t, "studios", "Adding a writable project allows commands")
+	ctx, inst := startWith(t, harness.Options{AgentNames: []string{studioTestAgent}, Projects: []harness.ProjectSpec{{Name: projectWritable, Writable: true}}})
+	projectID := inst.FindProject(ctx, t, projectWritable).ID
+	inst.Agent.SetScript(t, harness.Script{Rules: []harness.Rule{{Match: ownerTaskMark, Actions: []harness.Action{
+		{Ask: &harness.PermissionAsk{Kind: "execute", Title: "dir"}},
+		{Ask: &harness.PermissionAsk{Kind: "edit", Title: "Write", Path: filepath.Join(projectPath(inst, projectWritable), "notes.md")}},
+		{Call: &harness.Call{Tool: "studio_report", Args: map[string]any{"conclusion": "好了", "summary": "試過權限", "blocker": "", "needs_decision": false, "evidence": []string{}}}},
+		{Reply: "已交回報"},
+	}}}})
+	refused := inst.Console.Expect(ctx, t, http.StatusBadRequest, http.MethodPost, "/api/studios", map[string]any{"name": "別種", "provider_id": codexProviderID}).DecodeObject(t)
+	none := inst.Console.Expect(ctx, t, http.StatusBadRequest, http.MethodPost, "/api/studios", map[string]any{"name": "沒選"}).DecodeObject(t)
+	if !strings.Contains(readString(t, refused, "error"), "claude-code") || !strings.Contains(readString(t, none, "error"), "AI Provider") {
+		t.Fatalf("refusals %v / %v", refused, none)
+	}
+	if listed := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet, "/api/studios", nil).DecodeObject(t); len(readList(t, listed, "studios")) != 0 {
+		t.Fatalf("a refused studio was stored: %v", listed)
+	}
+	id := createStudio(ctx, t, inst, "整理")
+	assign := func() {
+		inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, fmt.Sprintf("/api/studios/%d/assign", id), map[string]any{"task": ownerTaskMark})
+		harness.Eventually(t, 3*eventTimeout, "the window reports", func() bool {
+			windows := sessionsOf(t, studioDetail(ctx, t, inst, id), "window")
+			return len(windows) == 1 && windows[0]["running"] == false
+		})
+	}
+	decisions := func() map[string]bool {
+		result := map[string]bool{}
+		for _, permission := range inst.Agent.ListPermissions() {
+			result[permission.Kind] = permission.Allowed
+		}
+		return result
+	}
+
+	assign()
+	before := decisions()
+	inst.Agent.ClearLog(t)
+	patched := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPatch, fmt.Sprintf("/api/studios/%d", id), map[string]any{"project_ids": []int64{projectID}}).DecodeObject(t)
+	assign()
+	after := decisions()
+
+	if before["execute"] || before["edit"] || !after["execute"] || !after["edit"] {
+		t.Fatalf("before adding the project %v, after %v", before, after)
+	}
+	if ids := readList(t, readObject(t, patched, "studio"), "project_ids"); len(ids) != 1 || ids[0] != float64(projectID) {
+		t.Errorf("patch answer %v", patched)
+	}
+	if shown := readObject(t, studioDetail(ctx, t, inst, id), "studio"); readNumber(t, shown, "provider_id") != claudeProviderID || readString(t, shown, "name") != "整理" {
+		t.Errorf("the studio after the patch: %v", shown)
+	}
 }
 
 // Feature: studios — the owner stops a session without any AI
 func Test_Studios_StopCancelsTheSessionAndRecordsIt(t *testing.T) {
 	verifies(t, "studios", "Stop a worker")
-	ctx, inst := startWith(t, harness.Options{AgentNames: []string{"claude-code"}})
+	ctx, inst := startWith(t, harness.Options{AgentNames: []string{studioTestAgent}})
 	inst.Agent.SetScript(t, harness.Script{Rules: []harness.Rule{
 		{Match: workerTaskMark, Actions: []harness.Action{{DelayMs: 120000}, {Reply: "worker 做完了"}}},
 		{Match: ownerTaskMark, Actions: []harness.Action{
@@ -159,7 +238,7 @@ func Test_Studios_StopCancelsTheSessionAndRecordsIt(t *testing.T) {
 func Test_Studios_FourthSessionIsRefused(t *testing.T) {
 	verifies(t, "studios", "Fourth session is refused")
 	verifies(t, "studios", "Second assignment while a window runs")
-	ctx, inst := startWith(t, harness.Options{AgentNames: []string{"claude-code"}})
+	ctx, inst := startWith(t, harness.Options{AgentNames: []string{studioTestAgent}})
 	inst.Agent.SetScript(t, harness.Script{Rules: []harness.Rule{
 		{Match: ownerTaskMark, Actions: []harness.Action{{DelayMs: 120000}, {Reply: "好"}}},
 	}})

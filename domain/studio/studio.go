@@ -4,6 +4,7 @@ package studio
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -33,7 +34,18 @@ var (
 	ErrNotFound = errors.New("找不到工作室或 session")
 	// ErrNotRunning is a request made while the studios are not running.
 	ErrNotRunning = errors.New("工作室尚未就緒")
+	// ErrProviderRequired is a studio made or edited with no AI Provider.
+	ErrProviderRequired = errors.New("請選擇 AI Provider")
+	// ErrProjectNotFound is a project id of a studio that no project has.
+	ErrProjectNotFound = errors.New("選到的專案不存在")
 )
+
+// ProviderRefused is an AI Provider a studio may not be made or edited with; the text names it.
+type ProviderRefused struct{ Cause error }
+
+func (refused *ProviderRefused) Error() string { return refused.Cause.Error() }
+
+func (refused *ProviderRefused) Unwrap() error { return refused.Cause }
 
 // ModelRefused is a window model or effort the model rules refuse; the text names the value.
 type ModelRefused struct{ Cause error }
@@ -55,33 +67,70 @@ const (
 func (status Status) Valid() bool { return status == StatusActive || status == StatusPaused }
 
 // Draft is what the owner gives to create a studio. WindowModel and WindowEffort are empty for the global setting.
+// ProviderID is the AI Provider the sessions run on, 0 for none; ProjectIDs are the projects the studio may use.
 type Draft struct {
 	Name         string
 	Purpose      string
+	ProviderID   int64
 	WindowModel  string
 	WindowEffort string
+	ProjectIDs   []int64
 }
 
-// Clean returns the draft with its texts trimmed, or ErrName or ErrPurpose.
+// Edit is what the owner changes of a studio; every field is the new value. The name does not change.
+type Edit struct {
+	Purpose      string
+	ProviderID   int64
+	WindowModel  string
+	WindowEffort string
+	ProjectIDs   []int64
+}
+
+// Clean returns the draft with its texts trimmed and its project ids sorted without repeats, or ErrName, ErrPurpose or
+// ErrProjectNotFound for an id that is not positive.
 func (draft Draft) Clean() (Draft, error) {
 	draft.Name = strings.TrimSpace(draft.Name)
-	draft.Purpose = strings.TrimSpace(draft.Purpose)
-	draft.WindowModel = strings.TrimSpace(draft.WindowModel)
-	draft.WindowEffort = strings.TrimSpace(draft.WindowEffort)
 	if length := utf8.RuneCountInString(draft.Name); length < 1 || length > MaxNameChars {
 		return Draft{}, ErrName
 	}
-	if utf8.RuneCountInString(draft.Purpose) > MaxPurposeChars {
-		return Draft{}, ErrPurpose
+	edit, err := Edit{Purpose: draft.Purpose, ProviderID: draft.ProviderID, WindowModel: draft.WindowModel, WindowEffort: draft.WindowEffort, ProjectIDs: draft.ProjectIDs}.Clean()
+	if err != nil {
+		return Draft{}, err
 	}
+	draft.Purpose, draft.ProviderID, draft.WindowModel, draft.WindowEffort, draft.ProjectIDs = edit.Purpose, edit.ProviderID, edit.WindowModel, edit.WindowEffort, edit.ProjectIDs
 	return draft, nil
+}
+
+// Clean returns the edit with its texts trimmed and its project ids sorted without repeats, or ErrPurpose or
+// ErrProjectNotFound for an id that is not positive.
+func (edit Edit) Clean() (Edit, error) {
+	edit.Purpose = strings.TrimSpace(edit.Purpose)
+	edit.WindowModel = strings.TrimSpace(edit.WindowModel)
+	edit.WindowEffort = strings.TrimSpace(edit.WindowEffort)
+	if utf8.RuneCountInString(edit.Purpose) > MaxPurposeChars {
+		return Edit{}, ErrPurpose
+	}
+	if edit.ProviderID < 0 {
+		return Edit{}, ErrProviderRequired
+	}
+	ids := slices.Clone(edit.ProjectIDs)
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	if len(ids) > 0 && ids[0] < 1 {
+		return Edit{}, ErrProjectNotFound
+	}
+	edit.ProjectIDs = ids
+	return edit, nil
 }
 
 // Studio is one row of studios. Its folder is <agent home>/studios/<ID>/.
 type Studio struct {
-	ID           int64
-	Name         string
-	Purpose      string
+	ID      int64
+	Name    string
+	Purpose string
+	// ProviderID is the AI Provider of its sessions, nil for a studio made before it was kept.
+	ProviderID   *int64
+	ProjectIDs   []int64
 	WindowModel  string
 	WindowEffort string
 	Status       Status

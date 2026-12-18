@@ -77,8 +77,8 @@ func studioWindowServer(version string, run StudioWindowRun) *sdkmcp.Server {
 		register(server, "studio_spawn", "開一個 worker 去做事。worker 做完或卡住會主動把事件推給你，你不用輪詢。同時最多 2 個 worker；超過會回錯誤。",
 			objectSchema([]string{"task"},
 				property{"task", stringSchema("交給 worker 的任務，1 到 2000 字；要自成一體，worker 看不到這段對話。")},
-				property{"model", stringSchema("可選；worker 的模型，必須是已啟用的 claude-code 模型。省略用全域設定。")},
-				property{"effort", stringSchema("可選；worker 的強度。省略用全域設定。")}),
+				property{"model", stringSchema("可選；worker 的模型，必須是已啟用的 claude-code 模型。省略用 AI Provider 的預設。")},
+				property{"effort", stringSchema("可選；worker 的強度。省略用 AI Provider 的預設。")}),
 			run.Spawn)
 	}
 	if run.Report != nil {

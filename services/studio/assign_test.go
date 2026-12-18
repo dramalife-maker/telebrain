@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"telebrain/domain/agent"
+	"telebrain/domain/project"
 	studiodomain "telebrain/domain/studio"
 	"telebrain/services/mcp"
 	studioservice "telebrain/services/studio"
@@ -23,7 +24,7 @@ func holdWindow(session *fakeSession, ctx context.Context, _ string) error {
 
 // Feature: 工作室
 //
-//	Scenario: 建立工作室存下它並建立資料夾 <agent home>/studios/<編號>/；同名（不分大小寫）被拒且沒有多建資料夾
+//	Scenario: 建立工作室存下它並建立資料夾 <資料目錄>/studios/<編號>/；同名（不分大小寫）被拒且沒有多建資料夾
 //	  Given 還沒有工作室
 //	  When 建立「整理」，再建立「整理」
 //	  Then W-1 存在、資料夾存在；第二次回 ErrNameTaken；沒有 W-2 的資料夾
@@ -34,16 +35,16 @@ func Test_Manager_CreateStudio_MakesItsFolder(t *testing.T) {
 	h := newHarness(t)
 
 	created := h.newStudio("整理")
-	_, duplicate := h.manager.CreateStudio(h.ctx, studiodomain.Draft{Name: "整理"})
+	_, duplicate := h.manager.CreateStudio(h.ctx, studiodomain.Draft{Name: "整理", ProviderID: claudeProviderID})
 
-	folder := filepath.Join(h.home, "studios", "1")
+	folder := filepath.Join(h.dataDir, "studios", "1")
 	if info, err := os.Stat(folder); err != nil || !info.IsDir() || created.ID != 1 {
 		t.Fatalf("studio %+v, folder %v", created, err)
 	}
 	if !errors.Is(duplicate, studiodomain.ErrNameTaken) {
 		t.Errorf("duplicate: %v", duplicate)
 	}
-	if _, err := os.Stat(filepath.Join(h.home, "studios", "2")); err == nil {
+	if _, err := os.Stat(filepath.Join(h.dataDir, "studios", "2")); err == nil {
 		t.Error("a folder was made for the refused studio")
 	}
 }
@@ -60,7 +61,7 @@ func Test_Manager_Assign_StartsAWindow(t *testing.T) {
 	h := newHarness(t)
 	h.backend.script = holdWindow
 	created := h.newStudio("整理")
-	folder := filepath.Join(h.home, "studios", "1")
+	folder := filepath.Join(h.dataDir, "studios", "1")
 	skill := filepath.Join(folder, ".claude", "skills", "todo-flow")
 	if err := os.MkdirAll(skill, 0o750); err != nil || os.WriteFile(filepath.Join(skill, "SKILL.md"), []byte("---\nname: todo-flow\ndescription: x\n---\n步驟\n"), 0o600) != nil {
 		t.Fatal("could not write the skill")
@@ -205,5 +206,165 @@ func Test_Manager_Assign_BeforeStartIsRefused(t *testing.T) {
 
 	if !errors.Is(assignErr, studioservice.ErrNotRunning) || len(h.running()) != 0 {
 		t.Fatalf("assign %v, running %v", assignErr, h.running())
+	}
+}
+
+// Feature: 工作室的 AI Provider
+//
+//	Scenario: 新增與編輯一定要帶 claude-code 的 Provider：沒選、別種 kind、不存在都被拒並點名，什麼都不存
+//	  Given 假設定有 claude-code 的 Provider 7 與 codex 的 Provider 8，沒有任何 agent
+//	  When 新增沒帶 Provider、帶 8、帶 99 的工作室，再用 8 編輯一個存在的工作室
+//	  Then 依序是 ErrProviderRequired、ProviderRefused 點名 Codex、ProviderRefused 點名 #99、ProviderRefused；資料表沒有新的工作室，原工作室的 Provider 沒變
+//
+// spectra-scenario: studios / Provider of another kind is refused
+func Test_Manager_CreateAndEdit_RefuseAProviderThatIsNotClaudeCode(t *testing.T) {
+	h := newHarness(t)
+	existing := h.newStudio("原本的")
+
+	_, none := h.manager.CreateStudio(h.ctx, studiodomain.Draft{Name: "甲"})
+	_, codex := h.manager.CreateStudio(h.ctx, studiodomain.Draft{Name: "乙", ProviderID: codexProviderID})
+	_, missing := h.manager.CreateStudio(h.ctx, studiodomain.Draft{Name: "丙", ProviderID: 99})
+	_, edited := h.manager.UpdateStudio(h.ctx, existing.ID, studiodomain.Edit{ProviderID: codexProviderID})
+
+	var refused *studiodomain.ProviderRefused
+	stored, _ := h.repo.Studios(h.ctx)
+	kept, _ := h.repo.Studio(h.ctx, existing.ID)
+	if !errors.Is(none, studiodomain.ErrProviderRequired) || !errors.As(codex, &refused) || !strings.Contains(codex.Error(), "Codex") ||
+		!errors.As(missing, &refused) || !strings.Contains(missing.Error(), "#99") || !errors.As(edited, &refused) || !errors.Is(edited, agent.ErrProviderUnusable) {
+		t.Fatalf("none %v, codex %v, missing %v, edited %v", none, codex, missing, edited)
+	}
+	if len(stored) != 1 || kept.ProviderID == nil || *kept.ProviderID != claudeProviderID {
+		t.Errorf("studios %+v, kept %+v", stored, kept)
+	}
+}
+
+// Feature: 工作室的 AI Provider
+//
+//	Scenario: 工作室的 Provider 不見、換成別的 kind 或從沒選過時，指派回錯誤並點名，不開任何 session；重新選好後可以指派
+//	  Given 一個工作室，之後它的 Provider 被改成 99（已刪）、8（codex），另一個工作室從沒選過 Provider
+//	  When 各指派一次，再把第一個改回 Provider 7 後指派
+//	  Then 前三次都包著 ErrProviderUnusable（點名 #99、Codex、工作室名稱），沒有 session、沒有 agent session；改回後成功
+//
+// spectra-scenario: studios / Removed provider blocks assignment
+func Test_Manager_Assign_RefusesAStudioWhoseProviderCannotRunIt(t *testing.T) {
+	h := newHarness(t)
+	h.backend.script = holdWindow
+	first := h.newStudio("一")
+	bare, err := h.repo.CreateStudio(h.ctx, studiodomain.Draft{Name: "從沒選過"}, h.clock.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	setProvider := func(id int64) {
+		t.Helper()
+		if _, err := h.repo.UpdateStudio(h.ctx, first.ID, studiodomain.Edit{ProviderID: id}, h.clock.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	setProvider(99)
+	_, gone := h.manager.Assign(h.ctx, first.ID, "任務")
+	setProvider(codexProviderID)
+	_, other := h.manager.Assign(h.ctx, first.ID, "任務")
+	_, never := h.manager.Assign(h.ctx, bare.ID, "任務")
+	sessions, _ := h.repo.Sessions(h.ctx, first.ID)
+	bareSessions, _ := h.repo.Sessions(h.ctx, bare.ID)
+	opened := h.backend.count()
+	setProvider(claudeProviderID)
+	_, fixed := h.manager.Assign(h.ctx, first.ID, "任務")
+
+	if !errors.Is(gone, agent.ErrProviderUnusable) || !strings.Contains(gone.Error(), "#99") || !errors.Is(other, agent.ErrProviderUnusable) || !strings.Contains(other.Error(), "Codex") ||
+		!errors.Is(never, agent.ErrProviderUnusable) || !strings.Contains(never.Error(), "從沒選過") {
+		t.Fatalf("gone %v, other %v, never %v", gone, other, never)
+	}
+	if len(sessions) != 0 || len(bareSessions) != 0 || opened != 0 || fixed != nil {
+		t.Errorf("sessions %d and %d, agent sessions opened %d, after the fix %v", len(sessions), len(bareSessions), opened, fixed)
+	}
+}
+
+// Feature: 編輯工作室
+//
+//	Scenario: 編輯換掉用途、Provider、模型、強度與專案，名稱不變；執行中的窗口與它的 worker 不受影響，下一次指派才用新的專案
+//	  Given 一個沒有專案的工作室，窗口在跑；專案 1 是可寫的
+//	  When 加入專案 1、同時再指派一次，之後停止窗口並再指派
+//	  Then 原本的窗口的閘門仍拒絕指令與專案裡的寫檔、第二次指派回 ErrWindowRunning；新窗口的閘門允許指令、允許專案裡寫檔、拒絕專案外的；工作室名稱不變
+//
+// spectra-scenario: studios / Adding a writable project allows commands
+func Test_Manager_UpdateStudio_TakesEffectAtTheNextAssignment(t *testing.T) {
+	h := newHarness(t)
+	h.addProject(1)
+	h.projects.projects = []project.Project{{ID: 1, Enabled: true, Writable: true, Path: `C:\writable`}}
+	h.backend.script = holdWindow
+	created := h.newStudio("整理")
+	command := agent.PermissionAsk{Kind: "execute", Title: "dir", Command: "dir"}
+	inProject := agent.PermissionAsk{Kind: "edit", Title: "Write", Paths: []string{`C:\writable\a.md`}}
+	outside := agent.PermissionAsk{Kind: "edit", Title: "Write", Paths: []string{`C:\elsewhere\a.md`}}
+	window, err := h.manager.Assign(h.ctx, created.ID, "第一個任務")
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldGate := h.waitSession(1).options.Gate
+
+	updated, updateErr := h.manager.UpdateStudio(h.ctx, created.ID, studiodomain.Edit{Purpose: "新用途", ProviderID: claudeProviderID, WindowModel: "sonnet", ProjectIDs: []int64{1}})
+	_, running := h.manager.Assign(h.ctx, created.ID, "第二個")
+	if stopped, stopErr := h.manager.Stop(h.ctx, window.ID); !stopped || stopErr != nil {
+		t.Fatalf("stop %v %v", stopped, stopErr)
+	}
+	_, err = h.manager.Assign(h.ctx, created.ID, "第二個任務")
+	newGate := h.waitSession(2).options.Gate
+
+	ctx := context.Background()
+	if updateErr != nil || updated.Name != "整理" || updated.Purpose != "新用途" || updated.WindowModel != "sonnet" || !slices.Equal(updated.ProjectIDs, []int64{1}) || !errors.Is(running, studiodomain.ErrWindowRunning) || err != nil {
+		t.Fatalf("updated %+v %v, second assignment while running %v, then %v", updated, updateErr, running, err)
+	}
+	if oldGate.Allow(ctx, command) || oldGate.Allow(ctx, inProject) {
+		t.Error("the running window got the new project")
+	}
+	if !newGate.Allow(ctx, command) || !newGate.Allow(ctx, inProject) || newGate.Allow(ctx, outside) {
+		t.Errorf("the new window: command %v, in the project %v, outside %v", newGate.Allow(ctx, command), newGate.Allow(ctx, inProject), newGate.Allow(ctx, outside))
+	}
+	all, _ := h.repo.Sessions(h.ctx, created.ID)
+	if len(all) != 2 || all[1].Model != "sonnet" {
+		t.Errorf("sessions %+v: the new window should open with the edited model", all)
+	}
+}
+
+// Feature: 編輯工作室
+//
+//	Scenario: 窗口開的 worker 用窗口開起來時的工作室設定：之後編輯拿掉專案，已在跑的窗口再開的 worker 仍有那個專案
+//	  Given 工作室有可寫專案 1，窗口在跑
+//	  When 窗口開一個 worker，工作室被編輯成沒有專案，窗口再開一個 worker
+//	  Then 兩個 worker 的閘門都允許指令與專案裡寫檔
+//
+// spectra-scenario: studios / Adding a writable project allows commands
+func Test_Spawn_WorkersKeepTheStudioOfTheirWindow(t *testing.T) {
+	h := newHarness(t)
+	h.addProject(1)
+	h.projects.projects = []project.Project{{ID: 1, Enabled: true, Writable: true, Path: `C:\writable`}}
+	h.backend.script = holdWindow
+	created, err := h.manager.CreateStudio(h.ctx, studiodomain.Draft{Name: "整理", ProviderID: claudeProviderID, ProjectIDs: []int64{1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.manager.Assign(h.ctx, created.ID, "任務"); err != nil {
+		t.Fatal(err)
+	}
+	window := h.waitSession(1)
+
+	first := h.call(window, "studio_spawn", `{"task":"一"}`)
+	if _, err := h.manager.UpdateStudio(h.ctx, created.ID, studiodomain.Edit{ProviderID: claudeProviderID}); err != nil {
+		t.Fatal(err)
+	}
+	second := h.call(window, "studio_spawn", `{"task":"二"}`)
+
+	command := agent.PermissionAsk{Kind: "execute", Title: "dir", Command: "dir"}
+	inProject := agent.PermissionAsk{Kind: "edit", Title: "Write", Paths: []string{`C:\writable\a.md`}}
+	if !strings.Contains(first, "已開") || !strings.Contains(second, "已開") {
+		t.Fatalf("spawned %s / %s", first, second)
+	}
+	for _, number := range []int{2, 3} {
+		gate := h.waitSession(number).options.Gate
+		if !gate.Allow(context.Background(), command) || !gate.Allow(context.Background(), inProject) {
+			t.Errorf("worker session %d lost the project of its window", number)
+		}
 	}
 }

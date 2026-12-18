@@ -26,6 +26,8 @@ import (
 	"telebrain/services/scheduler"
 	studioservice "telebrain/services/studio"
 
+	"gorm.io/gorm"
+
 	"pkg/rdbms"
 	"pkg/taipei"
 
@@ -163,14 +165,30 @@ func (backend *fakeBackend) count() int {
 	return len(backend.sessions)
 }
 
-type fakeResolver struct{ backend *fakeBackend }
+// Provider ids of the fake settings: claudeProviderID is a claude-code provider, codexProviderID one of another kind;
+// any other id does not exist. No agent of any name exists.
+const (
+	claudeProviderID int64 = 7
+	codexProviderID  int64 = 8
+)
 
-func (resolver fakeResolver) Resolve(_ context.Context, name string) (agent.Resolved, error) {
-	if name != "claude-code" {
-		return agent.Resolved{}, fmt.Errorf("unknown agent %q", name)
+type fakeProviders struct{ backend *fakeBackend }
+
+func (providers fakeProviders) CheckProvider(_ context.Context, id int64) error {
+	switch id {
+	case claudeProviderID:
+		return nil
+	case codexProviderID:
+		return fmt.Errorf("%w：AI Provider「Codex」的類型是 codex，這裡只能用 claude-code，請重新選擇", agent.ErrProviderUnusable)
 	}
-	globalModel, globalEffort := "default-model", "medium"
-	return agent.Resolved{Backend: resolver.backend, Model: &globalModel, Effort: &globalEffort}, nil
+	return fmt.Errorf("%w：AI Provider #%d 不存在，請重新選擇", agent.ErrProviderUnusable, id)
+}
+
+func (providers fakeProviders) ResolveProvider(ctx context.Context, id int64) (agent.Resolved, error) {
+	if err := providers.CheckProvider(ctx, id); err != nil {
+		return agent.Resolved{}, err
+	}
+	return agent.Resolved{Backend: providers.backend, Provider: "Claude 工作室"}, nil
 }
 
 // fakeModels allows the models sonnet and opus and any effort of letters.
@@ -216,7 +234,8 @@ type harness struct {
 	notifier *fakeNotifier
 	clock    *clock
 	manager  *studioservice.Manager
-	home     string
+	db       *gorm.DB
+	dataDir  string
 	projects *fakeProjects
 	notices  *studioservice.Notices
 }
@@ -246,7 +265,7 @@ func newHarness(t *testing.T, options ...func(*harnessOptions)) *harness {
 	}
 	harness := &harness{
 		t: t, ctx: ctx, repo: repository.NewStudioRepository(db), runs: mcp.NewRunRegistry(), backend: &fakeBackend{}, notifier: &fakeNotifier{},
-		clock: &clock{now: time.Date(2026, 12, 18, 10, 0, 0, 0, taipei.Location)}, home: filepath.Join(t.TempDir(), "agent-home"), projects: &fakeProjects{},
+		clock: &clock{now: time.Date(2026, 12, 18, 10, 0, 0, 0, taipei.Location)}, dataDir: filepath.Join(t.TempDir(), "data"), db: db, projects: &fakeProjects{},
 	}
 	harness.handler = mcp.NewHandler(nil, mcp.NewMessageTools(relay.New()), nil, nil, nil, nil, nil, harness.runs)
 	harness.notices = studioservice.NewNotices(harness.repo)
@@ -255,12 +274,11 @@ func newHarness(t *testing.T, options ...func(*harnessOptions)) *harness {
 		managerRepo = settings.repo(harness.repo)
 	}
 	harness.manager = studioservice.NewManager(studioservice.Dependencies{
-		Repo: managerRepo, Resolver: fakeResolver{backend: harness.backend}, Runs: harness.runs, Files: agenthome.Files{}, Models: fakeModels{}, Now: harness.clock.Now,
+		Repo: managerRepo, Providers: fakeProviders{backend: harness.backend}, Runs: harness.runs, Files: agenthome.Files{}, Models: fakeModels{}, Now: harness.clock.Now,
 	}, studioservice.Options{
-		AgentName: "claude-code",
-		Home:      func(string) (string, error) { return harness.home, nil },
-		Rules: func(_, home string) scheduler.RunRules {
-			return brain.NewHomeGate(home, []int64{1}, harness.projects, nil)
+		DataDir: harness.dataDir,
+		Rules: func(folder string, projectIDs []int64) scheduler.RunRules {
+			return brain.NewHomeGate(folder, projectIDs, harness.projects, nil)
 		},
 		MCPServer: agent.MCPServer{Name: mcp.ServerName, URL: "http://127.0.0.1:1/mcp"},
 		Notifier:  harness.notifier,
@@ -272,10 +290,19 @@ func newHarness(t *testing.T, options ...func(*harnessOptions)) *harness {
 	return harness
 }
 
+// addProject stores a project row with the id, so a studio can have it; what the gate reads of it is h.projects.
+func (h *harness) addProject(id int64) {
+	h.t.Helper()
+	name := fmt.Sprintf("project-%d", id)
+	if err := h.db.WithContext(h.ctx).Exec(`INSERT INTO projects (id, name, path, description, enabled, writable) VALUES (?, ?, ?, '', 1, 1)`, id, name, `C:\`+name).Error; err != nil {
+		h.t.Fatal(err)
+	}
+}
+
 // newStudio makes a studio through the manager, with its folder.
 func (h *harness) newStudio(name string) studiodomain.Studio {
 	h.t.Helper()
-	created, err := h.manager.CreateStudio(h.ctx, studiodomain.Draft{Name: name, Purpose: "測試", WindowModel: "opus", WindowEffort: "high"})
+	created, err := h.manager.CreateStudio(h.ctx, studiodomain.Draft{Name: name, Purpose: "測試", ProviderID: claudeProviderID, WindowModel: "opus", WindowEffort: "high"})
 	if err != nil {
 		h.t.Fatal(err)
 	}

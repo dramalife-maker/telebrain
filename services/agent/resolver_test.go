@@ -197,3 +197,35 @@ func Test_Resolver_CodexIsNotGated(t *testing.T) {
 		t.Fatalf("codex %v / claude %v, ungated %v", codexErr, claudeErr, ungated)
 	}
 }
+
+// Feature: 工作室的 AI Provider
+//
+//	Scenario: 依 Provider 編號解析，不經過 agent：用那個 Provider 的指令；Provider 不存在或不是 claude-code 的回 ErrProviderUnusable 並點名
+//	  Given 沒有任何 agent；Provider 6 是 claude-code 帶自訂指令、Provider 5 是 codex
+//	  When 解析 6、5、99，並檢查 6、5、99
+//	  Then 6 得到 acp 後端、Provider 名稱與自訂指令列、model 與 effort 為空；5 與 99 的錯誤包著 ErrProviderUnusable，文字點名「Codex」與 #99；檢查給同樣的結果
+//
+// spectra-scenario: studios / Studio works without an agent named claude-code
+// spectra-scenario: studios / Provider of another kind is refused
+func Test_Resolver_ResolveProvider_NeedsNoAgentAndOnlyClaudeCode(t *testing.T) {
+	providers := []settingsdomain.ProviderConfig{
+		{ID: 6, Kind: settingsdomain.ProfileClaudeCode, Name: "Claude 工作室", Command: "my-claude", Args: []string{"--x"}},
+		{ID: 5, Kind: settingsdomain.ProfileCodex, Name: "Codex"},
+	}
+	resolver := agent.NewResolver(loaded(providers, nil), nil)
+
+	resolved, err := resolver.ResolveProvider(t.Context(), 6)
+	_, codexErr := resolver.ResolveProvider(t.Context(), 5)
+	_, missingErr := resolver.ResolveProvider(t.Context(), 99)
+
+	backend, isACP := underlying(resolved.Backend).(*acp.Backend)
+	if err != nil || !isACP || strings.Join(backend.CommandLine(), " ") != "my-claude --x" || resolved.Provider != "Claude 工作室" || resolved.Model != nil || resolved.Effort != nil {
+		t.Fatalf("resolved %+v, %v", resolved, err)
+	}
+	if !errors.Is(codexErr, domain.ErrProviderUnusable) || !strings.Contains(codexErr.Error(), "Codex") || !errors.Is(missingErr, domain.ErrProviderUnusable) || !strings.Contains(missingErr.Error(), "#99") {
+		t.Errorf("codex %v, missing %v", codexErr, missingErr)
+	}
+	if resolver.CheckProvider(t.Context(), 6) != nil || !errors.Is(resolver.CheckProvider(t.Context(), 5), domain.ErrProviderUnusable) || !errors.Is(resolver.CheckProvider(t.Context(), 99), domain.ErrProviderUnusable) {
+		t.Error("CheckProvider disagrees with ResolveProvider")
+	}
+}

@@ -87,10 +87,10 @@ func Test_PublishingRepository_AnnouncesOnlyWhatChanged(t *testing.T) {
 func Test_Manager_CreateStudio_RefusesAWindowModelTheRulesRefuse(t *testing.T) {
 	h := newHarness(t)
 
-	_, modelErr := h.manager.CreateStudio(h.ctx, studiodomain.Draft{Name: "甲", WindowModel: "gpt-x"})
-	_, effortErr := h.manager.CreateStudio(h.ctx, studiodomain.Draft{Name: "乙", WindowEffort: "high; rm"})
+	_, modelErr := h.manager.CreateStudio(h.ctx, studiodomain.Draft{Name: "甲", ProviderID: claudeProviderID, WindowModel: "gpt-x"})
+	_, effortErr := h.manager.CreateStudio(h.ctx, studiodomain.Draft{Name: "乙", ProviderID: claudeProviderID, WindowEffort: "high; rm"})
 	stored, _ := h.repo.Studios(h.ctx)
-	_, okErr := h.manager.CreateStudio(h.ctx, studiodomain.Draft{Name: "丙", WindowModel: "sonnet", WindowEffort: "high"})
+	_, okErr := h.manager.CreateStudio(h.ctx, studiodomain.Draft{Name: "丙", ProviderID: claudeProviderID, WindowModel: "sonnet", WindowEffort: "high"})
 
 	var refused *studiodomain.ModelRefused
 	if !errors.As(modelErr, &refused) || refused.Error() == "" || !errors.As(effortErr, &refused) || len(stored) != 0 || okErr != nil {

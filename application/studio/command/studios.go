@@ -17,6 +17,7 @@ import (
 // implements it; each method fails with that package's ErrNotRunning while the studios are not running.
 type Operator interface {
 	CreateStudio(ctx context.Context, draft studio.Draft) (studio.Studio, error)
+	UpdateStudio(ctx context.Context, id int64, edit studio.Edit) (studio.Studio, error)
 	Assign(ctx context.Context, studioID int64, taskText string) (studio.Session, error)
 	Stop(ctx context.Context, sessionID int64) (bool, error)
 }
@@ -42,6 +43,43 @@ func (manage *ManageStudios) WithClock(now func() time.Time) *ManageStudios {
 // Create makes a studio and its folder.
 func (manage *ManageStudios) Create(ctx context.Context, draft studio.Draft) (studio.Studio, error) {
 	return manage.operator.CreateStudio(ctx, draft)
+}
+
+// Patch is what the owner changes of a studio; a nil field stays as it is.
+type Patch struct {
+	Purpose      *string
+	ProviderID   *int64
+	WindowModel  *string
+	WindowEffort *string
+	ProjectIDs   *[]int64
+}
+
+// Update changes the fields the patch sets and keeps the others; the name does not change.
+func (manage *ManageStudios) Update(ctx context.Context, id int64, patch Patch) (studio.Studio, error) {
+	current, err := manage.repo.Studio(ctx, id)
+	if err != nil {
+		return studio.Studio{}, err
+	}
+	edit := studio.Edit{Purpose: current.Purpose, WindowModel: current.WindowModel, WindowEffort: current.WindowEffort, ProjectIDs: current.ProjectIDs}
+	if current.ProviderID != nil {
+		edit.ProviderID = *current.ProviderID
+	}
+	if patch.Purpose != nil {
+		edit.Purpose = *patch.Purpose
+	}
+	if patch.ProviderID != nil {
+		edit.ProviderID = *patch.ProviderID
+	}
+	if patch.WindowModel != nil {
+		edit.WindowModel = *patch.WindowModel
+	}
+	if patch.WindowEffort != nil {
+		edit.WindowEffort = *patch.WindowEffort
+	}
+	if patch.ProjectIDs != nil {
+		edit.ProjectIDs = *patch.ProjectIDs
+	}
+	return manage.operator.UpdateStudio(ctx, id, edit)
 }
 
 // Assign gives the studio a task and returns the window opened for it.

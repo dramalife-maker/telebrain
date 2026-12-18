@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"telebrain/controllers/middleware"
 	studioctrl "telebrain/controllers/studio"
 	"telebrain/database/repository"
+	domainagent "telebrain/domain/agent"
 	"telebrain/domain/studio"
 
 	"pkg/rdbms"
@@ -31,6 +33,7 @@ import (
 // operatorFake answers the writes the console asks the running studios for; err fails every one of them.
 type operatorFake struct {
 	err      error
+	edits    []studio.Edit
 	drafts   []studio.Draft
 	assigned []string
 	stopped  []int64
@@ -42,7 +45,16 @@ func (fake *operatorFake) CreateStudio(_ context.Context, draft studio.Draft) (s
 	if fake.err != nil {
 		return studio.Studio{}, fake.err
 	}
-	return studio.Studio{ID: 7, Name: draft.Name, Purpose: draft.Purpose, WindowModel: draft.WindowModel, WindowEffort: draft.WindowEffort, Status: studio.StatusActive, CreatedAt: time.Date(2026, 12, 18, 9, 0, 0, 0, taipei.Location)}, nil
+	return studio.Studio{ID: 7, Name: draft.Name, Purpose: draft.Purpose, ProviderID: &draft.ProviderID, ProjectIDs: draft.ProjectIDs, WindowModel: draft.WindowModel, WindowEffort: draft.WindowEffort, Status: studio.StatusActive, CreatedAt: time.Date(2026, 12, 18, 9, 0, 0, 0, taipei.Location)}, nil
+}
+
+func (fake *operatorFake) UpdateStudio(_ context.Context, id int64, edit studio.Edit) (studio.Studio, error) {
+	fake.edits = append(fake.edits, edit)
+	if fake.err != nil {
+		return studio.Studio{}, fake.err
+	}
+	provider := edit.ProviderID
+	return studio.Studio{ID: id, Name: "整理", Purpose: edit.Purpose, ProviderID: &provider, ProjectIDs: edit.ProjectIDs, WindowModel: edit.WindowModel, WindowEffort: edit.WindowEffort, Status: studio.StatusActive, CreatedAt: time.Date(2026, 12, 18, 9, 0, 0, 0, taipei.Location)}, nil
 }
 
 func (fake *operatorFake) Assign(_ context.Context, studioID int64, taskText string) (studio.Session, error) {
@@ -86,6 +98,7 @@ func newFixture(t *testing.T) *fixture {
 	api := app.Group("/api")
 	api.Get("/studios", handler.ResponseHandler(controller.List))
 	api.Post("/studios", handler.BodyHandler(controller.Create))
+	api.Patch("/studios/:id", handler.BodyHandler(controller.Update))
 	api.Get("/studios/:id", handler.ResponseHandler(controller.Get))
 	api.Post("/studios/:id/assign", handler.BodyHandler(controller.Assign))
 	api.Post("/studios/:id/reports/:event/read", handler.ResponseHandler(controller.MarkRead))
@@ -112,7 +125,7 @@ func (f *fixture) request(method, path, body string) (int, map[string]any) {
 
 func (f *fixture) studio(name string) studio.Studio {
 	f.t.Helper()
-	created, err := f.repo.CreateStudio(context.Background(), studio.Draft{Name: name, Purpose: "整理", WindowModel: "opus", WindowEffort: "high"}, f.now)
+	created, err := f.repo.CreateStudio(context.Background(), studio.Draft{Name: name, Purpose: "整理", ProviderID: 5, WindowModel: "opus", WindowEffort: "high"}, f.now)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -300,6 +313,10 @@ func Test_Controller_Writes_ExplainRefusals(t *testing.T) {
 		{"worker limit", studio.ErrWorkerLimit, "/api/studios/1/assign", `{"task":"整理"}`, http.StatusConflict, "每個工作室同時最多 2 個"},
 		{"bad task", studio.ErrTask, "/api/studios/1/assign", `{"task":""}`, http.StatusBadRequest, "任務必須是 1 到 2000 字"},
 		{"bad name", studio.ErrName, "/api/studios", `{"name":""}`, http.StatusBadRequest, "工作室名稱必須是 1 到 40 字"},
+		{"provider refused", &studio.ProviderRefused{Cause: fmt.Errorf("%w：AI Provider「Codex」的類型是 codex，這裡只能用 claude-code，請重新選擇", domainagent.ErrProviderUnusable)}, "/api/studios", `{"name":"整理","provider_id":8}`, http.StatusBadRequest, "「Codex」"},
+		{"no provider", studio.ErrProviderRequired, "/api/studios", `{"name":"整理"}`, http.StatusBadRequest, "請選擇 AI Provider"},
+		{"unknown project", studio.ErrProjectNotFound, "/api/studios/1", `{"project_ids":[9]}`, http.StatusBadRequest, "專案不存在"},
+		{"provider gone at assignment", fmt.Errorf("%w：AI Provider #99 不存在，請重新選擇", domainagent.ErrProviderUnusable), "/api/studios/1/assign", `{"task":"整理"}`, http.StatusConflict, "#99"},
 		{"model refused", &studio.ModelRefused{Cause: errors.New(`模型 "x" 不在已啟用的 claude-code 模型裡`)}, "/api/studios", `{"name":"整理","window_model":"x"}`, http.StatusBadRequest, "不在已啟用的 claude-code 模型裡"},
 		{"unknown studio", studio.ErrNotFound, "/api/studios/9/assign", `{"task":"整理"}`, http.StatusNotFound, "找不到"},
 		{"not running", studio.ErrNotRunning, "/api/studios/1/assign", `{"task":"整理"}`, http.StatusServiceUnavailable, "工作室尚未就緒"},
@@ -311,7 +328,12 @@ func Test_Controller_Writes_ExplainRefusals(t *testing.T) {
 			f := newFixture(t)
 			f.operator.err = testCase.err
 
-			status, body := f.request(http.MethodPost, testCase.path, testCase.body)
+			method := http.MethodPost
+			if strings.HasPrefix(testCase.path, "/api/studios/") && strings.Count(testCase.path, "/") == 3 {
+				method = http.MethodPatch
+				f.studio("存在的")
+			}
+			status, body := f.request(method, testCase.path, testCase.body)
 
 			message, _ := body["error"].(string)
 			if status != testCase.status || !strings.Contains(message, testCase.message) || body["ok"] != false {
@@ -332,7 +354,7 @@ func Test_Controller_Writes_ExplainRefusals(t *testing.T) {
 func Test_Controller_Writes_PassTheInputToTheStudios(t *testing.T) {
 	f := newFixture(t)
 
-	createStatus, created := f.request(http.MethodPost, "/api/studios", `{"name":"整理","purpose":"整理 TODO","window_model":"opus","window_effort":"high"}`)
+	createStatus, created := f.request(http.MethodPost, "/api/studios", `{"name":"整理","purpose":"整理 TODO","provider_id":5,"project_ids":[2,1],"window_model":"opus","window_effort":"high"}`)
 	assignStatus, assigned := f.request(http.MethodPost, "/api/studios/3/assign", `{"task":"整理專案 TODO"}`)
 	stopStatus, stopped := f.request(http.MethodPost, "/api/studio-sessions/5/stop", "")
 	f.operator.stopOK = false
@@ -341,7 +363,7 @@ func Test_Controller_Writes_PassTheInputToTheStudios(t *testing.T) {
 	brokenStatus, _ := f.request(http.MethodPost, "/api/studios", "{")
 
 	row, _ := created["studio"].(map[string]any)
-	if createStatus != http.StatusOK || row["id"] != float64(7) || row["name"] != "整理" || row["state"] != "idle" || row["window_model"] != "opus" {
+	if createStatus != http.StatusOK || row["id"] != float64(7) || row["name"] != "整理" || row["state"] != "idle" || row["window_model"] != "opus" || row["provider_id"] != float64(5) || fmt.Sprint(row["project_ids"]) != "[2 1]" {
 		t.Errorf("create %d %v", createStatus, created)
 	}
 	if assignStatus != http.StatusOK || assigned["session_id"] != float64(42) || fmt.Sprint(f.operator.assigned) != "[3:整理專案 TODO]" {
@@ -353,7 +375,47 @@ func Test_Controller_Writes_PassTheInputToTheStudios(t *testing.T) {
 	if badStatus != http.StatusBadRequest || brokenStatus != http.StatusBadRequest {
 		t.Errorf("bad id %d, broken body %d", badStatus, brokenStatus)
 	}
-	if len(f.operator.drafts) != 1 || f.operator.drafts[0] != (studio.Draft{Name: "整理", Purpose: "整理 TODO", WindowModel: "opus", WindowEffort: "high"}) {
+	if len(f.operator.drafts) != 1 || !reflect.DeepEqual(f.operator.drafts[0], studio.Draft{Name: "整理", Purpose: "整理 TODO", ProviderID: 5, ProjectIDs: []int64{2, 1}, WindowModel: "opus", WindowEffort: "high"}) {
 		t.Errorf("drafts %+v", f.operator.drafts)
+	}
+}
+
+// Feature: 工作室 API
+//
+//	Scenario: PATCH 只改帶了的欄位，沒帶的照原樣交給服務；名稱不在可改的欄位裡；詳情與清單帶出 Provider 與專案
+//	  Given 工作室 W-1：Provider 5、用途「整理」、模型 opus、強度 high
+//	  When PATCH 只帶 purpose；再 PATCH 帶 provider_id 7 與 project_ids [1,2]；再 PATCH 帶 name
+//	  Then 第一次交給服務的是新用途與原本的 Provider、模型、強度；第二次是新 Provider 與專案、用途照舊；name 被忽略；讀回詳情帶 provider_id 與 project_ids
+//
+// spectra-scenario: studios / Adding a writable project allows commands
+func Test_Controller_Update_KeepsWhatIsLeftOut(t *testing.T) {
+	f := newFixture(t)
+	row := f.studio("整理")
+
+	first, firstBody := f.request(http.MethodPatch, fmt.Sprintf("/api/studios/%d", row.ID), `{"purpose":"新用途"}`)
+	second, _ := f.request(http.MethodPatch, fmt.Sprintf("/api/studios/%d", row.ID), `{"provider_id":7,"project_ids":[1,2]}`)
+	third, _ := f.request(http.MethodPatch, fmt.Sprintf("/api/studios/%d", row.ID), `{"name":"改名"}`)
+	missing, _ := f.request(http.MethodPatch, "/api/studios/99", `{"purpose":"x"}`)
+	_, detail := f.request(http.MethodGet, fmt.Sprintf("/api/studios/%d", row.ID), "")
+
+	if first != http.StatusOK || second != http.StatusOK || third != http.StatusOK || missing != http.StatusNotFound || len(f.operator.edits) != 3 {
+		t.Fatalf("statuses %d %d %d %d, edits %+v", first, second, third, missing, f.operator.edits)
+	}
+	want := []studio.Edit{
+		{Purpose: "新用途", ProviderID: 5, WindowModel: "opus", WindowEffort: "high", ProjectIDs: []int64{}},
+		{Purpose: "整理", ProviderID: 7, WindowModel: "opus", WindowEffort: "high", ProjectIDs: []int64{1, 2}},
+		{Purpose: "整理", ProviderID: 5, WindowModel: "opus", WindowEffort: "high", ProjectIDs: []int64{}},
+	}
+	for index := range want {
+		if !reflect.DeepEqual(f.operator.edits[index], want[index]) {
+			t.Errorf("edit %d = %+v, want %+v", index, f.operator.edits[index], want[index])
+		}
+	}
+	shown, _ := detail["studio"].(map[string]any)
+	if shown["provider_id"] != float64(5) || fmt.Sprint(shown["project_ids"]) != "[]" || shown["name"] != "整理" {
+		t.Errorf("detail studio %v", shown)
+	}
+	if updated, _ := firstBody["studio"].(map[string]any); updated["purpose"] != "新用途" {
+		t.Errorf("patch answer %v", firstBody)
 	}
 }
