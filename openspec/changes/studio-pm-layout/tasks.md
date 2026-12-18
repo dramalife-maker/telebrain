@@ -1,0 +1,40 @@
+## 0. 前置
+
+- [ ] 0.1 擁有者跑完 `studio-skeleton` 的 5.6；依序封存 `ai-usage-page`、`studio-skeleton`，確認 `openspec/specs/studios/spec.md` 存在且有本變更 MODIFIED／REMOVED 的每一條需求。
+- [ ] 0.2 擁有者決定任務頁直接跟 worker 說話的輸入框（proposal「待確認」）；要留就補需求與任務。
+
+## 1. 資料與領域
+
+- [ ] 1.1 [after: 0.1] `domain/studio`：任務、訊息、worker 紀錄、步驟、問題與選項的型別與長度限制；上限常數改成每工作室 2 件任務、拿掉總上限與 PM 逾時；名稱改為 PM（資料庫值不動）。驗證：表格測試。
+- [ ] 1.2 [after: 1.1] migration：建 `studio_tasks`、`studio_messages`、`studio_logs`，`studio_sessions` 加 `task_id`，重建 `studio_events`（新 `kind`、`task_id`）；先派 dev:dba 審。驗證：暫存資料庫升級、重跑兩次、舊事件搬過去筆數相同、CHECK 擋下不一致的狀態。
+- [ ] 1.3 [after: 1.2] `database/repository/studio.go` 對應的查詢；先數再開 worker 在同一個 immediate 交易。驗證：同時開兩件任務只有一件拿到第二個名額的測試。
+
+## 2. PM、任務與 worker
+
+- [ ] 2.1 [after: 1.3] 落實「Owner talks to the studio PM」與「PM stays open and renews from notes」：常駐 PM、佇列、開場 prompt、換新。驗證：假 agent 的服務測試（第一則訊息開 PM、忙碌時排隊、24 小時與 token 門檻換新、忙碌時不換新）。
+- [ ] 2.2 [after: 2.1] 落實「PM opens tasks」「Tasks run one worker each」「Studio limits」：開任務、排隊、依序開始、`studio_task_send`、逾時扣掉等待時間。驗證：第三件排隊、依序開始、等待不計時、逾時連子 worker 一起停的測試。
+- [ ] 2.3 [after: 2.2] 落實「Worker events reach the PM by push」與「Workers open sub-workers」。驗證：子 worker 事件只送父 worker、父結束時子 worker 停止的測試。
+- [ ] 2.4 [after: 2.2] 落實「Worker asks the owner」：`studio_ask`、回答 API、對話訊息、通知 PM。驗證：已有問題時再問被拒、沒有問題時回答 409、回答後任務回到 running 的測試。
+- [ ] 2.5 [after: 2.3] 落實「PM reports each task to the coordinator」與「Task that ends without a report」。驗證：worker 還在跑時回報被拒、回報後 PM 仍在、提醒一次後標失敗的測試。
+- [ ] 2.6 [after: 2.1] 落實「Studio tools by role」：三種 run token 與工具授權。驗證：`services/mcp` 測試（子 worker 呼叫 spawn、worker 呼叫 task_new、PM 呼叫 send_message、指到別的工作室的任務都被拒）。
+
+## 3. 停止、刪除、重啟與清理
+
+- [ ] 3.1 [after: 2.3] 落實「Owner stops a studio session」（停任務、重開 PM）與「Deleting a task」。驗證：由深到淺停止、刪除後卡片顯示已刪除、刪除排隊中任務的測試。
+- [ ] 3.2 [after: 2.2] 落實「Renaming a task」。驗證：controller 測試。
+- [ ] 3.3 [after: 2.5] 落實「Restart ends running studio sessions」。驗證：重啟後進行中任務失敗、排隊中照順序開始、通知各一則、重跑兩次不重複寫的測試。
+- [ ] 3.4 [after: 1.2] 落實「Worker output is shown live and kept for 7 days」與「Studio data retention」。驗證：紀錄截斷、7 天與 90 天清理、刪除順序的測試。
+- [ ] 3.5 [after: 2.1] 落實「Studio turns are recorded as usage」：子 worker 記成 `studio_worker`，用量頁把 `studio_window` 顯示為 PM。驗證：`ai_runs` 寫入測試。
+
+## 4. API 與控制台
+
+- [ ] 4.1 [after: 2.4, 3.1] 工作室路由：對話、任務清單與詳情、改名、刪除、回答、停止、紀錄；拿掉 assign。驗證：`controllers` 測試與契約測試。
+- [ ] 4.2 [after: 4.1] 落實「Studio messages render limited Markdown」：`views/js/shared/markdown.js`。驗證：跳脫 HTML、只接受 http／https 連結、不支援的語法維持文字的測試。
+- [ ] 4.3 [after: 4.2] 落實「Studios tool in the control panel」與「Task panel width is remembered」：照 design「控制台」與原型重寫 `views/js/studios/`。驗證：`scripts/test-views.cjs`，含 390px、面板寬度記住、已完成預設折疊、選項按鈕在任務卡片下方。
+
+## 5. 驗證與文件
+
+- [ ] 5.1 [after: 4.1] 契約測試（假 agent）：擁有者送訊息 → PM 開兩件任務 → 第三件排隊 → worker 問問題 → 擁有者按按鈕 → worker done → PM 回報 → 協調者收到一則不可信區塊。
+- [ ] 5.2 [after: 4.3] `docs/subsystems/studios.md`（含 PM 與資料庫 `window` 的對照）、`CHANGELOG.md` `[Unreleased]` 白話說明。
+- [ ] 5.3 [after: 5.2] `make test`、`make linter`、`make wire`、`test-views` 全綠；Windows 上跑契約測試。
+- [ ] 5.4 [after: 5.3] 擁有者實際跑一次：在工作室跟 PM 交代兩件事、補充其中一件、回答一個問題，看畫面與回報。

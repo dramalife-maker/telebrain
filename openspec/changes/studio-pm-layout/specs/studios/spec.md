@@ -1,0 +1,439 @@
+## MODIFIED Requirements
+
+### Requirement: Studio records
+
+A studio SHALL have an integer id shown with prefix `W-`, a name of 1 to 40 characters unique without regard to letter case, a purpose of 0 to 200 characters, an AI Provider whose kind is `claude-code`, the projects it may use, a PM model and a PM effort (empty meaning the global setting) and a status. A studio SHALL NOT depend on any configured agent. Creating a studio SHALL create its folder `<data folder>/studios/<number>/` in the folder that holds the database, where number is the integer of its id. Ids with prefix `W` SHALL be read wherever entity ids are read, and an id of another kind SHALL be refused naming the expected kind. Every studio session SHALL use the studio's AI Provider. Screens and prompts SHALL call the studio's coordinating session the PM.
+
+#### Scenario: Creating a studio makes its folder
+
+- **WHEN** the owner creates studio `整理` with purpose `整理專案 TODO`
+- **THEN** a studio with id `W-1` exists
+- **AND** the folder `<data folder>/studios/1/` exists
+
+#### Scenario: Studio works without an agent named claude-code
+
+- **GIVEN** no configured agent is named `claude-code` and provider `Claude` has kind `claude-code`
+- **WHEN** the owner creates studio `整理` with provider `Claude` and sends it a message
+- **THEN** a PM session opens with the launch of provider `Claude`
+
+#### Scenario: Provider of another kind is refused
+
+- **WHEN** the owner creates a studio with a provider whose kind is `codex`
+- **THEN** the request fails with 400 and no studio is added
+
+#### Scenario: Duplicate name is refused
+
+- **GIVEN** studio `整理` exists
+- **WHEN** the owner creates studio `整理`
+- **THEN** the request fails with 409 and no studio is added
+
+### Requirement: Studio tools by role
+
+Each studio session SHALL receive a run token that allows only the tools of its role. A PM session SHALL be able to call `studio_say`, `studio_task_new`, `studio_task_send` and `studio_report` only. A worker session SHALL be able to call `studio_steps`, `studio_event`, `studio_ask` and `studio_spawn` only. A sub-worker session SHALL be able to call `studio_event` only. Studio sessions SHALL NOT be able to call `send_message` or any other telebrain tool outside their role. A tool that names a task SHALL refuse a task of another studio. Every other tool request SHALL be decided by the same permission gate as an agent schedule: reading files and the read-only web tools are allowed, file changes stay in the studio folder and the writable projects among the studio's projects and may not change the CLI configuration, and commands run only when the studio's projects include a writable project. A run token SHALL be revoked when its session ends, is stopped or times out.
+
+#### Scenario: Sub-worker cannot spawn
+
+- **WHEN** a sub-worker session calls `studio_spawn`
+- **THEN** the call fails and no session is opened
+
+#### Scenario: Worker cannot open a task
+
+- **WHEN** a worker session calls `studio_task_new`
+- **THEN** the call fails and no task is added
+
+#### Scenario: PM cannot send messages
+
+- **WHEN** a PM session calls `send_message`
+- **THEN** the call fails and nothing is sent
+
+### Requirement: Owner stops a studio session
+
+Stopping a task SHALL stop its worker and every sub-worker under it, deepest first: each stop SHALL cancel the turn, close the session, revoke its run token, set its status to `stopped` and write a `stopped` event, without involving any AI. The task SHALL become `stopped`, its slot SHALL be freed and the PM SHALL receive a notice that the owner stopped it. Restarting the PM from the studio settings SHALL stop the PM session the same way without stopping any worker; the next need for a PM SHALL open a new one.
+
+#### Scenario: Stop a task with a sub-worker
+
+- **GIVEN** task `整理 TODO` of `W-1` has a running worker with one running sub-worker
+- **WHEN** the owner stops the task
+- **THEN** both sessions have status `stopped` and both tokens no longer work
+- **AND** the task is `stopped` and the PM receives a notice that the owner stopped it
+
+#### Scenario: Restart the PM
+
+- **GIVEN** the PM of `W-1` is in a turn and one worker is running
+- **WHEN** the owner restarts the PM
+- **THEN** the PM session has status `stopped`
+- **AND** the worker keeps running
+
+### Requirement: Studio limits
+
+At most 2 tasks of a studio SHALL hold a slot at a time; a task holds a slot while it is `running` or `needs_you`. A new task beyond the limit SHALL be queued, not refused, and queued tasks SHALL start oldest first as slots free. The PM and sub-workers SHALL NOT hold slots, and there SHALL be no limit on running sessions across studios. A worker SHALL be stopped by the system with status `failed` and an event summary `逾時` when it has run for 60 minutes, not counting the time its task waited for the owner's answer; its sub-workers SHALL be stopped with it, its task SHALL become `failed` and the PM SHALL be told. The PM SHALL NOT time out.
+
+#### Scenario: Third task is queued
+
+- **GIVEN** two tasks of `W-1` are running
+- **WHEN** the PM opens a third task
+- **THEN** the third task is `queued` and no worker is opened for it
+- **AND** when one running task ends, the third task's worker opens
+
+#### Scenario: Two queued tasks start in order
+
+- **GIVEN** `W-1` has two running tasks and queued tasks `A` then `B`
+- **WHEN** one running task ends
+- **THEN** task `A` starts and task `B` stays `queued`
+
+#### Scenario: Waiting for the owner does not count
+
+- **GIVEN** a worker of `W-1` has run 50 minutes, of which its task waited 20 minutes for the owner's answer
+- **WHEN** the time limit is checked
+- **THEN** the worker keeps running
+
+#### Scenario: Worker times out with its sub-worker
+
+- **GIVEN** a worker of `W-1` has run 60 minutes without waiting and has one running sub-worker
+- **WHEN** the time limit is checked
+- **THEN** both sessions are closed, the worker with status `failed` and an event `逾時`
+- **AND** the task is `failed` and the PM receives a notice that it timed out
+
+#### Scenario: Sessions in other studios are not limited
+
+- **GIVEN** studios `W-1` and `W-2` each have two running tasks and a PM
+- **WHEN** the owner creates studio `W-3` and its PM opens a task
+- **THEN** the task of `W-3` starts at once
+
+### Requirement: Studio turns are recorded as usage
+
+Every studio turn SHALL be recorded as an AI turn with kind `studio_window` for a PM, `studio_worker` for a worker or sub-worker and `studio_result` for the home-session turn that reads a report, storing the studio id and its name at that time in the usage row. The usage page SHALL show the kind `studio_window` as PM.
+
+#### Scenario: Sub-worker turn is recorded
+
+- **WHEN** a sub-worker turn of `W-1` ends
+- **THEN** the usage record of that turn has kind `studio_worker` and studio `W-1`
+
+### Requirement: Studios tool in the control panel
+
+The control panel SHALL have a Studios tool (`view=studios`, `section=W-<n>`) laid out as: a left studio list that can be collapsed to icons, with a borderless add button and a count of tasks that need the owner per studio; a full-width PM conversation with a floating header and an input fixed at the bottom; and a task panel that opens from the right. The header SHALL show the studio name, one line of PM state, a pill with the number of tasks that need the owner when there are any, and a button that opens the task panel. Owner messages SHALL show as bubbles on the right and PM messages without a frame on the left; a PM message SHALL show its task cards with title, status and one line of summary, and opening a card SHALL open that task's page. While the PM is in a turn the conversation SHALL show `正在回覆…`. The task panel SHALL group tasks under `需要你`, `進行中`, `排隊中` and `已完成`, each group foldable and `已完成` folded by default. A task page SHALL show an icon-only back button, the title, a menu with rename and delete, the status, any open question with its option buttons, the owner's words with time, the steps folded by default with progress, the updates, the result, the worker output and a stop button while it runs. The tool SHALL update from the server-sent event topic `studios` without reloading. Sub-worker sessions SHALL NOT appear as cards.
+
+#### Scenario: Status follows events
+
+- **GIVEN** the task panel of `W-1` shows task `整理 TODO` under `進行中`
+- **WHEN** its worker asks the owner a question
+- **THEN** the task moves under `需要你` and the header pill shows `1 件需要你` without a page reload
+
+#### Scenario: Completed group starts folded
+
+- **WHEN** the owner opens the task panel of a studio with two completed tasks
+- **THEN** the `已完成` group shows its count and its tasks are hidden until the owner unfolds it
+
+#### Scenario: Owner and PM messages
+
+- **WHEN** the owner sends `整理 TODO` and the PM answers with a card of task `整理 TODO`
+- **THEN** the owner's message is a bubble on the right and the PM's message is on the left with the task card under its text
+
+### Requirement: Restart ends running studio sessions
+
+When telebrain starts, before it accepts a message or answer, every studio session that had not ended SHALL be marked `failed` with an `interrupted` event whose summary is `程式重啟`. Every task that was `running` or `needs_you` SHALL be marked `failed` with summary `程式重啟`; each studio with such a task SHALL get one system line in its PM conversation and one notice to the home session. Queued tasks SHALL stay queued and start in order after startup. Reports and notices that were not delivered before the restart SHALL be delivered again, oldest first, each carrying its event id. The PM SHALL open again from its notes at the next need.
+
+#### Scenario: Task interrupted by a restart
+
+- **GIVEN** task `整理 TODO` of `W-1` is running with a worker, and task `整理 CHANGELOG` is queued
+- **WHEN** telebrain restarts
+- **THEN** the worker session is `failed` with an `interrupted` event `程式重啟` and task `整理 TODO` is `failed`
+- **AND** the PM conversation of `W-1` has one system line about the restart and the home session receives one notice
+- **AND** task `整理 CHANGELOG` starts after startup
+
+#### Scenario: Undelivered report is sent after a restart
+
+- **GIVEN** a report of `W-1` was stored but not delivered before telebrain stopped
+- **WHEN** telebrain starts
+- **THEN** the home session receives that report once and the event records when it was delivered
+
+### Requirement: Editing a studio
+
+`PATCH /api/studios/{id}` SHALL change the purpose, AI Provider, PM model, PM effort and projects of a studio, with the same checks as creating one; the name SHALL NOT change. A change SHALL take effect when the next PM or worker opens and SHALL NOT affect running sessions. Opening a PM or worker for a studio whose provider is missing or not of kind `claude-code` SHALL open no session, and sending a message to such a studio SHALL fail with 409 naming the provider.
+
+#### Scenario: Adding a writable project allows commands
+
+- **GIVEN** studio `W-1` has no project
+- **WHEN** the owner adds the writable project `telebrain` to it and sends the PM a message
+- **THEN** the PM and its workers may run commands and change files in `telebrain`
+
+#### Scenario: Removed provider blocks messages
+
+- **GIVEN** the provider of studio `W-1` was deleted
+- **WHEN** the owner sends a message to `W-1`
+- **THEN** the request fails with 409 naming the provider and no session opens
+
+## REMOVED Requirements
+
+### Requirement: Assigning a task opens a fresh window
+
+**Reason**: The owner talks to one always-on PM per studio instead of assigning each task to a fresh window.
+
+**Migration**: Use "Owner talks to the studio PM" and "PM opens tasks"; `POST /api/studios/{id}/assign` is removed.
+
+### Requirement: Window opens workers
+
+**Reason**: The PM opens tasks, and each task opens its own worker.
+
+**Migration**: Use "PM opens tasks" and "Tasks run one worker each"; `studio_spawn` now opens sub-workers for a worker.
+
+### Requirement: Worker events reach the window by push
+
+**Reason**: Events now reach the PM, or the parent worker for a sub-worker.
+
+**Migration**: Use "Worker events reach the PM by push".
+
+### Requirement: Window report goes to the coordinator
+
+**Reason**: The PM reports once per task and stays open after reporting.
+
+**Migration**: Use "PM reports each task to the coordinator".
+
+### Requirement: Window that ends without a report
+
+**Reason**: The PM no longer ends with a report; the reminder now applies to each finished task.
+
+**Migration**: Use "Task that ends without a report".
+
+### Requirement: Studio events are kept for 90 days
+
+**Reason**: Studio data now has two retention periods.
+
+**Migration**: Use "Studio data retention".
+
+## ADDED Requirements
+
+### Requirement: Owner talks to the studio PM
+
+`POST /api/studios/{id}/messages` SHALL store an owner message of 1 to 4000 characters in the studio's PM conversation and send it to the PM as its own words, outside any untrusted block. When the studio has no running PM, one SHALL open first. The PM SHALL process one turn at a time; messages, worker events and notices that arrive during a turn SHALL wait in order. Text the PM writes in a turn SHALL NOT be shown; only `studio_say` SHALL add a PM message, with a body of 1 to 4000 characters and 0 to 5 task ids of the same studio shown as cards. Go SHALL add `system` lines for restarts and deletions. `GET /api/studios/{id}/messages` SHALL return the conversation in order, 50 at a time.
+
+#### Scenario: First message opens the PM
+
+- **GIVEN** studio `W-1` has no running PM
+- **WHEN** the owner sends `幫我整理 TODO`
+- **THEN** the conversation of `W-1` has that owner message
+- **AND** a PM session opens and receives the message outside any untrusted block
+
+#### Scenario: Message waits for the PM's turn
+
+- **GIVEN** the PM of `W-1` is in a turn
+- **WHEN** the owner sends a message
+- **THEN** the message is stored at once and reaches the PM when its turn ends
+
+#### Scenario: PM text outside studio_say is hidden
+
+- **WHEN** a PM turn writes text without calling `studio_say`
+- **THEN** no PM message is added to the conversation
+
+### Requirement: PM stays open and renews from notes
+
+A studio SHALL have at most one running PM session, opened with the studio's PM model and effort in the studio folder. Its opening prompt SHALL state that it is the studio PM, list its tools and report limits, name the studio flow skill, point to the notes file `<studio folder>/pm-notes.md` and list the queued and running tasks with id, title and status. A PM SHALL stay open while idle. When the PM has been open for 24 hours or its last turn used more than 150,000 input tokens, and it is idle with nothing waiting, the system SHALL send it one prompt to write its notes, then close it with status `done` and a `renewed` event after that turn; running workers SHALL NOT be affected. The next need SHALL open a new PM.
+
+#### Scenario: PM renews after a day
+
+- **GIVEN** the PM of `W-1` opened 24 hours ago, is idle and nothing waits for it
+- **WHEN** the renewal is checked
+- **THEN** the PM receives one prompt to write its notes
+- **AND** after that turn the PM session is `done` with a `renewed` event
+
+#### Scenario: New PM starts from notes
+
+- **GIVEN** the PM of `W-1` was renewed and task `整理 TODO` is running
+- **WHEN** the owner sends a message
+- **THEN** a new PM opens whose opening prompt points to `pm-notes.md` and lists task `整理 TODO` as running
+
+#### Scenario: Renewal waits for a busy PM
+
+- **GIVEN** the PM of `W-1` opened 25 hours ago and a worker event waits for it
+- **WHEN** the renewal is checked
+- **THEN** the PM is not renewed until it has handled the event
+
+### Requirement: PM opens tasks
+
+`studio_task_new` SHALL take a task of 1 to 2000 characters, an optional title of 1 to 60 characters and an optional model and effort; a model SHALL be one enabled for `claude-code` in the model catalog and an effort SHALL pass the same check as the effort setting, otherwise the call SHALL fail naming the rejected value. Without a title the title SHALL be the first 60 characters of the task's first non-blank line. The task SHALL be stored with an `assigned` event, then started or queued under the studio limits. `studio_task_send` SHALL send a message of 1 to 2000 characters to the worker of a `running` or `needs_you` task as its next prompt, marked as the owner's words passed on by the PM; sent to a `needs_you` task it SHALL count as the answer, clear the question and return the task to `running`. Sending to a task in any other status SHALL fail naming the status.
+
+#### Scenario: PM opens a task
+
+- **WHEN** the PM of `W-1` calls `studio_task_new` with task `把 TODO 依模組分組` and title `整理 TODO`
+- **THEN** task `整理 TODO` exists with an `assigned` event and a worker opens for it
+
+#### Scenario: PM passes on an addition
+
+- **GIVEN** task `Windows 測試變慢` of `W-1` is running
+- **WHEN** the PM calls `studio_task_send` with `只看 Windows 就好`
+- **THEN** the task's worker receives that message as its next prompt
+
+#### Scenario: Sending to a finished task is refused
+
+- **GIVEN** task `整理 TODO` of `W-1` is `done`
+- **WHEN** the PM calls `studio_task_send` for it
+- **THEN** the call fails naming the status `done`
+
+### Requirement: Tasks run one worker each
+
+Starting a task SHALL open one worker session for it in the studio folder with the task's model and effort, write a `started` event and send an opening prompt that gives the task text, lists the worker tools and asks it to list its steps first. A task SHALL be `queued`, `running`, `needs_you`, `done`, `failed` or `stopped`. When the worker calls `studio_event` with kind `done` and its turn ends, the worker session SHALL close and the task SHALL wait for the PM's report; when the worker fails, the task SHALL become `failed` and the PM SHALL be told. `studio_steps` SHALL replace the task's step list with 1 to 20 steps, each of 1 to 80 characters and marked done, in progress or not started, and write a `steps` event.
+
+#### Scenario: Worker lists steps
+
+- **WHEN** the worker of task `整理 TODO` calls `studio_steps` with `讀清單` done and `分組` in progress
+- **THEN** the task page shows both steps with their marks without a reload
+
+#### Scenario: Too many steps are refused
+
+- **WHEN** a worker calls `studio_steps` with 21 steps
+- **THEN** the call fails and the step list is unchanged
+
+### Requirement: Worker events reach the PM by push
+
+The system SHALL write a `started` event when a worker turn starts and a `done` or `failed` event when it ends. A worker SHALL be able to write `progress`, `blocked` and `done` events with `studio_event`, each with a summary of 1 to 200 characters; a longer summary SHALL be refused. Each worker event SHALL be queued for the PM and sent to it as a later turn, in order, with the task id, title and event summary inside an untrusted block. An event of a sub-worker SHALL go to its parent worker the same way and SHALL NOT go to the PM.
+
+#### Scenario: Blocked worker reaches the PM
+
+- **GIVEN** the PM of `W-1` is idle and task `整理 TODO` is running
+- **WHEN** its worker calls `studio_event` with kind `blocked` and summary `找不到 TODO 檔`
+- **THEN** the PM receives a prompt holding `找不到 TODO 檔` and the task title inside an untrusted block
+
+#### Scenario: Sub-worker event goes to its parent
+
+- **WHEN** a sub-worker of task `整理 TODO` calls `studio_event` with kind `done`
+- **THEN** the parent worker receives the event as a later prompt
+- **AND** the PM receives nothing for it
+
+### Requirement: Workers open sub-workers
+
+`studio_spawn` from a worker SHALL take a task of 1 to 2000 characters and an optional model and effort with the same checks as `studio_task_new`, and SHALL open a sub-worker in the studio folder for the same task, whose parent is that worker. There SHALL be no limit on the number of sub-workers. A sub-worker SHALL be stopped when its parent ends, is stopped or times out, and its time SHALL end at its parent's deadline. The output of sub-workers SHALL be shown inside the task's worker output, labelled `子 worker`.
+
+#### Scenario: Worker opens a sub-worker
+
+- **WHEN** the worker of task `整理 TODO` calls `studio_spawn` with task `找重複項目`
+- **THEN** a sub-worker of the same task runs with that worker as its parent
+- **AND** the task panel shows no card for the sub-worker
+
+#### Scenario: Parent ends first
+
+- **GIVEN** the worker of task `整理 TODO` has a running sub-worker
+- **WHEN** the worker session closes
+- **THEN** the sub-worker is stopped
+
+### Requirement: Worker asks the owner
+
+`studio_ask` SHALL take a question of 1 to 120 characters and 2 to 4 options, each with a label of 1 to 30 characters and a description of 0 to 80 characters, and SHALL fail while the task already has an unanswered question. It SHALL set the task to `needs_you`, start counting the wait, write an `asked` event and queue the question for the PM inside an untrusted block. The option buttons SHALL be shown under the card of that task in the newest PM message that carries it, with the first option filled, and on the task page; their content SHALL come from the task. `POST /api/studio-tasks/{id}/answer` with an option number SHALL fail with 409 when the task has no open question. On success it SHALL record the answer and the wait, clear the question, set the task to `running`, write an `answered` event, add an owner message with the option label to the PM conversation, send the worker `擁有者選了「<label>」` as its next prompt and tell the PM.
+
+#### Scenario: Question shows as buttons under the task card
+
+- **GIVEN** the PM of `W-1` posted a message with the card of task `整理 TODO`
+- **WHEN** the task's worker calls `studio_ask` with question `3 項重複要合併還是保留` and options `合併重複的` and `全部保留`
+- **THEN** the task is `needs_you`
+- **AND** buttons `合併重複的` and `全部保留` appear under that card and on the task page
+
+#### Scenario: Owner answers by a button
+
+- **GIVEN** task `整理 TODO` has the open question above
+- **WHEN** the owner presses `全部保留`
+- **THEN** the conversation has an owner message `全部保留`, the buttons disappear and the task is `running`
+- **AND** the worker receives `擁有者選了「全部保留」`
+
+#### Scenario: Answer without a question
+
+- **GIVEN** task `整理 TODO` has no open question
+- **WHEN** the owner posts an answer for it
+- **THEN** the request fails with 409
+
+### Requirement: PM reports each task to the coordinator
+
+`studio_report` SHALL take a task id, a conclusion of one line and 1 to 60 characters, a summary of 1 to 300 characters, a blocker of 0 to 100 characters, a needs-decision flag and 0 to 5 evidence items of at most 200 characters each; a value over its limit SHALL fail the call with an error naming the field, and nothing SHALL be truncated. A report SHALL be accepted only for a task whose worker has ended. A valid report SHALL be stored as a `report` event of that task, the task SHALL become `done` and its page SHALL show the report as its result; the PM SHALL stay open. The report SHALL be delivered to the home session as a system notice with the report inside an untrusted block, telling the coordinator to ask the owner in the main chat when the needs-decision flag is true. Delivery SHALL be retried when the home session cannot take it, and the event SHALL record when it was delivered.
+
+#### Scenario: Report finishes a task
+
+- **GIVEN** the worker of task `設定頁說明盤點` has ended with `done`
+- **WHEN** the PM calls `studio_report` for it with conclusion `12 個欄位沒說明`
+- **THEN** the task is `done` and its page shows the report
+- **AND** the home session receives one notice with the report inside an untrusted block
+- **AND** the PM session is still running
+
+#### Scenario: Report while the worker runs is refused
+
+- **GIVEN** task `整理 TODO` has a running worker
+- **WHEN** the PM calls `studio_report` for it
+- **THEN** the call fails and no `report` event is written
+
+### Requirement: Task that ends without a report
+
+When a PM turn ends, every task whose worker has ended with `done` and that has no report, and for which the PM has received the worker's `done` event, SHALL get one reminder prompt to the PM asking for its report. When the PM's turn after that reminder also ends without a report for that task, the task SHALL become `failed` with an event `沒有交回報` and the home session SHALL be told. Each task SHALL be reminded at most once.
+
+#### Scenario: Reminder then failure
+
+- **GIVEN** the worker of task `整理 TODO` ended with `done` and the PM's turn that received it ended without a report
+- **WHEN** the PM's next turn also ends without a report for that task
+- **THEN** the PM had received one reminder in between
+- **AND** the task is `failed` with an event `沒有交回報` and the home session is told
+
+### Requirement: Renaming a task
+
+`PATCH /api/studio-tasks/{id}` SHALL change the title to 1 to 60 characters after trimming spaces, write a `renamed` event and push the change; a blank title SHALL fail with 400. The PM SHALL see the new title in later task lists and events.
+
+#### Scenario: Rename from the task page
+
+- **WHEN** the owner renames task `整理 TODO` to `TODO 分組`
+- **THEN** the task panel and the PM message cards show `TODO 分組` without a reload
+
+### Requirement: Deleting a task
+
+`DELETE /api/studio-tasks/{id}` SHALL first stop the task's worker and sub-workers as stopping does, then delete the task with its sessions, events, steps and worker output, add a `system` line to the PM conversation, send the PM a notice and free the task's slot. PM messages SHALL stay, and their card for the deleted task SHALL read `這件任務已刪除`. The control panel SHALL ask for confirmation first, saying what is deleted and that a running worker is stopped first.
+
+#### Scenario: Delete a running task
+
+- **GIVEN** task `整理 TODO` of `W-1` has a running worker and a running sub-worker
+- **WHEN** the owner confirms deleting it
+- **THEN** both sessions are stopped before the task is removed
+- **AND** the task no longer appears, and the PM message that carried its card shows `這件任務已刪除`
+
+#### Scenario: Delete a queued task
+
+- **GIVEN** task `整理 CHANGELOG` of `W-1` is queued
+- **WHEN** the owner deletes it
+- **THEN** the task is removed and no worker opens for it
+
+### Requirement: Worker output is shown live and kept for 7 days
+
+The text and tool calls of every worker and sub-worker turn SHALL be stored as output entries of at most 4000 characters each, longer entries cut with a mark, and pushed on the topic `studios`. `GET /api/studio-tasks/{id}/log` SHALL return a task's entries in order after a given id. Output entries SHALL NOT be sent to any AI.
+
+#### Scenario: Output appears while the worker runs
+
+- **GIVEN** the owner has the page of task `整理 TODO` open
+- **WHEN** its worker calls a tool
+- **THEN** the page shows the tool call without a reload
+
+### Requirement: Studio data retention
+
+The system SHALL delete worker output entries older than 7 days, and studio events, PM messages, tasks that ended and sessions that ended more than 90 days ago, one minute after start and every 24 hours after. Sub-workers SHALL be deleted before workers and workers before PM sessions. Studios SHALL NOT be deleted by the cleanup.
+
+#### Scenario: Old output is removed first
+
+- **GIVEN** a worker output entry written 8 days ago and a PM message written 8 days ago
+- **WHEN** the daily cleanup runs
+- **THEN** the output entry is gone and the PM message remains
+
+### Requirement: Studio messages render limited Markdown
+
+PM messages, worker updates and worker output SHALL be shown by a renderer that first escapes all HTML and then renders bold, italic, bullet and numbered lists, inline and block code, links and quotes. Links SHALL be rendered only for `http:` and `https:` addresses, open in a new tab with `rel="noopener noreferrer"`; any other address SHALL be shown as text. Headings, tables and images SHALL be shown as text.
+
+#### Scenario: HTML stays text
+
+- **WHEN** a PM message holds `<img src=x onerror=alert(1)> **重點**`
+- **THEN** the page shows the tag as text and `重點` in bold, and no image element is created
+
+#### Scenario: Script link is not a link
+
+- **WHEN** a PM message holds `[按我](javascript:alert(1))`
+- **THEN** no link element is created
+
+### Requirement: Task panel width is remembered
+
+The task panel SHALL be resizable by dragging its left edge between 320 and 760 pixels, never wider than 70% of the window, by 20 pixels per left or right arrow key on the handle, and back to 400 pixels on double click. The width SHALL be stored in the browser's local storage and used the next time the tool opens; it SHALL NOT be sent to the server.
+
+#### Scenario: Width survives a reload
+
+- **GIVEN** the owner dragged the task panel to 560 pixels
+- **WHEN** the page reloads and the owner opens the task panel
+- **THEN** the panel is 560 pixels wide
