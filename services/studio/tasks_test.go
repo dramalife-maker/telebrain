@@ -304,8 +304,9 @@ func Test_Tasks_WorkerOpensASubWorker(t *testing.T) {
 	pm := h.waitRole(rolePM, 1)
 	h.waitFor("the sub-worker to end", func() bool { return len(h.running()) == 2 })
 	worker := h.waitRole(roleWorker, 1)
+	h.waitFor("the answer of studio_spawn", func() bool { return len(got.all()) == 1 })
 
-	if len(got.all()) != 1 || !strings.Contains(got.all()[0], "已開子 worker") {
+	if !strings.Contains(got.all()[0], "已開子 worker") {
 		t.Fatalf("spawn %q", got.all())
 	}
 	rows := h.sessionsOf(created.ID)
