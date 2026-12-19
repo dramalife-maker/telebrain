@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"telebrain/domain/agent"
@@ -25,6 +26,11 @@ type item struct {
 	renew        bool
 	// owner marks a message of the owner, which tries a PM that could not open again at once.
 	owner bool
+	// passive marks a prompt that starts no PM turn: it waits for the next item that does and goes in that turn, before
+	// its text. An item restored from the database after a restart is not passive.
+	passive bool
+	// merged are the stored rows of the passive items that went in the same turn as this item.
+	merged []int64
 }
 
 // awaitState is how far a task whose worker ended is from its report.
@@ -108,14 +114,40 @@ func (manager *Manager) persist(studioID int64, next *item) {
 	next.id = stored.ID
 }
 
-// handled forgets the stored row of an item the PM has handled.
+// handled forgets the stored rows of an item the PM has handled and of the passive items that went with it.
 func (manager *Manager) handled(next item) {
-	if next.id == 0 {
-		return
+	for _, id := range append([]int64{next.id}, next.merged...) {
+		if id == 0 {
+			continue
+		}
+		if err := manager.deps.Repo.DropPM(manager.store(), id); err != nil {
+			slog.WarnContext(manager.work(), "could not forget a handled studio PM prompt", "item", id, "error", err)
+		}
 	}
-	if err := manager.deps.Repo.DropPM(manager.store(), next.id); err != nil {
-		slog.WarnContext(manager.work(), "could not forget a handled studio PM prompt", "item", next.id, "error", err)
+}
+
+// takeNext takes from queue the first item that starts a PM turn, with the text of the passive items before it put
+// first, oldest first; ok is false when only passive items wait, and queue is then returned as it is.
+func takeNext(queue []item) (next item, rest []item, ok bool) {
+	index := slices.IndexFunc(queue, func(waiting item) bool { return !waiting.passive })
+	if index < 0 {
+		return item{}, queue, false
 	}
+	next = queue[index]
+	if index > 0 {
+		texts := make([]string, 0, index+1)
+		merged := slices.Clone(next.merged)
+		for _, waiting := range queue[:index] {
+			texts = append(texts, waiting.text)
+			if waiting.id != 0 {
+				merged = append(merged, waiting.id)
+			}
+			merged = append(merged, waiting.merged...)
+		}
+		next.text = strings.Join(append(texts, next.text), "\n\n")
+		next.merged = merged
+	}
+	return next, slices.Clone(queue[index+1:]), true
 }
 
 // enqueue stores a prompt for the PM of a studio, queues it and runs the queue when it is not running. A message of the
@@ -156,20 +188,20 @@ func (manager *Manager) renewDue(run *studioRun) bool {
 }
 
 // pumpPM gives the PM of a studio its prompts one turn at a time, opening a PM when there is none, and renews an idle
-// PM that is due.
+// PM that is due. Passive items alone neither open a PM nor give it a turn.
 func (manager *Manager) pumpPM(run *studioRun) {
 	defer manager.group.Done()
 	for {
 		manager.mutex.Lock()
 		var next item
+		taken, rest, hasTurn := takeNext(run.queue)
 		switch {
 		case !manager.accepting, run.paused:
 			run.pumping = false
 			manager.mutex.Unlock()
 			return
-		case len(run.queue) > 0:
-			next = run.queue[0]
-			run.queue = run.queue[1:]
+		case hasTurn:
+			next, run.queue = taken, rest
 		case manager.renewDue(run):
 			next = item{renew: true}
 		default:

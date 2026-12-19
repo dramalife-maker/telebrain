@@ -200,10 +200,10 @@ func Test_Tasks_WorkerListsSteps(t *testing.T) {
 
 // Feature: worker 事件
 //
-//	Scenario: worker 的 blocked 與 progress 事件推給 PM 並改 worker 的狀態
+//	Scenario: worker 的 blocked 事件推給 PM；blocked 與 progress 都改 worker 的狀態，progress 不叫醒 PM
 //	  Given 一件任務的 worker
 //	  When 它推 blocked「缺權限」，再推 progress「繼續」
-//	  Then PM 收到含任務、blocked 與「缺權限」的事件 prompt；blocked 後 worker 是 blocked，progress 後回到 running
+//	  Then PM 收到含任務、blocked 與「缺權限」的事件 prompt；blocked 後 worker 是 blocked，progress 後回到 running；PM 沒收到「繼續」
 //
 // spectra-scenario: studios / Blocked worker reaches the PM
 // spectra-scenario: studios / Status follows events
@@ -230,13 +230,48 @@ func Test_Tasks_BlockedWorkerReachesThePM(t *testing.T) {
 	whileBlocked := h.session(worker.ID).Status
 	close(resume)
 	<-done
-	h.waitPrompt(pm, "繼續")
+	h.waitFor("the progress event", func() bool {
+		return slices.ContainsFunc(h.taskEvents(1), func(event studiodomain.Event) bool { return event.Summary == "繼續" })
+	})
 
+	if promptsWith(pm, "繼續") != 0 {
+		t.Errorf("PM prompts %q", pm.promptTexts())
+	}
 	if !strings.Contains(prompt, "[工作室事件]") || !strings.Contains(prompt, "#1「TODO」") || !strings.Contains(prompt, "blocked") {
 		t.Fatalf("PM prompt %q", prompt)
 	}
 	if whileBlocked != studiodomain.SessionBlocked || h.session(worker.ID).Status != studiodomain.SessionRunning {
 		t.Errorf("worker while blocked %q, after progress %q", whileBlocked, h.session(worker.ID).Status)
+	}
+}
+
+// Feature: worker 事件
+//
+//	Scenario: progress 不叫醒 PM，等下一個要 PM 處理的事件一起送出
+//	  Given 一件任務的 worker
+//	  When 它推 progress「讀完一半」、progress「快好了」，再交 done「整理完了」並結束回合
+//	  Then PM 只有一個 prompt 含「讀完一半」，同一個 prompt 依序含「讀完一半」「快好了」「整理完了」
+//
+// spectra-scenario: studios / Progress waits for the next PM turn
+func Test_Tasks_ProgressWaitsForTheNextPMTurn(t *testing.T) {
+	h := newHarness(t)
+	h.useScripts(openTask(h, "開任務", `{"task":"整理 TODO","title":"TODO"}`, &answers{}), func(session *fakeSession, _ context.Context, prompt string) error {
+		if strings.HasPrefix(prompt, "整理 TODO") {
+			h.call(session, "studio_event", `{"kind":"progress","summary":"讀完一半"}`)
+			h.call(session, "studio_event", `{"kind":"progress","summary":"快好了"}`)
+			h.call(session, "studio_event", `{"kind":"done","summary":"整理完了"}`)
+		}
+		return nil
+	}, nil)
+	created := h.newStudio("整理")
+
+	h.say(created.ID, "開任務")
+	pm := h.waitRole(rolePM, 1)
+	prompt := h.waitPrompt(pm, "整理完了")
+
+	half, almost, finished := strings.Index(prompt, "讀完一半"), strings.Index(prompt, "快好了"), strings.Index(prompt, "整理完了")
+	if promptsWith(pm, "讀完一半") != 1 || promptsWith(pm, "快好了") != 1 || half < 0 || almost < half || finished < almost {
+		t.Errorf("PM prompts %q", pm.promptTexts())
 	}
 }
 
