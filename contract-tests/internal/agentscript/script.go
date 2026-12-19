@@ -32,6 +32,8 @@ type Script struct {
 	ResumeFail string `json:"resume_fail,omitempty"`
 	// Initialize changes how initialize is answered: InitializeError or InitializeSilent; empty answers normally.
 	Initialize string `json:"initialize,omitempty"`
+	// SessionNewDelayMs holds back every session/new, its log entry and its answer, for this many milliseconds.
+	SessionNewDelayMs int `json:"session_new_delay_ms,omitempty"`
 }
 
 // Values of Script.Initialize.

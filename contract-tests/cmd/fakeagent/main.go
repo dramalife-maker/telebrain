@@ -164,6 +164,8 @@ func (agent *fakeAgent) dispatch(request rpcRequest) {
 			MCPServers []mcpServer `json:"mcpServers"`
 		}
 		_ = json.Unmarshal(request.Params, &params)
+		script, _ := agent.readScript()
+		time.Sleep(time.Duration(script.SessionNewDelayMs) * time.Millisecond)
 		session := agent.openSession("", params.Cwd, params.MCPServers)
 		agent.reply(request.ID, map[string]any{"sessionId": session.id})
 	case "session/resume", "session/load":

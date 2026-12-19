@@ -214,7 +214,8 @@ func Test_Studios_ProviderAndProjectsDecideWhatRuns(t *testing.T) {
 func Test_Studios_StopCancelsTheTaskAndRecordsIt(t *testing.T) {
 	verifies(t, "studios", "Stop a task with a sub-worker")
 	ctx, inst := startWith(t, harness.Options{AgentNames: []string{studioTestAgent}})
-	inst.Agent.SetScript(t, harness.Script{Rules: []harness.Rule{
+	// a slow session/new keeps the worker running in the list while its session is not open yet
+	inst.Agent.SetScript(t, harness.Script{SessionNewDelayMs: 3000, Rules: []harness.Rule{
 		{Match: workerTaskMark, Actions: []harness.Action{{DelayMs: 120000}, {Reply: "worker 做完了"}}},
 		{Match: ownerTaskMark, Actions: []harness.Action{
 			{Call: &harness.Call{Tool: "studio_task_new", Args: map[string]any{"task": workerTaskMark + " 慢慢做"}}},
