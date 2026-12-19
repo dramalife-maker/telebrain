@@ -633,3 +633,104 @@ func Test_StudioRepository_Events(t *testing.T) {
 		t.Fatalf("progress %+v %v, answered %+v %v, orphan %v, other %v, session %+v, events %+v", progress, err, answered, answeredErr, orphanErr, otherErr, session, events)
 	}
 }
+
+// Feature: worker 輸出
+//
+//	Scenario: 一批輸出在一個交易寫入，空白不存；PM 沒有任務的 session 寫不進去；每件任務只留最新 2000 行；讀輸出只讀這件任務的
+//	  Given 兩件任務，第一件有 worker 與子 worker
+//	  When 一批寫入 worker、子 worker、空白與第二件任務各一行；寫 PM 的一行；第一件再寫 2005 行
+//	  Then 批次存了三行並回傳編號；PM 那行被拒且整批沒寫；第一件只剩最新 2000 行，第二件那行還在
+//
+// spectra-scenario: studios / Worker output is shown live and kept for 7 days
+func Test_StudioRepository_AppendLogs(t *testing.T) {
+	ctx, repository := newStudioRepository(t)
+	pmRow, started := repository.mustRunningTask(ctx, t, "一", "整理 TODO")
+	child := repository.mustOpen(ctx, t, sub(started))
+	repository.mustTask(ctx, t, started.Task.StudioID, pmRow.ID, "第二件")
+	second := repository.mustStart(ctx, t, started.Task.StudioID)
+	line := func(sessionID int64, body string) studio.LogEntry {
+		return studio.LogEntry{SessionID: sessionID, Kind: studio.LogText, Body: body, CreatedAt: studioNow}
+	}
+
+	stored, err := repository.AppendLogs(ctx, []studio.LogEntry{line(started.Worker.ID, "一"), line(child.ID, "二"), line(started.Worker.ID, " "), line(second.Worker.ID, "三")})
+	_, refused := repository.AppendLogs(ctx, []studio.LogEntry{line(started.Worker.ID, "四"), line(pmRow.ID, "PM 的話")})
+	first, _ := repository.Logs(ctx, started.Task.ID, 0, studio.LogPage)
+	if err != nil || len(stored) != 3 || stored[0].ID == 0 || stored[2].ID <= stored[1].ID || !errors.Is(refused, studio.ErrNotFound) || len(first) != 2 || !first[1].Sub {
+		t.Fatalf("stored %+v %v, refused %v, first task %+v", stored, err, refused, first)
+	}
+
+	var many []studio.LogEntry
+	for index := range 2005 {
+		many = append(many, line(started.Worker.ID, "行 "+strings.Repeat("x", index%3+1)))
+	}
+	if _, err := repository.AppendLogs(ctx, many); err != nil {
+		t.Fatal(err)
+	}
+	var kept, oldest, others int64
+	repository.db.WithContext(ctx).Raw(`SELECT count(*) FROM studio_logs WHERE task_id = ?`, started.Task.ID).Scan(&kept)
+	repository.db.WithContext(ctx).Raw(`SELECT min(id) FROM studio_logs WHERE task_id = ?`, started.Task.ID).Scan(&oldest)
+	repository.db.WithContext(ctx).Raw(`SELECT count(*) FROM studio_logs WHERE task_id = ?`, second.Task.ID).Scan(&others)
+	if kept != studio.MaxLogLines || oldest <= stored[2].ID || others != 1 {
+		t.Fatalf("kept %d, oldest %d (last of the first batch %d), lines of the second task %d", kept, oldest, stored[2].ID, others)
+	}
+}
+
+// Feature: 暫停工作室
+//
+//	Scenario: 暫停的工作室不開排隊中的任務，繼續後照順序開；不存在的工作室與未知狀態被拒
+//	  Given 一個有 PM 與一件排隊任務的工作室
+//	  When 暫停後開下一件、繼續後再開下一件；對不存在的工作室暫停；用未知狀態
+//	  Then 暫停時沒有開、狀態是 paused；繼續後開了那一件；不存在 ErrNotFound；未知狀態錯誤
+//
+// spectra-scenario: studios / Paused studio starts no task
+func Test_StudioRepository_SetStudioStatus_PausedStudioStartsNothing(t *testing.T) {
+	ctx, repository := newStudioRepository(t)
+	row := repository.mustStudio(ctx, t, "一")
+	opened := repository.mustOpen(ctx, t, pm(row.ID))
+	queued := repository.mustTask(ctx, t, row.ID, opened.ID, "整理 TODO")
+
+	paused, err := repository.SetStudioStatus(ctx, row.ID, studio.StatusPaused, studioNow)
+	_, startedWhilePaused, startErr := repository.StartNext(ctx, row.ID, studio.DefaultLimits, studioNow)
+	resumed, resumeErr := repository.SetStudioStatus(ctx, row.ID, studio.StatusActive, studioNow)
+	started := repository.mustStart(ctx, t, row.ID)
+	_, missing := repository.SetStudioStatus(ctx, 99, studio.StatusPaused, studioNow)
+	_, unknown := repository.SetStudioStatus(ctx, row.ID, studio.Status("archived"), studioNow)
+
+	if err != nil || paused.Status != studio.StatusPaused || startErr != nil || startedWhilePaused || resumeErr != nil || resumed.Status != studio.StatusActive ||
+		started.Task.ID != queued.ID || !errors.Is(missing, studio.ErrNotFound) || unknown == nil {
+		t.Fatalf("paused %+v %v, started while paused %v %v, resumed %+v %v, started %+v, missing %v, unknown %v",
+			paused, err, startedWhilePaused, startErr, resumed, resumeErr, started.Task, missing, unknown)
+	}
+}
+
+// Feature: 工作室查詢
+//
+//	Scenario: 讀進行中與等你的任務（重啟時也用這個查詢）、讀一件任務的輸出都走索引，不掃整張表
+//	  Given 遷移後的資料庫
+//	  When 看這兩個查詢的 EXPLAIN QUERY PLAN
+//	  Then 都用到索引
+//
+// spectra-scenario: studios / Restart ends running studio sessions
+func Test_StudioRepository_OpenTaskQueriesUseIndexes(t *testing.T) {
+	ctx, repository := newStudioRepository(t)
+	plan := func(statement string, arguments ...any) string {
+		var rows []struct{ Detail string }
+		if err := repository.db.WithContext(ctx).Raw("EXPLAIN QUERY PLAN "+statement, arguments...).Scan(&rows).Error; err != nil {
+			t.Fatal(err)
+		}
+		details := make([]string, 0, len(rows))
+		for _, row := range rows {
+			details = append(details, row.Detail)
+		}
+		return strings.Join(details, "; ")
+	}
+	for statement, index := range map[string]string{
+		`SELECT ` + taskColumns + ` FROM studio_tasks WHERE status IN ('running','needs_you') ORDER BY id`: "idx_studio_tasks_open",
+		`SELECT l.id, coalesce(p.role = 'worker', 0) FROM studio_logs l JOIN studio_sessions s ON s.id = l.session_id LEFT JOIN studio_sessions p ON p.id = s.parent_id
+			WHERE l.task_id = 1 AND l.id > 0 ORDER BY l.id LIMIT 200`: "idx_studio_logs_task",
+	} {
+		if got := plan(statement); !strings.Contains(got, index) {
+			t.Errorf("plan of %q is %q, want %s", statement, got, index)
+		}
+	}
+}

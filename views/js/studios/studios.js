@@ -300,6 +300,46 @@ function renderStudioHead() {
   const pill = el('studio-need-pill');
   pill.hidden = !(row.needs_you > 0);
   pill.textContent = `${row.needs_you} 件需要你`;
+  const paused = row.status === 'paused';
+  el('studio-paused-pill').hidden = !paused;
+  el('studio-paused-note').hidden = !paused;
+  el('studio-pause-label').textContent = paused ? '繼續' : '暫停工作室';
+  el('studio-pause').querySelector('use').setAttribute('href', paused ? '#i-play' : '#i-pause');
+}
+
+// ── 暫停 ──
+
+function toggleStudioMenu() {
+  const menu = el('studio-menu');
+  const open = menu.hidden;
+  menu.hidden = !open;
+  el('studio-menu-open').setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (open) el('studio-pause').focus();
+}
+
+function closeStudioMenu() {
+  const menu = el('studio-menu');
+  if (!menu || menu.hidden) return;
+  menu.hidden = true;
+  el('studio-menu-open').setAttribute('aria-expanded', 'false');
+}
+
+// toggleStudioPause 暫停或繼續目前的工作室；暫停時訊息照收、排著，繼續後從排隊處接著做。
+async function toggleStudioPause() {
+  const row = selectedStudioRow();
+  closeStudioMenu();
+  if (!row) return;
+  const paused = row.status === 'paused';
+  try {
+    const body = await studioRequestJSON(`/api/studios/${row.id}/${paused ? 'resume' : 'pause'}`, { method: 'POST' });
+    if (body.studio) Object.assign(row, body.studio);
+    renderStudioHead();
+    showBanner('info', paused ? '工作室繼續了，排著的訊息和任務會接著做。' : '工作室已暫停，正在跑的 worker 會做完手上這一輪。');
+  } catch (err) {
+    showBanner('error', `${paused ? '繼續' : '暫停'}失敗：${err.message}`);
+  }
+  el('studio-menu-open').focus();
+  await refreshStudios().catch(err => toolLoadFailure('studios', err));
 }
 
 // ── 對話 ──
@@ -748,10 +788,18 @@ async function loadStudioTaskLog(id) {
       }
       if (entries.length < STUDIO_LOG_PAGE) break;
     }
-    el('studio-task-log-empty').hidden = studioTaskLog.length > 0;
+    renderStudioTaskLogEmpty();
   } finally {
     studioTaskLogLoading = false;
   }
+}
+
+// 輸出只保留 7 天：已結束的任務沒有輸出時，說明是被清掉或本來就沒有。
+function renderStudioTaskLogEmpty() {
+  const empty = el('studio-task-log-empty');
+  empty.hidden = studioTaskLog.length > 0;
+  const ended = !!(studioTaskDetail && studioTaskDetail.task.ended_at);
+  empty.textContent = ended ? '沒有保留的輸出：worker 輸出只保留 7 天。' : '還沒有輸出。';
 }
 
 function studioLogItem(entry) {
@@ -812,7 +860,7 @@ function renderStudioTaskPage() {
   renderStudioTaskResult(data.result);
   renderStudioTaskSteps(task);
   renderStudioTaskEvents(data.events || []);
-  el('studio-task-log-empty').hidden = studioTaskLog.length > 0;
+  renderStudioTaskLogEmpty();
 
   const open = task.status === 'running' || task.status === 'needs_you';
   const input = el('studio-task-message');
@@ -1150,6 +1198,13 @@ el('studios-collapse').addEventListener('click', toggleStudioListCollapsed);
 el('studio-new-open').addEventListener('click', () => openStudioForm(null));
 el('studio-edit').addEventListener('click', () => { const row = selectedStudioRow(); if (row) openStudioForm(row); });
 el('studio-need-pill').addEventListener('click', openFirstNeedsYouTask);
+el('studio-menu-open').addEventListener('click', toggleStudioMenu);
+el('studio-pause').addEventListener('click', toggleStudioPause);
+el('studio-menu').addEventListener('keydown', event => {
+  if (event.key !== 'Escape') return;
+  closeStudioMenu();
+  el('studio-menu-open').focus();
+});
 el('studio-panel-toggle').addEventListener('click', () => setStudioPanelOpen(!studioPanelOpen));
 el('studio-panel-close').addEventListener('click', () => setStudioPanelOpen(false));
 el('studio-older').addEventListener('click', loadOlderStudioMessages);
@@ -1174,6 +1229,8 @@ el('studio-restart-pm').addEventListener('click', confirmRestartStudioPm);
 el('studio-form-overlay').addEventListener('click', event => { if (event.target === event.currentTarget) closeStudioForm(); });
 el('studio-form-overlay').addEventListener('keydown', event => { if (event.key === 'Escape') closeStudioForm(); });
 document.addEventListener('click', event => {
+  const studioMenu = el('studio-menu');
+  if (!studioMenu.hidden && !studioMenu.contains(event.target) && !el('studio-menu-open').contains(event.target)) closeStudioMenu();
   const menu = el('studio-task-menu');
   if (!menu.hidden && !menu.contains(event.target) && !el('studio-task-menu-open').contains(event.target)) closeStudioTaskMenu();
 });

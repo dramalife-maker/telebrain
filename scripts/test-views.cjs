@@ -152,6 +152,11 @@ function studiosServer({ studios = [], messages = {}, tasks = [], details = {}, 
         }
         if (action === 'messages' && method === 'POST') return answer({ ok: true, message: shown(addMessage(id, 'owner', body.body)) });
         if (action === 'restart-pm') return answer({ ok: true, stopped: true });
+        if (action === 'pause' || action === 'resume') {
+          const changed = { ...row, status: action === 'pause' ? 'paused' : 'active' };
+          state.studios = state.studios.map(entry => entry.id === id ? changed : entry);
+          return answer({ ok: true, studio: changed });
+        }
         if (action === 'tasks') return answer({ tasks: state.tasks.filter(task => task.studio_id === id) });
         return answer({ ok: false, error: 'not found' }, 404);
       }
@@ -201,7 +206,7 @@ const studioProjectsFixture = [
   { id: 1, name: 'telebrain', path: 'C:\\\\telebrain', aliases: [], writable: true, enabled: true, description: '' },
   { id: 2, name: 'docs', path: 'C:\\\\docs', aliases: [], writable: false, enabled: true, description: '' },
 ];
-const studioRow = (id, name, extra = {}) => ({ id, name, purpose: '整理專案 TODO', provider_id: 1, project_ids: [], pm_model: 'opus', pm_effort: 'high', state: 'idle', pm_status: 'idle', running_sessions: 0, needs_you: 0, created_at: '2026-12-18T09:00:00+08:00', ...extra });
+const studioRow = (id, name, extra = {}) => ({ id, name, purpose: '整理專案 TODO', provider_id: 1, project_ids: [], pm_model: 'opus', pm_effort: 'high', state: 'idle', pm_status: 'idle', running_sessions: 0, needs_you: 0, status: 'active', created_at: '2026-12-18T09:00:00+08:00', ...extra });
 const studioTask = (id, title, status, extra = {}) => ({
   id, studio_id: 1, title, task: `請${title}，完成後回報`, model: 'opus', effort: 'high', status, summary: '', steps: [], question: '', options: [], answer: '',
   created_at: '2026-12-18T09:30:00+08:00', started_at: status === 'queued' ? null : '2026-12-18T09:31:00+08:00', ended_at: ['done', 'failed', 'stopped'].includes(status) ? '2026-12-18T09:55:00+08:00' : null, ...extra,
@@ -7992,6 +7997,113 @@ async function check(name, body) {
       await page.locator('#confirm-settings-apply').click();
       await page.locator('#studio-tasks-empty').waitFor();
       assert.deepEqual([server.calls[2][0], server.calls[2][1]], ['DELETE', '/api/studio-tasks/2']);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: studios / Pausing a studio keeps what waits
+    // spectra-scenario: studios / Resuming a studio continues in order
+    await check('studios tool: the … menu pauses and resumes a studio, shows 已暫停, keeps the input usable and works from the keyboard', async () => {
+      const server = studiosServer({ studios: [studioRow(1, '整理'), studioRow(2, '研究', { status: 'paused' })] });
+      const { context, page, errors } = await fixture(browser);
+      await server.routes(context);
+      await page.goto('http://telebrain.test/?view=studios&section=W-1');
+      await page.locator('#studio-title').filter({ hasText: '整理' }).waitFor();
+      assert.equal(await page.locator('#studio-paused-pill').isVisible(), false);
+      assert.equal(await page.locator('#studio-paused-note').isVisible(), false);
+      assert.equal(await page.locator('#studio-menu').isVisible(), false);
+
+      await page.locator('#studio-menu-open').focus();
+      await page.keyboard.press('Enter');
+      await page.locator('#studio-menu').waitFor();
+      assert.equal(await page.locator('#studio-menu-open').getAttribute('aria-expanded'), 'true');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'studio-pause', 'opening the menu focuses its item');
+      assert.equal(await page.locator('#studio-pause').textContent(), '暫停工作室');
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('#studio-menu').isVisible(), false);
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'studio-menu-open', 'Escape returns to the menu button');
+
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('Enter');
+      await page.locator('#studio-paused-pill').waitFor();
+      assert.deepEqual([server.calls.at(-1)[0], server.calls.at(-1)[1]], ['POST', '/api/studios/1/pause']);
+      assert.equal(await page.locator('#studio-paused-pill').textContent(), '已暫停');
+      assert.equal(await page.locator('#studio-paused-note').textContent(), '已暫停：不開新任務、不叫醒 PM，訊息先排著。按「繼續」接著做。');
+      assert.equal(await page.locator('#studio-message').isDisabled(), false, 'messages can still be sent while paused');
+      assert.equal(await page.locator('#studio-send').isDisabled(), false);
+      await page.locator('#studio-message').fill('先記著');
+      await page.locator('#studio-send').click();
+      await expectCall(() => server.calls.some(call => call[1] === '/api/studios/1/messages'));
+
+      await page.locator('#studio-menu-open').click();
+      assert.equal(await page.locator('#studio-pause').textContent(), '繼續');
+      await page.locator('#studio-pause').click();
+      await page.locator('#studio-paused-pill').waitFor({ state: 'hidden' });
+      assert.deepEqual([server.calls.at(-1)[0], server.calls.at(-1)[1]], ['POST', '/api/studios/1/resume']);
+      assert.equal(await page.locator('#studio-paused-note').isVisible(), false);
+
+      await page.locator('#studios-items .studio-item', { hasText: '研究' }).click();
+      await page.locator('#studio-title').filter({ hasText: '研究' }).waitFor();
+      await page.locator('#studio-paused-pill').waitFor();
+      server.studios = server.studios.map(row => row.id === 2 ? { ...row, status: 'active' } : row);
+      await page.evaluate(() => window.__tbEventSource._emit('studios', '{}'));
+      await page.locator('#studio-paused-pill').waitFor({ state: 'hidden' });
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: studios / Output appears while the worker runs
+    await check('studios tool: the task page says worker output is kept for 7 days, and an ended task without output says why it is empty', async () => {
+      const server = studiosServer({
+        studios: [studioRow(1, '整理')],
+        tasks: [studioTask(1, '整理 TODO', 'running'), studioTask(2, '上個月的任務', 'done')],
+      });
+      const { context, page, errors } = await fixture(browser);
+      await server.routes(context);
+      await page.goto('http://telebrain.test/?view=studios&section=W-1');
+      await page.locator('#studio-panel-toggle').click();
+      await page.locator('#studio-task-groups [data-task="1"]').click();
+      await page.locator('#studio-task-log-empty').filter({ hasText: '還沒有輸出。' }).waitFor();
+      assert.equal(await page.locator('#studio-task-log-keep').textContent(), 'worker 輸出只保留 7 天，過了就清掉。');
+      await page.locator('#studio-task-back').click();
+      await page.locator('#studio-task-groups [data-group="done"] .studio-fold').click();
+      await page.locator('#studio-task-groups [data-task="2"]').click();
+      await page.locator('#studio-task-log-empty').filter({ hasText: '沒有保留的輸出：worker 輸出只保留 7 天。' }).waitFor();
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: studios / Studios tool in the control panel
+    await check('studios tool: the version label never covers the PM send button or the task input at 1440 and 390', async () => {
+      const server = studiosServer({ studios: [studioRow(1, '整理')], tasks: [studioTask(1, '整理 TODO', 'running')], details: { 1: { worker_running: true } } });
+      const { context, page, errors } = await fixture(browser);
+      await server.routes(context);
+      await page.goto('http://telebrain.test/?view=studios&section=W-1');
+      await page.locator('#runtime-info').waitFor();
+      const apart = async (a, b, what) => {
+        const first = await page.locator(a).boundingBox();
+        const second = await page.locator(b).boundingBox();
+        assert(first && second, `${what}: both are shown`);
+        const overlap = first.x < second.x + second.width && second.x < first.x + first.width && first.y < second.y + second.height && second.y < first.y + first.height;
+        assert(!overlap, `${what}: ${a} overlaps ${b}`);
+      };
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        await settleLayout(page);
+        await apart('#runtime-info', '#studio-send', `PM input at ${width}`);
+        await apart('#runtime-info', '#studio-message', `PM input at ${width}`);
+      }
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.locator('#studio-panel-toggle').click();
+      await page.locator('#studio-task-groups [data-task="1"]').click();
+      await page.locator('#studio-task-stop').waitFor();
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        await settleLayout(page);
+        await apart('#runtime-info', '#studio-task-send', `task input at ${width}`);
+        await apart('#runtime-info', '#studio-task-stop', `task input at ${width}`);
+      }
+      await page.locator('#studio-task-send').click({ trial: true });
       assert.deepEqual(errors, []);
       await context.close();
     });

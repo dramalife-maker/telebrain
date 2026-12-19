@@ -279,6 +279,8 @@ func (console *Console) Register(app *fiber.App) {
 			studios.Get("/:id/messages", handler.ResponseHandler(console.extras.Studios.Messages))
 			studios.Post("/:id/messages", handler.BodyHandler(console.extras.Studios.Say, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 			studios.Post("/:id/restart-pm", handler.ResponseHandler(console.extras.Studios.RestartPM))
+			studios.Post("/:id/pause", handler.ResponseHandler(console.extras.Studios.Pause))
+			studios.Post("/:id/resume", handler.ResponseHandler(console.extras.Studios.Resume))
 			studios.Get("/:id/tasks", handler.ResponseHandler(console.extras.Studios.Tasks))
 		}
 		studioTasks := api.Group("/studio-tasks", middleware.RequireRunning(console.runtime, studiosUnavailableMessage))

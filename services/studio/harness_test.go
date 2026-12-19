@@ -54,6 +54,27 @@ func (c *clock) Advance(duration time.Duration) {
 	c.now = c.now.Add(duration)
 }
 
+// blockOpen makes the n-th Open wait until release is closed; entered is closed when it starts waiting.
+func (backend *fakeBackend) blockOpen(n int) (entered, release chan struct{}) {
+	entered, release = make(chan struct{}), make(chan struct{})
+	backend.mutex.Lock()
+	defer backend.mutex.Unlock()
+	backend.beforeOpen = func(current int) {
+		if current == n {
+			close(entered)
+			<-release
+		}
+	}
+	return entered, release
+}
+
+// setOpenErr makes every later Open fail with err; nil lets them open again.
+func (backend *fakeBackend) setOpenErr(err error) {
+	backend.mutex.Lock()
+	defer backend.mutex.Unlock()
+	backend.openErr = err
+}
+
 // fakeSession is an agent session whose turns the test scripts.
 type fakeSession struct {
 	id      string
@@ -178,9 +199,19 @@ type fakeBackend struct {
 	script   func(session *fakeSession, ctx context.Context, prompt string) error
 	openErr  error
 	opened   chan *fakeSession
+	// beforeOpen, when set, runs before the n-th Open, 1-based, outside the lock; it may block.
+	beforeOpen func(n int)
+	opens      atomic.Int64
 }
 
 func (backend *fakeBackend) Open(_ context.Context, options agent.OpenOptions) (agent.Session, error) {
+	n := int(backend.opens.Add(1))
+	backend.mutex.Lock()
+	before := backend.beforeOpen
+	backend.mutex.Unlock()
+	if before != nil {
+		before(n)
+	}
 	backend.mutex.Lock()
 	defer backend.mutex.Unlock()
 	if backend.openErr != nil {

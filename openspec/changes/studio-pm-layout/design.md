@@ -121,7 +121,11 @@ Non-Goals：見 proposal。
 - 回答 API 的 `option` 從 1 開始；服務層內部用 0 開始。
 - PM 開場 prompt 接在第一個排隊項目前面一起送出。
 - PM 的佇列放在工作室層級，PM 換新或重開時不會遺失。
-- PM 開不起來時，對話加一則系統訊息「PM 開不起來：…」，佇列清空。
+- PM 開不起來時，對話加一則系統訊息「PM 開不起來：…」，佇列清空；被丟掉的項目裡有完成通知或回報提醒的任務記為「欠回報」，下一個 PM 回合後提醒一次。舊 PM 還在結束中（`ErrPMRunning`）時每 200 ms 重試，最多 25 次。
+- 審查修正（2026-12-19）：session 在存進資料庫後、agent 開好前就登記在管理器裡，停止、刪除、逾時都找得到；開好時已被停的 agent 立刻關掉、不給 prompt。子 worker 登記時檢查父 worker 還在，逾時檢查也掃子 worker（父已結束就停）。給 worker 的話先確認 worker 還在、先放進它的佇列，再寫回答。問題未答時不能交 done，交了 done 不能再問。PM 回合被重開打斷時，那一項交給下一個 PM。
+- 資料庫（dev:dba 審查）：worker 輸出每 400 ms 或 50 行批次寫入；`studio_logs` 加 `task_id`，每件任務保留最新 2000 行；`studio_sessions.task_id`、`studio_events.task_id` 以 `(task_id, studio_id)` 複合外鍵指向 `studio_tasks(id, studio_id)`，`studio_sessions` 在本 migration 重建；進行中任務的查詢有部分索引。
+- 暫停工作室（擁有者 2026-12-19）：狀態存在 `studios.status`；暫停時佇列照收、PM 不跑回合也不換新、`StartNext` 不開任務；繼續時接著跑佇列與排隊的任務。
+- 放在不可信區塊外的任務標題與工作室名稱用 `untrusted.Sanitize` 處理。
 
 ## Risks / Trade-offs
 

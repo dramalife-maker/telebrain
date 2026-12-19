@@ -48,6 +48,13 @@ func (repo *PublishingRepository) UpdateStudio(ctx context.Context, id int64, ed
 	return result, err
 }
 
+// SetStudioStatus implements studio.Repository.
+func (repo *PublishingRepository) SetStudioStatus(ctx context.Context, id int64, status studio.Status, now time.Time) (studio.Studio, error) {
+	result, err := repo.Repository.SetStudioStatus(ctx, id, status, now)
+	repo.after(err, true)
+	return result, err
+}
+
 // OpenSession implements studio.Repository.
 func (repo *PublishingRepository) OpenSession(ctx context.Context, session studio.NewSession, now time.Time) (studio.Session, error) {
 	result, err := repo.Repository.OpenSession(ctx, session, now)
@@ -129,6 +136,13 @@ func (repo *PublishingRepository) AppendMessage(ctx context.Context, message stu
 func (repo *PublishingRepository) AppendLog(ctx context.Context, entry studio.LogEntry) (studio.LogEntry, error) {
 	result, err := repo.Repository.AppendLog(ctx, entry)
 	repo.after(err, result.ID != 0)
+	return result, err
+}
+
+// AppendLogs implements studio.Repository.
+func (repo *PublishingRepository) AppendLogs(ctx context.Context, entries []studio.LogEntry) ([]studio.LogEntry, error) {
+	result, err := repo.Repository.AppendLogs(ctx, entries)
+	repo.after(err, len(result) > 0)
 	return result, err
 }
 

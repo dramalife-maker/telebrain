@@ -16,6 +16,8 @@ const (
 	MaxPMQuestionChars  = 500
 	MaxQuotedOwner      = 3
 	MaxLogChars         = 4000
+	// MaxLogLines is how many output lines a task keeps; older lines are dropped.
+	MaxLogLines = 2000
 	logCutMark          = "…（截斷）"
 	// MessagePage is how many messages one read returns, LogPage how many log lines.
 	MessagePage = 50

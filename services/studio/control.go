@@ -26,6 +26,10 @@ func (manager *Manager) Answer(ctx context.Context, taskID int64, choice int) (s
 		return studio.Task{}, studio.ErrChoice
 	}
 	label := task.Options[choice].Label
+	worker := manager.workerOf(taskID)
+	if worker == nil || !manager.push(worker, studio.AnswerPrompt(label)) {
+		return studio.Task{}, studio.ErrWorkerEnded
+	}
 	answered, err := manager.deps.Repo.Answer(ctx, taskID, &choice, oneLine("擁有者選了「"+label+"」", studio.MaxSummaryChars), manager.now())
 	if err != nil {
 		return studio.Task{}, err
@@ -34,9 +38,6 @@ func (manager *Manager) Answer(ctx context.Context, taskID int64, choice int) (s
 		StudioID: task.StudioID, Role: studio.MessageOwner, Body: label, TaskIDs: []int64{task.ID}, CreatedAt: manager.now(),
 	}); err != nil {
 		slog.WarnContext(ctx, "could not add the answer to the studio conversation", "task", taskID, "error", err)
-	}
-	if worker := manager.workerOf(taskID); worker != nil {
-		manager.push(worker, studio.AnswerPrompt(label))
 	}
 	manager.enqueue(task.StudioID, item{text: studio.AnsweredNotice(answered, label)})
 	return answered, nil
@@ -58,8 +59,7 @@ func (manager *Manager) OwnerToTask(ctx context.Context, taskID int64, text stri
 	if err != nil {
 		return studio.Task{}, err
 	}
-	worker := manager.workerOf(taskID)
-	updated, err := manager.toWorker(ctx, task, studio.OwnerToWorkerPrompt(message), "擁有者在任務頁回答")
+	updated, worker, err := manager.toWorker(ctx, task, studio.OwnerToWorkerPrompt(message), "擁有者在任務頁回答")
 	if err != nil {
 		return studio.Task{}, err
 	}
@@ -156,26 +156,69 @@ func (manager *Manager) stopSessions(ctx context.Context, task studio.Task, reas
 }
 
 // CheckTimeouts stops each worker whose clock, without the waits for the owner, reached studio.WorkerTimeout, with its
-// sub-workers; its task fails and the PM is told.
+// sub-workers; its task fails and the PM is told. A sub-worker has the deadline of its task and is stopped as well when
+// its parent has ended.
 func (manager *Manager) CheckTimeouts(ctx context.Context) {
 	manager.mutex.Lock()
-	var workers []*live
+	var workers, subs, orphans []*live
 	for _, session := range manager.sessions {
-		if session.kind == kindWorker && !session.ended {
+		switch {
+		case session.ended:
+		case session.kind == kindWorker:
 			workers = append(workers, session)
+		case session.kind == kindSub:
+			if parent := manager.sessions[*session.row.ParentID]; parent == nil || parent.ended {
+				orphans = append(orphans, session)
+			} else {
+				subs = append(subs, session)
+			}
 		}
 	}
 	manager.mutex.Unlock()
-	slices.SortFunc(workers, func(left, right *live) int { return int(left.row.ID - right.row.ID) })
+	byID := func(left, right *live) int { return int(left.row.ID - right.row.ID) }
+	slices.SortFunc(workers, byID)
+	slices.SortFunc(subs, byID)
+	slices.SortFunc(orphans, byID)
+	for _, orphan := range orphans {
+		manager.stopTree(orphan, "上層 worker 已結束")
+		manager.conclude(orphan, studio.SessionStopped, &studio.Event{Kind: studio.EventStopped, Summary: "上層 worker 已結束"}, true)
+	}
 	now := manager.now()
-	for _, worker := range workers {
-		task, err := manager.deps.Repo.Task(ctx, worker.taskID())
+	for _, session := range append(workers, subs...) {
+		if manager.isEnded(session) {
+			continue
+		}
+		task, err := manager.deps.Repo.Task(ctx, session.taskID())
 		if err != nil {
-			slog.WarnContext(ctx, "could not read the task of a studio worker", "session", worker.row.ID, "error", err)
+			slog.WarnContext(ctx, "could not read the task of a studio worker", "session", session.row.ID, "error", err)
 			continue
 		}
 		if task.WorkerClock(now) >= studio.WorkerTimeout {
-			manager.failSession(worker, "逾時", true)
+			manager.failSession(session, "逾時", true)
 		}
 	}
+}
+
+// SetPaused pauses or resumes a studio. A paused studio starts no task and wakes no PM; messages, new tasks and worker
+// events wait in order, and running workers finish the turn they are in. Resuming starts what waits.
+func (manager *Manager) SetPaused(ctx context.Context, studioID int64, paused bool) (studio.Studio, error) {
+	status := studio.StatusActive
+	if paused {
+		status = studio.StatusPaused
+	}
+	updated, err := manager.deps.Repo.SetStudioStatus(ctx, studioID, status, manager.now())
+	if err != nil {
+		return studio.Studio{}, err
+	}
+	manager.mutex.Lock()
+	run := manager.runOf(studioID)
+	run.paused = paused
+	if !paused {
+		manager.pumpLocked(run)
+	}
+	manager.mutex.Unlock()
+	if !paused {
+		manager.startQueued(studioID)
+	}
+	return updated, nil
 }

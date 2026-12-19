@@ -3934,6 +3934,7 @@ button.studio-need-pill:hover { background: var(--dirty-bg); filter: brightness(
 .studio-compose textarea { width: 100%; box-sizing: border-box; min-height: 44px; max-height: 40vh; padding: 4px 2px; border: 0; outline: none; resize: vertical; background: transparent; color: var(--text); font: inherit; }
 .studio-compose textarea:disabled { cursor: not-allowed; }
 .studio-compose-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+body:has(#runtime-info:not([hidden])) .studios-view .studio-compose { margin-bottom: 48px; }
 button.btn-icon.studio-send { width: 36px; height: 36px; min-width: 36px; background: var(--accent); color: #FFFFFF; }
 button.btn-icon.studio-send:hover { background: var(--accent-hover); color: #FFFFFF; }
 button.btn-icon.studio-send:disabled { opacity: 0.5; cursor: not-allowed; }
@@ -3969,6 +3970,11 @@ button.studio-fold[aria-expanded="true"] .icon { transform: rotate(90deg); }
 .studio-task-menu button { padding: 8px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font: inherit; text-align: left; }
 .studio-task-menu button:hover, .studio-task-menu button:focus-visible { background: var(--divider); }
 .studio-task-menu button.studio-menu-danger { color: var(--danger-text); }
+.studio-head-menu { position: relative; }
+.studio-head-menu .studio-task-menu { top: 40px; }
+.studio-task-menu button { display: flex; align-items: center; gap: 8px; }
+.studio-pill[data-status="paused"] { background: var(--dirty-bg); color: var(--dirty-text); }
+.studio-paused-note { margin-top: 4px; }
 .studio-task-heading { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; }
 .studio-task-heading h2 { flex: 1 1 0; min-width: 0; margin: 0; font-size: var(--font-column); line-height: 1.4; overflow-wrap: anywhere; }
 .studio-task-rename { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 8px; }

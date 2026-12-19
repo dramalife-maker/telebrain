@@ -23,6 +23,13 @@ import (
 // ErrNotRunning is a request made while the manager is not started: before it starts, restart handling is not done.
 var ErrNotRunning = studio.ErrNotRunning
 
+// errStoppedWhileOpening is a session that was stopped while its agent was opening: it ended already and its agent is
+// closed.
+var errStoppedWhileOpening = errors.New("the session was stopped while it opened")
+
+// errParentGone is a sub-worker whose parent worker ended before the sub-worker was registered.
+var errParentGone = errors.New("the parent worker has ended")
+
 // DefaultTick is how often a started manager checks the time limits, the PM renewals and the undelivered notices.
 const DefaultTick = 30 * time.Second
 
@@ -109,7 +116,8 @@ type live struct {
 	logs   *logBuffer
 	// opening is the opening prompt of a PM, sent with its first item.
 	opening string
-	// guarded by Manager.mutex
+	// guarded by Manager.mutex; starting is set while the agent opens, when agent is nil and the queue is not run.
+	starting    bool
 	queue       []string
 	pumping     bool
 	ended       bool
@@ -135,6 +143,7 @@ type Manager struct {
 	sessions  map[int64]*live
 	studios   map[int64]*studioRun
 	group     sync.WaitGroup
+	logWriter *logWriter
 }
 
 // NewManager creates a manager that is not started.
@@ -145,7 +154,9 @@ func NewManager(deps Dependencies, options Options) *Manager {
 	if options.Limits == (studio.Limits{}) {
 		options.Limits = studio.DefaultLimits
 	}
-	return &Manager{deps: deps, options: options, sessions: map[int64]*live{}, studios: map[int64]*studioRun{}}
+	manager := &Manager{deps: deps, options: options, sessions: map[int64]*live{}, studios: map[int64]*studioRun{}}
+	manager.logWriter = newLogWriter(manager)
+	return manager
 }
 
 func (manager *Manager) now() time.Time { return manager.deps.Now() }
@@ -162,7 +173,14 @@ func (manager *Manager) Start(parent context.Context) (stop func()) {
 	if err := manager.Recover(ctx); err != nil {
 		slog.ErrorContext(ctx, "studio sessions of the last run were not ended", "error", err)
 	}
+	studios, err := manager.deps.Repo.Studios(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "could not read which studios are paused", "error", err)
+	}
 	manager.mutex.Lock()
+	for _, config := range studios {
+		manager.runOf(config.ID).paused = config.Status == studio.StatusPaused
+	}
 	manager.accepting = true
 	manager.mutex.Unlock()
 	manager.startQueuedStudios(ctx)
@@ -179,6 +197,7 @@ func (manager *Manager) Start(parent context.Context) (stop func()) {
 		<-looping
 		manager.closeAll()
 		manager.group.Wait()
+		manager.logWriter.flush()
 	}
 }
 
@@ -295,8 +314,13 @@ func (manager *Manager) closeAll() {
 	for _, session := range all {
 		session.endRun()
 		session.cancel()
-		_ = session.agent.Cancel(closing)
-		_ = session.agent.Close(closing)
+		if session.logs != nil {
+			session.logs.flush()
+		}
+		if session.agent != nil {
+			_ = session.agent.Cancel(closing)
+			_ = session.agent.Close(closing)
+		}
 	}
 }
 
@@ -402,9 +426,10 @@ func (manager *Manager) abandon(row studio.Session, cause error) {
 	}
 }
 
-// open resolves the provider of the studio, makes its folder and opens the agent of a stored session; a failure ends the
-// stored session as failed.
-func (manager *Manager) open(row studio.Session, kind sessionKind) (*live, studio.Studio, string, error) {
+// open resolves the provider of the studio, makes its folder and opens the agent of a stored session with first as its
+// first prompt; a failure ends the stored session as failed. errStoppedWhileOpening is a session stopped meanwhile,
+// which has ended already.
+func (manager *Manager) open(row studio.Session, kind sessionKind, first string) (*live, studio.Studio, string, error) {
 	ctx := manager.store()
 	config, err := manager.deps.Repo.Studio(ctx, row.StudioID)
 	if err == nil {
@@ -413,18 +438,24 @@ func (manager *Manager) open(row studio.Session, kind sessionKind) (*live, studi
 			var folder string
 			if folder, err = manager.folder(row.StudioID); err == nil {
 				var session *live
-				if session, err = manager.launch(row, kind, config, folder, resolved); err == nil {
+				if session, err = manager.launch(row, kind, config, folder, resolved, first); err == nil {
 					return session, config, folder, nil
 				}
 			}
 		}
 	}
+	if errors.Is(err, errStoppedWhileOpening) {
+		return nil, studio.Studio{}, "", err
+	}
 	manager.abandon(row, err)
 	return nil, studio.Studio{}, "", err
 }
 
-// launch opens the agent session of a stored session with the token and the gate of its role and registers it.
-func (manager *Manager) launch(row studio.Session, kind sessionKind, config studio.Studio, folder string, resolved agent.Resolved) (*live, error) {
+// launch registers a stored session, then opens its agent with the token and the gate of its role. While the agent
+// opens the session can already be found, stopped and given prompts, which wait behind first; a session stopped
+// meanwhile closes the agent as soon as it is open and is errStoppedWhileOpening. A sub-worker whose parent has ended is
+// errParentGone.
+func (manager *Manager) launch(row studio.Session, kind sessionKind, config studio.Studio, folder string, resolved agent.Resolved, first string) (*live, error) {
 	work := manager.work()
 	ctx, cancel := context.WithCancel(work)
 	session := &live{row: row, kind: kind, studio: agent.StudioRef{ID: row.StudioID, Name: config.Name}, ctx: ctx, cancel: cancel}
@@ -459,20 +490,38 @@ func (manager *Manager) launch(row studio.Session, kind sessionKind, config stud
 		session.logs = newLogBuffer(manager, row.ID)
 		onEvent = session.logs.add
 	}
+	if err := manager.register(session, first); err != nil {
+		session.endRun()
+		cancel()
+		return nil, err
+	}
 	server := manager.options.MCPServer
 	server.Token = token
 	opened, err := resolved.Backend.Open(ctx, agent.OpenOptions{
 		Cwd: folder, Mode: agent.ModeAuto, Gate: manager.gate(tools, folder, config.ProjectIDs), AskBeforeEveryTool: agent.AsksBeforeEveryTool(resolved),
 		Model: optional(row.Model), Effort: optional(row.Effort), MCPServers: []agent.MCPServer{server}, OnEvent: onEvent,
 	})
-	if err != nil {
+	manager.mutex.Lock()
+	stopped := session.ended
+	if err != nil && !stopped {
+		manager.unregisterLocked(session)
+	}
+	if err != nil || stopped {
+		manager.mutex.Unlock()
 		session.endRun()
 		cancel()
+		if opened != nil && err == nil {
+			_ = opened.Cancel(context.Background())
+			_ = opened.Close(context.Background())
+		}
+		if stopped {
+			return nil, errStoppedWhileOpening
+		}
 		return nil, err
 	}
 	session.agent = opened
-	manager.mutex.Lock()
-	manager.sessions[row.ID] = session
+	session.starting = false
+	manager.startPumpLocked(session)
 	manager.mutex.Unlock()
 	if opened.ID() != "" {
 		if err := manager.deps.Repo.SetAgentSession(context.WithoutCancel(work), row.ID, opened.ID()); err != nil {
@@ -480,6 +529,52 @@ func (manager *Manager) launch(row studio.Session, kind sessionKind, config stud
 		}
 	}
 	return session, nil
+}
+
+// register makes a session found by the stops, the timeouts and the pushes before its agent opens, with first as its
+// first prompt; a PM becomes the PM of its studio. A sub-worker of a parent that has ended is errParentGone.
+func (manager *Manager) register(session *live, first string) error {
+	manager.mutex.Lock()
+	defer manager.mutex.Unlock()
+	if !manager.accepting {
+		return ErrNotRunning
+	}
+	if session.kind == kindSub {
+		parent := manager.sessions[*session.row.ParentID]
+		if parent == nil || parent.ended {
+			return errParentGone
+		}
+	}
+	session.starting = true
+	if first != "" {
+		session.queue = append(session.queue, first)
+	}
+	manager.sessions[session.row.ID] = session
+	if session.kind == kindPM {
+		manager.runOf(session.row.StudioID).pm = session
+	}
+	return nil
+}
+
+// unregisterLocked forgets a session that did not open; the caller holds the mutex.
+func (manager *Manager) unregisterLocked(session *live) {
+	session.ended = true
+	session.queue = nil
+	delete(manager.sessions, session.row.ID)
+	if run := manager.studios[session.row.StudioID]; run != nil && run.pm == session {
+		run.pm = nil
+	}
+}
+
+// startPumpLocked runs the queue of a worker or sub-worker that has prompts and is not running them; the caller holds
+// the mutex.
+func (manager *Manager) startPumpLocked(session *live) {
+	if session.kind == kindPM || session.ended || session.starting || session.pumping || len(session.queue) == 0 || !manager.accepting {
+		return
+	}
+	session.pumping = true
+	manager.group.Add(1)
+	go manager.pumpWorker(session)
 }
 
 // gate is the gate of a session offered tools: the one of a schedule, with the tools allowed and every other telebrain
@@ -569,7 +664,7 @@ func (manager *Manager) conclude(session *live, status studio.SessionStatus, eve
 	ctx := manager.store()
 	session.endRun()
 	session.cancel()
-	if abort {
+	if abort && session.agent != nil {
 		_ = session.agent.Cancel(ctx)
 	}
 	if session.logs != nil {
@@ -586,7 +681,9 @@ func (manager *Manager) conclude(session *live, status studio.SessionStatus, eve
 			slog.WarnContext(ctx, "could not end a studio session", "session", session.row.ID, "error", err)
 		}
 	}
-	_ = session.agent.Close(ctx)
+	if session.agent != nil {
+		_ = session.agent.Close(ctx)
+	}
 	return changed || err != nil
 }
 

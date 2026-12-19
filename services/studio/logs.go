@@ -1,7 +1,6 @@
 package studio
 
 import (
-	"log/slog"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -13,8 +12,8 @@ import (
 // flushRunes is the length of buffered text that is written as one output line.
 const flushRunes = 400
 
-// logBuffer collects the text a worker or sub-worker writes and stores it as output lines: at a tool call, at the end
-// of a turn and when flushRunes characters are buffered.
+// logBuffer collects the text a worker or sub-worker writes and hands it to the log writer as output lines: at a tool
+// call, at the end of a turn and when flushRunes characters are buffered.
 type logBuffer struct {
 	manager   *Manager
 	sessionID int64
@@ -36,10 +35,10 @@ func (buffer *logBuffer) add(event agent.Event) {
 		full := utf8.RuneCountInString(buffer.text.String()) >= flushRunes
 		buffer.mutex.Unlock()
 		if full {
-			buffer.flush()
+			buffer.take()
 		}
 	case agent.EventTool:
-		buffer.flush()
+		buffer.take()
 		title := strings.TrimSpace(event.ToolTitle)
 		if title == "" {
 			title = strings.TrimSpace(event.ToolKind)
@@ -48,8 +47,14 @@ func (buffer *logBuffer) add(event agent.Event) {
 	}
 }
 
-// flush stores the buffered text as one line.
+// flush hands the buffered text over as one line and returns once every queued line is stored.
 func (buffer *logBuffer) flush() {
+	buffer.take()
+	buffer.manager.logWriter.flush()
+}
+
+// take hands the buffered text over as one line.
+func (buffer *logBuffer) take() {
 	buffer.mutex.Lock()
 	text := buffer.text.String()
 	buffer.text.Reset()
@@ -62,9 +67,5 @@ func (buffer *logBuffer) write(kind studio.LogKind, body string) {
 	if body == "" {
 		return
 	}
-	if _, err := buffer.manager.deps.Repo.AppendLog(buffer.manager.store(), studio.LogEntry{
-		SessionID: buffer.sessionID, Kind: kind, Body: body, CreatedAt: buffer.manager.now(),
-	}); err != nil {
-		slog.Warn("could not keep a line of studio worker output", "session", buffer.sessionID, "error", err)
-	}
+	buffer.manager.logWriter.add(studio.LogEntry{SessionID: buffer.sessionID, Kind: kind, Body: body, CreatedAt: buffer.manager.now()})
 }

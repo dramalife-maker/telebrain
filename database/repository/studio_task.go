@@ -175,6 +175,10 @@ func (repository *StudioRepository) StartNext(ctx context.Context, studioID int6
 	var started studio.Started
 	found := false
 	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		paused, err := count(tx, `SELECT count(*) FROM studios WHERE id = ? AND status = 'paused'`, studioID)
+		if err != nil || paused > 0 {
+			return err
+		}
 		holding, err := count(tx, slotTasks, studioID)
 		if err != nil {
 			return err
@@ -572,25 +576,68 @@ func (repository *StudioRepository) OwnerMessages(ctx context.Context, studioID 
 
 // AppendLog implements studio.Repository.
 func (repository *StudioRepository) AppendLog(ctx context.Context, entry studio.LogEntry) (studio.LogEntry, error) {
-	entry.Body = studio.CutLog(entry.Body)
-	if entry.Body == "" {
-		return entry, nil
+	stored, err := repository.AppendLogs(ctx, []studio.LogEntry{entry})
+	if err != nil || len(stored) == 0 {
+		entry.Body = studio.CutLog(entry.Body)
+		return entry, err
 	}
-	if entry.Kind != studio.LogText && entry.Kind != studio.LogTool && entry.Kind != studio.LogOwner {
-		return studio.LogEntry{}, fmt.Errorf("store a studio log line: unknown kind %q", entry.Kind)
-	}
-	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) (err error) {
-		if err := tx.Exec(`INSERT INTO studio_logs (session_id, kind, body, created_at) VALUES (?, ?, ?, ?)`,
-			entry.SessionID, string(entry.Kind), entry.Body, stamp(entry.CreatedAt)).Error; err != nil {
-			return translateForeignKey(fmt.Errorf("store a studio log line: %w", err), studio.ErrNotFound)
+	return stored[0], nil
+}
+
+// AppendLogs implements studio.Repository.
+func (repository *StudioRepository) AppendLogs(ctx context.Context, entries []studio.LogEntry) ([]studio.LogEntry, error) {
+	kept := make([]studio.LogEntry, 0, len(entries))
+	for _, entry := range entries {
+		entry.Body = studio.CutLog(entry.Body)
+		if entry.Body == "" {
+			continue
 		}
-		entry.ID, err = lastInsertID(tx)
-		return err
+		if entry.Kind != studio.LogText && entry.Kind != studio.LogTool && entry.Kind != studio.LogOwner {
+			return nil, fmt.Errorf("store a studio log line: unknown kind %q", entry.Kind)
+		}
+		kept = append(kept, entry)
+	}
+	if len(kept) == 0 {
+		return kept, nil
+	}
+	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var tasks []int64
+		for index := range kept {
+			entry := &kept[index]
+			result := tx.Exec(`INSERT INTO studio_logs (session_id, task_id, kind, body, created_at)
+				SELECT id, task_id, ?, ?, ? FROM studio_sessions WHERE id = ? AND task_id IS NOT NULL`,
+				string(entry.Kind), entry.Body, stamp(entry.CreatedAt), entry.SessionID)
+			if result.Error != nil {
+				return fmt.Errorf("store a studio log line: %w", result.Error)
+			}
+			if result.RowsAffected != 1 {
+				return fmt.Errorf("store a studio log line of session %d: %w", entry.SessionID, studio.ErrNotFound)
+			}
+			id, err := lastInsertID(tx)
+			if err != nil {
+				return err
+			}
+			entry.ID = id
+			var taskID int64
+			if err := tx.Raw(`SELECT task_id FROM studio_logs WHERE id = ?`, id).Scan(&taskID).Error; err != nil {
+				return fmt.Errorf("read the task of a studio log line: %w", err)
+			}
+			if !slices.Contains(tasks, taskID) {
+				tasks = append(tasks, taskID)
+			}
+		}
+		for _, taskID := range tasks {
+			if err := tx.Exec(`DELETE FROM studio_logs WHERE task_id = ? AND id <= (SELECT id FROM studio_logs WHERE task_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?)`,
+				taskID, taskID, studio.MaxLogLines).Error; err != nil {
+				return fmt.Errorf("drop the oldest output of studio task %d: %w", taskID, err)
+			}
+		}
+		return nil
 	})
 	if err != nil {
-		return studio.LogEntry{}, err
+		return nil, err
 	}
-	return entry, nil
+	return kept, nil
 }
 
 // Logs implements studio.Repository.
@@ -598,7 +645,7 @@ func (repository *StudioRepository) Logs(ctx context.Context, taskID, afterID in
 	var rows []studioLogRow
 	if err := repository.db.WithContext(ctx).Raw(`SELECT l.id, l.session_id, l.kind, l.body, l.created_at, coalesce(p.role = 'worker', 0) AS sub
 		FROM studio_logs l JOIN studio_sessions s ON s.id = l.session_id LEFT JOIN studio_sessions p ON p.id = s.parent_id
-		WHERE s.task_id = ? AND l.id > ? ORDER BY l.id LIMIT ?`, taskID, afterID, limit).Scan(&rows).Error; err != nil {
+		WHERE l.task_id = ? AND l.id > ? ORDER BY l.id LIMIT ?`, taskID, afterID, limit).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("read the log of studio task %d: %w", taskID, err)
 	}
 	entries := make([]studio.LogEntry, 0, len(rows))
@@ -630,7 +677,7 @@ func (repository *StudioRepository) InterruptRunning(ctx context.Context, now ti
 		}
 		interrupted.Sessions = len(running)
 		var open []studioTaskRow
-		if err := tx.Raw(`SELECT ` + taskColumns + ` FROM studio_tasks WHERE status IN ('running','needs_you') ORDER BY studio_id, id`).Scan(&open).Error; err != nil {
+		if err := tx.Raw(`SELECT ` + taskColumns + ` FROM studio_tasks WHERE status IN ('running','needs_you') ORDER BY id`).Scan(&open).Error; err != nil {
 			return fmt.Errorf("read the open studio tasks: %w", err)
 		}
 		byStudio := map[int64][]studio.Task{}
@@ -650,6 +697,7 @@ func (repository *StudioRepository) InterruptRunning(ctx context.Context, now ti
 			}
 			byStudio[task.StudioID] = append(byStudio[task.StudioID], task)
 		}
+		slices.Sort(studios)
 		for _, studioID := range studios {
 			tasks := byStudio[studioID]
 			titles := make([]string, 0, len(tasks))

@@ -394,10 +394,18 @@
               <div class="studio-head-line">
                 <h1 id="studio-title"></h1>
                 <button type="button" id="studio-need-pill" class="studio-need-pill" hidden></button>
+                <span id="studio-paused-pill" class="studio-pill" data-status="paused" hidden>已暫停</span>
               </div>
               <p id="studio-pm-line" class="studio-pm-line"></p>
+              <p id="studio-paused-note" class="studio-hint studio-paused-note" role="status" hidden>已暫停：不開新任務、不叫醒 PM，訊息先排著。按「繼續」接著做。</p>
             </div>
             <button type="button" id="studio-edit" class="btn-icon boxed" aria-label="工作室設定" data-tip="工作室設定"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-gear"/></svg></button>
+            <div class="studio-head-menu">
+              <button type="button" id="studio-menu-open" class="btn-icon boxed" aria-label="更多" data-tip="更多" aria-haspopup="menu" aria-controls="studio-menu" aria-expanded="false"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-dots"/></svg></button>
+              <div id="studio-menu" class="studio-task-menu" role="menu" hidden>
+                <button type="button" id="studio-pause" role="menuitem"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-pause"/></svg><span id="studio-pause-label">暫停工作室</span></button>
+              </div>
+            </div>
             <button type="button" id="studio-panel-toggle" class="btn-icon boxed" aria-label="任務" data-tip="任務" aria-controls="studio-panel" aria-expanded="false"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-tasks"/></svg></button>
           </header>
           <div id="studio-conversation" class="studio-conversation">
@@ -441,7 +449,7 @@
               <form id="studio-task-rename-form" class="studio-task-rename" hidden>
                 <input id="studio-task-rename-input" type="text" maxlength="60" autocomplete="off" aria-label="任務名稱">
                 <button type="submit" id="studio-task-rename-save">儲存</button>
-                <button type="button" id="studio-task-rename-cancel" class="secondary">取消</button>
+                <button type="button" id="studio-task-rename-cancel" class="secondary btn-icon-text tone-danger"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-x"/></svg><span class="btn-label">取消</span></button>
                 <p id="studio-task-rename-error" class="field-error" role="alert" hidden></p>
               </form>
               <span id="studio-task-status" class="studio-pill"></span>
@@ -471,6 +479,7 @@
             </section>
             <section class="studio-task-section studio-task-output" aria-labelledby="studio-task-log-title">
               <h3 id="studio-task-log-title">worker 輸出</h3>
+              <p id="studio-task-log-keep" class="studio-hint">worker 輸出只保留 7 天，過了就清掉。</p>
               <ol id="studio-task-log" class="studio-task-log"></ol>
               <p id="studio-task-log-empty" class="studio-hint" hidden>還沒有輸出。</p>
             </section>

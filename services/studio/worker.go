@@ -29,13 +29,10 @@ func (manager *Manager) startQueued(studioID int64) {
 		if !found {
 			return
 		}
-		worker, _, _, err := manager.open(started.Worker, kindWorker)
-		if err != nil {
+		if _, _, _, err := manager.open(started.Worker, kindWorker, studio.WorkerPrompt(started.Task.TaskText)); err != nil && !errors.Is(err, errStoppedWhileOpening) {
 			summary := oneLine("worker 沒能開起來："+err.Error(), studio.MaxSummaryChars)
 			manager.failTask(started.Task, summary)
-			continue
 		}
-		manager.push(worker, studio.WorkerPrompt(started.Task.TaskText))
 	}
 }
 
@@ -57,11 +54,7 @@ func (manager *Manager) push(session *live, prompt string) bool {
 		return false
 	}
 	session.queue = append(session.queue, prompt)
-	if !session.pumping && manager.accepting {
-		session.pumping = true
-		manager.group.Add(1)
-		go manager.pumpWorker(session)
-	}
+	manager.startPumpLocked(session)
 	return true
 }
 
@@ -206,31 +199,28 @@ func (manager *Manager) workerOf(taskID int64) *live {
 // toWorker sends a prompt to the worker of a running task, or of a task that waits for the owner, where it counts as the
 // answer; summary is the answered event of such a task. A task in another status is a *studio.TaskStatusError, and one
 // whose worker ended is studio.ErrWorkerEnded.
-func (manager *Manager) toWorker(ctx context.Context, task studio.Task, prompt, summary string) (studio.Task, error) {
+func (manager *Manager) toWorker(ctx context.Context, task studio.Task, prompt, summary string) (studio.Task, *live, error) {
 	return manager.sendWorker(ctx, task, prompt, true, summary)
 }
 
 // sendWorker gives the worker of an open task its next prompt; answers clears the question of a task that waits for
 // the owner, with summary as the answered event.
-func (manager *Manager) sendWorker(ctx context.Context, task studio.Task, prompt string, answers bool, summary string) (studio.Task, error) {
+func (manager *Manager) sendWorker(ctx context.Context, task studio.Task, prompt string, answers bool, summary string) (studio.Task, *live, error) {
 	if !task.Status.Open() {
-		return studio.Task{}, &studio.TaskStatusError{Status: task.Status}
+		return studio.Task{}, nil, &studio.TaskStatusError{Status: task.Status}
 	}
 	worker := manager.workerOf(task.ID)
-	if worker == nil {
-		return studio.Task{}, studio.ErrWorkerEnded
+	if worker == nil || !manager.push(worker, prompt) {
+		return studio.Task{}, nil, studio.ErrWorkerEnded
 	}
 	if task.Status == studio.TaskNeedsYou && answers {
 		answered, err := manager.deps.Repo.Answer(ctx, task.ID, nil, summary, manager.now())
 		if err != nil {
-			return studio.Task{}, err
+			return studio.Task{}, nil, err
 		}
 		task = answered
 	}
-	if !manager.push(worker, prompt) {
-		return studio.Task{}, studio.ErrWorkerEnded
-	}
-	return task, nil
+	return task, worker, nil
 }
 
 func (manager *Manager) workerClosed(session *live) string {
@@ -276,6 +266,11 @@ func (manager *Manager) event(ctx context.Context, session *live, arguments mcp.
 	if refusal := manager.workerClosed(session); refusal != "" {
 		return refusal
 	}
+	if kind == studio.EventDone && session.kind == kindWorker {
+		if task, err := manager.deps.Repo.Task(context.WithoutCancel(ctx), session.taskID()); err == nil && task.Status == studio.TaskNeedsYou {
+			return "錯誤：你的問題還在等擁有者回答，答案來了再交 done。"
+		}
+	}
 	if _, err := manager.deps.Repo.AppendEvent(context.WithoutCancel(ctx), studio.Event{
 		StudioID: session.row.StudioID, SessionID: session.row.ID, TaskID: session.row.TaskID, Kind: kind, Summary: summary, CreatedAt: manager.now(),
 	}); err != nil {
@@ -309,6 +304,12 @@ func (manager *Manager) event(ctx context.Context, session *live, arguments mcp.
 func (manager *Manager) ask(ctx context.Context, worker *live, arguments mcp.StudioAskArguments) string {
 	if refusal := manager.workerClosed(worker); refusal != "" {
 		return refusal
+	}
+	manager.mutex.Lock()
+	done := worker.doneKnown
+	manager.mutex.Unlock()
+	if done {
+		return "錯誤：你已經交了 done，不能再問擁有者。"
 	}
 	options := make([]studio.Option, 0, len(arguments.Options))
 	for _, option := range arguments.Options {
@@ -365,11 +366,13 @@ func (manager *Manager) spawn(ctx context.Context, worker *live, arguments mcp.S
 	if err != nil {
 		return "錯誤：開不了子 worker：" + err.Error()
 	}
-	sub, _, _, err := manager.open(row, kindSub)
+	sub, _, _, err := manager.open(row, kindSub, studio.SubWorkerPrompt(task))
+	if errors.Is(err, errParentGone) || errors.Is(err, errStoppedWhileOpening) {
+		return "錯誤：這個 worker 已經結束，不能再開子 worker。"
+	}
 	if err != nil {
 		return "錯誤：開不了子 worker：" + err.Error()
 	}
 	manager.record(sub, studio.EventStarted, "子 worker 開始")
-	manager.push(sub, studio.SubWorkerPrompt(task))
 	return fmt.Sprintf("已開子 worker %d，它做完或卡住會主動通知你。", row.ID)
 }

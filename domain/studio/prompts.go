@@ -30,7 +30,7 @@ const (
 
 // TaskLine is a task as the PM reads it in a list: its id, title and status.
 func TaskLine(task Task) string {
-	return fmt.Sprintf("#%d「%s」%s", task.ID, task.Title, task.Status)
+	return fmt.Sprintf("#%d「%s」%s", task.ID, untrusted.Sanitize(task.Title), task.Status)
 }
 
 // PMOpeningPrompt is the first prompt of a PM: who it is, its tools and the limits of a report, the flow skills of the
@@ -151,11 +151,11 @@ func StoppedNotice(task Task) string {
 
 // DeletedNotice tells the PM the owner deleted a task.
 func DeletedNotice(task Task) string {
-	return fmt.Sprintf("[工作室通知] 擁有者刪除了任務 #%d「%s」，它的紀錄都已刪除。", task.ID, task.Title)
+	return fmt.Sprintf("[工作室通知] 擁有者刪除了任務 #%d「%s」，它的紀錄都已刪除。", task.ID, untrusted.Sanitize(task.Title))
 }
 
 // DeletedLine is the system line of the PM conversation for a deleted task.
-func DeletedLine(task Task) string { return fmt.Sprintf("任務「%s」已刪除。", task.Title) }
+func DeletedLine(task Task) string { return fmt.Sprintf("任務「%s」已刪除。", untrusted.Sanitize(task.Title)) }
 
 // ReminderPrompt asks the PM for the report of a task whose worker has ended.
 func ReminderPrompt(task Task) string {
@@ -180,6 +180,7 @@ type Notice struct {
 // The id of the event is in the text, so a notice given twice can be told from two notices.
 func NoticePrompt(notice Notice) string {
 	event := notice.Event
+	notice.StudioName, notice.TaskTitle = untrusted.Sanitize(notice.StudioName), untrusted.Sanitize(notice.TaskTitle)
 	if event.Kind != EventReport {
 		what := fmt.Sprintf("的任務「%s」結束了，PM 沒有交回報", notice.TaskTitle)
 		if event.Kind == EventInterrupted {

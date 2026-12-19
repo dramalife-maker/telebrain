@@ -72,6 +72,14 @@ func (fake *operatorFake) RestartPM(_ context.Context, studioID int64) (bool, er
 	return fake.stopOK, fake.record("restart %d", studioID)
 }
 
+func (fake *operatorFake) SetPaused(_ context.Context, studioID int64, paused bool) (studio.Studio, error) {
+	status := studio.StatusActive
+	if paused {
+		status = studio.StatusPaused
+	}
+	return studio.Studio{ID: studioID, Name: "存在的", Status: status}, fake.record("paused %d %v", studioID, paused)
+}
+
 func (fake *operatorFake) task(id int64) studio.Task {
 	return studio.Task{ID: id, StudioID: 1, Title: "整理 TODO", TaskText: "整理 TODO", Status: studio.TaskRunning, CreatedAt: time.Date(2026, 12, 18, 9, 0, 0, 0, taipei.Location)}
 }
@@ -143,6 +151,8 @@ func newFixture(t *testing.T) *fixture {
 	api.Get("/studios/:id/messages", handler.ResponseHandler(controller.Messages))
 	api.Post("/studios/:id/messages", handler.BodyHandler(controller.Say))
 	api.Post("/studios/:id/restart-pm", handler.ResponseHandler(controller.RestartPM))
+	api.Post("/studios/:id/pause", handler.ResponseHandler(controller.Pause))
+	api.Post("/studios/:id/resume", handler.ResponseHandler(controller.Resume))
 	api.Get("/studios/:id/tasks", handler.ResponseHandler(controller.Tasks))
 	api.Get("/studio-tasks/:id", handler.ResponseHandler(controller.Task))
 	api.Patch("/studio-tasks/:id", handler.BodyHandler(controller.Rename))
@@ -446,15 +456,16 @@ func Test_Controller_Tasks_DetailAndLog(t *testing.T) {
 
 // Feature: 工作室 API
 //
-//	Scenario: 寫入把輸入原樣交給工作室服務並回結果；選項 1 起算轉成 0 起算；選項 0 不呼叫服務直接 400；停止與重開 PM 回 stopped
+//	Scenario: 寫入把輸入原樣交給工作室服務並回結果；選項 1 起算轉成 0 起算；選項 0 不呼叫服務直接 400；停止與重開 PM 回 stopped；暫停與繼續回工作室的狀態
 //	  Given 工作室服務正常，W-1 存在
-//	  When 新增工作室、對 W-1 說話、重開 PM、回答任務 4 的第 2 個選項、在任務頁說話、改名、停止、刪除、回答選項 0、停止 abc
+//	  When 新增工作室、對 W-1 說話、重開 PM、暫停、繼續、回答任務 4 的第 2 個選項、在任務頁說話、改名、停止、刪除、回答選項 0、停止 abc
 //	  Then 服務收到的依序是原樣的輸入；回答的 answer 是 2；選項 0 與壞 id 是 400
 //
 // spectra-scenario: studios / Owner answers by a button
 // spectra-scenario: studios / Owner adds a detail on the task page
 // spectra-scenario: studios / Rename from the task page
 // spectra-scenario: studios / Restart the PM
+// spectra-scenario: studios / Pausing a studio keeps what waits
 func Test_Controller_Writes_PassTheInputToTheStudios(t *testing.T) {
 	f := newFixture(t)
 	row := f.studio("存在的")
@@ -462,6 +473,8 @@ func Test_Controller_Writes_PassTheInputToTheStudios(t *testing.T) {
 	createStatus, created := f.request(http.MethodPost, "/api/studios", `{"name":"整理","purpose":"整理 TODO","provider_id":5,"project_ids":[2,1],"pm_model":"opus","pm_effort":"high"}`)
 	sayStatus, said := f.request(http.MethodPost, fmt.Sprintf("/api/studios/%d/messages", row.ID), `{"body":"幫我整理 TODO"}`)
 	restartStatus, restarted := f.request(http.MethodPost, fmt.Sprintf("/api/studios/%d/restart-pm", row.ID), "")
+	pauseStatus, paused := f.request(http.MethodPost, fmt.Sprintf("/api/studios/%d/pause", row.ID), "")
+	resumeStatus, resumed := f.request(http.MethodPost, fmt.Sprintf("/api/studios/%d/resume", row.ID), "")
 	answerStatus, answered := f.request(http.MethodPost, "/api/studio-tasks/4/answer", `{"option":2}`)
 	tellStatus, _ := f.request(http.MethodPost, "/api/studio-tasks/4/messages", `{"body":"只看 Windows"}`)
 	renameStatus, renamed := f.request(http.MethodPatch, "/api/studio-tasks/4", `{"title":"新名稱"}`)
@@ -491,10 +504,15 @@ func Test_Controller_Writes_PassTheInputToTheStudios(t *testing.T) {
 		t.Errorf("restart %d, answer %d %v, tell %d, rename %d %v, stop %d, delete %d", restartStatus, answerStatus, answered, tellStatus, renameStatus, renamed, stopStatus, deleteStatus)
 	}
 	want := []string{
-		fmt.Sprintf("say %d 幫我整理 TODO", row.ID), fmt.Sprintf("restart %d", row.ID), "answer 4 1", "tell 4 只看 Windows", "rename 4 新名稱", "stop 4", "delete 4",
+		fmt.Sprintf("say %d 幫我整理 TODO", row.ID), fmt.Sprintf("restart %d", row.ID), fmt.Sprintf("paused %d true", row.ID), fmt.Sprintf("paused %d false", row.ID), "answer 4 1", "tell 4 只看 Windows", "rename 4 新名稱", "stop 4", "delete 4",
 	}
 	if !reflect.DeepEqual(f.operator.calls, want) {
 		t.Errorf("calls %q", f.operator.calls)
+	}
+	pausedStudio, _ := paused["studio"].(map[string]any)
+	resumedStudio, _ := resumed["studio"].(map[string]any)
+	if pauseStatus != http.StatusOK || pausedStudio["status"] != "paused" || resumeStatus != http.StatusOK || resumedStudio["status"] != "active" {
+		t.Errorf("pause %d %v, resume %d %v", pauseStatus, paused, resumeStatus, resumed)
 	}
 	if zeroStatus != http.StatusBadRequest || badStatus != http.StatusBadRequest || brokenStatus != http.StatusBadRequest {
 		t.Errorf("option 0 %d, bad id %d, broken body %d", zeroStatus, badStatus, brokenStatus)

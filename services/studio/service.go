@@ -66,6 +66,11 @@ func (service *Service) OwnerMessage(ctx context.Context, studioID int64, body s
 	return withManager(service, func(manager *Manager) (studio.Message, error) { return manager.OwnerMessage(ctx, studioID, body) })
 }
 
+// SetPaused is Manager.SetPaused of the manager that runs; ErrNotRunning when there is none.
+func (service *Service) SetPaused(ctx context.Context, studioID int64, paused bool) (studio.Studio, error) {
+	return withManager(service, func(manager *Manager) (studio.Studio, error) { return manager.SetPaused(ctx, studioID, paused) })
+}
+
 // RestartPM is Manager.RestartPM of the manager that runs; ErrNotRunning when there is none.
 func (service *Service) RestartPM(ctx context.Context, studioID int64) (bool, error) {
 	return withManager(service, func(manager *Manager) (bool, error) { return manager.RestartPM(ctx, studioID) })

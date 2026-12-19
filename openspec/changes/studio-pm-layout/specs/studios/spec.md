@@ -48,7 +48,7 @@ Each studio session SHALL receive a run token that allows only the tools of its 
 
 ### Requirement: Owner stops a studio session
 
-Stopping a task SHALL stop its worker and every sub-worker under it, deepest first: each stop SHALL cancel the turn, close the session, revoke its run token, set its status to `stopped` and write a `stopped` event, without involving any AI. The task SHALL become `stopped`, its slot SHALL be freed and the PM SHALL receive a notice that the owner stopped it. Restarting the PM from the studio settings SHALL stop the PM session the same way without stopping any worker; the next need for a PM SHALL open a new one.
+Stopping a task SHALL stop its worker and every sub-worker under it, deepest first: each stop SHALL cancel the turn, close the session, revoke its run token, set its status to `stopped` and write a `stopped` event, without involving any AI. The task SHALL become `stopped`, its slot SHALL be freed and the PM SHALL receive a notice that the owner stopped it. A session SHALL be found by stops, deletions and timeouts from the moment it is stored, also while its agent is still opening; a session stopped while its agent opens SHALL close that agent as soon as it is open, without giving it any prompt. Restarting the PM from the studio settings SHALL stop the PM session the same way without stopping any worker; the next need for a PM SHALL open a new one.
 
 #### Scenario: Stop a task with a sub-worker
 
@@ -57,12 +57,20 @@ Stopping a task SHALL stop its worker and every sub-worker under it, deepest fir
 - **THEN** both sessions have status `stopped` and both tokens no longer work
 - **AND** the task is `stopped` and the PM receives a notice that the owner stopped it
 
+#### Scenario: Stop a task while its worker opens
+
+- **GIVEN** the worker of task `整理 TODO` is still opening its agent
+- **WHEN** the owner stops the task
+- **THEN** the task is `stopped` and the worker session has ended
+- **AND** when the agent finishes opening it is closed at once and receives no prompt
+
 #### Scenario: Restart the PM
 
 - **GIVEN** the PM of `W-1` is in a turn and one worker is running
 - **WHEN** the owner restarts the PM
 - **THEN** the PM session has status `stopped`
 - **AND** the worker keeps running
+- **AND** the item the PM was handling and everything queued after it go to the next PM
 
 ### Requirement: Studio limits
 
@@ -315,7 +323,7 @@ The system SHALL write a `started` event when a worker turn starts and a `done` 
 
 ### Requirement: Workers open sub-workers
 
-`studio_spawn` from a worker SHALL take a task of 1 to 2000 characters and an optional model and effort with the same checks as `studio_task_new`, and SHALL open a sub-worker in the studio folder for the same task, whose parent is that worker. There SHALL be no limit on the number of sub-workers. A sub-worker SHALL be stopped when its parent ends, is stopped or times out, and its time SHALL end at its parent's deadline. The output of sub-workers SHALL be shown inside the task's worker output, labelled `子 worker`.
+`studio_spawn` from a worker SHALL take a task of 1 to 2000 characters and an optional model and effort with the same checks as `studio_task_new`, and SHALL open a sub-worker in the studio folder for the same task, whose parent is that worker. There SHALL be no limit on the number of sub-workers. A sub-worker SHALL be stopped when its parent ends, is stopped or times out, and its time SHALL end at its parent's deadline; the timeout check SHALL also cover sub-workers. A sub-worker whose parent ended before the sub-worker was registered SHALL NOT start. The output of sub-workers SHALL be shown inside the task's worker output, labelled `子 worker`.
 
 #### Scenario: Worker opens a sub-worker
 
@@ -342,7 +350,7 @@ The system SHALL write a `started` event when a worker turn starts and a `done` 
 
 ### Requirement: Worker asks the owner
 
-`studio_ask` SHALL take a question of 1 to 120 characters and 2 to 4 options, each with a label of 1 to 30 characters and a description of 0 to 80 characters, and SHALL fail while the task already has an unanswered question. It SHALL set the task to `needs_you`, start counting the wait, write an `asked` event and queue the question for the PM inside an untrusted block. The option buttons SHALL be shown under the card of that task in the newest PM message that carries it, with the first option filled, and on the task page; their content SHALL come from the task. `POST /api/studio-tasks/{id}/answer` with an option number SHALL fail with 409 when the task has no open question. On success it SHALL record the answer and the wait, clear the question, set the task to `running`, write an `answered` event, add an owner message with the option label to the PM conversation, send the worker `擁有者選了「<label>」` as its next prompt and tell the PM.
+`studio_ask` SHALL take a question of 1 to 120 characters and 2 to 4 options, each with a label of 1 to 30 characters and a description of 0 to 80 characters, and SHALL fail while the task already has an unanswered question or after the worker wrote its `done` event. While the task has an unanswered question, `studio_event` with kind `done` SHALL fail. Answering SHALL fail with 409 when the task's worker has ended, and the task SHALL keep its question. It SHALL set the task to `needs_you`, start counting the wait, write an `asked` event and queue the question for the PM inside an untrusted block. The option buttons SHALL be shown under the card of that task in the newest PM message that carries it, with the first option filled, and on the task page; their content SHALL come from the task. `POST /api/studio-tasks/{id}/answer` with an option number SHALL fail with 409 when the task has no open question. On success it SHALL record the answer and the wait, clear the question, set the task to `running`, write an `answered` event, add an owner message with the option label to the PM conversation, send the worker `擁有者選了「<label>」` as its next prompt and tell the PM.
 
 #### Scenario: Question shows as buttons under the task card
 
@@ -445,13 +453,35 @@ When a PM turn ends, every task whose worker has ended with `done` and that has 
 
 ### Requirement: Worker output is shown live and kept for 7 days
 
-The text and tool calls of every worker and sub-worker turn SHALL be stored as output entries of at most 4000 characters each, longer entries cut with a mark, and pushed on the topic `studios`. `GET /api/studio-tasks/{id}/log` SHALL return a task's entries in order after a given id. Output entries SHALL NOT be sent to any AI.
+The text and tool calls of every worker and sub-worker turn SHALL be stored as output entries of at most 4000 characters each, longer entries cut with a mark, and pushed on the topic `studios`. `GET /api/studio-tasks/{id}/log` SHALL return a task's entries in order after a given id. Output entries SHALL NOT be sent to any AI. Entries SHALL be written in batches (at most every 400 ms or 50 entries) and a task SHALL keep its newest 2000 entries, the oldest dropped. The task page SHALL say that worker output is kept for 7 days, and an ended task with no output left SHALL say why it is empty.
 
 #### Scenario: Output appears while the worker runs
 
 - **GIVEN** the owner has the page of task `整理 TODO` open
 - **WHEN** its worker calls a tool
 - **THEN** the page shows the tool call without a reload
+
+### Requirement: Pausing a studio
+
+`POST /api/studios/{id}/pause` SHALL set the studio's status to `paused` and `POST /api/studios/{id}/resume` back to `active`; both SHALL answer with the studio. The status SHALL be kept across restarts. While a studio is paused, no task SHALL start and the PM SHALL NOT be given a turn or renewed; owner messages, new tasks and worker events SHALL be stored and wait in order, and running workers SHALL finish the turn they are in. Resuming SHALL give the PM what waits in order and start queued tasks under the studio limits. The console SHALL offer `暫停工作室` in the studio's `…` menu, show `已暫停` with a line saying what waits while paused, and offer `繼續` in the same place.
+
+#### Scenario: Pausing a studio keeps what waits
+
+- **GIVEN** studio `W-1` is paused
+- **WHEN** the owner sends two messages
+- **THEN** both messages are stored and the PM receives neither
+
+#### Scenario: Paused studio starts no task
+
+- **GIVEN** studio `W-1` is paused with two running tasks and one queued task
+- **WHEN** the owner stops one running task
+- **THEN** the queued task stays `queued`
+
+#### Scenario: Resuming a studio continues in order
+
+- **GIVEN** studio `W-1` was paused while two owner messages and a queued task waited
+- **WHEN** the owner resumes it
+- **THEN** the PM receives the two messages in order and the queued task starts
 
 ### Requirement: Studio data retention
 

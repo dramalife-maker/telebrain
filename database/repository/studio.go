@@ -287,6 +287,21 @@ func (repository *StudioRepository) UpdateStudio(ctx context.Context, id int64, 
 	return repository.Studio(ctx, id)
 }
 
+// SetStudioStatus implements studio.Repository.
+func (repository *StudioRepository) SetStudioStatus(ctx context.Context, id int64, status studio.Status, now time.Time) (studio.Studio, error) {
+	if !status.Valid() {
+		return studio.Studio{}, fmt.Errorf("set the status of studio %d: unknown status %q", id, status)
+	}
+	result := repository.db.WithContext(ctx).Exec(`UPDATE studios SET status = ?, updated_at = ? WHERE id = ?`, string(status), stamp(now), id)
+	if result.Error != nil {
+		return studio.Studio{}, fmt.Errorf("set the status of studio %d: %w", id, result.Error)
+	}
+	if result.RowsAffected != 1 {
+		return studio.Studio{}, studio.ErrNotFound
+	}
+	return repository.Studio(ctx, id)
+}
+
 // count reads one number of a statement that selects count(*).
 func count(tx *gorm.DB, statement string, arguments ...any) (int, error) {
 	var number int

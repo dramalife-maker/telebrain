@@ -6,7 +6,7 @@
 ## 1. 資料與領域
 
 - [x] 1.1 [after: 0.1] `domain/studio`：任務、訊息、worker 紀錄、步驟、問題與選項的型別與長度限制；上限常數改成每工作室 2 件任務、拿掉總上限與 PM 逾時；名稱改為 PM（資料庫值不動）。驗證：表格測試。
-- [ ] 1.2 [after: 1.1] migration：建 `studio_tasks`、`studio_messages`、`studio_logs`，`studio_sessions` 加 `task_id`，重建 `studio_events`（新 `kind`、`task_id`）；先派 dev:dba 審。驗證：暫存資料庫升級、重跑兩次、舊事件搬過去筆數相同、CHECK 擋下不一致的狀態。
+- [x] 1.2 [after: 1.1] migration：建 `studio_tasks`、`studio_messages`、`studio_logs`，`studio_sessions` 加 `task_id`，重建 `studio_events`（新 `kind`、`task_id`）；先派 dev:dba 審。驗證：暫存資料庫升級、重跑兩次、舊事件搬過去筆數相同、CHECK 擋下不一致的狀態。
 - [x] 1.3 [after: 1.2] `database/repository/studio.go` 對應的查詢；先數再開 worker 在同一個 immediate 交易。驗證：同時開兩件任務只有一件拿到第二個名額的測試。
 
 ## 2. PM、任務與 worker
@@ -16,6 +16,8 @@
 - [x] 2.3 [after: 2.2] 落實「Worker events reach the PM by push」與「Workers open sub-workers」。驗證：子 worker 事件只送父 worker、父結束時子 worker 停止的測試。
 - [x] 2.4 [after: 2.2] 落實「Worker asks the owner」：`studio_ask`、回答 API、對話訊息、通知 PM。驗證：已有問題時再問被拒、沒有問題時回答 409、回答後任務回到 running 的測試。
 - [x] 2.8 [after: 2.7] 落實「Worker asks the PM a fact」與 `studio_task_send` 的擁有者原話：PM 的話不算擁有者的決定，附上問題之後的擁有者訊息才算回答（擁有者 2026-12-19 決定照 Claude Duet 的協調者）。驗證：PM 自己的話不清問題、附舊訊息不清問題、附別人的訊息被拒、附問題之後的訊息才清問題的測試。
+- [x] 2.9 [after: 2.8] PR #21 審查修正：啟動中的 session 可停、PM 佇列不丟、子 worker 逾時、送話先確認 worker、資料庫批次與上限與複合外鍵、標題在區塊外淨化。驗證：見 PR 說明列的測試。
+- [x] 3.6 [after: 2.9] 落實「Pausing a studio」：API、服務、畫面。驗證：暫停時訊息不叫醒 PM、不開任務、重啟後仍暫停、繼續後依序處理的測試；controller 與路由測試；畫面測試。
 - [x] 2.7 [after: 2.4] 落實「Owner talks to a worker from the task page」：任務頁訊息 API、送給 worker、通知 PM、需要你時算回答。驗證：排隊中與已結束回 409、worker 忙時排隊、PM 收到一則通知、問題清掉的測試。
 - [x] 2.5 [after: 2.3] 落實「PM reports each task to the coordinator」與「Task that ends without a report」。驗證：worker 還在跑時回報被拒、回報後 PM 仍在、提醒一次後標失敗的測試。
 - [x] 2.6 [after: 2.1] 落實「Studio tools by role」：三種 run token 與工具授權。驗證：`services/mcp` 測試（子 worker 呼叫 spawn、worker 呼叫 task_new、PM 呼叫 send_message、指到別的工作室的任務都被拒）。

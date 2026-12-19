@@ -59,6 +59,8 @@ type Repository interface {
 	// UpdateStudio replaces the purpose, provider, PM model, PM effort and projects of a studio with a cleaned edit and
 	// returns it; ErrNotFound, ErrPurpose or ErrProjectNotFound otherwise.
 	UpdateStudio(ctx context.Context, id int64, edit Edit, now time.Time) (Studio, error)
+	// SetStudioStatus pauses or resumes a studio and returns it; ErrNotFound when there is none.
+	SetStudioStatus(ctx context.Context, id int64, status Status, now time.Time) (Studio, error)
 	// Studio is the studio with the id, with its projects; ErrNotFound when there is none.
 	Studio(ctx context.Context, id int64) (Studio, error)
 	// Studios are all studios with their projects, oldest first.
@@ -86,8 +88,8 @@ type Repository interface {
 
 	// CreateTask stores a queued task with an assigned event by the PM session.
 	CreateTask(ctx context.Context, task NewTask, pmSessionID int64, now time.Time) (Task, error)
-	// StartNext starts the oldest queued task of a studio when fewer than limits.TasksPerStudio tasks hold a slot,
-	// opening its worker under the newest PM, in one write; false when nothing started.
+	// StartNext starts the oldest queued task of a studio when fewer than limits.TasksPerStudio tasks hold a slot and
+	// the studio is not paused, opening its worker under the newest PM, in one write; false when nothing started.
 	StartNext(ctx context.Context, studioID int64, limits Limits, now time.Time) (Started, bool, error)
 	// Task is the task with the id; ErrNotFound when there is none.
 	Task(ctx context.Context, id int64) (Task, error)
@@ -120,6 +122,9 @@ type Repository interface {
 	Messages(ctx context.Context, studioID, beforeID int64, limit int) ([]Message, error)
 	// OwnerMessages are the owner's messages of a studio's PM chat among ids, oldest first; other ids are left out.
 	OwnerMessages(ctx context.Context, studioID int64, ids []int64) ([]Message, error)
+	// AppendLogs stores lines of workers and sub-workers in one transaction, leaving out blank ones, and keeps the
+	// newest MaxLogLines lines of each task.
+	AppendLogs(ctx context.Context, entries []LogEntry) ([]LogEntry, error)
 	// AppendLog stores a line of a worker's or sub-worker's log; a blank body stores nothing.
 	AppendLog(ctx context.Context, entry LogEntry) (LogEntry, error)
 	// Logs are the log lines of a task's sessions after afterID, oldest first, at most limit.

@@ -49,6 +49,7 @@ type Studio struct {
 	ProjectIDs []int64 `json:"project_ids"`
 	PMModel    string  `json:"pm_model"`
 	PMEffort   string  `json:"pm_effort"`
+	Status     string  `json:"status"`
 	State      string  `json:"state"`
 	PMStatus   string  `json:"pm_status"`
 	Running    int     `json:"running_sessions"`
@@ -319,6 +320,28 @@ func (controller *Controller) Say(req *handler.BodyRequest[MessageRequest]) erro
 	return req.Ctx.JSON(MessageResponse{OK: true, Message: newMessage(query.MessageView{Message: stored})})
 }
 
+// Pause pauses a studio: no new task starts and the PM is not woken; what arrives waits.
+func (controller *Controller) Pause(req *handler.EmptyRequest) (CreateResponse, error) {
+	return controller.setPaused(req, true)
+}
+
+// Resume resumes a paused studio from what waits.
+func (controller *Controller) Resume(req *handler.EmptyRequest) (CreateResponse, error) {
+	return controller.setPaused(req, false)
+}
+
+func (controller *Controller) setPaused(req *handler.EmptyRequest, paused bool) (CreateResponse, error) {
+	id, err := idParameter(req.Ctx, "id")
+	if err != nil {
+		return CreateResponse{}, err
+	}
+	updated, err := controller.manage.SetPaused(req.Ctx.Context(), id, paused)
+	if err != nil {
+		return CreateResponse{}, describe(err, "暫停或繼續工作室失敗")
+	}
+	return CreateResponse{OK: true, Studio: newStudio(query.Summary{Studio: updated})}, nil
+}
+
 // RestartPM stops the studio's PM; the next need opens a new one.
 func (controller *Controller) RestartPM(req *handler.EmptyRequest) (StopResponse, error) {
 	id, err := idParameter(req.Ctx, "id")
@@ -519,7 +542,7 @@ func describe(err error, failedMessage string) error {
 func newStudio(summary query.Summary) Studio {
 	return Studio{
 		ID: summary.ID, Name: summary.Name, Purpose: summary.Purpose, ProviderID: summary.ProviderID, ProjectIDs: nonNilIDs(summary.ProjectIDs),
-		PMModel: summary.WindowModel, PMEffort: summary.WindowEffort, State: string(summary.State), PMStatus: string(summary.PMStatus),
+		PMModel: summary.WindowModel, PMEffort: summary.WindowEffort, Status: string(summary.Status), State: string(summary.State), PMStatus: string(summary.PMStatus),
 		Running: summary.Running, NeedsYou: summary.NeedsYou, CreatedAt: rfc3339(summary.CreatedAt),
 	}
 }

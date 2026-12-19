@@ -14,6 +14,7 @@ type Operator interface {
 	UpdateStudio(ctx context.Context, id int64, edit studio.Edit) (studio.Studio, error)
 	OwnerMessage(ctx context.Context, studioID int64, body string) (studio.Message, error)
 	RestartPM(ctx context.Context, studioID int64) (bool, error)
+	SetPaused(ctx context.Context, studioID int64, paused bool) (studio.Studio, error)
 	Answer(ctx context.Context, taskID int64, choice int) (studio.Task, error)
 	OwnerToTask(ctx context.Context, taskID int64, text string) (studio.Task, error)
 	RenameTask(ctx context.Context, taskID int64, title string) (studio.Task, error)
@@ -85,6 +86,11 @@ func (manage *ManageStudios) RestartPM(ctx context.Context, studioID int64) (boo
 		return false, err
 	}
 	return manage.operator.RestartPM(ctx, studioID)
+}
+
+// SetPaused pauses or resumes a studio.
+func (manage *ManageStudios) SetPaused(ctx context.Context, studioID int64, paused bool) (studio.Studio, error) {
+	return manage.operator.SetPaused(ctx, studioID, paused)
 }
 
 // Answer answers the open question of a task with the option numbered from 1.

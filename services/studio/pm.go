@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"slices"
+	"time"
 
 	"telebrain/domain/agent"
 	"telebrain/domain/studio"
@@ -40,6 +41,8 @@ type studioRun struct {
 	pumping   bool
 	awaiting  map[int64]awaitState
 	lastInput int64
+	// paused keeps the queue waiting and the PM asleep until the owner resumes the studio.
+	paused bool
 }
 
 // runOf is the run of a studio; the caller holds the mutex.
@@ -93,7 +96,7 @@ func (manager *Manager) enqueue(studioID int64, next item) {
 
 // pumpLocked runs the queue of a studio when it is not running; the caller holds the mutex.
 func (manager *Manager) pumpLocked(run *studioRun) {
-	if run.pumping || !manager.accepting {
+	if run.pumping || run.paused || !manager.accepting {
 		return
 	}
 	run.pumping = true
@@ -103,7 +106,7 @@ func (manager *Manager) pumpLocked(run *studioRun) {
 
 // renewDue tells whether the PM of a run is due for renewal; the caller holds the mutex.
 func (manager *Manager) renewDue(run *studioRun) bool {
-	return run.pm != nil && !run.pm.ended &&
+	return run.pm != nil && !run.pm.ended && !run.paused && !run.pm.starting &&
 		(manager.now().Sub(run.pm.row.StartedAt) >= studio.RenewAfter || run.lastInput > studio.RenewInputTokens)
 }
 
@@ -115,7 +118,7 @@ func (manager *Manager) pumpPM(run *studioRun) {
 		manager.mutex.Lock()
 		var next item
 		switch {
-		case !manager.accepting:
+		case !manager.accepting, run.paused:
 			run.pumping = false
 			manager.mutex.Unlock()
 			return
@@ -136,10 +139,17 @@ func (manager *Manager) pumpPM(run *studioRun) {
 				continue
 			}
 			opened, err := manager.openPM(run)
+			if errors.Is(err, errStoppedWhileOpening) {
+				manager.requeue(run, next)
+				continue
+			}
 			if err != nil {
 				slog.WarnContext(manager.work(), "could not open a studio PM", "studio", run.id, "error", err)
 				manager.system(run.id, "PM 開不起來："+err.Error())
 				manager.mutex.Lock()
+				for _, dropped := range append([]item{next}, run.queue...) {
+					manager.keepAwaitingLocked(run, dropped)
+				}
 				run.queue = nil
 				run.pumping = false
 				manager.mutex.Unlock()
@@ -148,6 +158,23 @@ func (manager *Manager) pumpPM(run *studioRun) {
 			pm = opened
 		}
 		manager.pmTurn(run, pm, next)
+	}
+}
+
+// requeue puts an item back at the front of the queue of a studio.
+func (manager *Manager) requeue(run *studioRun, next item) {
+	manager.mutex.Lock()
+	run.queue = append([]item{next}, run.queue...)
+	manager.mutex.Unlock()
+}
+
+// keepAwaitingLocked keeps the report a dropped item was about owed: the next PM turn reminds the PM of it. The caller
+// holds the mutex.
+func (manager *Manager) keepAwaitingLocked(run *studioRun, dropped item) {
+	for _, taskID := range []int64{dropped.doneTask, dropped.reminderTask} {
+		if taskID != 0 {
+			run.awaiting[taskID] = awaitDelivered
+		}
 	}
 }
 
@@ -171,6 +198,9 @@ func (manager *Manager) pmTurn(run *studioRun, pm *live, next item) {
 	manager.mutex.Unlock()
 	finished, err := manager.turn(pm, prompt)
 	if manager.isEnded(pm) {
+		if err != nil && !next.renew {
+			manager.requeue(run, next)
+		}
 		return
 	}
 	if err != nil {
@@ -266,6 +296,13 @@ func (manager *Manager) notesPath(studioID int64) string {
 	return filepath.Join(folder, studio.NotesFile)
 }
 
+// pmRetries and pmRetryWait are how often and how long apart a PM is opened again while the PM it replaces is still
+// being ended.
+const (
+	pmRetries   = 25
+	pmRetryWait = 200 * time.Millisecond
+)
+
 // openPM opens the PM of a studio with its opening prompt kept for its first turn.
 func (manager *Manager) openPM(run *studioRun) (*live, error) {
 	ctx := manager.store()
@@ -273,13 +310,20 @@ func (manager *Manager) openPM(run *studioRun) (*live, error) {
 	if err != nil {
 		return nil, err
 	}
-	row, err := manager.deps.Repo.OpenSession(ctx, studio.NewSession{
-		StudioID: run.id, Role: studio.RolePM, TaskText: "工作室 PM", Model: config.WindowModel, Effort: config.WindowEffort,
-	}, manager.now())
+	var row studio.Session
+	for attempt := 0; ; attempt++ {
+		row, err = manager.deps.Repo.OpenSession(ctx, studio.NewSession{
+			StudioID: run.id, Role: studio.RolePM, TaskText: "工作室 PM", Model: config.WindowModel, Effort: config.WindowEffort,
+		}, manager.now())
+		if !errors.Is(err, studio.ErrPMRunning) || attempt >= pmRetries {
+			break
+		}
+		time.Sleep(pmRetryWait)
+	}
 	if err != nil {
 		return nil, err
 	}
-	pm, _, folder, err := manager.open(row, kindPM)
+	pm, _, folder, err := manager.open(row, kindPM, "")
 	if err != nil {
 		return nil, err
 	}
@@ -447,7 +491,7 @@ func (manager *Manager) taskSend(ctx context.Context, pm *live, arguments mcp.St
 			answers = true
 		}
 	}
-	sent, err := manager.sendWorker(context.WithoutCancel(ctx), task, studio.PMWordsPrompt(message, quoted), answers, "擁有者在對話裡回答（PM 附上原話）")
+	sent, _, err := manager.sendWorker(context.WithoutCancel(ctx), task, studio.PMWordsPrompt(message, quoted), answers, "擁有者在對話裡回答（PM 附上原話）")
 	if err != nil {
 		return fmt.Sprintf("錯誤：任務 #%d：%s。", task.ID, err.Error())
 	}

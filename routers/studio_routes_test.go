@@ -48,6 +48,11 @@ func (counter *callCounter) RestartPM(context.Context, int64) (bool, error) {
 	return false, studio.ErrNotRunning
 }
 
+func (counter *callCounter) SetPaused(context.Context, int64, bool) (studio.Studio, error) {
+	counter.calls++
+	return studio.Studio{}, studio.ErrNotRunning
+}
+
 func (counter *callCounter) Answer(context.Context, int64, int) (studio.Task, error) {
 	counter.calls++
 	return studio.Task{}, studio.ErrNotRunning
@@ -125,6 +130,8 @@ func Test_Console_Studios_WritesAreSameOriginOnly(t *testing.T) {
 		{http.MethodPatch, "/api/studios/1", `{"purpose":"新用途"}`},
 		{http.MethodPost, "/api/studios/1/messages", `{"body":"整理 TODO"}`},
 		{http.MethodPost, "/api/studios/1/restart-pm", ``},
+		{http.MethodPost, "/api/studios/1/pause", ``},
+		{http.MethodPost, "/api/studios/1/resume", ``},
 		{http.MethodPatch, "/api/studio-tasks/1", `{"title":"新標題"}`},
 		{http.MethodPost, "/api/studio-tasks/1/answer", `{"option":1}`},
 		{http.MethodPost, "/api/studio-tasks/1/messages", `{"body":"補一句"}`},
