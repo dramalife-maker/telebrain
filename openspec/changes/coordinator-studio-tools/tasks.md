@@ -1,7 +1,7 @@
 ## 0. 前置
 
 - [ ] 0.1 依序封存 `ai-usage-page`、`studio-skeleton`、`studio-pm-layout`，確認 `openspec/specs/studios/spec.md` 有本變更 MODIFIED 的「PM opens tasks」與「PM reports each task to the coordinator」。
-- [ ] 0.2 擁有者決定 `studio_send` 是否一定要附擁有者原話（預設至少 1 則、24 小時內）。
+- [x] 0.2 擁有者決定 `studio_send` 一定要附擁有者原話：至少 1 則、24 小時內（2026-12-19 選「一定要附」）。
 
 ## 1. 主場訊息編號
 
