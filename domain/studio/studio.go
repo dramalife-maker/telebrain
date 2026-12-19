@@ -1,5 +1,7 @@
-// Package studio is the studio system: a studio is a named place where the owner hands over a task to an AI window
-// session, which opens worker sessions and returns one short report. This package holds the records and their limits.
+// Package studio is the studio system: a studio is a named place where the owner talks with a standing PM session, which
+// opens a task for each piece of work, runs a worker on it and reports each task to the coordinator. This package holds
+// the records and their limits. The PM is stored with the role "window" and runs with the run kind "studio_window",
+// the names of the first version.
 package studio
 
 import (
@@ -47,7 +49,7 @@ func (refused *ProviderRefused) Error() string { return refused.Cause.Error() }
 
 func (refused *ProviderRefused) Unwrap() error { return refused.Cause }
 
-// ModelRefused is a window model or effort the model rules refuse; the text names the value.
+// ModelRefused is a PM or worker model or effort the model rules refuse; the text names the value.
 type ModelRefused struct{ Cause error }
 
 func (refused *ModelRefused) Error() string { return refused.Cause.Error() }
@@ -66,7 +68,8 @@ const (
 // Valid reports whether the status is active or paused.
 func (status Status) Valid() bool { return status == StatusActive || status == StatusPaused }
 
-// Draft is what the owner gives to create a studio. WindowModel and WindowEffort are empty for the global setting.
+// Draft is what the owner gives to create a studio. WindowModel and WindowEffort are those of its PM, empty for the
+// global setting.
 // ProviderID is the AI Provider the sessions run on, 0 for none; ProjectIDs are the projects the studio may use.
 type Draft struct {
 	Name         string
@@ -141,14 +144,15 @@ type Studio struct {
 // Role is what a session does in a studio.
 type Role string
 
-// Roles of a session: the window takes the task and the workers do it.
+// Roles of a session: the PM talks with the owner and opens tasks, a worker does one task. A sub-worker is a worker
+// whose parent is a worker of the same task.
 const (
-	RoleWindow Role = "window"
+	RolePM     Role = "window"
 	RoleWorker Role = "worker"
 )
 
-// Valid reports whether the role is window or worker.
-func (role Role) Valid() bool { return role == RoleWindow || role == RoleWorker }
+// Valid reports whether the role is PM or worker.
+func (role Role) Valid() bool { return role == RolePM || role == RoleWorker }
 
 // SessionStatus is the state of a session.
 type SessionStatus string
@@ -177,14 +181,16 @@ func (status SessionStatus) Ended() bool {
 	return status == SessionDone || status == SessionFailed || status == SessionStopped
 }
 
-// Session is one row of studio_sessions. A worker has the window it belongs to as ParentID; a window has none. Task is
-// the title and TaskText the text the owner or the window gave. ACPSessionID is nil until the agent names the session.
-// EndedAt is set exactly when Status is ended.
+// Session is one row of studio_sessions. A worker has the PM that started it as ParentID and a sub-worker its worker;
+// a PM has none. TaskID is the task of a worker or sub-worker, nil for a PM and for a session of the first version.
+// Task is the title and TaskText the text it was given. ACPSessionID is nil until the agent names the session. EndedAt
+// is set exactly when Status is ended.
 type Session struct {
 	ID           int64
 	StudioID     int64
 	Role         Role
 	ParentID     *int64
+	TaskID       *int64
 	Task         string
 	TaskText     string
 	Model        string

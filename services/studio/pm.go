@@ -1,0 +1,608 @@
+package studio
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"path/filepath"
+	"slices"
+	"time"
+
+	"telebrain/domain/agent"
+	"telebrain/domain/studio"
+	"telebrain/services/mcp"
+)
+
+// item is one prompt waiting for the PM of a studio. doneTask marks the end of a task's worker and reminderTask the
+// reminder for a task's report; renew marks the notes prompt before the PM is replaced.
+type item struct {
+	// id is the stored row of the item, 0 for one that is not stored, such as a renewal.
+	id           int64
+	text         string
+	doneTask     int64
+	reminderTask int64
+	renew        bool
+	// owner marks a message of the owner, which tries a PM that could not open again at once.
+	owner bool
+}
+
+// awaitState is how far a task whose worker ended is from its report.
+type awaitState int
+
+const (
+	awaitDelivered awaitState = iota + 1
+	awaitQueued
+	awaitReminded
+)
+
+// studioRun is what the manager keeps of a studio: its running PM, the prompts that wait for it, and the tasks whose
+// report it owes.
+type studioRun struct {
+	id        int64
+	pm        *live
+	queue     []item
+	pumping   bool
+	awaiting  map[int64]awaitState
+	lastInput int64
+	// paused keeps the queue waiting and the PM asleep until the owner resumes the studio.
+	paused bool
+	// openFailedAt is when a PM last could not open while items waited, zero once the owner writes or a PM opens;
+	// openFailing is set from a PM that could not open until one opens, so the owner is told once.
+	openFailedAt time.Time
+	openFailing  bool
+}
+
+// runOf is the run of a studio; the caller holds the mutex.
+func (manager *Manager) runOf(studioID int64) *studioRun {
+	run := manager.studios[studioID]
+	if run == nil {
+		run = &studioRun{id: studioID, awaiting: map[int64]awaitState{}}
+		manager.studios[studioID] = run
+	}
+	return run
+}
+
+// OwnerMessage stores a message of the owner in the PM conversation and sends it to the PM, opening one when the studio
+// has none. The errors are studio.ErrMessage, studio.ErrNotFound, ErrNotRunning and an error that wraps
+// agent.ErrProviderUnusable, which store nothing.
+func (manager *Manager) OwnerMessage(ctx context.Context, studioID int64, body string) (studio.Message, error) {
+	if _, err := manager.baseContext(); err != nil {
+		return studio.Message{}, err
+	}
+	text, err := studio.CleanMessage(body)
+	if err != nil {
+		return studio.Message{}, err
+	}
+	config, err := manager.deps.Repo.Studio(ctx, studioID)
+	if err != nil {
+		return studio.Message{}, err
+	}
+	if config.ProviderID == nil {
+		_, err = manager.resolve(ctx, config)
+		return studio.Message{}, err
+	}
+	if err := manager.deps.Providers.CheckProvider(ctx, *config.ProviderID); err != nil {
+		return studio.Message{}, err
+	}
+	stored, err := manager.deps.Repo.AppendMessage(ctx, studio.Message{StudioID: studioID, Role: studio.MessageOwner, Body: text, CreatedAt: manager.now()})
+	if err != nil {
+		return studio.Message{}, err
+	}
+	manager.enqueue(studioID, item{text: studio.OwnerMessagePrompt(stored), owner: true})
+	return stored, nil
+}
+
+// persist stores an item for the PM of a studio, so a restart keeps it; a renewal is not stored.
+func (manager *Manager) persist(studioID int64, next *item) {
+	if next.renew || next.id != 0 {
+		return
+	}
+	stored, err := manager.deps.Repo.QueuePM(manager.store(), studio.PMItem{
+		StudioID: studioID, Body: next.text, DoneTask: next.doneTask, ReminderTask: next.reminderTask, CreatedAt: manager.now(),
+	})
+	if err != nil {
+		slog.WarnContext(manager.work(), "could not keep a prompt for a studio PM", "studio", studioID, "error", err)
+		return
+	}
+	next.id = stored.ID
+}
+
+// handled forgets the stored row of an item the PM has handled.
+func (manager *Manager) handled(next item) {
+	if next.id == 0 {
+		return
+	}
+	if err := manager.deps.Repo.DropPM(manager.store(), next.id); err != nil {
+		slog.WarnContext(manager.work(), "could not forget a handled studio PM prompt", "item", next.id, "error", err)
+	}
+}
+
+// enqueue stores a prompt for the PM of a studio, queues it and runs the queue when it is not running. A message of the
+// owner tries a PM that could not open again at once.
+func (manager *Manager) enqueue(studioID int64, next item) {
+	manager.persist(studioID, &next)
+	manager.mutex.Lock()
+	run := manager.runOf(studioID)
+	run.queue = append(run.queue, next)
+	if next.owner {
+		run.openFailedAt = time.Time{}
+	}
+	manager.pumpLocked(run)
+	manager.mutex.Unlock()
+}
+
+// pmRetryAfter is how long a studio whose PM could not open waits before the next try, unless the owner writes.
+const pmRetryAfter = 5 * time.Minute
+
+// pumpLocked runs the queue of a studio when it is not running, is not paused and its PM may be tried; the caller holds
+// the mutex.
+func (manager *Manager) pumpLocked(run *studioRun) {
+	if run.pumping || run.paused || !manager.accepting {
+		return
+	}
+	if !run.openFailedAt.IsZero() && manager.now().Sub(run.openFailedAt) < pmRetryAfter {
+		return
+	}
+	run.pumping = true
+	manager.group.Add(1)
+	go manager.pumpPM(run)
+}
+
+// renewDue tells whether the PM of a run is due for renewal; the caller holds the mutex.
+func (manager *Manager) renewDue(run *studioRun) bool {
+	return run.pm != nil && !run.pm.ended && !run.paused && !run.pm.starting &&
+		(manager.now().Sub(run.pm.row.StartedAt) >= studio.RenewAfter || run.lastInput > studio.RenewInputTokens)
+}
+
+// pumpPM gives the PM of a studio its prompts one turn at a time, opening a PM when there is none, and renews an idle
+// PM that is due.
+func (manager *Manager) pumpPM(run *studioRun) {
+	defer manager.group.Done()
+	for {
+		manager.mutex.Lock()
+		var next item
+		switch {
+		case !manager.accepting, run.paused:
+			run.pumping = false
+			manager.mutex.Unlock()
+			return
+		case len(run.queue) > 0:
+			next = run.queue[0]
+			run.queue = run.queue[1:]
+		case manager.renewDue(run):
+			next = item{renew: true}
+		default:
+			run.pumping = false
+			manager.mutex.Unlock()
+			return
+		}
+		pm := run.pm
+		manager.mutex.Unlock()
+		if pm == nil {
+			if next.renew {
+				continue
+			}
+			opened, err := manager.openPM(run)
+			if errors.Is(err, errStoppedWhileOpening) {
+				manager.requeue(run, next)
+				continue
+			}
+			if err != nil {
+				slog.WarnContext(manager.work(), "could not open a studio PM", "studio", run.id, "error", err)
+				manager.mutex.Lock()
+				first := !run.openFailing
+				run.queue = append([]item{next}, run.queue...)
+				run.openFailedAt, run.openFailing = manager.now(), true
+				run.pumping = false
+				manager.mutex.Unlock()
+				if first {
+					manager.system(run.id, "PM 開不起來："+err.Error()+"。訊息先排著，稍後會再試，你再傳訊息也會馬上再試。")
+				}
+				return
+			}
+			manager.mutex.Lock()
+			run.openFailedAt, run.openFailing = time.Time{}, false
+			manager.mutex.Unlock()
+			pm = opened
+		}
+		manager.pmTurn(run, pm, next)
+	}
+}
+
+// requeue puts an item back at the front of the queue of a studio.
+func (manager *Manager) requeue(run *studioRun, next item) {
+	manager.mutex.Lock()
+	run.queue = append([]item{next}, run.queue...)
+	manager.mutex.Unlock()
+}
+
+// pmTurn runs one turn of the PM with an item and does what follows it.
+func (manager *Manager) pmTurn(run *studioRun, pm *live, next item) {
+	prompt := next.text
+	if next.renew {
+		prompt = studio.NotesPrompt(manager.notesPath(run.id))
+	}
+	if pm.opening != "" {
+		prompt = pm.opening + "\n\n" + prompt
+		pm.opening = ""
+	}
+	manager.mutex.Lock()
+	if run.paused {
+		run.queue = append([]item{next}, run.queue...)
+		manager.mutex.Unlock()
+		return
+	}
+	if next.doneTask != 0 {
+		run.awaiting[next.doneTask] = awaitDelivered
+	}
+	if next.reminderTask != 0 {
+		run.awaiting[next.reminderTask] = awaitReminded
+	}
+	manager.mutex.Unlock()
+	finished, err := manager.turn(pm, prompt)
+	if manager.isEnded(pm) {
+		if err != nil && !next.renew {
+			manager.requeue(run, next)
+		} else {
+			manager.handled(next)
+		}
+		return
+	}
+	manager.handled(next)
+	if err != nil {
+		manager.conclude(pm, studio.SessionFailed, &studio.Event{Kind: studio.EventFailed, Summary: oneLine("PM 失敗："+err.Error(), studio.MaxSummaryChars)}, false)
+		return
+	}
+	manager.mutex.Lock()
+	run.lastInput = inputTokens(finished.Usage)
+	manager.mutex.Unlock()
+	if next.renew {
+		manager.conclude(pm, studio.SessionDone, &studio.Event{Kind: studio.EventRenewed, Summary: "PM 寫好筆記，換新"}, false)
+		return
+	}
+	manager.afterPMTurn(run)
+}
+
+// inputTokens is what a turn read: its input tokens, with the cache tokens when the input does not count them.
+func inputTokens(usage *agent.Usage) int64 {
+	if usage == nil {
+		return 0
+	}
+	counts := []*int64{usage.InputTokens}
+	if !usage.InputIncludesCache {
+		counts = append(counts, usage.CacheReadTokens, usage.CacheWriteTokens)
+	}
+	total := int64(0)
+	for _, count := range counts {
+		if count != nil {
+			total += *count
+		}
+	}
+	return total
+}
+
+// afterPMTurn reminds the PM once of each task whose worker ended without a report, and fails a task that stays without
+// one after the turn that got the reminder.
+func (manager *Manager) afterPMTurn(run *studioRun) {
+	manager.mutex.Lock()
+	pending := make(map[int64]awaitState, len(run.awaiting))
+	for taskID, state := range run.awaiting {
+		pending[taskID] = state
+	}
+	manager.mutex.Unlock()
+	ids := make([]int64, 0, len(pending))
+	for taskID := range pending {
+		ids = append(ids, taskID)
+	}
+	slices.Sort(ids)
+	failed := false
+	for _, taskID := range ids {
+		task, err := manager.deps.Repo.Task(manager.store(), taskID)
+		if errors.Is(err, studio.ErrNotFound) || (err == nil && (task.ResultEventID != nil || task.Status.Ended())) {
+			manager.forget(run, taskID)
+			continue
+		}
+		if err != nil {
+			slog.WarnContext(manager.work(), "could not read a studio task that waits for its report", "task", taskID, "error", err)
+			continue
+		}
+		switch pending[taskID] {
+		case awaitDelivered:
+			reminder := item{text: studio.ReminderPrompt(task), reminderTask: taskID}
+			manager.persist(run.id, &reminder)
+			manager.mutex.Lock()
+			run.awaiting[taskID] = awaitQueued
+			run.queue = append(run.queue, reminder)
+			manager.mutex.Unlock()
+		case awaitReminded:
+			manager.forget(run, taskID)
+			ended, err := manager.deps.Repo.EndTask(manager.store(), taskID, studio.TaskFailed, studio.Event{
+				StudioID: task.StudioID, Kind: studio.EventFailed, Summary: "沒有交回報", Notify: true, CreatedAt: manager.now(),
+			}, manager.now())
+			if err != nil {
+				slog.WarnContext(manager.work(), "could not fail a studio task without a report", "task", taskID, "error", err)
+			}
+			failed = failed || ended
+		}
+	}
+	if failed {
+		manager.notify()
+	}
+}
+
+func (manager *Manager) forget(run *studioRun, taskID int64) {
+	manager.mutex.Lock()
+	delete(run.awaiting, taskID)
+	manager.mutex.Unlock()
+}
+
+func (manager *Manager) notesPath(studioID int64) string {
+	folder, err := manager.folder(studioID)
+	if err != nil {
+		return studio.NotesFile
+	}
+	return filepath.Join(folder, studio.NotesFile)
+}
+
+// pmRetries and pmRetryWait are how often and how long apart a PM is opened again while the PM it replaces is still
+// being ended.
+const (
+	pmRetries   = 25
+	pmRetryWait = 200 * time.Millisecond
+)
+
+// openPM opens the PM of a studio with its opening prompt kept for its first turn.
+func (manager *Manager) openPM(run *studioRun) (*live, error) {
+	ctx := manager.store()
+	config, err := manager.deps.Repo.Studio(ctx, run.id)
+	if err != nil {
+		return nil, err
+	}
+	var row studio.Session
+	for attempt := 0; ; attempt++ {
+		row, err = manager.deps.Repo.OpenSession(ctx, studio.NewSession{
+			StudioID: run.id, Role: studio.RolePM, TaskText: "工作室 PM", Model: config.WindowModel, Effort: config.WindowEffort,
+		}, manager.now())
+		if !errors.Is(err, studio.ErrPMRunning) || attempt >= pmRetries {
+			break
+		}
+		select {
+		case <-manager.work().Done():
+			return nil, ErrNotRunning
+		case <-time.After(pmRetryWait):
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	pm, _, folder, err := manager.open(row, kindPM, "")
+	if err != nil {
+		return nil, err
+	}
+	var skills []string
+	if found, err := manager.deps.Files.Skills(folder); err == nil {
+		for _, skill := range found {
+			if !slices.Contains(skills, skill.Ref.Folder) {
+				skills = append(skills, skill.Ref.Folder)
+			}
+		}
+	}
+	tasks, err := manager.deps.Repo.Tasks(ctx, run.id)
+	if err != nil {
+		slog.WarnContext(ctx, "could not list the tasks of a studio for its PM", "studio", run.id, "error", err)
+	}
+	open := slices.DeleteFunc(tasks, func(task studio.Task) bool { return task.Status.Ended() })
+	pm.opening = studio.PMOpeningPrompt(config.Name, skills, filepath.Join(folder, studio.NotesFile), open)
+	manager.record(pm, studio.EventStarted, "PM 開始")
+	manager.mutex.Lock()
+	run.pm = pm
+	manager.mutex.Unlock()
+	return pm, nil
+}
+
+// CheckRenewals runs the queue of each studio whose idle PM is due for renewal.
+func (manager *Manager) CheckRenewals() {
+	manager.mutex.Lock()
+	defer manager.mutex.Unlock()
+	for _, run := range manager.studios {
+		if manager.renewDue(run) || len(run.queue) > 0 {
+			manager.pumpLocked(run)
+		}
+	}
+}
+
+// RestartPM stops the PM of a studio without stopping its workers; the next need opens a new one. False when the studio
+// has no running PM.
+func (manager *Manager) RestartPM(ctx context.Context, studioID int64) (bool, error) {
+	if _, err := manager.deps.Repo.Studio(ctx, studioID); err != nil {
+		return false, err
+	}
+	manager.mutex.Lock()
+	pm := manager.runOf(studioID).pm
+	manager.mutex.Unlock()
+	if pm != nil {
+		return manager.conclude(pm, studio.SessionStopped, &studio.Event{Kind: studio.EventStopped, Summary: "擁有者重開 PM"}, true), nil
+	}
+	sessions, err := manager.deps.Repo.Sessions(ctx, studioID)
+	if err != nil {
+		return false, err
+	}
+	stopped := false
+	for _, row := range sessions {
+		if row.Role == studio.RolePM && row.Running() {
+			changed, err := manager.deps.Repo.EndSession(ctx, row.ID, studio.SessionStopped, &studio.Event{
+				StudioID: studioID, SessionID: row.ID, Kind: studio.EventStopped, Summary: "擁有者重開 PM", CreatedAt: manager.now(),
+			}, manager.now())
+			if err != nil {
+				return stopped, err
+			}
+			stopped = stopped || changed
+		}
+	}
+	return stopped, nil
+}
+
+// ownTask is a task of the studio of a session; the refusal is the text the agent reads.
+func (manager *Manager) ownTask(ctx context.Context, session *live, taskID int64) (studio.Task, string) {
+	task, err := manager.deps.Repo.Task(ctx, taskID)
+	if errors.Is(err, studio.ErrNotFound) || (err == nil && task.StudioID != session.row.StudioID) {
+		return studio.Task{}, fmt.Sprintf("錯誤：這個工作室沒有任務 #%d。", taskID)
+	}
+	if err != nil {
+		return studio.Task{}, "錯誤：讀不到任務：" + err.Error()
+	}
+	return task, ""
+}
+
+func (manager *Manager) pmClosed(session *live) string {
+	if manager.isEnded(session) {
+		return "錯誤：這個 PM 已經結束。"
+	}
+	return ""
+}
+
+// say is studio_say of a PM.
+func (manager *Manager) say(ctx context.Context, pm *live, arguments mcp.StudioSayArguments) string {
+	if refusal := manager.pmClosed(pm); refusal != "" {
+		return refusal
+	}
+	body, err := studio.CleanMessage(arguments.Body)
+	if err != nil {
+		return "錯誤：" + err.Error() + "。"
+	}
+	ids, err := studio.CleanTaskIDs(arguments.TaskIDs)
+	if err != nil {
+		return "錯誤：" + err.Error() + "。"
+	}
+	for _, id := range ids {
+		if _, refusal := manager.ownTask(ctx, pm, id); refusal != "" {
+			return refusal
+		}
+	}
+	if _, err := manager.deps.Repo.AppendMessage(context.WithoutCancel(ctx), studio.Message{
+		StudioID: pm.row.StudioID, Role: studio.MessagePM, Body: body, TaskIDs: ids, CreatedAt: manager.now(),
+	}); err != nil {
+		return "錯誤：訊息沒有存進去：" + err.Error()
+	}
+	return "已顯示給擁有者。"
+}
+
+// taskNew is studio_task_new of a PM.
+func (manager *Manager) taskNew(ctx context.Context, pm *live, arguments mcp.StudioTaskNewArguments) string {
+	if refusal := manager.pmClosed(pm); refusal != "" {
+		return refusal
+	}
+	draft, err := studio.NewTask{StudioID: pm.row.StudioID, Title: trimmed(arguments.Title), TaskText: arguments.Task, Model: trimmed(arguments.Model), Effort: trimmed(arguments.Effort)}.Clean()
+	if err != nil {
+		return "錯誤：" + err.Error() + "。"
+	}
+	if err := manager.checkModel(ctx, optional(draft.Model), optional(draft.Effort)); err != nil {
+		return "錯誤：" + err.Error() + "。"
+	}
+	task, err := manager.deps.Repo.CreateTask(context.WithoutCancel(ctx), draft, pm.row.ID, manager.now())
+	if err != nil {
+		return "錯誤：開不了任務：" + err.Error()
+	}
+	manager.startQueued(pm.row.StudioID)
+	if current, err := manager.deps.Repo.Task(context.WithoutCancel(ctx), task.ID); err == nil {
+		task = current
+	}
+	if task.Status == studio.TaskQueued {
+		return fmt.Sprintf("已開任務 #%d「%s」，名額滿了，排隊中；前面的任務結束就會開始。", task.ID, task.Title)
+	}
+	return fmt.Sprintf("已開任務 #%d「%s」，worker 已開始；它的事件會主動推給你。", task.ID, task.Title)
+}
+
+// taskSend is studio_task_send of a PM.
+func (manager *Manager) taskSend(ctx context.Context, pm *live, arguments mcp.StudioTaskSendArguments) string {
+	if refusal := manager.pmClosed(pm); refusal != "" {
+		return refusal
+	}
+	message, err := studio.CleanOwnerToTask(arguments.Message)
+	if err != nil {
+		return "錯誤：" + err.Error() + "。"
+	}
+	ids, err := studio.CleanQuotedOwner(arguments.OwnerMessageIDs)
+	if err != nil {
+		return "錯誤：" + err.Error() + "。"
+	}
+	task, refusal := manager.ownTask(ctx, pm, arguments.TaskID)
+	if refusal != "" {
+		return refusal
+	}
+	quoted, err := manager.deps.Repo.OwnerMessages(ctx, pm.row.StudioID, ids)
+	if err != nil {
+		return "錯誤：讀不到擁有者的訊息：" + err.Error()
+	}
+	if len(quoted) != len(ids) {
+		return "錯誤：" + studio.ErrQuotedOwner.Error() + "。"
+	}
+	answers := false
+	for _, owner := range quoted {
+		if task.AskedAt != nil && owner.CreatedAt.After(*task.AskedAt) {
+			answers = true
+		}
+	}
+	sent, _, err := manager.sendWorker(context.WithoutCancel(ctx), task, studio.PMWordsPrompt(message, quoted), answers, "擁有者在對話裡回答（PM 附上原話）")
+	if err != nil {
+		return fmt.Sprintf("錯誤：任務 #%d：%s。", task.ID, err.Error())
+	}
+	if sent.Status == studio.TaskNeedsYou {
+		return fmt.Sprintf("已轉給任務 #%d 的 worker。它的問題還在等擁有者回答：沒有附上擁有者在問題之後的原話，你的話不算回答。", task.ID)
+	}
+	return fmt.Sprintf("已轉給任務 #%d 的 worker。", task.ID)
+}
+
+// report is studio_report of a PM.
+func (manager *Manager) report(ctx context.Context, pm *live, arguments mcp.StudioReportArguments) string {
+	if refusal := manager.pmClosed(pm); refusal != "" {
+		return refusal
+	}
+	task, refusal := manager.ownTask(ctx, pm, arguments.TaskID)
+	if refusal != "" {
+		return refusal
+	}
+	if task.ResultEventID != nil {
+		return fmt.Sprintf("錯誤：任務 #%d 已經交過回報。", task.ID)
+	}
+	running, err := manager.workerRunning(ctx, task)
+	if err != nil {
+		return "錯誤：讀不到任務的 worker：" + err.Error()
+	}
+	if task.StartedAt == nil || running {
+		return fmt.Sprintf("錯誤：任務 #%d 的 worker 還沒結束，等它推 done 事件再交回報。", task.ID)
+	}
+	cleaned, err := studio.Report{
+		Conclusion: arguments.Conclusion, Summary: arguments.Summary, Blocker: arguments.Blocker, NeedsDecision: arguments.NeedsDecision, Evidence: arguments.Evidence,
+	}.Clean()
+	if err != nil {
+		return "錯誤：" + err.Error() + "。請改短後再交一次，不會幫你截斷。"
+	}
+	text := cleaned.JSON()
+	stored, err := manager.deps.Repo.ReportTask(context.WithoutCancel(ctx), task.ID, studio.Event{
+		StudioID: pm.row.StudioID, SessionID: pm.row.ID, Kind: studio.EventReport, Summary: cleaned.Conclusion, ReportJSON: &text,
+		NeedsDecision: cleaned.NeedsDecision, Notify: true, CreatedAt: manager.now(),
+	}, manager.now())
+	if err != nil {
+		slog.WarnContext(ctx, "could not store a studio report", "task", task.ID, "error", err)
+		return "錯誤：回報沒有存進去，請再交一次。"
+	}
+	if !stored {
+		return fmt.Sprintf("錯誤：任務 #%d 已經交過回報。", task.ID)
+	}
+	manager.mutex.Lock()
+	delete(manager.runOf(pm.row.StudioID).awaiting, task.ID)
+	manager.mutex.Unlock()
+	manager.notify()
+	return fmt.Sprintf("任務 #%d 的回報已收到，已轉給協調者。", task.ID)
+}
+
+// workerRunning tells whether the worker of a task has not ended.
+func (manager *Manager) workerRunning(ctx context.Context, task studio.Task) (bool, error) {
+	sessions, err := manager.deps.Repo.TaskSessions(ctx, task.ID)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(sessions, func(row studio.Session) bool { return row.Running() }), nil
+}

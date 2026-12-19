@@ -30,14 +30,18 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
-// operatorFake answers the writes the console asks the running studios for; err fails every one of them.
+// operatorFake answers the writes the console asks the running studios for and records them; err fails every one.
 type operatorFake struct {
-	err      error
-	edits    []studio.Edit
-	drafts   []studio.Draft
-	assigned []string
-	stopped  []int64
-	stopOK   bool
+	err    error
+	calls  []string
+	edits  []studio.Edit
+	drafts []studio.Draft
+	stopOK bool
+}
+
+func (fake *operatorFake) record(format string, arguments ...any) error {
+	fake.calls = append(fake.calls, fmt.Sprintf(format, arguments...))
+	return fake.err
 }
 
 func (fake *operatorFake) CreateStudio(_ context.Context, draft studio.Draft) (studio.Studio, error) {
@@ -57,21 +61,65 @@ func (fake *operatorFake) UpdateStudio(_ context.Context, id int64, edit studio.
 	return studio.Studio{ID: id, Name: "整理", Purpose: edit.Purpose, ProviderID: &provider, ProjectIDs: edit.ProjectIDs, WindowModel: edit.WindowModel, WindowEffort: edit.WindowEffort, Status: studio.StatusActive, CreatedAt: time.Date(2026, 12, 18, 9, 0, 0, 0, taipei.Location)}, nil
 }
 
-func (fake *operatorFake) Assign(_ context.Context, studioID int64, taskText string) (studio.Session, error) {
-	fake.assigned = append(fake.assigned, fmt.Sprintf("%d:%s", studioID, taskText))
-	if fake.err != nil {
-		return studio.Session{}, fake.err
+func (fake *operatorFake) OwnerMessage(_ context.Context, studioID int64, body string) (studio.Message, error) {
+	if err := fake.record("say %d %s", studioID, body); err != nil {
+		return studio.Message{}, err
 	}
-	return studio.Session{ID: 42, StudioID: studioID}, nil
+	return studio.Message{ID: 31, StudioID: studioID, Role: studio.MessageOwner, Body: body, CreatedAt: time.Date(2026, 12, 18, 9, 0, 0, 0, taipei.Location)}, nil
 }
 
-func (fake *operatorFake) Stop(_ context.Context, sessionID int64) (bool, error) {
-	fake.stopped = append(fake.stopped, sessionID)
-	return fake.stopOK, fake.err
+func (fake *operatorFake) RestartPM(_ context.Context, studioID int64) (bool, error) {
+	return fake.stopOK, fake.record("restart %d", studioID)
+}
+
+func (fake *operatorFake) SetPaused(_ context.Context, studioID int64, paused bool) (studio.Studio, error) {
+	status := studio.StatusActive
+	if paused {
+		status = studio.StatusPaused
+	}
+	return studio.Studio{ID: studioID, Name: "存在的", Status: status}, fake.record("paused %d %v", studioID, paused)
+}
+
+func (fake *operatorFake) task(id int64) studio.Task {
+	return studio.Task{ID: id, StudioID: 1, Title: "整理 TODO", TaskText: "整理 TODO", Status: studio.TaskRunning, CreatedAt: time.Date(2026, 12, 18, 9, 0, 0, 0, taipei.Location)}
+}
+
+func (fake *operatorFake) Answer(_ context.Context, taskID int64, choice int) (studio.Task, error) {
+	if err := fake.record("answer %d %d", taskID, choice); err != nil {
+		return studio.Task{}, err
+	}
+	task := fake.task(taskID)
+	task.Answer = &choice
+	return task, nil
+}
+
+func (fake *operatorFake) OwnerToTask(_ context.Context, taskID int64, text string) (studio.Task, error) {
+	if err := fake.record("tell %d %s", taskID, text); err != nil {
+		return studio.Task{}, err
+	}
+	return fake.task(taskID), nil
+}
+
+func (fake *operatorFake) RenameTask(_ context.Context, taskID int64, title string) (studio.Task, error) {
+	if err := fake.record("rename %d %s", taskID, title); err != nil {
+		return studio.Task{}, err
+	}
+	task := fake.task(taskID)
+	task.Title = title
+	return task, nil
+}
+
+func (fake *operatorFake) StopTask(_ context.Context, taskID int64) (bool, error) {
+	return fake.stopOK, fake.record("stop %d", taskID)
+}
+
+func (fake *operatorFake) DeleteTask(_ context.Context, taskID int64) error {
+	return fake.record("delete %d", taskID)
 }
 
 type fixture struct {
 	t        *testing.T
+	ctx      context.Context
 	repo     *repository.StudioRepository
 	operator *operatorFake
 	app      *fiber.App
@@ -92,18 +140,28 @@ func newFixture(t *testing.T) *fixture {
 	}
 	repo := repository.NewStudioRepository(db)
 	operator := &operatorFake{stopOK: true}
-	now := time.Date(2026, 12, 18, 10, 0, 0, 0, taipei.Location)
-	controller := studioctrl.NewController(query.NewListStudios(repo), query.NewGetStudio(repo), command.NewManageStudios(operator, repo).WithClock(func() time.Time { return now }))
+	controller := studioctrl.NewController(query.NewListStudios(repo), query.NewGetStudio(repo), query.NewListMessages(repo), query.NewListTasks(repo),
+		query.NewGetTask(repo), query.NewTaskLog(repo), command.NewManageStudios(operator, repo))
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 	api := app.Group("/api")
 	api.Get("/studios", handler.ResponseHandler(controller.List))
 	api.Post("/studios", handler.BodyHandler(controller.Create))
 	api.Patch("/studios/:id", handler.BodyHandler(controller.Update))
 	api.Get("/studios/:id", handler.ResponseHandler(controller.Get))
-	api.Post("/studios/:id/assign", handler.BodyHandler(controller.Assign))
-	api.Post("/studios/:id/reports/:event/read", handler.ResponseHandler(controller.MarkRead))
-	api.Post("/studio-sessions/:id/stop", handler.ResponseHandler(controller.Stop))
-	return &fixture{t: t, repo: repo, operator: operator, app: app, now: now}
+	api.Get("/studios/:id/messages", handler.ResponseHandler(controller.Messages))
+	api.Post("/studios/:id/messages", handler.BodyHandler(controller.Say))
+	api.Post("/studios/:id/restart-pm", handler.ResponseHandler(controller.RestartPM))
+	api.Post("/studios/:id/pause", handler.ResponseHandler(controller.Pause))
+	api.Post("/studios/:id/resume", handler.ResponseHandler(controller.Resume))
+	api.Get("/studios/:id/tasks", handler.ResponseHandler(controller.Tasks))
+	api.Get("/studio-tasks/:id", handler.ResponseHandler(controller.Task))
+	api.Patch("/studio-tasks/:id", handler.BodyHandler(controller.Rename))
+	api.Delete("/studio-tasks/:id", handler.ResponseHandler(controller.Delete))
+	api.Post("/studio-tasks/:id/answer", handler.BodyHandler(controller.Answer))
+	api.Post("/studio-tasks/:id/messages", handler.BodyHandler(controller.Tell))
+	api.Post("/studio-tasks/:id/stop", handler.ResponseHandler(controller.Stop))
+	api.Get("/studio-tasks/:id/log", handler.ResponseHandler(controller.Log))
+	return &fixture{t: t, ctx: ctx, repo: repo, operator: operator, app: app, now: time.Date(2026, 12, 18, 10, 0, 0, 0, taipei.Location)}
 }
 
 func (f *fixture) request(method, path, body string) (int, map[string]any) {
@@ -125,39 +183,55 @@ func (f *fixture) request(method, path, body string) (int, map[string]any) {
 
 func (f *fixture) studio(name string) studio.Studio {
 	f.t.Helper()
-	created, err := f.repo.CreateStudio(context.Background(), studio.Draft{Name: name, Purpose: "整理", ProviderID: 5, WindowModel: "opus", WindowEffort: "high"}, f.now)
+	created, err := f.repo.CreateStudio(f.ctx, studio.Draft{Name: name, Purpose: "整理", ProviderID: 5, WindowModel: "opus", WindowEffort: "high"}, f.now)
 	if err != nil {
 		f.t.Fatal(err)
 	}
 	return created
 }
 
-func (f *fixture) open(session studio.NewSession) studio.Session {
+func (f *fixture) pm(studioID int64) studio.Session {
 	f.t.Helper()
-	opened, err := f.repo.OpenSession(context.Background(), session, studio.Limits{Sessions: 10, WorkersPerStudio: 10}, f.now.Add(-30*time.Minute))
+	opened, err := f.repo.OpenSession(f.ctx, studio.NewSession{StudioID: studioID, Role: studio.RolePM, TaskText: "整理 TODO", Model: "opus", Effort: "high"}, f.now.Add(-30*time.Minute))
 	if err != nil {
 		f.t.Fatal(err)
 	}
 	return opened
 }
 
-func (f *fixture) event(event studio.Event) studio.Event {
+// started stores a task under the PM and starts it.
+func (f *fixture) started(studioID, pmID int64, text string) studio.Started {
 	f.t.Helper()
-	if event.CreatedAt.IsZero() {
-		event.CreatedAt = f.now.Add(-10 * time.Minute)
+	if _, err := f.repo.CreateTask(f.ctx, studio.NewTask{StudioID: studioID, TaskText: text}, pmID, f.now.Add(-20*time.Minute)); err != nil {
+		f.t.Fatal(err)
 	}
-	stored, err := f.repo.AppendEvent(context.Background(), event)
+	started, ok, err := f.repo.StartNext(f.ctx, studioID, studio.DefaultLimits, f.now.Add(-20*time.Minute))
+	if err != nil || !ok {
+		f.t.Fatalf("start: %v %v", ok, err)
+	}
+	return started
+}
+
+func (f *fixture) ask(started studio.Started) studio.Task {
+	f.t.Helper()
+	asked, err := f.repo.Ask(f.ctx, started.Task.ID, started.Worker.ID, "要刪舊檔嗎？",
+		[]studio.Option{{Label: "刪", Desc: "省空間"}, {Label: "留"}}, f.now.Add(-10*time.Minute))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return asked
+}
+
+func (f *fixture) message(message studio.Message) studio.Message {
+	f.t.Helper()
+	if message.CreatedAt.IsZero() {
+		message.CreatedAt = f.now
+	}
+	stored, err := f.repo.AppendMessage(f.ctx, message)
 	if err != nil {
 		f.t.Fatal(err)
 	}
 	return stored
-}
-
-func (f *fixture) report(studioID, sessionID int64, needsDecision bool) studio.Event {
-	f.t.Helper()
-	report := studio.Report{Conclusion: "整理完了", Summary: "整理了 12 筆待辦", NeedsDecision: needsDecision, Evidence: []string{"T-1"}}
-	text := report.JSON()
-	return f.event(studio.Event{StudioID: studioID, SessionID: sessionID, Kind: studio.EventReport, Summary: report.Conclusion, ReportJSON: &text, NeedsDecision: needsDecision, Notify: true})
 }
 
 func objects(value any) []map[string]any {
@@ -171,169 +245,338 @@ func objects(value any) []map[string]any {
 
 // Feature: 工作室 API
 //
-//	Scenario: 清單依狀態與徽章：沒任務的閒置、窗口在跑的工作中、有 worker 卡住的卡住；需要決定的未讀回報算進徽章，已讀後熄滅
-//	  Given 三個工作室：W-1 沒有任務、W-2 窗口在跑、W-3 的 worker 卡住且有一則需要決定的回報
-//	  When 讀 /api/studios，再打開 W-3 的那則回報後再讀
-//	  Then 狀態依序 idle、working、stuck；W-3 的 needs_decision 由 1 變 0；每個工作室的 running_sessions 是自己的執行中數
+//	Scenario: 清單帶出狀態、PM 狀態與需要你的任務數；沒 PM 的 pm_status 是空字串；PM 模型與強度用 pm_ 開頭的欄位
+//	  Given W-1 沒有 session；W-2 有閒置的 PM 與一件等擁有者回答的任務；W-3 的 worker 卡住
+//	  When 讀 /api/studios
+//	  Then 狀態依序 idle、working、stuck；W-2 的 needs_you 是 1、pm_status 是 idle；每個工作室的 running_sessions 是自己的執行中數
 //
-// spectra-scenario: studios / Decision badge
 // spectra-scenario: studios / Status follows events
-func Test_Controller_List_ShowsStateAndBadge(t *testing.T) {
+func Test_Controller_List_ShowsStateAndNeedsYou(t *testing.T) {
 	f := newFixture(t)
 	f.studio("閒置")
 	busy := f.studio("忙碌")
-	f.open(studio.NewSession{StudioID: busy.ID, Role: studio.RoleWindow, TaskText: "整理"})
-	stuck := f.studio("卡住")
-	window := f.open(studio.NewSession{StudioID: stuck.ID, Role: studio.RoleWindow, TaskText: "整理"})
-	parent := window.ID
-	worker := f.open(studio.NewSession{StudioID: stuck.ID, Role: studio.RoleWorker, ParentID: &parent, TaskText: "掃描"})
-	if _, err := f.repo.SetStatus(context.Background(), worker.ID, studio.SessionBlocked, f.now); err != nil {
+	busyPM := f.pm(busy.ID)
+	if _, err := f.repo.SetStatus(f.ctx, busyPM.ID, studio.SessionIdle, f.now); err != nil {
 		t.Fatal(err)
 	}
-	report := f.report(stuck.ID, window.ID, true)
-
-	status, before := f.request(http.MethodGet, "/api/studios", "")
-	readStatus, _ := f.request(http.MethodPost, fmt.Sprintf("/api/studios/%d/reports/%d/read", stuck.ID, report.ID), "")
-	_, after := f.request(http.MethodGet, "/api/studios", "")
-
-	studios := objects(before["studios"])
-	if status != http.StatusOK || len(studios) != 3 || readStatus != http.StatusOK {
-		t.Fatalf("status %d, read %d, body %v", status, readStatus, before)
+	f.ask(f.started(busy.ID, busyPM.ID, "整理 TODO"))
+	stuck := f.studio("卡住")
+	stuckStarted := f.started(stuck.ID, f.pm(stuck.ID).ID, "掃描")
+	if _, err := f.repo.SetStatus(f.ctx, stuckStarted.Worker.ID, studio.SessionBlocked, f.now); err != nil {
+		t.Fatal(err)
 	}
-	wantStates, wantRunning := []string{"idle", "working", "stuck"}, []float64{0, 1, 2}
+
+	status, body := f.request(http.MethodGet, "/api/studios", "")
+
+	studios := objects(body["studios"])
+	if status != http.StatusOK || len(studios) != 3 {
+		t.Fatalf("status %d, body %v", status, body)
+	}
+	wantStates, wantRunning, wantNeedsYou := []string{"idle", "working", "stuck"}, []float64{0, 2, 2}, []float64{0, 1, 0}
 	for index, row := range studios {
-		if row["state"] != wantStates[index] || row["running_sessions"] != wantRunning[index] {
+		if row["state"] != wantStates[index] || row["running_sessions"] != wantRunning[index] || row["needs_you"] != wantNeedsYou[index] {
 			t.Errorf("studio %d: %v", index, row)
 		}
 	}
-	if studios[2]["needs_decision"] != float64(1) || objects(after["studios"])[2]["needs_decision"] != float64(0) {
-		t.Errorf("badge before %v, after %v", studios[2]["needs_decision"], objects(after["studios"])[2]["needs_decision"])
+	if studios[0]["pm_status"] != "" || studios[1]["pm_status"] != "idle" || studios[0]["pm_model"] != "opus" || studios[0]["pm_effort"] != "high" {
+		t.Errorf("pm fields %v / %v", studios[0], studios[1])
+	}
+	for _, old := range []string{"window_model", "window_effort", "needs_decision"} {
+		if _, there := studios[0][old]; there {
+			t.Errorf("the list still has %s", old)
+		}
 	}
 }
 
 // Feature: 工作室 API
 //
-//	Scenario: 詳情給最新一次指派的窗口與 worker（窗口在前）、每個 session 的最後一筆事件，與回報歷史（新的在前、含欄位與已讀時間）
-//	  Given 一個工作室跑過兩次指派：舊窗口有回報、新窗口有一個 worker 與事件
-//	  When 讀 /api/studios/{id}
-//	  Then sessions 只有新窗口與它的 worker，窗口在前；每個 session 帶最後一筆事件；reports 兩則，新的在前，已讀的有 read_at
-//
-// spectra-scenario: studios / Status follows events
-func Test_Controller_Get_ShowsTheLatestAssignmentAndReports(t *testing.T) {
+//	Scenario: 詳情是工作室本身；不存在 404、壞 id 400
+//	  Given W-1 有一件等擁有者回答的任務
+//	  When 讀 /api/studios/1、/api/studios/99、/api/studios/abc
+//	  Then 200 且 needs_you 是 1；404；400
+func Test_Controller_Get_ShowsTheStudio(t *testing.T) {
 	f := newFixture(t)
 	row := f.studio("整理")
-	oldWindow := f.open(studio.NewSession{StudioID: row.ID, Role: studio.RoleWindow, TaskText: "舊任務"})
-	oldReport := f.report(row.ID, oldWindow.ID, false)
-	oldParent := oldWindow.ID
-	f.open(studio.NewSession{StudioID: row.ID, Role: studio.RoleWorker, ParentID: &oldParent, TaskText: "舊的 worker"})
-	if _, err := f.repo.SetStatus(context.Background(), oldWindow.ID, studio.SessionDone, f.now.Add(-20*time.Minute)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.repo.MarkRead(context.Background(), oldReport.ID, f.now); err != nil {
-		t.Fatal(err)
-	}
-	window := f.open(studio.NewSession{StudioID: row.ID, Role: studio.RoleWindow, TaskText: "整理 TODO\n第二行", Model: "opus", Effort: "high"})
-	parent := window.ID
-	worker := f.open(studio.NewSession{StudioID: row.ID, Role: studio.RoleWorker, ParentID: &parent, TaskText: "掃描專案"})
-	f.event(studio.Event{StudioID: row.ID, SessionID: worker.ID, Kind: studio.EventProgress, Summary: "掃描到一半"})
-	f.report(row.ID, window.ID, true)
+	f.ask(f.started(row.ID, f.pm(row.ID).ID, "整理 TODO"))
 
 	status, body := f.request(http.MethodGet, fmt.Sprintf("/api/studios/%d", row.ID), "")
-
-	sessions, reports := objects(body["sessions"]), objects(body["reports"])
-	if status != http.StatusOK || len(sessions) != 2 || len(reports) != 2 {
-		t.Fatalf("status %d, body %v", status, body)
-	}
-	if sessions[0]["role"] != "window" || sessions[0]["task"] != "整理 TODO" || sessions[1]["role"] != "worker" || sessions[1]["parent_id"] != float64(window.ID) {
-		t.Errorf("sessions %v", sessions)
-	}
-	last, _ := sessions[1]["last_event"].(map[string]any)
-	if last["kind"] != "progress" || last["summary"] != "掃描到一半" {
-		t.Errorf("worker last event %v", sessions[1]["last_event"])
-	}
-	if reports[0]["needs_decision"] != true || reports[0]["read_at"] != nil || reports[1]["read_at"] == nil {
-		t.Errorf("reports %v", reports)
-	}
-	inner, _ := reports[0]["report"].(map[string]any)
-	if inner["summary"] != "整理了 12 筆待辦" || fmt.Sprint(inner["evidence"]) != "[T-1]" {
-		t.Errorf("report body %v", reports[0]["report"])
-	}
-	if started, _ := sessions[0]["started_at"].(string); !strings.HasSuffix(started, "+08:00") {
-		t.Errorf("started_at %q is not Taiwan time", started)
-	}
-}
-
-// Feature: 工作室 API
-//
-//	Scenario: 讀不存在的工作室與壞 id；回報要屬於這個工作室才能標已讀
-//	  Given 兩個工作室，W-2 有一則回報
-//	  When 讀 /api/studios/99、/api/studios/abc，用 W-1 的路徑標 W-2 的回報已讀
-//	  Then 404、400、404；W-2 的回報仍未讀
-func Test_Controller_Get_RefusesWhatIsNotThere(t *testing.T) {
-	f := newFixture(t)
-	f.studio("一")
-	second := f.studio("二")
-	window := f.open(studio.NewSession{StudioID: second.ID, Role: studio.RoleWindow, TaskText: "整理"})
-	report := f.report(second.ID, window.ID, true)
-
 	missing, _ := f.request(http.MethodGet, "/api/studios/99", "")
 	bad, _ := f.request(http.MethodGet, "/api/studios/abc", "")
-	foreign, _ := f.request(http.MethodPost, fmt.Sprintf("/api/studios/1/reports/%d/read", report.ID), "")
 
-	if missing != http.StatusNotFound || bad != http.StatusBadRequest || foreign != http.StatusNotFound {
-		t.Fatalf("missing %d, bad %d, foreign %d", missing, bad, foreign)
+	shown, _ := body["studio"].(map[string]any)
+	if status != http.StatusOK || shown["name"] != "整理" || shown["needs_you"] != float64(1) || missing != http.StatusNotFound || bad != http.StatusBadRequest {
+		t.Fatalf("status %d %v, missing %d, bad %d", status, body, missing, bad)
 	}
-	if unread, _ := f.repo.UnreadDecisions(context.Background(), second.ID); unread != 1 {
-		t.Errorf("the report was marked read through another studio: %d unread", unread)
+	if created, _ := shown["created_at"].(string); !strings.HasSuffix(created, "+08:00") {
+		t.Errorf("created_at %q is not Taiwan time", created)
+	}
+}
+
+// Feature: 工作室對話
+//
+//	Scenario: 對話依序回最新 50 則，?before= 往前翻；PM 訊息帶任務卡（標題、狀態、一行摘要、問題與選項），刪掉的任務卡標 deleted
+//	  Given W-1 有一件等回答的任務與一件已刪的任務；對話有 52 則，最後一則 PM 訊息帶這兩件任務
+//	  When 讀對話、用第一則的 id 往前翻、用壞的 before
+//	  Then 第一頁 50 則舊的在前，最後一則的卡片依序是等回答的任務與 deleted；往前翻拿到最早的 2 則；壞的 before 400；不存在的工作室 404
+//
+// spectra-scenario: studios / Owner and PM messages
+// spectra-scenario: studios / Question shows as buttons under the task card
+// spectra-scenario: studios / Delete a running task
+func Test_Controller_Messages_PagesAndCards(t *testing.T) {
+	f := newFixture(t)
+	row := f.studio("整理")
+	pmSession := f.pm(row.ID)
+	asked := f.ask(f.started(row.ID, pmSession.ID, "整理 TODO"))
+	gone, err := f.repo.CreateTask(f.ctx, studio.NewTask{StudioID: row.ID, TaskText: "之後刪掉"}, pmSession.ID, f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index := range 51 {
+		f.message(studio.Message{StudioID: row.ID, Role: studio.MessageOwner, Body: fmt.Sprintf("第 %d 則", index+1)})
+	}
+	f.message(studio.Message{StudioID: row.ID, Role: studio.MessagePM, Body: "兩件任務", TaskIDs: []int64{asked.ID, gone.ID}})
+	if err := f.repo.DeleteTask(f.ctx, gone.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	status, page := f.request(http.MethodGet, fmt.Sprintf("/api/studios/%d/messages", row.ID), "")
+	messages := objects(page["messages"])
+	if status != http.StatusOK || len(messages) != studio.MessagePage {
+		t.Fatalf("status %d, %d messages", status, len(messages))
+	}
+	_, older := f.request(http.MethodGet, fmt.Sprintf("/api/studios/%d/messages?before=%v", row.ID, messages[0]["id"]), "")
+	bad, _ := f.request(http.MethodGet, fmt.Sprintf("/api/studios/%d/messages?before=abc", row.ID), "")
+	missing, _ := f.request(http.MethodGet, "/api/studios/99/messages", "")
+
+	last := messages[len(messages)-1]
+	cards := objects(last["cards"])
+	if last["role"] != "pm" || last["body"] != "兩件任務" || len(cards) != 2 {
+		t.Fatalf("last message %v", last)
+	}
+	options := objects(cards[0]["options"])
+	if cards[0]["task_id"] != float64(asked.ID) || cards[0]["deleted"] != false || cards[0]["status"] != "needs_you" || cards[0]["title"] != "整理 TODO" ||
+		cards[0]["question"] != "要刪舊檔嗎？" || cards[0]["summary"] == "" || len(options) != 2 || options[0]["label"] != "刪" || options[0]["desc"] != "省空間" {
+		t.Errorf("card %v", cards[0])
+	}
+	if cards[1]["task_id"] != float64(gone.ID) || cards[1]["deleted"] != true {
+		t.Errorf("deleted card %v", cards[1])
+	}
+	if messages[0]["body"] != "第 3 則" || fmt.Sprint(objects(messages[0]["cards"])) != "[]" {
+		t.Errorf("first of the page %v", messages[0])
+	}
+	earliest := objects(older["messages"])
+	if len(earliest) != 2 || earliest[0]["body"] != "第 1 則" || earliest[1]["body"] != "第 2 則" || bad != http.StatusBadRequest || missing != http.StatusNotFound {
+		t.Errorf("older %v, bad %d, missing %d", older, bad, missing)
+	}
+}
+
+// Feature: 工作室任務
+//
+//	Scenario: 任務清單帶最新一筆摘要；任務頁帶步驟、問題、更新、回報與 worker 是否在跑；回答以 1 起算；紀錄用 ?after= 往後讀
+//	  Given W-1 的任務 A 列了步驟、問過也被回答、有兩行輸出、worker 已結束且有回報；任務 B 排隊中
+//	  When 讀任務清單、A 的任務頁、A 的紀錄（全部與第一行之後）、不存在的任務
+//	  Then 清單兩件、B 是 queued；A 的 steps、answer=2、events 依序、result 帶回報欄位、worker_running=false；紀錄兩行與一行；404
+//
+// spectra-scenario: studios / Worker lists steps
+// spectra-scenario: studios / Report finishes a task
+// spectra-scenario: studios / Output appears while the worker runs
+func Test_Controller_Tasks_DetailAndLog(t *testing.T) {
+	f := newFixture(t)
+	row := f.studio("整理")
+	pmSession := f.pm(row.ID)
+	started := f.started(row.ID, pmSession.ID, "整理 TODO\n第二行")
+	if _, err := f.repo.CreateTask(f.ctx, studio.NewTask{StudioID: row.ID, TaskText: "整理 CHANGELOG"}, pmSession.ID, f.now); err != nil {
+		t.Fatal(err)
+	}
+	taskID := started.Task.ID
+	if _, err := f.repo.SetSteps(f.ctx, taskID, started.Worker.ID, []studio.Step{{Text: "讀檔", Mark: studio.StepDone}, {Text: "整理", Mark: studio.StepDoing}}, f.now.Add(-15*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	f.ask(started)
+	choice := 1
+	if _, err := f.repo.Answer(f.ctx, taskID, &choice, "擁有者選了「留」", f.now.Add(-5*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	var firstLog int64
+	for index, body := range []string{"讀 TODO.md", "Read TODO.md"} {
+		saved, err := f.repo.AppendLog(f.ctx, studio.LogEntry{SessionID: started.Worker.ID, Kind: []studio.LogKind{studio.LogText, studio.LogTool}[index], Body: body, CreatedAt: f.now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if index == 0 {
+			firstLog = saved.ID
+		}
+	}
+	if _, err := f.repo.EndSession(f.ctx, started.Worker.ID, studio.SessionDone, &studio.Event{StudioID: row.ID, SessionID: started.Worker.ID, TaskID: &taskID, Kind: studio.EventDone, Summary: "完成", CreatedAt: f.now}, f.now); err != nil {
+		t.Fatal(err)
+	}
+	report := studio.Report{Conclusion: "整理完了", Summary: "整理了 12 筆待辦", Evidence: []string{"TODO.md"}}.JSON()
+	if _, err := f.repo.ReportTask(f.ctx, taskID, studio.Event{StudioID: row.ID, SessionID: pmSession.ID, TaskID: &taskID, Kind: studio.EventReport, Summary: "整理完了", ReportJSON: &report, Notify: true, CreatedAt: f.now}, f.now); err != nil {
+		t.Fatal(err)
+	}
+
+	listStatus, list := f.request(http.MethodGet, fmt.Sprintf("/api/studios/%d/tasks", row.ID), "")
+	detailStatus, detail := f.request(http.MethodGet, fmt.Sprintf("/api/studio-tasks/%d", taskID), "")
+	_, log := f.request(http.MethodGet, fmt.Sprintf("/api/studio-tasks/%d/log", taskID), "")
+	_, after := f.request(http.MethodGet, fmt.Sprintf("/api/studio-tasks/%d/log?after=%d", taskID, firstLog), "")
+	missing, _ := f.request(http.MethodGet, "/api/studio-tasks/99", "")
+	missingLog, _ := f.request(http.MethodGet, "/api/studio-tasks/99/log", "")
+
+	tasks := objects(list["tasks"])
+	if listStatus != http.StatusOK || len(tasks) != 2 || tasks[0]["status"] != "done" || tasks[0]["summary"] != "整理完了" || tasks[1]["status"] != "queued" ||
+		tasks[1]["title"] != "整理 CHANGELOG" || tasks[1]["started_at"] != nil {
+		t.Fatalf("tasks %d %v", listStatus, tasks)
+	}
+	task, _ := detail["task"].(map[string]any)
+	steps := objects(task["steps"])
+	if detailStatus != http.StatusOK || task["title"] != "整理 TODO" || task["task"] != "整理 TODO\n第二行" || task["answer"] != float64(2) ||
+		task["question"] != "" || len(steps) != 2 || steps[1]["mark"] != "doing" || detail["worker_running"] != false || task["ended_at"] == nil {
+		t.Fatalf("detail %d %v", detailStatus, detail)
+	}
+	var kinds []string
+	for _, event := range objects(detail["events"]) {
+		kinds = append(kinds, event["kind"].(string))
+	}
+	if strings.Join(kinds, ",") != "assigned,started,steps,asked,answered,done,report" {
+		t.Errorf("events %v", kinds)
+	}
+	result, _ := detail["result"].(map[string]any)
+	body, _ := result["report"].(map[string]any)
+	if result["conclusion"] != "整理完了" || body["summary"] != "整理了 12 筆待辦" || fmt.Sprint(body["evidence"]) != "[TODO.md]" {
+		t.Errorf("result %v", result)
+	}
+	entries, later := objects(log["entries"]), objects(after["entries"])
+	if len(entries) != 2 || entries[0]["kind"] != "text" || entries[1]["kind"] != "tool" || entries[1]["sub"] != false || len(later) != 1 || later[0]["body"] != "Read TODO.md" {
+		t.Errorf("log %v, after %v", entries, later)
+	}
+	if missing != http.StatusNotFound || missingLog != http.StatusNotFound {
+		t.Errorf("missing %d, missing log %d", missing, missingLog)
 	}
 }
 
 // Feature: 工作室 API
 //
-//	Scenario: 寫入把拒絕原因翻成擁有者看得懂的狀態與文字：同名、已有任務在跑、session 上限、worker 上限回 409 並寫明哪一條；欄位不合格回 400；沒就緒回 503
-//	  Given 工作室服務依序回各種錯誤
-//	  When 新增、指派、停止
-//	  Then 狀態與訊息如表；上限訊息帶出上限數字
+//	Scenario: 寫入把輸入原樣交給工作室服務並回結果；選項 1 起算轉成 0 起算；選項 0 不呼叫服務直接 400；停止與重開 PM 回 stopped；暫停與繼續回工作室的狀態
+//	  Given 工作室服務正常，W-1 存在
+//	  When 新增工作室、對 W-1 說話、重開 PM、暫停、繼續、回答任務 4 的第 2 個選項、在任務頁說話、改名、停止、刪除、回答選項 0、停止 abc
+//	  Then 服務收到的依序是原樣的輸入；回答的 answer 是 2；選項 0 與壞 id 是 400
 //
-// spectra-scenario: studios / Second assignment while a window runs
-// spectra-scenario: studios / Fourth session is refused
+// spectra-scenario: studios / Owner answers by a button
+// spectra-scenario: studios / Owner adds a detail on the task page
+// spectra-scenario: studios / Rename from the task page
+// spectra-scenario: studios / Restart the PM
+// spectra-scenario: studios / Pausing a studio keeps what waits
+func Test_Controller_Writes_PassTheInputToTheStudios(t *testing.T) {
+	f := newFixture(t)
+	row := f.studio("存在的")
+
+	createStatus, created := f.request(http.MethodPost, "/api/studios", `{"name":"整理","purpose":"整理 TODO","provider_id":5,"project_ids":[2,1],"pm_model":"opus","pm_effort":"high"}`)
+	sayStatus, said := f.request(http.MethodPost, fmt.Sprintf("/api/studios/%d/messages", row.ID), `{"body":"幫我整理 TODO"}`)
+	restartStatus, restarted := f.request(http.MethodPost, fmt.Sprintf("/api/studios/%d/restart-pm", row.ID), "")
+	pauseStatus, paused := f.request(http.MethodPost, fmt.Sprintf("/api/studios/%d/pause", row.ID), "")
+	resumeStatus, resumed := f.request(http.MethodPost, fmt.Sprintf("/api/studios/%d/resume", row.ID), "")
+	answerStatus, answered := f.request(http.MethodPost, "/api/studio-tasks/4/answer", `{"option":2}`)
+	tellStatus, _ := f.request(http.MethodPost, "/api/studio-tasks/4/messages", `{"body":"只看 Windows"}`)
+	renameStatus, renamed := f.request(http.MethodPatch, "/api/studio-tasks/4", `{"title":"新名稱"}`)
+	stopStatus, stopped := f.request(http.MethodPost, "/api/studio-tasks/4/stop", "")
+	deleteStatus, deleted := f.request(http.MethodDelete, "/api/studio-tasks/4", "")
+	zeroStatus, _ := f.request(http.MethodPost, "/api/studio-tasks/4/answer", `{"option":0}`)
+	badStatus, _ := f.request(http.MethodPost, "/api/studio-tasks/abc/stop", "")
+	brokenStatus, _ := f.request(http.MethodPost, "/api/studios", "{")
+
+	shown, _ := created["studio"].(map[string]any)
+	if createStatus != http.StatusOK || shown["id"] != float64(7) || shown["state"] != "idle" || shown["pm_model"] != "opus" || shown["pm_effort"] != "high" ||
+		fmt.Sprint(shown["project_ids"]) != "[2 1]" {
+		t.Errorf("create %d %v", createStatus, created)
+	}
+	if len(f.operator.drafts) != 1 || !reflect.DeepEqual(f.operator.drafts[0], studio.Draft{Name: "整理", Purpose: "整理 TODO", ProviderID: 5, ProjectIDs: []int64{2, 1}, WindowModel: "opus", WindowEffort: "high"}) {
+		t.Errorf("drafts %+v", f.operator.drafts)
+	}
+	message, _ := said["message"].(map[string]any)
+	if sayStatus != http.StatusOK || message["role"] != "owner" || message["body"] != "幫我整理 TODO" || fmt.Sprint(message["cards"]) != "[]" {
+		t.Errorf("say %d %v", sayStatus, said)
+	}
+	answeredTask, _ := answered["task"].(map[string]any)
+	renamedTask, _ := renamed["task"].(map[string]any)
+	if restartStatus != http.StatusOK || restarted["stopped"] != true || answerStatus != http.StatusOK || answeredTask["answer"] != float64(2) ||
+		tellStatus != http.StatusOK || renameStatus != http.StatusOK || renamedTask["title"] != "新名稱" ||
+		stopStatus != http.StatusOK || stopped["stopped"] != true || deleteStatus != http.StatusOK || deleted["ok"] != true {
+		t.Errorf("restart %d, answer %d %v, tell %d, rename %d %v, stop %d, delete %d", restartStatus, answerStatus, answered, tellStatus, renameStatus, renamed, stopStatus, deleteStatus)
+	}
+	want := []string{
+		fmt.Sprintf("say %d 幫我整理 TODO", row.ID), fmt.Sprintf("restart %d", row.ID), fmt.Sprintf("paused %d true", row.ID), fmt.Sprintf("paused %d false", row.ID), "answer 4 1", "tell 4 只看 Windows", "rename 4 新名稱", "stop 4", "delete 4",
+	}
+	if !reflect.DeepEqual(f.operator.calls, want) {
+		t.Errorf("calls %q", f.operator.calls)
+	}
+	pausedStudio, _ := paused["studio"].(map[string]any)
+	resumedStudio, _ := resumed["studio"].(map[string]any)
+	if pauseStatus != http.StatusOK || pausedStudio["status"] != "paused" || resumeStatus != http.StatusOK || resumedStudio["status"] != "active" {
+		t.Errorf("pause %d %v, resume %d %v", pauseStatus, paused, resumeStatus, resumed)
+	}
+	if zeroStatus != http.StatusBadRequest || badStatus != http.StatusBadRequest || brokenStatus != http.StatusBadRequest {
+		t.Errorf("option 0 %d, bad id %d, broken body %d", zeroStatus, badStatus, brokenStatus)
+	}
+	f.operator.stopOK = false
+	if _, again := f.request(http.MethodPost, "/api/studio-tasks/5/stop", ""); again["stopped"] != false {
+		t.Errorf("stopping an ended task %v", again)
+	}
+	if missing, _ := f.request(http.MethodPost, "/api/studios/99/restart-pm", ""); missing != http.StatusNotFound {
+		t.Errorf("restart of no studio %d", missing)
+	}
+}
+
+// Feature: 工作室 API
+//
+//	Scenario: 寫入把拒絕原因翻成擁有者看得懂的狀態與文字：沒問題、狀態不對、worker 已結束、Provider 不能用回 409；欄位不合格 400；找不到 404；沒就緒 503
+//	  Given 工作室服務依序回各種錯誤
+//	  When 新增、說話、回答、在任務頁說話、改名、停止、刪除、重開 PM
+//	  Then 狀態與訊息如表
+//
 // spectra-scenario: studios / Duplicate name is refused
+// spectra-scenario: studios / Removed provider blocks messages
+// spectra-scenario: studios / Answer without a question
+// spectra-scenario: studios / Queued task refuses messages
+// spectra-scenario: studios / Sending to a finished task is refused
+// spectra-scenario: studios / Rename from the task page
 func Test_Controller_Writes_ExplainRefusals(t *testing.T) {
 	cases := []struct {
 		name    string
 		err     error
+		method  string
 		path    string
 		body    string
 		status  int
 		message string
 	}{
-		{"duplicate name", studio.ErrNameTaken, "/api/studios", `{"name":"整理"}`, http.StatusConflict, "已經有同名的工作室"},
-		{"window running", studio.ErrWindowRunning, "/api/studios/1/assign", `{"task":"整理"}`, http.StatusConflict, "已有任務在跑"},
-		{"session limit", studio.ErrSessionLimit, "/api/studios/1/assign", `{"task":"整理"}`, http.StatusConflict, "全部工作室同時最多 3 個"},
-		{"worker limit", studio.ErrWorkerLimit, "/api/studios/1/assign", `{"task":"整理"}`, http.StatusConflict, "每個工作室同時最多 2 個"},
-		{"bad task", studio.ErrTask, "/api/studios/1/assign", `{"task":""}`, http.StatusBadRequest, "任務必須是 1 到 2000 字"},
-		{"bad name", studio.ErrName, "/api/studios", `{"name":""}`, http.StatusBadRequest, "工作室名稱必須是 1 到 40 字"},
-		{"provider refused", &studio.ProviderRefused{Cause: fmt.Errorf("%w：AI Provider「Codex」的類型是 codex，這裡只能用 claude-code，請重新選擇", domainagent.ErrProviderUnusable)}, "/api/studios", `{"name":"整理","provider_id":8}`, http.StatusBadRequest, "「Codex」"},
-		{"no provider", studio.ErrProviderRequired, "/api/studios", `{"name":"整理"}`, http.StatusBadRequest, "請選擇 AI Provider"},
-		{"unknown project", studio.ErrProjectNotFound, "/api/studios/1", `{"project_ids":[9]}`, http.StatusBadRequest, "專案不存在"},
-		{"provider gone at assignment", fmt.Errorf("%w：AI Provider #99 不存在，請重新選擇", domainagent.ErrProviderUnusable), "/api/studios/1/assign", `{"task":"整理"}`, http.StatusConflict, "#99"},
-		{"model refused", &studio.ModelRefused{Cause: errors.New(`模型 "x" 不在已啟用的 claude-code 模型裡`)}, "/api/studios", `{"name":"整理","window_model":"x"}`, http.StatusBadRequest, "不在已啟用的 claude-code 模型裡"},
-		{"unknown studio", studio.ErrNotFound, "/api/studios/9/assign", `{"task":"整理"}`, http.StatusNotFound, "找不到"},
-		{"not running", studio.ErrNotRunning, "/api/studios/1/assign", `{"task":"整理"}`, http.StatusServiceUnavailable, "工作室尚未就緒"},
-		{"stop unknown", studio.ErrNotFound, "/api/studio-sessions/9/stop", ``, http.StatusNotFound, "找不到"},
-		{"stop not running", studio.ErrNotRunning, "/api/studio-sessions/1/stop", ``, http.StatusServiceUnavailable, "工作室尚未就緒"},
+		{"duplicate name", studio.ErrNameTaken, http.MethodPost, "/api/studios", `{"name":"整理"}`, http.StatusConflict, "已經有同名的工作室"},
+		{"bad name", studio.ErrName, http.MethodPost, "/api/studios", `{"name":""}`, http.StatusBadRequest, studio.ErrName.Error()},
+		{"provider refused", &studio.ProviderRefused{Cause: fmt.Errorf("%w：AI Provider「Codex」的類型是 codex，這裡只能用 claude-code，請重新選擇", domainagent.ErrProviderUnusable)}, http.MethodPost, "/api/studios", `{"name":"整理","provider_id":8}`, http.StatusBadRequest, "「Codex」"},
+		{"no provider", studio.ErrProviderRequired, http.MethodPost, "/api/studios", `{"name":"整理"}`, http.StatusBadRequest, "請選擇 AI Provider"},
+		{"unknown project", studio.ErrProjectNotFound, http.MethodPatch, "/api/studios/1", `{"project_ids":[9]}`, http.StatusBadRequest, studio.ErrProjectNotFound.Error()},
+		{"model refused", &studio.ModelRefused{Cause: errors.New(`模型 "x" 不在已啟用的 claude-code 模型裡`)}, http.MethodPost, "/api/studios", `{"name":"整理","pm_model":"x"}`, http.StatusBadRequest, "不在已啟用的 claude-code 模型裡"},
+		{"provider gone at a message", fmt.Errorf("%w：AI Provider #99 不存在，請重新選擇", domainagent.ErrProviderUnusable), http.MethodPost, "/api/studios/1/messages", `{"body":"整理"}`, http.StatusConflict, "#99"},
+		{"blank message", studio.ErrMessage, http.MethodPost, "/api/studios/1/messages", `{"body":""}`, http.StatusBadRequest, studio.ErrMessage.Error()},
+		{"unknown studio", studio.ErrNotFound, http.MethodPost, "/api/studios/9/messages", `{"body":"整理"}`, http.StatusNotFound, "找不到"},
+		{"not running", studio.ErrNotRunning, http.MethodPost, "/api/studios/1/messages", `{"body":"整理"}`, http.StatusServiceUnavailable, "工作室尚未就緒"},
+		{"no question", studio.ErrNoQuestion, http.MethodPost, "/api/studio-tasks/1/answer", `{"option":1}`, http.StatusConflict, studio.ErrNoQuestion.Error()},
+		{"no such option", studio.ErrChoice, http.MethodPost, "/api/studio-tasks/1/answer", `{"option":5}`, http.StatusBadRequest, studio.ErrChoice.Error()},
+		{"queued task", &studio.TaskStatusError{Status: studio.TaskQueued}, http.MethodPost, "/api/studio-tasks/1/messages", `{"body":"補充"}`, http.StatusConflict, "queued"},
+		{"worker ended", studio.ErrWorkerEnded, http.MethodPost, "/api/studio-tasks/1/messages", `{"body":"補充"}`, http.StatusConflict, studio.ErrWorkerEnded.Error()},
+		{"long task message", studio.ErrOwnerToTask, http.MethodPost, "/api/studio-tasks/1/messages", `{"body":""}`, http.StatusBadRequest, studio.ErrOwnerToTask.Error()},
+		{"blank title", studio.ErrTitle, http.MethodPatch, "/api/studio-tasks/1", `{"title":"  "}`, http.StatusBadRequest, studio.ErrTitle.Error()},
+		{"stop unknown", studio.ErrNotFound, http.MethodPost, "/api/studio-tasks/9/stop", ``, http.StatusNotFound, "找不到"},
+		{"stop not running", studio.ErrNotRunning, http.MethodPost, "/api/studio-tasks/1/stop", ``, http.StatusServiceUnavailable, "工作室尚未就緒"},
+		{"delete unknown", studio.ErrNotFound, http.MethodDelete, "/api/studio-tasks/9", ``, http.StatusNotFound, "找不到"},
+		{"restart not running", studio.ErrNotRunning, http.MethodPost, "/api/studios/1/restart-pm", ``, http.StatusServiceUnavailable, "工作室尚未就緒"},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
 			f := newFixture(t)
+			f.studio("存在的")
 			f.operator.err = testCase.err
 
-			method := http.MethodPost
-			if strings.HasPrefix(testCase.path, "/api/studios/") && strings.Count(testCase.path, "/") == 3 {
-				method = http.MethodPatch
-				f.studio("存在的")
-			}
-			status, body := f.request(method, testCase.path, testCase.body)
+			status, body := f.request(testCase.method, testCase.path, testCase.body)
 
 			message, _ := body["error"].(string)
 			if status != testCase.status || !strings.Contains(message, testCase.message) || body["ok"] != false {
@@ -345,47 +588,10 @@ func Test_Controller_Writes_ExplainRefusals(t *testing.T) {
 
 // Feature: 工作室 API
 //
-//	Scenario: 新增、指派與停止把輸入交給工作室服務並回結果；停掉已結束的 session 回 stopped=false；壞 id 回 400
-//	  Given 工作室服務正常
-//	  When 新增「整理」、指派 W-1、停止 session 5 與已結束的 session 6、停止 abc
-//	  Then 新增回工作室、指派回窗口 session id 42、停止回 stopped；壞 id 400；服務收到的是原樣的名稱與任務
-//
-// spectra-scenario: studios / Assignment starts a window
-func Test_Controller_Writes_PassTheInputToTheStudios(t *testing.T) {
-	f := newFixture(t)
-
-	createStatus, created := f.request(http.MethodPost, "/api/studios", `{"name":"整理","purpose":"整理 TODO","provider_id":5,"project_ids":[2,1],"window_model":"opus","window_effort":"high"}`)
-	assignStatus, assigned := f.request(http.MethodPost, "/api/studios/3/assign", `{"task":"整理專案 TODO"}`)
-	stopStatus, stopped := f.request(http.MethodPost, "/api/studio-sessions/5/stop", "")
-	f.operator.stopOK = false
-	_, again := f.request(http.MethodPost, "/api/studio-sessions/6/stop", "")
-	badStatus, _ := f.request(http.MethodPost, "/api/studio-sessions/abc/stop", "")
-	brokenStatus, _ := f.request(http.MethodPost, "/api/studios", "{")
-
-	row, _ := created["studio"].(map[string]any)
-	if createStatus != http.StatusOK || row["id"] != float64(7) || row["name"] != "整理" || row["state"] != "idle" || row["window_model"] != "opus" || row["provider_id"] != float64(5) || fmt.Sprint(row["project_ids"]) != "[2 1]" {
-		t.Errorf("create %d %v", createStatus, created)
-	}
-	if assignStatus != http.StatusOK || assigned["session_id"] != float64(42) || fmt.Sprint(f.operator.assigned) != "[3:整理專案 TODO]" {
-		t.Errorf("assign %d %v %v", assignStatus, assigned, f.operator.assigned)
-	}
-	if stopStatus != http.StatusOK || stopped["stopped"] != true || again["stopped"] != false || fmt.Sprint(f.operator.stopped) != "[5 6]" {
-		t.Errorf("stop %d %v / %v, calls %v", stopStatus, stopped, again, f.operator.stopped)
-	}
-	if badStatus != http.StatusBadRequest || brokenStatus != http.StatusBadRequest {
-		t.Errorf("bad id %d, broken body %d", badStatus, brokenStatus)
-	}
-	if len(f.operator.drafts) != 1 || !reflect.DeepEqual(f.operator.drafts[0], studio.Draft{Name: "整理", Purpose: "整理 TODO", ProviderID: 5, ProjectIDs: []int64{2, 1}, WindowModel: "opus", WindowEffort: "high"}) {
-		t.Errorf("drafts %+v", f.operator.drafts)
-	}
-}
-
-// Feature: 工作室 API
-//
-//	Scenario: PATCH 只改帶了的欄位，沒帶的照原樣交給服務；名稱不在可改的欄位裡；詳情與清單帶出 Provider 與專案
+//	Scenario: PATCH 只改帶了的欄位，沒帶的照原樣交給服務；名稱不在可改的欄位裡；PM 模型與強度用 pm_model、pm_effort
 //	  Given 工作室 W-1：Provider 5、用途「整理」、模型 opus、強度 high
-//	  When PATCH 只帶 purpose；再 PATCH 帶 provider_id 7 與 project_ids [1,2]；再 PATCH 帶 name
-//	  Then 第一次交給服務的是新用途與原本的 Provider、模型、強度；第二次是新 Provider 與專案、用途照舊；name 被忽略；讀回詳情帶 provider_id 與 project_ids
+//	  When PATCH 只帶 purpose；再 PATCH 帶 provider_id 7、project_ids [1,2] 與 pm_model sonnet；再 PATCH 帶 name
+//	  Then 第一次交給服務的是新用途與原本的 Provider、模型、強度；第二次是新 Provider、專案與模型、用途照舊；name 被忽略
 //
 // spectra-scenario: studios / Adding a writable project allows commands
 func Test_Controller_Update_KeepsWhatIsLeftOut(t *testing.T) {
@@ -393,17 +599,16 @@ func Test_Controller_Update_KeepsWhatIsLeftOut(t *testing.T) {
 	row := f.studio("整理")
 
 	first, firstBody := f.request(http.MethodPatch, fmt.Sprintf("/api/studios/%d", row.ID), `{"purpose":"新用途"}`)
-	second, _ := f.request(http.MethodPatch, fmt.Sprintf("/api/studios/%d", row.ID), `{"provider_id":7,"project_ids":[1,2]}`)
+	second, _ := f.request(http.MethodPatch, fmt.Sprintf("/api/studios/%d", row.ID), `{"provider_id":7,"project_ids":[1,2],"pm_model":"sonnet"}`)
 	third, _ := f.request(http.MethodPatch, fmt.Sprintf("/api/studios/%d", row.ID), `{"name":"改名"}`)
 	missing, _ := f.request(http.MethodPatch, "/api/studios/99", `{"purpose":"x"}`)
-	_, detail := f.request(http.MethodGet, fmt.Sprintf("/api/studios/%d", row.ID), "")
 
 	if first != http.StatusOK || second != http.StatusOK || third != http.StatusOK || missing != http.StatusNotFound || len(f.operator.edits) != 3 {
 		t.Fatalf("statuses %d %d %d %d, edits %+v", first, second, third, missing, f.operator.edits)
 	}
 	want := []studio.Edit{
 		{Purpose: "新用途", ProviderID: 5, WindowModel: "opus", WindowEffort: "high", ProjectIDs: []int64{}},
-		{Purpose: "整理", ProviderID: 7, WindowModel: "opus", WindowEffort: "high", ProjectIDs: []int64{1, 2}},
+		{Purpose: "整理", ProviderID: 7, WindowModel: "sonnet", WindowEffort: "high", ProjectIDs: []int64{1, 2}},
 		{Purpose: "整理", ProviderID: 5, WindowModel: "opus", WindowEffort: "high", ProjectIDs: []int64{}},
 	}
 	for index := range want {
@@ -411,11 +616,7 @@ func Test_Controller_Update_KeepsWhatIsLeftOut(t *testing.T) {
 			t.Errorf("edit %d = %+v, want %+v", index, f.operator.edits[index], want[index])
 		}
 	}
-	shown, _ := detail["studio"].(map[string]any)
-	if shown["provider_id"] != float64(5) || fmt.Sprint(shown["project_ids"]) != "[]" || shown["name"] != "整理" {
-		t.Errorf("detail studio %v", shown)
-	}
-	if updated, _ := firstBody["studio"].(map[string]any); updated["purpose"] != "新用途" {
+	if updated, _ := firstBody["studio"].(map[string]any); updated["purpose"] != "新用途" || updated["pm_model"] != "opus" {
 		t.Errorf("patch answer %v", firstBody)
 	}
 }

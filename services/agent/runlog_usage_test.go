@@ -219,7 +219,7 @@ func Test_Logged_DoesNotCountReplayedTools(t *testing.T) {
 //	  When 各跑一回合
 //	  Then 第一筆 kind studio_worker、studio_id 7、名稱「整理」；第二筆與第三筆沒有工作室
 //
-// spectra-scenario: studios / Worker turn is recorded
+// spectra-scenario: studios / Sub-worker turn is recorded
 func Test_Logged_StoresTheStudioOfATurn(t *testing.T) {
 	recorder := &recorderFake{}
 	session, err := agent.Logged(&toolFake{}, "claude-code", recorder).Open(t.Context(), domain.OpenOptions{})

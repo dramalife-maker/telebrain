@@ -15,15 +15,17 @@ const (
 	PruneInterval = 24 * time.Hour
 )
 
-// Prune deletes the events older than studio.RetentionDays and the sessions that ended that long ago, and logs how many;
-// a failure is a Warn line and the next prune tries again.
+// Prune deletes the worker output older than studio.LogRetentionDays and the events, PM lines, ended tasks and ended
+// sessions older than studio.RetentionDays, and logs how many; a failure is a Warn line and the next prune tries again.
 func (manager *Manager) Prune(ctx context.Context) {
-	events, sessions, err := manager.deps.Repo.Prune(ctx, manager.now().AddDate(0, 0, -studio.RetentionDays))
+	now := manager.now()
+	pruned, err := manager.deps.Repo.Prune(ctx, now.AddDate(0, 0, -studio.LogRetentionDays), now.AddDate(0, 0, -studio.RetentionDays))
 	if err != nil {
-		slog.WarnContext(ctx, "studio events not pruned", "error", err)
+		slog.WarnContext(ctx, "studio rows not pruned", "error", err)
 		return
 	}
-	slog.InfoContext(ctx, "studio events pruned", "events", events, "sessions", sessions)
+	slog.InfoContext(ctx, "studio rows pruned", "logs", pruned.Logs, "events", pruned.Events, "messages", pruned.Messages,
+		"tasks", pruned.Tasks, "sessions", pruned.Sessions)
 }
 
 // Pruner prunes the studio tables FirstPrune after Run starts and every PruneInterval after that.

@@ -9,10 +9,11 @@ import (
 	"unicode/utf8"
 )
 
-// EventKind says what happened to a session.
+// EventKind says what happened to a session or a task.
 type EventKind string
 
-// Kinds of an event. A report is the one result a window hands to the coordinator; its summary holds the conclusion.
+// Kinds of an event. A report is the result the PM hands to the coordinator for a task; its summary holds the
+// conclusion. Queued, steps, asked, answered and renamed are about a task; renewed is a PM that ended to be replaced.
 const (
 	EventAssigned    EventKind = "assigned"
 	EventStarted     EventKind = "started"
@@ -23,12 +24,19 @@ const (
 	EventInterrupted EventKind = "interrupted"
 	EventStopped     EventKind = "stopped"
 	EventReport      EventKind = "report"
+	EventQueued      EventKind = "queued"
+	EventSteps       EventKind = "steps"
+	EventAsked       EventKind = "asked"
+	EventAnswered    EventKind = "answered"
+	EventRenamed     EventKind = "renamed"
+	EventRenewed     EventKind = "renewed"
 )
 
-// Valid reports whether the kind is one of the nine.
+// Valid reports whether the kind is one of the fifteen.
 func (kind EventKind) Valid() bool {
 	switch kind {
-	case EventAssigned, EventStarted, EventProgress, EventBlocked, EventDone, EventFailed, EventInterrupted, EventStopped, EventReport:
+	case EventAssigned, EventStarted, EventProgress, EventBlocked, EventDone, EventFailed, EventInterrupted, EventStopped, EventReport,
+		EventQueued, EventSteps, EventAsked, EventAnswered, EventRenamed, EventRenewed:
 		return true
 	}
 	return false
@@ -39,12 +47,15 @@ func (kind EventKind) notifies() bool {
 	return kind == EventReport || kind == EventFailed || kind == EventInterrupted
 }
 
-// Event is one row of studio_events. ReportJSON, NeedsDecision and ReadAt belong to a report only; Notify marks an
-// event the coordinator is to be told of, and DeliveredAt is when it was.
+// Event is one row of studio_events. SessionID is 0 for an event of a task that no session wrote, such as a rename;
+// TaskID is the task it is about, nil for an event of a PM alone or of the first version; one of them is set.
+// ReportJSON, NeedsDecision and ReadAt belong to a report only; Notify marks an event the coordinator is to be told
+// of, and DeliveredAt is when it was.
 type Event struct {
 	ID            int64
 	StudioID      int64
 	SessionID     int64
+	TaskID        *int64
 	Kind          EventKind
 	Summary       string
 	ReportJSON    *string
@@ -65,6 +76,8 @@ func (event Event) Validate() error {
 	switch {
 	case !event.Kind.Valid():
 		return reject("不認得的種類 " + string(event.Kind))
+	case event.SessionID < 1 && event.TaskID == nil:
+		return reject("沒有 session 也沒有任務")
 	case utf8.RuneCountInString(strings.TrimSpace(event.Summary)) < 1 || utf8.RuneCountInString(event.Summary) > MaxSummaryChars:
 		return reject("摘要必須是 1 到 200 字")
 	case (event.Kind == EventReport) != (event.ReportJSON != nil):

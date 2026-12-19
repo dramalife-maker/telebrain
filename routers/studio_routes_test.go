@@ -38,14 +38,44 @@ func (counter *callCounter) UpdateStudio(context.Context, int64, studio.Edit) (s
 	return studio.Studio{}, studio.ErrNotRunning
 }
 
-func (counter *callCounter) Assign(context.Context, int64, string) (studio.Session, error) {
+func (counter *callCounter) OwnerMessage(context.Context, int64, string) (studio.Message, error) {
 	counter.calls++
-	return studio.Session{}, studio.ErrNotRunning
+	return studio.Message{}, studio.ErrNotRunning
 }
 
-func (counter *callCounter) Stop(context.Context, int64) (bool, error) {
+func (counter *callCounter) RestartPM(context.Context, int64) (bool, error) {
 	counter.calls++
 	return false, studio.ErrNotRunning
+}
+
+func (counter *callCounter) SetPaused(context.Context, int64, bool) (studio.Studio, error) {
+	counter.calls++
+	return studio.Studio{}, studio.ErrNotRunning
+}
+
+func (counter *callCounter) Answer(context.Context, int64, int) (studio.Task, error) {
+	counter.calls++
+	return studio.Task{}, studio.ErrNotRunning
+}
+
+func (counter *callCounter) OwnerToTask(context.Context, int64, string) (studio.Task, error) {
+	counter.calls++
+	return studio.Task{}, studio.ErrNotRunning
+}
+
+func (counter *callCounter) RenameTask(context.Context, int64, string) (studio.Task, error) {
+	counter.calls++
+	return studio.Task{}, studio.ErrNotRunning
+}
+
+func (counter *callCounter) StopTask(context.Context, int64) (bool, error) {
+	counter.calls++
+	return false, studio.ErrNotRunning
+}
+
+func (counter *callCounter) DeleteTask(context.Context, int64) error {
+	counter.calls++
+	return studio.ErrNotRunning
 }
 
 // emptyStudios is a studio store with no studios.
@@ -59,17 +89,25 @@ func (emptyStudios) Studio(context.Context, int64) (studio.Studio, error) {
 
 func (emptyStudios) RunningSessions(context.Context) ([]studio.Session, error) { return nil, nil }
 
+func (emptyStudios) OpenTasks(context.Context) ([]studio.Task, error) { return nil, nil }
+
+func (emptyStudios) PMWaiting(context.Context) (map[int64]int, error) { return nil, nil }
+
 // Feature: 工作室的路由
 //
-//	Scenario: 清單、新增、指派、回報已讀、停止都在 /api 下，寫入只收同源請求
+//	Scenario: 工作室與任務的寫入都在 /api 下且只收同源請求；舊的指派、回報已讀、session 停止路由已拿掉
 //	  Given 執行模式的控制台與一個數得出被叫次數的工作室服務
-//	  When 以 loopback Host 讀清單，再分別帶外部 Origin 與不帶 Origin 對新增、指派、停止發 POST
-//	  Then 清單 200 且是空陣列；外部 Origin 的 POST 都是 403 且沒有碰到工作室服務；同源的 POST 走到工作室服務並回它的 503
+//	  When 以 loopback Host 讀清單，再分別帶外部 Origin 與不帶 Origin 對新增、編輯、對 PM 說話、重開 PM、改名、回答、對 worker 說話、停止、刪除發請求，最後打舊路由
+//	  Then 清單 200 且是空陣列；外部 Origin 的寫入都是 403 且沒有碰到工作室服務；同源的寫入走到工作室服務並回它的 503；舊路由 404 或 405 且沒有碰到工作室服務
 //
-// spectra-scenario: studios / Second assignment while a window runs
+// spectra-scenario: studios / Owner and PM messages
+// spectra-scenario: studios / Owner answers by a button
+// spectra-scenario: studios / Restart the PM
 func Test_Console_Studios_WritesAreSameOriginOnly(t *testing.T) {
 	counter := &callCounter{}
-	controller := studioctrl.NewController(studioquery.NewListStudios(emptyStudios{}), studioquery.NewGetStudio(emptyStudios{}), studiocommand.NewManageStudios(counter, emptyStudios{}))
+	repo := emptyStudios{}
+	controller := studioctrl.NewController(studioquery.NewListStudios(repo), studioquery.NewGetStudio(repo), studioquery.NewListMessages(repo),
+		studioquery.NewListTasks(repo), studioquery.NewGetTask(repo), studioquery.NewTaskLog(repo), studiocommand.NewManageStudios(counter, repo))
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 	files := fstest.MapFS{"index.html": {Data: []byte("<html></html>")}}
 	logs := logsctrl.NewController(filepath.Join(os.TempDir(), "telebrain-no-such-logs"), time.Now)
@@ -92,7 +130,19 @@ func Test_Console_Studios_WritesAreSameOriginOnly(t *testing.T) {
 	writes := []struct{ method, path, body string }{
 		{http.MethodPost, "/api/studios", `{"name":"整理"}`},
 		{http.MethodPatch, "/api/studios/1", `{"purpose":"新用途"}`},
+		{http.MethodPost, "/api/studios/1/messages", `{"body":"整理 TODO"}`},
+		{http.MethodPost, "/api/studios/1/restart-pm", ``},
+		{http.MethodPost, "/api/studios/1/pause", ``},
+		{http.MethodPost, "/api/studios/1/resume", ``},
+		{http.MethodPatch, "/api/studio-tasks/1", `{"title":"新標題"}`},
+		{http.MethodPost, "/api/studio-tasks/1/answer", `{"option":1}`},
+		{http.MethodPost, "/api/studio-tasks/1/messages", `{"body":"補一句"}`},
+		{http.MethodPost, "/api/studio-tasks/1/stop", ``},
+		{http.MethodDelete, "/api/studio-tasks/1", ``},
+	}
+	removed := []struct{ method, path, body string }{
 		{http.MethodPost, "/api/studios/1/assign", `{"task":"整理"}`},
+		{http.MethodPost, "/api/studios/1/reports/2/read", ``},
 		{http.MethodPost, "/api/studio-sessions/1/stop", ``},
 	}
 
@@ -116,7 +166,16 @@ func Test_Console_Studios_WritesAreSameOriginOnly(t *testing.T) {
 			t.Errorf("%s: cross origin %d, same origin %d", writes[index].path, foreign[index], same[index])
 		}
 	}
-	if callsAfterForeign != 0 || counter.calls != 4 {
+	if callsAfterForeign != 0 || counter.calls != len(writes) {
 		t.Errorf("calls after the cross-origin writes %d, after all %d", callsAfterForeign, counter.calls)
+	}
+	for _, route := range removed {
+		status, _ := send(route.method, route.path, route.body, "")
+		if status != http.StatusNotFound && status != http.StatusMethodNotAllowed {
+			t.Errorf("%s %s answered %d", route.method, route.path, status)
+		}
+	}
+	if counter.calls != len(writes) {
+		t.Errorf("the removed routes reached the studios: %d calls", counter.calls)
 	}
 }

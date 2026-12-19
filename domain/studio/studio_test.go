@@ -82,7 +82,7 @@ func Test_SessionStatus_Table(t *testing.T) {
 			t.Errorf("%q is valid", status)
 		}
 	}
-	for role, want := range map[studio.Role]bool{studio.RoleWindow: true, studio.RoleWorker: true, "": false, "coordinator": false} {
+	for role, want := range map[studio.Role]bool{studio.RolePM: true, studio.RoleWorker: true, "": false, "coordinator": false} {
 		if role.Valid() != want {
 			t.Errorf("role %q valid = %v", role, role.Valid())
 		}

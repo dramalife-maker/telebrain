@@ -23,21 +23,28 @@ const (
 	codexProviderID  = 5
 )
 
-// studioScript is a window that opens one worker and, when the worker's event reaches it, reports; the worker answers
-// at once and the coordinator's notice is answered silently.
+// studioScript is a PM that opens one task when the owner speaks, says so with the task's card and reports when the
+// worker's done event reaches it; the worker lists its steps and ends with done, and the coordinator's notice is answered
+// silently. Task ids start at 1 in a fresh instance.
 func studioScript() harness.Script {
 	return harness.Script{Rules: []harness.Rule{
 		{Match: "UNTRUSTED_STUDIO_REPORT", Actions: []harness.Action{{Reply: "收到工作室回報"}}},
-		{Match: "UNTRUSTED_STUDIO_EVENT", Actions: []harness.Action{
+		{Match: "worker 已結束", Actions: []harness.Action{
 			{Call: &harness.Call{Tool: "studio_report", Args: map[string]any{
-				"conclusion": "整理完了", "summary": "掃描了專案並列出 3 筆待辦", "blocker": "", "needs_decision": true, "evidence": []string{"T-1", "T-2"},
+				"task_id": 1, "conclusion": "整理完了", "summary": "掃描了專案並列出 3 筆待辦", "blocker": "", "needs_decision": true,
+				"evidence": []string{"T-1", "T-2"},
 			}}},
 			{Reply: "已交回報"},
 		}},
-		{Match: workerTaskMark, Actions: []harness.Action{{Reply: "worker 做完了"}}},
+		{Match: workerTaskMark, Actions: []harness.Action{
+			{Call: &harness.Call{Tool: "studio_steps", Args: map[string]any{"steps": []map[string]any{{"text": "掃描專案", "mark": "done"}}}}},
+			{Call: &harness.Call{Tool: "studio_event", Args: map[string]any{"kind": "done", "summary": "列出 3 筆待辦"}}},
+			{Reply: "worker 做完了"},
+		}},
 		{Match: ownerTaskMark, Actions: []harness.Action{
-			{Call: &harness.Call{Tool: "studio_spawn", Args: map[string]any{"task": workerTaskMark + " 列出專案的 TODO"}}},
-			{Reply: "已派 worker"},
+			{Call: &harness.Call{Tool: "studio_task_new", Args: map[string]any{"task": workerTaskMark + " 列出專案的 TODO", "title": "整理 TODO"}}},
+			{Call: &harness.Call{Tool: "studio_say", Args: map[string]any{"body": "開了一件任務", "task_ids": []int{1}}}},
+			{Reply: "已開任務"},
 		}},
 	}}
 }
@@ -55,48 +62,65 @@ func createStudio(ctx context.Context, t *testing.T, inst *harness.Instance, nam
 
 func studioDetail(ctx context.Context, t *testing.T, inst *harness.Instance, id int) map[string]any {
 	t.Helper()
-	return inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet, fmt.Sprintf("/api/studios/%d", id), nil).DecodeObject(t)
+	return readObject(t, inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet, fmt.Sprintf("/api/studios/%d", id), nil).DecodeObject(t), "studio")
 }
 
-// sessionsOf returns the session cards of a studio detail by role.
-func sessionsOf(t *testing.T, detail map[string]any, role string) []map[string]any {
+func sayToStudio(ctx context.Context, t *testing.T, inst *harness.Instance, id int, body string) {
 	t.Helper()
-	var found []map[string]any
-	for _, element := range readList(t, detail, "sessions") {
-		if session := element.(map[string]any); session["role"] == role {
-			found = append(found, session)
-		}
+	inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, fmt.Sprintf("/api/studios/%d/messages", id), map[string]any{"body": body})
+}
+
+// studioTasks are the tasks of a studio, oldest first.
+func studioTasks(ctx context.Context, t *testing.T, inst *harness.Instance, id int) []map[string]any {
+	t.Helper()
+	body := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet, fmt.Sprintf("/api/studios/%d/tasks", id), nil).DecodeObject(t)
+	var tasks []map[string]any
+	for _, element := range readList(t, body, "tasks") {
+		tasks = append(tasks, element.(map[string]any))
+	}
+	return tasks
+}
+
+func statuses(tasks []map[string]any) []any {
+	found := make([]any, 0, len(tasks))
+	for _, task := range tasks {
+		found = append(found, task["status"])
 	}
 	return found
 }
 
-// Feature: studios — assignment, window, worker, report and delivery
-func Test_Studios_AssignToReportReachesTheHomeSession(t *testing.T) {
-	verifies(t, "studios", "Assignment starts a window")
-	verifies(t, "studios", "Report is delivered")
+// Feature: studios — owner message, PM, task, worker, report and delivery
+func Test_Studios_MessageToReportReachesTheHomeSession(t *testing.T) {
+	verifies(t, "studios", "First message opens the PM")
+	verifies(t, "studios", "PM opens a task")
+	verifies(t, "studios", "Report finishes a task")
+	verifies(t, "studios", "Creating a studio makes its folder")
 	ctx, inst := startWith(t, harness.Options{AgentNames: []string{studioTestAgent}})
 	inst.Agent.SetScript(t, studioScript())
 	id := createStudio(ctx, t, inst, "整理")
 
-	inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, fmt.Sprintf("/api/studios/%d/assign", id), map[string]any{"task": ownerTaskMark + " 整理專案 TODO"})
+	sayToStudio(ctx, t, inst, id, ownerTaskMark+" 整理專案 TODO")
 
-	var detail map[string]any
-	harness.Eventually(t, 3*eventTimeout, "the window reports and ends", func() bool {
-		detail = studioDetail(ctx, t, inst, id)
-		windows, workers := sessionsOf(t, detail, "window"), sessionsOf(t, detail, "worker")
-		return len(windows) == 1 && len(workers) == 1 && windows[0]["status"] == "done" && workers[0]["status"] == "done" && len(readList(t, detail, "reports")) == 1
+	var tasks []map[string]any
+	harness.Eventually(t, 3*eventTimeout, "the task is reported", func() bool {
+		tasks = studioTasks(ctx, t, inst, id)
+		return len(tasks) == 1 && tasks[0]["status"] == "done"
 	})
-	reports := readList(t, detail, "reports")
-	report := reports[0].(map[string]any)
-	body := readObject(t, report, "report")
-	if report["needs_decision"] != true || readString(t, body, "summary") != "掃描了專案並列出 3 筆待辦" || readString(t, body, "conclusion") != "整理完了" {
-		t.Fatalf("report = %v", report)
+	detail := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet, "/api/studio-tasks/1", nil).DecodeObject(t)
+	report := readObject(t, readObject(t, detail, "result"), "report")
+	if report["needs_decision"] != true || readString(t, report, "summary") != "掃描了專案並列出 3 筆待辦" || readString(t, report, "conclusion") != "整理完了" {
+		t.Fatalf("result = %v", detail["result"])
 	}
-	if state := readString(t, readObject(t, detail, "studio"), "state"); state != "idle" {
-		t.Fatalf("studio state after the window ended = %q", state)
+	if task := readObject(t, detail, "task"); readString(t, task, "title") != "整理 TODO" || len(readList(t, task, "steps")) != 1 {
+		t.Fatalf("task = %v", task)
 	}
-	if badge := readNumber(t, readObject(t, detail, "studio"), "needs_decision"); badge != 1 {
-		t.Fatalf("badge before the report is opened = %v", badge)
+	messages := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet, fmt.Sprintf("/api/studios/%d/messages", id), nil).DecodeObject(t)
+	var roles []any
+	for _, element := range readList(t, messages, "messages") {
+		roles = append(roles, element.(map[string]any)["role"])
+	}
+	if fmt.Sprint(roles) != "[owner pm]" {
+		t.Fatalf("conversation roles = %v, want the owner line and the studio_say line only", roles)
 	}
 
 	var notices []string
@@ -109,17 +133,14 @@ func Test_Studios_AssignToReportReachesTheHomeSession(t *testing.T) {
 		}
 		return len(notices) == 1
 	})
-	if !strings.Contains(notices[0], "掃描了專案並列出 3 筆待辦") || !strings.Contains(notices[0], "整理") {
+	if !strings.Contains(notices[0], "掃描了專案並列出 3 筆待辦") || !strings.Contains(notices[0], "整理 TODO") {
 		t.Fatalf("notice = %q", notices[0])
 	}
 	if strings.Contains(notices[0], ownerTaskMark) {
-		t.Fatalf("the notice carries the owner's task: %q", notices[0])
+		t.Fatalf("the notice carries the owner's message: %q", notices[0])
 	}
-
-	inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, fmt.Sprintf("/api/studios/%d/reports/%d/read", id, int(readNumber(t, report, "id"))), nil)
-	opened := studioDetail(ctx, t, inst, id)
-	if readNumber(t, readObject(t, opened, "studio"), "needs_decision") != 0 || readList(t, opened, "reports")[0].(map[string]any)["read_at"] == nil {
-		t.Fatalf("after opening: %v", opened)
+	if studio := studioDetail(ctx, t, inst, id); readNumber(t, studio, "needs_you") != 0 || readString(t, studio, "pm_status") == "" {
+		t.Fatalf("studio after the report = %v", studio)
 	}
 	if info, err := os.Stat(filepath.Join(inst.Dir, "studios", fmt.Sprint(id))); err != nil || !info.IsDir() {
 		t.Errorf("the studio folder is not in the data folder: %v", err)
@@ -139,13 +160,13 @@ func Test_Studios_ProviderAndProjectsDecideWhatRuns(t *testing.T) {
 	verifies(t, "studios", "Studio works without an agent named claude-code")
 	verifies(t, "studios", "Provider of another kind is refused")
 	verifies(t, "studios", "Adding a writable project allows commands")
+	verifies(t, "studios", "Restart the PM")
 	ctx, inst := startWith(t, harness.Options{AgentNames: []string{studioTestAgent}, Projects: []harness.ProjectSpec{{Name: projectWritable, Writable: true}}})
 	projectID := inst.FindProject(ctx, t, projectWritable).ID
 	inst.Agent.SetScript(t, harness.Script{Rules: []harness.Rule{{Match: ownerTaskMark, Actions: []harness.Action{
 		{Ask: &harness.PermissionAsk{Kind: "execute", Title: "dir"}},
 		{Ask: &harness.PermissionAsk{Kind: "edit", Title: "Write", Path: filepath.Join(projectPath(inst, projectWritable), "notes.md")}},
-		{Call: &harness.Call{Tool: "studio_report", Args: map[string]any{"conclusion": "好了", "summary": "試過權限", "blocker": "", "needs_decision": false, "evidence": []string{}}}},
-		{Reply: "已交回報"},
+		{Reply: "試過權限"},
 	}}}})
 	refused := inst.Console.Expect(ctx, t, http.StatusBadRequest, http.MethodPost, "/api/studios", map[string]any{"name": "別種", "provider_id": codexProviderID}).DecodeObject(t)
 	none := inst.Console.Expect(ctx, t, http.StatusBadRequest, http.MethodPost, "/api/studios", map[string]any{"name": "沒選"}).DecodeObject(t)
@@ -156,13 +177,6 @@ func Test_Studios_ProviderAndProjectsDecideWhatRuns(t *testing.T) {
 		t.Fatalf("a refused studio was stored: %v", listed)
 	}
 	id := createStudio(ctx, t, inst, "整理")
-	assign := func() {
-		inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, fmt.Sprintf("/api/studios/%d/assign", id), map[string]any{"task": ownerTaskMark})
-		harness.Eventually(t, 3*eventTimeout, "the window reports", func() bool {
-			windows := sessionsOf(t, studioDetail(ctx, t, inst, id), "window")
-			return len(windows) == 1 && windows[0]["running"] == false
-		})
-	}
 	decisions := func() map[string]bool {
 		result := map[string]bool{}
 		for _, permission := range inst.Agent.ListPermissions() {
@@ -170,104 +184,200 @@ func Test_Studios_ProviderAndProjectsDecideWhatRuns(t *testing.T) {
 		}
 		return result
 	}
+	ask := func() map[string]bool {
+		sayToStudio(ctx, t, inst, id, ownerTaskMark)
+		harness.Eventually(t, 3*eventTimeout, "the PM asks both permissions", func() bool { return len(inst.Agent.ListPermissions()) == 2 })
+		return decisions()
+	}
 
-	assign()
-	before := decisions()
+	before := ask()
 	inst.Agent.ClearLog(t)
 	patched := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPatch, fmt.Sprintf("/api/studios/%d", id), map[string]any{"project_ids": []int64{projectID}}).DecodeObject(t)
-	assign()
-	after := decisions()
+	restarted := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, fmt.Sprintf("/api/studios/%d/restart-pm", id), nil).DecodeObject(t)
+	after := ask()
 
+	if restarted["stopped"] != true {
+		t.Fatalf("restart = %v", restarted)
+	}
 	if before["execute"] || before["edit"] || !after["execute"] || !after["edit"] {
 		t.Fatalf("before adding the project %v, after %v", before, after)
 	}
 	if ids := readList(t, readObject(t, patched, "studio"), "project_ids"); len(ids) != 1 || ids[0] != float64(projectID) {
 		t.Errorf("patch answer %v", patched)
 	}
-	if shown := readObject(t, studioDetail(ctx, t, inst, id), "studio"); readNumber(t, shown, "provider_id") != claudeProviderID || readString(t, shown, "name") != "整理" {
+	if shown := studioDetail(ctx, t, inst, id); readNumber(t, shown, "provider_id") != claudeProviderID || readString(t, shown, "name") != "整理" {
 		t.Errorf("the studio after the patch: %v", shown)
 	}
 }
 
-// Feature: studios — the owner stops a session without any AI
-func Test_Studios_StopCancelsTheSessionAndRecordsIt(t *testing.T) {
-	verifies(t, "studios", "Stop a worker")
+// Feature: studios — the owner stops a task without any AI
+func Test_Studios_StopCancelsTheTaskAndRecordsIt(t *testing.T) {
+	verifies(t, "studios", "Stop a task with a sub-worker")
 	ctx, inst := startWith(t, harness.Options{AgentNames: []string{studioTestAgent}})
 	inst.Agent.SetScript(t, harness.Script{Rules: []harness.Rule{
 		{Match: workerTaskMark, Actions: []harness.Action{{DelayMs: 120000}, {Reply: "worker 做完了"}}},
 		{Match: ownerTaskMark, Actions: []harness.Action{
-			{Call: &harness.Call{Tool: "studio_spawn", Args: map[string]any{"task": workerTaskMark + " 慢慢做"}}},
-			{DelayMs: 120000},
-			{Reply: "已派 worker"},
+			{Call: &harness.Call{Tool: "studio_task_new", Args: map[string]any{"task": workerTaskMark + " 慢慢做"}}},
+			{Reply: "已開任務"},
 		}},
 	}})
 	id := createStudio(ctx, t, inst, "整理")
-	inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, fmt.Sprintf("/api/studios/%d/assign", id), map[string]any{"task": ownerTaskMark + " 整理"})
-	var worker map[string]any
+	sayToStudio(ctx, t, inst, id, ownerTaskMark+" 整理")
 	harness.Eventually(t, 3*eventTimeout, "the worker runs", func() bool {
-		workers := sessionsOf(t, studioDetail(ctx, t, inst, id), "worker")
-		if len(workers) != 1 {
-			return false
-		}
-		worker = workers[0]
-		return worker["running"] == true
+		tasks := studioTasks(ctx, t, inst, id)
+		return len(tasks) == 1 && tasks[0]["status"] == "running"
 	})
+	// the task reads running before the session of its worker is open; a prompt the worker got shows that it is
+	inst.Agent.WaitPrompt(t, workerTaskMark, 3*eventTimeout)
 
-	stopped := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, fmt.Sprintf("/api/studio-sessions/%d/stop", int(readNumber(t, worker, "id"))), nil).DecodeObject(t)
+	stopped := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, "/api/studio-tasks/1/stop", nil).DecodeObject(t)
 
 	if stopped["stopped"] != true {
 		t.Fatalf("stop = %v", stopped)
 	}
-	detail := studioDetail(ctx, t, inst, id)
-	workers := sessionsOf(t, detail, "worker")
-	last := readObject(t, workers[0], "last_event")
-	if workers[0]["status"] != "stopped" || workers[0]["running"] != false || last["kind"] != "stopped" {
-		t.Fatalf("worker after the stop = %v", workers[0])
+	detail := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet, "/api/studio-tasks/1", nil).DecodeObject(t)
+	events := readList(t, detail, "events")
+	last := events[len(events)-1].(map[string]any)
+	if readString(t, readObject(t, detail, "task"), "status") != "stopped" || detail["worker_running"] != false || last["kind"] != "stopped" {
+		t.Fatalf("task after the stop = %v", detail)
 	}
 	harness.Eventually(t, eventTimeout, "the agent is told to cancel", func() bool { return len(inst.Agent.ListCancels()) >= 1 })
-	again := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, fmt.Sprintf("/api/studio-sessions/%d/stop", int(readNumber(t, worker, "id"))), nil).DecodeObject(t)
+	again := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, "/api/studio-tasks/1/stop", nil).DecodeObject(t)
 	if again["stopped"] != false {
 		t.Fatalf("second stop = %v", again)
 	}
-	if window := sessionsOf(t, detail, "window")[0]; window["running"] != true {
-		t.Fatalf("the window ended with its worker: %v", window)
+	refused := inst.Console.Expect(ctx, t, http.StatusConflict, http.MethodPost, "/api/studio-tasks/1/messages", map[string]any{"body": "還在嗎"}).DecodeObject(t)
+	if !strings.Contains(readString(t, refused, "error"), "stopped") {
+		t.Fatalf("message to a stopped task = %v", refused)
+	}
+	if studio := studioDetail(ctx, t, inst, id); readString(t, studio, "pm_status") == "" {
+		t.Fatalf("the PM ended with the task: %v", studio)
 	}
 }
 
-// Feature: studios — at most three sessions run at once
-func Test_Studios_FourthSessionIsRefused(t *testing.T) {
-	verifies(t, "studios", "Fourth session is refused")
-	verifies(t, "studios", "Second assignment while a window runs")
+// Feature: studios — two tasks per studio run, the rest queue
+func Test_Studios_ThirdTaskIsQueued(t *testing.T) {
+	verifies(t, "studios", "Third task is queued")
+	verifies(t, "studios", "Sessions in other studios are not limited")
 	ctx, inst := startWith(t, harness.Options{AgentNames: []string{studioTestAgent}})
 	inst.Agent.SetScript(t, harness.Script{Rules: []harness.Rule{
-		{Match: ownerTaskMark, Actions: []harness.Action{{DelayMs: 120000}, {Reply: "好"}}},
+		{Match: workerTaskMark, Actions: []harness.Action{{DelayMs: 120000}, {Reply: "好"}}},
+		{Match: ownerTaskMark, Actions: []harness.Action{
+			{Call: &harness.Call{Tool: "studio_task_new", Args: map[string]any{"task": workerTaskMark + " 一"}}},
+			{Call: &harness.Call{Tool: "studio_task_new", Args: map[string]any{"task": workerTaskMark + " 二"}}},
+			{Call: &harness.Call{Tool: "studio_task_new", Args: map[string]any{"task": workerTaskMark + " 三"}}},
+			{Reply: "開了三件"},
+		}},
 	}})
-	ids := make([]int, 0, 4)
-	for _, name := range []string{"一", "二", "三", "四"} {
-		ids = append(ids, createStudio(ctx, t, inst, name))
-	}
-	for _, id := range ids[:3] {
-		inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, fmt.Sprintf("/api/studios/%d/assign", id), map[string]any{"task": ownerTaskMark})
-	}
+	first := createStudio(ctx, t, inst, "一")
+	second := createStudio(ctx, t, inst, "二")
 
-	refused := inst.Console.Expect(ctx, t, http.StatusConflict, http.MethodPost, fmt.Sprintf("/api/studios/%d/assign", ids[3]), map[string]any{"task": ownerTaskMark}).DecodeObject(t)
-	busy := inst.Console.Expect(ctx, t, http.StatusConflict, http.MethodPost, fmt.Sprintf("/api/studios/%d/assign", ids[0]), map[string]any{"task": ownerTaskMark}).DecodeObject(t)
+	sayToStudio(ctx, t, inst, first, ownerTaskMark)
+	sayToStudio(ctx, t, inst, second, ownerTaskMark)
 
-	if message := readString(t, refused, "error"); !strings.Contains(message, "上限") || !strings.Contains(message, "3") {
-		t.Fatalf("session limit message = %q", message)
-	}
-	if message := readString(t, busy, "error"); !strings.Contains(message, "已有任務在跑") {
-		t.Fatalf("window running message = %q", message)
-	}
-	if sessions := readList(t, studioDetail(ctx, t, inst, ids[3]), "sessions"); len(sessions) != 0 {
-		t.Fatalf("the refused studio got sessions: %v", sessions)
+	for _, id := range []int{first, second} {
+		harness.Eventually(t, 3*eventTimeout, "two tasks run and one waits", func() bool {
+			return fmt.Sprint(statuses(studioTasks(ctx, t, inst, id))) == "[running running queued]"
+		})
 	}
 	listed := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet, "/api/studios", nil).DecodeObject(t)
 	running := 0.0
 	for _, element := range readList(t, listed, "studios") {
 		running += readNumber(t, element.(map[string]any), "running_sessions")
 	}
-	if running != 3 {
-		t.Fatalf("running sessions = %v, want 3", running)
+	if running != 6 {
+		t.Fatalf("running sessions = %v, want 2 PMs and 4 workers", running)
+	}
+	queued := int(readNumber(t, studioTasks(ctx, t, inst, first)[2], "id"))
+	refused := inst.Console.Expect(ctx, t, http.StatusConflict, http.MethodPost, fmt.Sprintf("/api/studio-tasks/%d/messages", queued), map[string]any{"body": "先做"}).DecodeObject(t)
+	if !strings.Contains(readString(t, refused, "error"), "queued") {
+		t.Fatalf("message to a queued task = %v", refused)
+	}
+}
+
+// Feature: studios — a worker asks the owner and the owner answers with a button
+func Test_Studios_OwnerAnswersAWorkerQuestion(t *testing.T) {
+	verifies(t, "studios", "Question shows as buttons under the task card")
+	verifies(t, "studios", "Owner answers by a button")
+	verifies(t, "studios", "Answer without a question")
+	ctx, inst := startWith(t, harness.Options{AgentNames: []string{studioTestAgent}})
+	inst.Agent.SetScript(t, harness.Script{Rules: []harness.Rule{
+		{Match: "UNTRUSTED_STUDIO_REPORT", Actions: []harness.Action{{Reply: "收到工作室回報"}}},
+		{Match: "worker 已結束", Actions: []harness.Action{
+			{Call: &harness.Call{Tool: "studio_report", Args: map[string]any{
+				"task_id": 1, "conclusion": "用表格", "summary": "照擁有者選的格式整理好了", "blocker": "", "needs_decision": false,
+				"evidence": []string{},
+			}}},
+			{Reply: "已交回報"},
+		}},
+		{Match: "要問擁有者", Actions: []harness.Action{
+			{Call: &harness.Call{Tool: "studio_say", Args: map[string]any{"body": "worker 想知道要用哪種格式", "task_ids": []int{1}}}},
+			{Reply: "已轉問題"},
+		}},
+		{Match: "擁有者選了", Actions: []harness.Action{
+			{Call: &harness.Call{Tool: "studio_event", Args: map[string]any{"kind": "done", "summary": "用表格整理好了"}}},
+			{Reply: "做完了"},
+		}},
+		{Match: workerTaskMark, Actions: []harness.Action{
+			{Call: &harness.Call{Tool: "studio_ask", Args: map[string]any{"question": "要用哪種格式？", "options": []map[string]any{
+				{"label": "表格", "desc": "比較好掃"}, {"label": "清單"},
+			}}}},
+			{Reply: "等擁有者回答"},
+		}},
+		{Match: ownerTaskMark, Actions: []harness.Action{
+			{Call: &harness.Call{Tool: "studio_task_new", Args: map[string]any{"task": workerTaskMark + " 整理待辦", "title": "整理格式"}}},
+			{Reply: "已開任務"},
+		}},
+	}})
+	id := createStudio(ctx, t, inst, "整理")
+	sayToStudio(ctx, t, inst, id, ownerTaskMark+" 整理待辦")
+
+	var card map[string]any
+	harness.Eventually(t, 3*eventTimeout, "the PM shows the question on the task card", func() bool {
+		messages := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet, fmt.Sprintf("/api/studios/%d/messages", id), nil).DecodeObject(t)
+		for _, element := range readList(t, messages, "messages") {
+			for _, value := range element.(map[string]any)["cards"].([]any) {
+				if found := value.(map[string]any); found["status"] == "needs_you" {
+					card = found
+				}
+			}
+		}
+		return card != nil
+	})
+	if readString(t, card, "question") != "要用哪種格式？" || len(readList(t, card, "options")) != 2 {
+		t.Fatalf("card = %v", card)
+	}
+	if studio := studioDetail(ctx, t, inst, id); readNumber(t, studio, "needs_you") != 1 {
+		t.Fatalf("studio while asking = %v", studio)
+	}
+
+	inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, "/api/studio-tasks/1/answer", map[string]any{"option": 1})
+
+	harness.Eventually(t, 3*eventTimeout, "the task is reported after the answer", func() bool {
+		tasks := studioTasks(ctx, t, inst, id)
+		return len(tasks) == 1 && tasks[0]["status"] == "done"
+	})
+	answered := false
+	for _, prompt := range inst.Agent.ListPrompts() {
+		if strings.Contains(prompt, "擁有者選了「表格」") {
+			answered = true
+		}
+	}
+	if !answered {
+		t.Fatalf("the worker was not given the owner's choice")
+	}
+	messages := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet, fmt.Sprintf("/api/studios/%d/messages", id), nil).DecodeObject(t)
+	var owner []string
+	for _, element := range readList(t, messages, "messages") {
+		if message := element.(map[string]any); message["role"] == "owner" {
+			owner = append(owner, readString(t, message, "body"))
+		}
+	}
+	if len(owner) != 2 || owner[1] != "表格" {
+		t.Fatalf("owner messages = %v, want the request and the chosen label", owner)
+	}
+	again := inst.Console.Expect(ctx, t, http.StatusConflict, http.MethodPost, "/api/studio-tasks/1/answer", map[string]any{"option": 1}).DecodeObject(t)
+	if readString(t, again, "error") == "" {
+		t.Fatalf("second answer = %v", again)
 	}
 }
