@@ -107,18 +107,27 @@ type Task struct {
 	Answer        *int
 	WaitedSeconds int64
 	ResultEventID *int64
-	CreatedAt     time.Time
-	StartedAt     *time.Time
-	EndedAt       *time.Time
+	// SourceMessageID is the message whose PM turn opened the task, nil for none; SourceRole is that message's role,
+	// empty when it is gone or there is none.
+	SourceMessageID *int64
+	SourceRole      MessageRole
+	CreatedAt       time.Time
+	StartedAt       *time.Time
+	EndedAt         *time.Time
 }
 
-// NewTask is a task the PM opens; an empty Title is made from the text.
+// FromCoordinator reports whether the task was opened for a handover of the coordinator.
+func (task Task) FromCoordinator() bool { return task.SourceRole == MessageCoordinator }
+
+// NewTask is a task the PM opens; an empty Title is made from the text. SourceMessageID is the message whose PM turn
+// opened it, 0 for none.
 type NewTask struct {
-	StudioID int64
-	Title    string
-	TaskText string
-	Model    string
-	Effort   string
+	StudioID        int64
+	Title           string
+	TaskText        string
+	Model           string
+	Effort          string
+	SourceMessageID int64
 }
 
 // CleanTitle returns the title on one line without the spaces around it, or ErrTitle.

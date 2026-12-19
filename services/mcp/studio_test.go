@@ -30,7 +30,7 @@ type studioFixture struct {
 func newStudioFixture(t *testing.T) *studioFixture {
 	t.Helper()
 	fixture := &studioFixture{runs: NewRunRegistry()}
-	fixture.handler = NewHandler(nil, NewMessageTools(relay.New()), nil, nil, nil, NewGeneralTools(nil, nil, nil, time.Now), nil, fixture.runs)
+	fixture.handler = NewHandler(nil, NewMessageTools(relay.New()), nil, nil, nil, NewGeneralTools(nil, nil, nil, time.Now), nil, fixture.runs, nil)
 	return fixture
 }
 

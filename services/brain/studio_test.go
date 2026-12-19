@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"telebrain/domain/agent"
 	"telebrain/domain/studio"
@@ -25,7 +26,7 @@ func (notices *studioNotices) Pending(context.Context) ([]studio.Notice, error) 
 	return append([]studio.Notice(nil), notices.pending...), nil
 }
 
-func (notices *studioNotices) Mark(_ context.Context, id int64) (bool, error) {
+func (notices *studioNotices) Mark(_ context.Context, id int64, _ time.Time) (bool, error) {
 	notices.mutex.Lock()
 	defer notices.mutex.Unlock()
 	for index, notice := range notices.pending {

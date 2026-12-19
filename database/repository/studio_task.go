@@ -17,30 +17,35 @@ import (
 )
 
 type studioTaskRow struct {
-	ID            int64
-	StudioID      int64
-	Title         string
-	TaskText      string
-	Model         string
-	Effort        string
-	Status        string
-	StepsJSON     string `gorm:"column:steps_json"`
-	Question      string
-	OptionsJSON   *string `gorm:"column:options_json"`
-	AskedAt       *models.Time
-	Answer        *int
-	WaitedSeconds int64
-	ResultEventID *int64
-	CreatedAt     models.Time
-	StartedAt     *models.Time
-	EndedAt       *models.Time
+	ID              int64
+	StudioID        int64
+	Title           string
+	TaskText        string
+	Model           string
+	Effort          string
+	Status          string
+	StepsJSON       string `gorm:"column:steps_json"`
+	Question        string
+	OptionsJSON     *string `gorm:"column:options_json"`
+	AskedAt         *models.Time
+	Answer          *int
+	WaitedSeconds   int64
+	ResultEventID   *int64
+	SourceMessageID *int64
+	SourceRole      *string
+	CreatedAt       models.Time
+	StartedAt       *models.Time
+	EndedAt         *models.Time
 }
 
 func (row studioTaskRow) task() studio.Task {
 	task := studio.Task{
 		ID: row.ID, StudioID: row.StudioID, Title: row.Title, TaskText: row.TaskText, Model: row.Model, Effort: row.Effort,
 		Status: studio.TaskStatus(row.Status), Steps: []studio.Step{}, Question: row.Question, Answer: row.Answer, WaitedSeconds: row.WaitedSeconds,
-		ResultEventID: row.ResultEventID, CreatedAt: row.CreatedAt.Time,
+		ResultEventID: row.ResultEventID, SourceMessageID: row.SourceMessageID, CreatedAt: row.CreatedAt.Time,
+	}
+	if row.SourceRole != nil {
+		task.SourceRole = studio.MessageRole(*row.SourceRole)
 	}
 	_ = json.Unmarshal([]byte(row.StepsJSON), &task.Steps)
 	if row.OptionsJSON != nil {
@@ -61,17 +66,24 @@ func timeOf(at *models.Time) *time.Time {
 }
 
 type studioMessageRow struct {
-	ID          int64
-	StudioID    int64
-	Role        string
-	Body        string
-	TaskIDsJSON string `gorm:"column:task_ids_json"`
-	CreatedAt   models.Time
+	ID            int64
+	StudioID      int64
+	Role          string
+	Body          string
+	TaskIDsJSON   string `gorm:"column:task_ids_json"`
+	HomeMessageID *int64
+	QuotedJSON    string `gorm:"column:quoted_json"`
+	SaidAt        models.Time
+	CreatedAt     models.Time
 }
 
 func (row studioMessageRow) message() studio.Message {
-	message := studio.Message{ID: row.ID, StudioID: row.StudioID, Role: studio.MessageRole(row.Role), Body: row.Body, TaskIDs: []int64{}, CreatedAt: row.CreatedAt.Time}
+	message := studio.Message{
+		ID: row.ID, StudioID: row.StudioID, Role: studio.MessageRole(row.Role), Body: row.Body, TaskIDs: []int64{}, HomeMessageID: row.HomeMessageID,
+		Quoted: []int64{}, SaidAt: row.SaidAt.Time, CreatedAt: row.CreatedAt.Time,
+	}
 	_ = json.Unmarshal([]byte(row.TaskIDsJSON), &message.TaskIDs)
+	_ = json.Unmarshal([]byte(row.QuotedJSON), &message.Quoted)
 	return message
 }
 
@@ -86,8 +98,9 @@ type studioLogRow struct {
 
 const (
 	taskColumns = `id, studio_id, title, task_text, model, effort, status, steps_json, question, options_json, asked_at, answer, waited_seconds,
-		result_event_id, created_at, started_at, ended_at`
-	messageColumns = `id, studio_id, role, body, task_ids_json, created_at`
+		result_event_id, source_message_id, (SELECT m.role FROM studio_messages m WHERE m.id = studio_tasks.source_message_id) AS source_role,
+		created_at, started_at, ended_at`
+	messageColumns = `id, studio_id, role, body, task_ids_json, home_message_id, quoted_json, said_at, created_at`
 	// slotTasks counts the tasks of a studio that hold a slot: running or waiting for the owner, with a worker that runs.
 	slotTasks = `SELECT count(*) FROM studio_tasks t WHERE t.studio_id = ? AND t.status IN ('running','needs_you')
 		AND EXISTS (SELECT 1 FROM studio_sessions s WHERE s.task_id = t.id AND s.role = 'worker' AND s.ended_at IS NULL)`
@@ -150,8 +163,8 @@ func (repository *StudioRepository) CreateTask(ctx context.Context, newTask stud
 			}
 			return studio.ErrNotFound
 		}
-		if err := tx.Exec(`INSERT INTO studio_tasks (studio_id, title, task_text, model, effort, status, created_at) VALUES (?, ?, ?, ?, ?, 'queued', ?)`,
-			cleaned.StudioID, cleaned.Title, cleaned.TaskText, cleaned.Model, cleaned.Effort, stamp(now)).Error; err != nil {
+		if err := tx.Exec(`INSERT INTO studio_tasks (studio_id, title, task_text, model, effort, status, source_message_id, created_at) VALUES (?, ?, ?, ?, ?, 'queued', ?, ?)`,
+			cleaned.StudioID, cleaned.Title, cleaned.TaskText, cleaned.Model, cleaned.Effort, nilIfZero(cleaned.SourceMessageID), stamp(now)).Error; err != nil {
 			return fmt.Errorf("create a studio task: %w", err)
 		}
 		id, err := lastInsertID(tx)
@@ -317,7 +330,12 @@ func (repository *StudioRepository) Ask(ctx context.Context, taskID, sessionID i
 		if updated, err = readTask(tx, taskID); err != nil {
 			return err
 		}
-		_, err = insertEvent(tx, studio.Event{StudioID: updated.StudioID, SessionID: sessionID, TaskID: &taskID, Kind: studio.EventAsked, Summary: cutSummary(question, "問題"), CreatedAt: now})
+		asked := studio.Event{StudioID: updated.StudioID, SessionID: sessionID, TaskID: &taskID, Kind: studio.EventAsked, Summary: cutSummary(question, "問題"), CreatedAt: now}
+		if updated.FromCoordinator() {
+			detail := studio.AskedDetail{Question: question, Options: cleaned}.JSON()
+			asked.DetailJSON, asked.Notify = &detail, true
+		}
+		_, err = insertEvent(tx, asked)
 		return err
 	})
 	if err != nil {
@@ -504,7 +522,7 @@ func (repository *StudioRepository) AppendMessage(ctx context.Context, message s
 	if err != nil {
 		return studio.Message{}, err
 	}
-	if message.Role != studio.MessageOwner && message.Role != studio.MessagePM && message.Role != studio.MessageSystem {
+	if message.Role != studio.MessageOwner && message.Role != studio.MessagePM && message.Role != studio.MessageSystem && message.Role != studio.MessageCoordinator {
 		return studio.Message{}, fmt.Errorf("store a studio message: unknown role %q", message.Role)
 	}
 	message.Body, message.TaskIDs = body, ids
@@ -524,11 +542,8 @@ func (repository *StudioRepository) AppendMessage(ctx context.Context, message s
 				return studio.ErrMessageTasks
 			}
 		}
-		if err := tx.Exec(`INSERT INTO studio_messages (studio_id, role, body, task_ids_json, created_at) VALUES (?, ?, ?, ?, ?)`,
-			message.StudioID, string(message.Role), body, mustJSON(ids), stamp(message.CreatedAt)).Error; err != nil {
-			return fmt.Errorf("store a studio message: %w", err)
-		}
-		message.ID, err = lastInsertID(tx)
+		message.SaidAt = message.Said()
+		message.ID, err = insertMessage(tx, message)
 		return err
 	})
 	if err != nil {
@@ -558,12 +573,14 @@ func (repository *StudioRepository) Messages(ctx context.Context, studioID, befo
 }
 
 type studioPMItemRow struct {
-	ID           int64
-	StudioID     int64
-	Body         string
-	DoneTask     *int64
-	ReminderTask *int64
-	CreatedAt    models.Time
+	ID              int64
+	StudioID        int64
+	Body            string
+	DoneTask        *int64
+	ReminderTask    *int64
+	SourceMessageID *int64
+	Handover        bool
+	CreatedAt       models.Time
 }
 
 func zeroIfNil(value *int64) int64 {
@@ -583,23 +600,52 @@ func nilIfZero(value int64) *int64 {
 // QueuePM implements studio.Repository.
 func (repository *StudioRepository) QueuePM(ctx context.Context, item studio.PMItem) (studio.PMItem, error) {
 	var id int64
-	if err := repository.db.WithContext(ctx).Raw(`INSERT INTO studio_pm_queue (studio_id, body, done_task, reminder_task, created_at) VALUES (?, ?, ?, ?, ?) RETURNING id`,
-		item.StudioID, item.Body, nilIfZero(item.DoneTask), nilIfZero(item.ReminderTask), stamp(item.CreatedAt)).Scan(&id).Error; err != nil {
-		return studio.PMItem{}, fmt.Errorf("queue a prompt for the PM of studio %d: %w", item.StudioID, err)
+	id, err := queuePM(repository.db.WithContext(ctx), item)
+	if err != nil {
+		return studio.PMItem{}, err
 	}
 	item.ID = id
 	return item, nil
 }
 
+func queuePM(tx *gorm.DB, item studio.PMItem) (int64, error) {
+	var id int64
+	if err := tx.Raw(`INSERT INTO studio_pm_queue (studio_id, body, done_task, reminder_task, source_message_id, handover, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+		item.StudioID, item.Body, nilIfZero(item.DoneTask), nilIfZero(item.ReminderTask), nilIfZero(item.SourceMessageID), item.Handover, stamp(item.CreatedAt)).Scan(&id).Error; err != nil {
+		return 0, fmt.Errorf("queue a prompt for the PM of studio %d: %w", item.StudioID, err)
+	}
+	return id, nil
+}
+
+// insertMessage stores a line of a PM conversation whose fields are checked and returns its id.
+func insertMessage(tx *gorm.DB, message studio.Message) (int64, error) {
+	quoted := message.Quoted
+	if quoted == nil {
+		quoted = []int64{}
+	}
+	taskIDs := message.TaskIDs
+	if taskIDs == nil {
+		taskIDs = []int64{}
+	}
+	if err := tx.Exec(`INSERT INTO studio_messages (studio_id, role, body, task_ids_json, home_message_id, quoted_json, said_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		message.StudioID, string(message.Role), message.Body, mustJSON(taskIDs), message.HomeMessageID, mustJSON(quoted), stamp(message.Said()), stamp(message.CreatedAt)).Error; err != nil {
+		return 0, fmt.Errorf("store a studio message: %w", err)
+	}
+	return lastInsertID(tx)
+}
+
 // PMQueue implements studio.Repository.
 func (repository *StudioRepository) PMQueue(ctx context.Context) ([]studio.PMItem, error) {
 	var rows []studioPMItemRow
-	if err := repository.db.WithContext(ctx).Raw(`SELECT id, studio_id, body, done_task, reminder_task, created_at FROM studio_pm_queue ORDER BY studio_id, id`).Scan(&rows).Error; err != nil {
+	if err := repository.db.WithContext(ctx).Raw(`SELECT id, studio_id, body, done_task, reminder_task, source_message_id, handover, created_at FROM studio_pm_queue ORDER BY studio_id, id`).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("read the prompts that wait for the PMs: %w", err)
 	}
 	items := make([]studio.PMItem, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, studio.PMItem{ID: row.ID, StudioID: row.StudioID, Body: row.Body, DoneTask: zeroIfNil(row.DoneTask), ReminderTask: zeroIfNil(row.ReminderTask), CreatedAt: row.CreatedAt.Time})
+		items = append(items, studio.PMItem{
+			ID: row.ID, StudioID: row.StudioID, Body: row.Body, DoneTask: zeroIfNil(row.DoneTask), ReminderTask: zeroIfNil(row.ReminderTask),
+			SourceMessageID: zeroIfNil(row.SourceMessageID), Handover: row.Handover, CreatedAt: row.CreatedAt.Time,
+		})
 	}
 	return items, nil
 }
@@ -777,7 +823,7 @@ func (repository *StudioRepository) InterruptRunning(ctx context.Context, now ti
 			if utf8.RuneCountInString(line) > studio.MaxMessageChars {
 				line = string([]rune(line)[:studio.MaxMessageChars])
 			}
-			if err := tx.Exec(`INSERT INTO studio_messages (studio_id, role, body, task_ids_json, created_at) VALUES (?, 'system', ?, '[]', ?)`, studioID, line, stamp(now)).Error; err != nil {
+			if err := tx.Exec(`INSERT INTO studio_messages (studio_id, role, body, task_ids_json, said_at, created_at) VALUES (?, 'system', ?, '[]', ?, ?)`, studioID, line, stamp(now), stamp(now)).Error; err != nil {
 				return fmt.Errorf("store the restart line of studio %d: %w", studioID, err)
 			}
 		}

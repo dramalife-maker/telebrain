@@ -408,8 +408,29 @@ function studioMessageItem(message, owners) {
     const bubble = document.createElement('p');
     bubble.className = 'studio-bubble';
     bubble.textContent = message.body;
+    if (message.home_message) {
+      // 從主場抄過來的原話：標「主場」，時間是擁有者當初說的時間。
+      item.dataset.home = 'true';
+      time.textContent = `主場 · ${studioTimeText(message.said_at || message.created_at)}`;
+      time.title = message.home_message;
+    }
     body.append(bubble, time);
     item.appendChild(body);
+    return item;
+  }
+  if (message.role === 'coordinator') {
+    const avatar = document.createElement('span');
+    avatar.className = 'studio-avatar';
+    avatar.setAttribute('aria-hidden', 'true');
+    avatar.textContent = '協';
+    const label = document.createElement('span');
+    label.className = 'studio-msg-label';
+    label.textContent = message.passed ? `協調者 · 轉交了你在主場說的 ${message.passed} 則話` : '協調者';
+    const text = document.createElement('p');
+    text.className = 'studio-coordinator-text';
+    text.textContent = message.body;
+    body.append(label, text, time);
+    item.append(avatar, body);
     return item;
   }
   if (message.role === 'system') {
@@ -842,6 +863,7 @@ function renderStudioTaskPage() {
   const model = [task.model, task.effort].filter(Boolean).join('／');
   el('studio-task-meta').textContent = [
     model ? `worker ${model}` : '',
+    task.handover ? `來源：協調者轉交 #${task.handover}` : '來源：工作室',
     `建立 ${studioTimeText(task.created_at)}`,
     task.started_at ? `開始 ${studioTimeText(task.started_at)}` : '',
     task.ended_at ? `結束 ${studioTimeText(task.ended_at)}` : '',

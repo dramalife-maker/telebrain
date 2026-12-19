@@ -42,7 +42,7 @@ func newCoworkerFixture(t *testing.T) coworkerFixture {
 		*asked = append(*asked, question)
 		return "已轉給 Power"
 	}})
-	handler := NewHandler(nil, nil, tools, nil, nil, NewGeneralTools(nil, nil, nil, time.Now), nil, runs)
+	handler := NewHandler(nil, nil, tools, nil, nil, NewGeneralTools(nil, nil, nil, time.Now), nil, runs, nil)
 	return coworkerFixture{handler: handler, token: token, asked: asked, ids: ids}
 }
 
@@ -97,7 +97,7 @@ func Test_Coworker_AskOwnerAndRevocation(t *testing.T) {
 	fixture := newCoworkerFixture(t)
 	runs := NewRunRegistry()
 	token, end := runs.BeginCoworker(CoworkerRun{AskOwner: func(context.Context, string) string { return "" }})
-	handler := NewHandler(nil, nil, nil, nil, nil, nil, nil, runs)
+	handler := NewHandler(nil, nil, nil, nil, nil, nil, nil, runs, nil)
 
 	answered := postAs(t, fixture.handler, fixture.token, callRequest("ask_owner", `{"question":"要改嗎？","chat_id":"-999","message_id":1}`))
 	end()

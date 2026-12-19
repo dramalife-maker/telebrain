@@ -180,3 +180,10 @@ func (repo *PublishingRepository) DeleteTask(ctx context.Context, taskID int64) 
 	repo.after(err, true)
 	return err
 }
+
+// Handover implements studio.Repository.
+func (repo *PublishingRepository) Handover(ctx context.Context, draft studio.HandoverDraft, now time.Time) (studio.Handover, error) {
+	result, err := repo.Repository.Handover(ctx, draft, now)
+	repo.after(err, true)
+	return result, err
+}

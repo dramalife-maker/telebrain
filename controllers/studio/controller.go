@@ -12,6 +12,7 @@ import (
 	"telebrain/application/studio/query"
 	"telebrain/controllers/handler"
 	domainagent "telebrain/domain/agent"
+	"telebrain/domain/entityref"
 	"telebrain/domain/studio"
 
 	errorpkg "pkg/error"
@@ -80,13 +81,18 @@ type Card struct {
 	Options  []studio.Option `json:"options"`
 }
 
-// Message is a line of the PM conversation; Role is owner, pm or system.
+// Message is a line of the PM conversation; Role is owner, pm, system or coordinator. HomeMessage is the id (H-<n>) of
+// the main-conversation message an owner message was copied from, null for one written in the studio; SaidAt is when
+// the owner said it. Passed is how many owner messages a coordinator handover passed on.
 type Message struct {
-	ID        int64  `json:"id"`
-	Role      string `json:"role"`
-	Body      string `json:"body"`
-	Cards     []Card `json:"cards"`
-	CreatedAt string `json:"created_at"`
+	ID          int64   `json:"id"`
+	Role        string  `json:"role"`
+	Body        string  `json:"body"`
+	Cards       []Card  `json:"cards"`
+	HomeMessage *string `json:"home_message"`
+	Passed      int     `json:"passed"`
+	SaidAt      string  `json:"said_at"`
+	CreatedAt   string  `json:"created_at"`
 }
 
 // MessagesResponse is the body of GET /api/studios/{id}/messages: up to 50 lines, oldest first.
@@ -108,21 +114,23 @@ type MessageResponse struct {
 // Task is a task of a studio. Answer is the option chosen, counted from 1, null when none was; StartedAt and EndedAt
 // are null until then.
 type Task struct {
-	ID        int64           `json:"id"`
-	StudioID  int64           `json:"studio_id"`
-	Title     string          `json:"title"`
-	Task      string          `json:"task"`
-	Model     string          `json:"model"`
-	Effort    string          `json:"effort"`
-	Status    string          `json:"status"`
-	Summary   string          `json:"summary"`
-	Steps     []studio.Step   `json:"steps"`
-	Question  string          `json:"question"`
-	Options   []studio.Option `json:"options"`
-	Answer    *int            `json:"answer"`
-	CreatedAt string          `json:"created_at"`
-	StartedAt *string         `json:"started_at"`
-	EndedAt   *string         `json:"ended_at"`
+	ID       int64           `json:"id"`
+	StudioID int64           `json:"studio_id"`
+	Title    string          `json:"title"`
+	Task     string          `json:"task"`
+	Model    string          `json:"model"`
+	Effort   string          `json:"effort"`
+	Status   string          `json:"status"`
+	Summary  string          `json:"summary"`
+	Steps    []studio.Step   `json:"steps"`
+	Question string          `json:"question"`
+	Options  []studio.Option `json:"options"`
+	Answer   *int            `json:"answer"`
+	// Source is the coordinator handover (#<n>) the task was opened for, null for a task of the studio's own conversation.
+	Source    *int64  `json:"handover"`
+	CreatedAt string  `json:"created_at"`
+	StartedAt *string `json:"started_at"`
+	EndedAt   *string `json:"ended_at"`
 }
 
 // TasksResponse is the body of GET /api/studios/{id}/tasks, oldest first.
@@ -549,7 +557,14 @@ func newStudio(summary query.Summary) Studio {
 }
 
 func newMessage(view query.MessageView) Message {
-	message := Message{ID: view.ID, Role: string(view.Role), Body: view.Body, Cards: make([]Card, 0, len(view.Cards)), CreatedAt: rfc3339(view.CreatedAt)}
+	message := Message{
+		ID: view.ID, Role: string(view.Role), Body: view.Body, Cards: make([]Card, 0, len(view.Cards)), Passed: len(view.Quoted),
+		SaidAt: rfc3339(view.Said()), CreatedAt: rfc3339(view.CreatedAt),
+	}
+	if view.HomeMessageID != nil {
+		home := entityref.Format(entityref.HomeMessage, *view.HomeMessageID)
+		message.HomeMessage = &home
+	}
 	for _, card := range view.Cards {
 		message.Cards = append(message.Cards, Card{
 			TaskID: card.TaskID, Deleted: card.Deleted, Title: card.Title, Status: string(card.Status), Summary: card.Summary,
@@ -565,6 +580,9 @@ func newTask(view query.TaskView) Task {
 		Status: string(view.Status), Summary: view.Summary, Steps: nonNil(view.Steps), Question: view.Question,
 		Options: nonNil(view.Options), CreatedAt: rfc3339(view.CreatedAt), StartedAt: optionalTime(view.StartedAt),
 		EndedAt: optionalTime(view.EndedAt),
+	}
+	if view.FromCoordinator() {
+		task.Source = view.SourceMessageID
 	}
 	if view.Answer != nil {
 		option := *view.Answer + 1

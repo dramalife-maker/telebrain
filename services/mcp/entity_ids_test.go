@@ -66,7 +66,7 @@ func newIDHandler(t *testing.T) idHandler {
 	}
 	memories, _, _ := newMemoryTools()
 	inbox := NewInboxTools(loadedSettings(), nil, nil).WithAdvice(AdviceTools{})
-	handler := NewHandler(todos.tools, NewMessageTools(relay.New()), memories, newScheduleFixture(nil).tools, inbox, nil, followups.tools, NewRunRegistry())
+	handler := NewHandler(todos.tools, NewMessageTools(relay.New()), memories, newScheduleFixture(nil).tools, inbox, nil, followups.tools, NewRunRegistry(), nil)
 	return idHandler{handler: handler, todos: todos, followups: followups}
 }
 

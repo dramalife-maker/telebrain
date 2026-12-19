@@ -7937,6 +7937,40 @@ async function check(name, body) {
     // spectra-scenario: studios / Rename from the task page
     // spectra-scenario: studios / Delete a running task
     // spectra-scenario: studios / Delete a queued task
+    // spectra-scenario: studios / Owner sees what the coordinator passed on
+    await check('studios tool: a coordinator handover shows on the left and the owner words it copied are marked as from the main chat', async () => {
+      const server = studiosServer({
+        studios: [studioRow(1, '整理', { state: 'working', running_sessions: 1 })],
+        messages: { 1: [
+          studioMessage(1, 'owner', '交給整理工作室，把 TODO 依模組分組', [], { home_message: 'H-12', said_at: '2026-12-18T09:15:00+08:00' }),
+          studioMessage(2, 'coordinator', '擁有者想把 TODO 依模組分組', [], { passed: 1 }),
+          studioMessage(3, 'pm', '開了，排第一個。', [1]),
+        ] },
+        tasks: [studioTask(1, '整理 TODO', 'running', { handover: 2 })],
+        details: { 1: { worker_running: true } },
+      });
+      const { context, page, errors } = await fixture(browser);
+      await server.routes(context);
+      await page.goto('http://telebrain.test/?view=studios&section=W-1');
+      await page.locator('#studio-messages .studio-msg[data-role="coordinator"]').waitFor();
+      const home = page.locator('#studio-messages .studio-msg[data-message="1"]');
+      assert.equal(await home.getAttribute('data-home'), 'true');
+      assert.match(await home.locator('.studio-msg-time').textContent(), /^主場 · /);
+      assert.equal(await home.locator('.studio-msg-time').getAttribute('title'), 'H-12');
+      const handover = page.locator('#studio-messages .studio-msg[data-role="coordinator"]');
+      assert.equal(await handover.locator('.studio-msg-label').textContent(), '協調者 · 轉交了你在主場說的 1 則話');
+      assert.equal(await handover.locator('.studio-coordinator-text').textContent(), '擁有者想把 TODO 依模組分組');
+      const homeBox = await home.locator('.studio-bubble').boundingBox();
+      const handoverBox = await handover.locator('.studio-msg-body').boundingBox();
+      assert.ok(handoverBox.x < homeBox.x, 'the handover sits left of the owner bubble');
+
+      await page.locator('#studio-messages .studio-card[data-task="1"]').click();
+      await page.locator('#studio-task-title').filter({ hasText: '整理 TODO' }).waitFor();
+      assert.match(await page.locator('#studio-task-meta').textContent(), /來源：協調者轉交 #2/);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
     await check('studios tool: renaming and deleting from the task page menu', async () => {
       const server = studiosServer({
         studios: [studioRow(1, '整理', { state: 'working', running_sessions: 1 })],
@@ -12859,7 +12893,7 @@ async function check(name, body) {
       await page.goto('http://telebrain.test/?view=overview');
       await page.locator('#schedule-nav, nav.tools').first().waitFor();
       // 與 domain/entityref 的 Test_Table_IsTheFixedTextTheScriptIsComparedWith 同一個字串
-      assert.equal(await page.evaluate(() => entityRefTableText()), 'T:待辦;S:排程;A:建議;F:followup;M:記憶;P:專案;W:工作室');
+      assert.equal(await page.evaluate(() => entityRefTableText()), 'T:待辦;S:排程;A:建議;F:followup;M:記憶;P:專案;W:工作室;H:主場訊息');
       assert.deepEqual(await page.evaluate(() => ['todo', 'schedule', 'advice', 'followup', 'memory', 'project', 'studio'].map(kind => formatEntityRef(kind, 42))), ['T-42', 'S-42', 'A-42', 'F-42', 'M-42', 'P-42', 'W-42']);
       assert.equal(await page.evaluate(() => { try { formatEntityRef('habit', 1); return ''; } catch (error) { return error.message; } }), '沒有這種編號類型：habit');
       assert.deepEqual(errors, []);

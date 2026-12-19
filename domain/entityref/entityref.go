@@ -20,6 +20,7 @@ const (
 	Memory
 	Project
 	Studio
+	HomeMessage
 )
 
 type description struct {
@@ -37,6 +38,8 @@ var kinds = [...]description{
 	Memory:   {"M", "記憶"},
 	Project:  {"P", "專案"},
 	Studio:   {"W", "工作室"},
+	// HomeMessage is a message the owner wrote in the main conversation.
+	HomeMessage: {"H", "主場訊息"},
 }
 
 // Letter is the uppercase letter of the kind.
