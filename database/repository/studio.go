@@ -82,6 +82,7 @@ type studioEventRow struct {
 	Kind          string
 	Summary       string
 	ReportJSON    *string `gorm:"column:report_json"`
+	DetailJSON    *string `gorm:"column:detail_json"`
 	NeedsDecision bool
 	ReadAt        *models.Time
 	Notify        bool
@@ -92,7 +93,7 @@ type studioEventRow struct {
 func (row studioEventRow) event() studio.Event {
 	event := studio.Event{
 		ID: row.ID, StudioID: row.StudioID, TaskID: row.TaskID, Kind: studio.EventKind(row.Kind), Summary: row.Summary,
-		ReportJSON: row.ReportJSON, NeedsDecision: row.NeedsDecision, Notify: row.Notify, CreatedAt: row.CreatedAt.Time,
+		ReportJSON: row.ReportJSON, DetailJSON: row.DetailJSON, NeedsDecision: row.NeedsDecision, Notify: row.Notify, CreatedAt: row.CreatedAt.Time,
 	}
 	if row.SessionID != nil {
 		event.SessionID = *row.SessionID
@@ -109,7 +110,7 @@ func (row studioEventRow) event() studio.Event {
 const (
 	studioColumns  = `id, name, purpose, provider_id, window_model, window_effort, status, created_at, updated_at`
 	sessionColumns = `id, studio_id, role, parent_id, task_id, task, task_text, model, effort, acp_session_id, status, started_at, ended_at, last_event_at`
-	eventColumns   = `id, studio_id, session_id, task_id, kind, summary, report_json, needs_decision, read_at, notify, delivered_at, created_at`
+	eventColumns   = `id, studio_id, session_id, task_id, kind, summary, report_json, detail_json, needs_decision, read_at, notify, delivered_at, created_at`
 )
 
 // lastInsertID is the id of the row the transaction inserted last.
@@ -500,9 +501,9 @@ func insertEvent(tx *gorm.DB, event studio.Event) (int64, error) {
 	if event.SessionID > 0 {
 		session = event.SessionID
 	}
-	if err := tx.Exec(`INSERT INTO studio_events (studio_id, session_id, task_id, kind, summary, report_json, needs_decision, read_at, notify, delivered_at, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		event.StudioID, session, event.TaskID, string(event.Kind), event.Summary, event.ReportJSON, event.NeedsDecision, optionalStamp(event.ReadAt),
+	if err := tx.Exec(`INSERT INTO studio_events (studio_id, session_id, task_id, kind, summary, report_json, detail_json, needs_decision, read_at, notify, delivered_at, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		event.StudioID, session, event.TaskID, string(event.Kind), event.Summary, event.ReportJSON, event.DetailJSON, event.NeedsDecision, optionalStamp(event.ReadAt),
 		event.Notify, optionalStamp(event.DeliveredAt), at).Error; err != nil {
 		return 0, fmt.Errorf("store a studio event: %w", err)
 	}

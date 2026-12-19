@@ -251,6 +251,7 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 		MCPServers: []domain.MCPServer{toolServer}, AdviceMCPServers: service.discussion.mcpServers(toolServer),
 		HeartbeatAccess: service.heartbeatAccess(toolServer, rules, service.accessNote(config.Agents)),
 		Advice:          service.adviceDiscussion(), Followups: service.followups.Notices, Studios: service.studios.Notices,
+		HomeMessages: service.studios.HomeMessages, AdminID: strconv.FormatInt(config.Chat.AdminID, 10),
 		Gate: brain.NewToolGate(tools).WithAudit(service.audit), HomeGate: func(agentName, home string) domain.PermissionGate { return rules(agentName, home) },
 	})
 
@@ -267,7 +268,7 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 			Refuses:        func(chatID int64) bool { return config.Chat.Allowed[chatID].IsCoworker() },
 		})
 	}
-	stopStudios := service.startStudios(ctx, toolServer, conversationBrain)
+	stopStudios := service.startStudios(ctx, toolServer, conversationBrain, conversationBrain.OwnerTurn)
 	stopSweep := func() {}
 	if service.downloads.Sweep != nil {
 		stopSweep = service.downloads.Sweep.Start(ctx, downloads.Options{})

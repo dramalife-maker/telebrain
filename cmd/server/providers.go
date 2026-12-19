@@ -58,6 +58,7 @@ import (
 	attachmentdomain "telebrain/domain/attachment"
 	"telebrain/domain/event"
 	heartbeatdomain "telebrain/domain/heartbeat"
+	homemessagedomain "telebrain/domain/homemessage"
 	inboxdomain "telebrain/domain/inbox"
 	"telebrain/domain/mcpclient"
 	modelcatalogdomain "telebrain/domain/modelcatalog"
@@ -609,11 +610,12 @@ func providePublishingStudioRepository(repo *repository.StudioRepository, publis
 }
 
 // provideStudioDependencies gathers what the studio manager runs on.
-func provideStudioDependencies(repo studiodomain.Repository, providers studioservice.Providers, runs *mcp.RunRegistry, files agenthomeservice.Files, catalog modelcatalogdomain.Repository, audit *auditcommand.AddAuditLog, now func() time.Time) studioservice.Dependencies {
-	return studioservice.Dependencies{Repo: repo, Providers: providers, Runs: runs, Files: files, Models: studioservice.CatalogModels{Catalog: catalog}, Audit: audit, Now: now}
+func provideStudioDependencies(repo studiodomain.Repository, providers studioservice.Providers, runs *mcp.RunRegistry, files agenthomeservice.Files, catalog modelcatalogdomain.Repository, audit *auditcommand.AddAuditLog, home homemessagedomain.Repository, now func() time.Time) studioservice.Dependencies {
+	return studioservice.Dependencies{Repo: repo, Providers: providers, Runs: runs, Files: files, Models: studioservice.CatalogModels{Catalog: catalog}, Audit: audit, HomeMessages: home, Now: now}
 }
 
-// provideStudioSetup is the studios the conversation service starts and the notices its brain is given.
-func provideStudioSetup(service *studioservice.Service, notices *studioservice.Notices) conversation.StudioSetup {
-	return conversation.StudioSetup{Manager: service, Notices: brain.StudioNotices{Pending: notices, Marker: notices}}
+// provideStudioSetup is the studios the conversation service starts, the notices its brain is given and where the brain
+// keeps the owner's messages of the main conversation.
+func provideStudioSetup(service *studioservice.Service, notices *studioservice.Notices, home *repository.HomeMessageRepository) conversation.StudioSetup {
+	return conversation.StudioSetup{Manager: service, Notices: brain.StudioNotices{Pending: notices, Marker: notices}, HomeMessages: home}
 }

@@ -318,6 +318,9 @@ type harness struct {
 	dataDir  string
 	projects *fakeProjects
 	notices  *studioservice.Notices
+	// home keeps the owner's messages of the main conversation; ownerTurn is what Options.OwnerTurn answers.
+	home      *repository.HomeMessageRepository
+	ownerTurn atomic.Bool
 	// build makes a manager on the same database and fakes; stop stops the started one.
 	build func() *studioservice.Manager
 	stop  func()
@@ -360,8 +363,10 @@ func newHarness(t *testing.T, options ...func(*harnessOptions)) *harness {
 		t: t, ctx: ctx, repo: repository.NewStudioRepository(db), runs: mcp.NewRunRegistry(), backend: &fakeBackend{}, notifier: &fakeNotifier{},
 		clock: &clock{now: time.Date(2026, 12, 18, 10, 0, 0, 0, taipei.Location)}, dataDir: filepath.Join(t.TempDir(), "data"), db: db, projects: &fakeProjects{},
 	}
-	harness.handler = mcp.NewHandler(nil, mcp.NewMessageTools(relay.New()), nil, nil, nil, nil, nil, harness.runs)
+	harness.handler = mcp.NewHandler(nil, mcp.NewMessageTools(relay.New()), nil, nil, nil, nil, nil, harness.runs, nil)
 	harness.notices = studioservice.NewNotices(harness.repo)
+	harness.home = repository.NewHomeMessageRepository(db)
+	harness.ownerTurn.Store(true)
 	var managerRepo studiodomain.Repository = harness.repo
 	if settings.repo != nil {
 		managerRepo = settings.repo(harness.repo)
@@ -369,6 +374,7 @@ func newHarness(t *testing.T, options ...func(*harnessOptions)) *harness {
 	harness.build = func() *studioservice.Manager {
 		return studioservice.NewManager(studioservice.Dependencies{
 			Repo: managerRepo, Providers: fakeProviders{backend: harness.backend}, Runs: harness.runs, Files: agenthome.Files{}, Models: fakeModels{}, Now: harness.clock.Now,
+			HomeMessages: harness.home,
 		}, studioservice.Options{
 			DataDir:  harness.dataDir,
 			Projects: harness.projects,
@@ -377,6 +383,7 @@ func newHarness(t *testing.T, options ...func(*harnessOptions)) *harness {
 			},
 			MCPServer: agent.MCPServer{Name: mcp.ServerName, URL: "http://127.0.0.1:1/mcp"},
 			Notifier:  harness.notifier,
+			OwnerTurn: harness.ownerTurn.Load,
 			Limits:    settings.limits,
 		})
 	}

@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"time"
 
+	"telebrain/domain/homemessage"
 	"telebrain/domain/studio"
 )
 
@@ -26,6 +27,15 @@ func (manager *Manager) Prune(ctx context.Context) {
 	}
 	slog.InfoContext(ctx, "studio rows pruned", "logs", pruned.Logs, "events", pruned.Events, "messages", pruned.Messages,
 		"tasks", pruned.Tasks, "sessions", pruned.Sessions)
+	if manager.deps.HomeMessages == nil {
+		return
+	}
+	home, err := manager.deps.HomeMessages.Prune(ctx, now.AddDate(0, 0, -homemessage.RetentionDays))
+	if err != nil {
+		slog.WarnContext(ctx, "main-conversation messages not pruned", "error", err)
+		return
+	}
+	slog.InfoContext(ctx, "main-conversation messages pruned", "messages", home)
 }
 
 // Pruner prunes the studio tables FirstPrune after Run starts and every PruneInterval after that.

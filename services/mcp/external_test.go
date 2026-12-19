@@ -132,7 +132,7 @@ func Test_External_ReadsEveryGlobalMemory(t *testing.T) {
 func Test_External_MarksFailedToolResultsAsErrors(t *testing.T) {
 	handler, fixture := newExternalFixture(t)
 	client := mcpclient.Client{ID: 1, Tools: []string{"mytodo_get", "mytodo_list"}}
-	main := NewHandler(fixture.tools, nil, nil, nil, nil, nil, nil, nil)
+	main := NewHandler(fixture.tools, nil, nil, nil, nil, nil, nil, nil, nil)
 
 	failed := postExternal(t, handler, client, callRequest("mytodo_get", `{"todo_id":999}`))
 	listed := postExternal(t, handler, client, callRequest("mytodo_list", `{}`))

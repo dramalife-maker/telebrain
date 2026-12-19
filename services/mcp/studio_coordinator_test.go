@@ -1,0 +1,82 @@
+package mcp
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+
+	"telebrain/domain/relay"
+)
+
+// fakeCoordinator records the calls of the coordinator studio tools.
+type fakeCoordinator struct {
+	sent  []StudioSendArguments
+	tasks []StudioTasksArguments
+}
+
+func (coordinator *fakeCoordinator) StudioList(context.Context) string { return "W-1 整理" }
+
+func (coordinator *fakeCoordinator) StudioTasks(_ context.Context, arguments StudioTasksArguments) string {
+	coordinator.tasks = append(coordinator.tasks, arguments)
+	return "#1"
+}
+
+func (coordinator *fakeCoordinator) StudioSend(_ context.Context, arguments StudioSendArguments) string {
+	coordinator.sent = append(coordinator.sent, arguments)
+	return "已轉交"
+}
+
+// Feature: 協調者的工作室工具
+//
+//	Scenario: 常駐大腦有 studio_list、studio_tasks、studio_send；收件匣討論、排程、心跳與簡報都沒有，直接呼叫也被拒；編號照實體編號讀
+//	  Given 帶工作室的工具伺服器
+//	  When 常駐大腦、討論、排程、心跳、簡報各自 tools/list，討論與排程呼叫 studio_send，大腦以 W-1 與 H-12 呼叫 studio_send、以 W-1 呼叫 studio_tasks，再以 S-3 呼叫 studio_send
+//	  Then 只有大腦清單有三個工具；被拒的呼叫沒有送到工作室；大腦的呼叫收到整數編號；別種編號回錯誤
+//
+// spectra-scenario: studios / Advice discussion cannot hand work over
+func Test_CoordinatorStudioTools_OnlyTheResidentBrain(t *testing.T) {
+	runs := NewRunRegistry()
+	coordinator := &fakeCoordinator{}
+	handler := NewHandler(nil, NewMessageTools(relay.New()), nil, nil, nil, nil, nil, runs, coordinator)
+	discussion, endDiscussion := runs.BeginDiscussion(7)
+	defer endDiscussion()
+	scheduled, endScheduled := runs.BeginScheduled()
+	defer endScheduled()
+	beating, endBeating := runs.BeginHeartbeat()
+	defer endBeating()
+	briefing, endBriefing := runs.BeginBriefing()
+	defer endBriefing()
+
+	brain := toolNames(t, postAs(t, handler, "main-token", listRequest))
+	for name, token := range map[string]string{"discussion": discussion, "scheduled": scheduled, "heartbeat": beating, "briefing": briefing} {
+		for _, tool := range toolNames(t, postAs(t, handler, token, listRequest)) {
+			if slices.Contains(CoordinatorStudioTools(), tool) {
+				t.Errorf("%s is offered %s", name, tool)
+			}
+		}
+		answer := postAs(t, handler, token, callRequest("studio_send", `{"studio_id":"W-1","owner_message_ids":["H-12"]}`))
+		if !strings.Contains(answer, `"error"`) && !strings.Contains(answer, `"isError":true`) {
+			t.Errorf("%s called studio_send: %s", name, answer)
+		}
+	}
+	for _, tool := range CoordinatorStudioTools() {
+		if !slices.Contains(brain, tool) {
+			t.Errorf("the brain is not offered %s", tool)
+		}
+	}
+	sent := postAs(t, handler, "main-token", callRequest("studio_send", `{"studio_id":"W-1","text":"補充","owner_message_ids":["H-12",13]}`))
+	listed := postAs(t, handler, "main-token", callRequest("studio_tasks", `{"studio_id":"W-1"}`))
+	wrong := postAs(t, handler, "main-token", callRequest("studio_send", `{"studio_id":"S-3","owner_message_ids":["H-12"]}`))
+
+	if len(coordinator.sent) != 1 || coordinator.sent[0].StudioID != 1 || !slices.Equal(coordinator.sent[0].OwnerMessageIDs, []int64{12, 13}) || coordinator.sent[0].Text != "補充" ||
+		!strings.Contains(sent, "已轉交") {
+		t.Errorf("sent %+v %s", coordinator.sent, sent)
+	}
+	if len(coordinator.tasks) != 1 || coordinator.tasks[0].StudioID != 1 || !strings.Contains(listed, "#1") {
+		t.Errorf("tasks %+v %s", coordinator.tasks, listed)
+	}
+	if !strings.Contains(wrong, "S-3 是排程編號") {
+		t.Errorf("wrong kind %s", wrong)
+	}
+}
