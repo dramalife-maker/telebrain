@@ -79,7 +79,9 @@ func Test_Control_StopATaskWithASubWorker(t *testing.T) {
 	}
 	task := h.task(1)
 	events := h.taskEvents(1)
-	if task.Status != studiodomain.TaskStopped || !slices.ContainsFunc(events, func(event studiodomain.Event) bool { return event.Summary == "被擁有者停止" && event.SessionID == 0 }) {
+	if task.Status != studiodomain.TaskStopped || !slices.ContainsFunc(events, func(event studiodomain.Event) bool {
+		return event.Summary == "被擁有者停止" && event.SessionID == 0
+	}) {
 		t.Errorf("task %+v, events %+v", task, events)
 	}
 }

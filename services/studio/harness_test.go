@@ -499,7 +499,9 @@ func reportOf(taskID int64) string {
 type turnScript = func(session *fakeSession, ctx context.Context, prompt string) error
 
 // holdTurn keeps the turn open until it is cancelled.
-func holdTurn(session *fakeSession, ctx context.Context, _ string) error { return session.hold(ctx, nil) }
+func holdTurn(session *fakeSession, ctx context.Context, _ string) error {
+	return session.hold(ctx, nil)
+}
 
 // useScripts runs pm for the turns of PMs, worker for those of workers and sub for those of sub-workers; nil ends the
 // turn at once.

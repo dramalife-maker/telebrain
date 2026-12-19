@@ -155,7 +155,9 @@ func DeletedNotice(task Task) string {
 }
 
 // DeletedLine is the system line of the PM conversation for a deleted task.
-func DeletedLine(task Task) string { return fmt.Sprintf("任務「%s」已刪除。", untrusted.Sanitize(task.Title)) }
+func DeletedLine(task Task) string {
+	return fmt.Sprintf("任務「%s」已刪除。", untrusted.Sanitize(task.Title))
+}
 
 // ReminderPrompt asks the PM for the report of a task whose worker has ended.
 func ReminderPrompt(task Task) string {

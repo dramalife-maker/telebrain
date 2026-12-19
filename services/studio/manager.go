@@ -478,24 +478,44 @@ func (manager *Manager) launch(row studio.Session, kind sessionKind, config stud
 	case kindPM:
 		tools = mcp.StudioPMTools()
 		token, session.endRun = manager.deps.Runs.BeginStudioPM(mcp.StudioPMRun{
-			Say:      func(ctx context.Context, arguments mcp.StudioSayArguments) string { return manager.say(ctx, session, arguments) },
-			TaskNew:  func(ctx context.Context, arguments mcp.StudioTaskNewArguments) string { return manager.taskNew(ctx, session, arguments) },
-			TaskSend: func(ctx context.Context, arguments mcp.StudioTaskSendArguments) string { return manager.taskSend(ctx, session, arguments) },
-			Report:   func(ctx context.Context, arguments mcp.StudioReportArguments) string { return manager.report(ctx, session, arguments) },
+			Say: func(ctx context.Context, arguments mcp.StudioSayArguments) string {
+				return manager.say(ctx, session, arguments)
+			},
+			TaskNew: func(ctx context.Context, arguments mcp.StudioTaskNewArguments) string {
+				return manager.taskNew(ctx, session, arguments)
+			},
+			TaskSend: func(ctx context.Context, arguments mcp.StudioTaskSendArguments) string {
+				return manager.taskSend(ctx, session, arguments)
+			},
+			Report: func(ctx context.Context, arguments mcp.StudioReportArguments) string {
+				return manager.report(ctx, session, arguments)
+			},
 		})
 	case kindWorker:
 		tools = mcp.StudioWorkerTools()
 		token, session.endRun = manager.deps.Runs.BeginStudioWorker(mcp.StudioWorkerRun{
-			Steps: func(ctx context.Context, arguments mcp.StudioStepsArguments) string { return manager.steps(ctx, session, arguments) },
-			Event: func(ctx context.Context, arguments mcp.StudioEventArguments) string { return manager.event(ctx, session, arguments) },
-			AskPM: func(ctx context.Context, arguments mcp.StudioAskPMArguments) string { return manager.askPM(ctx, session, arguments) },
-			Ask:   func(ctx context.Context, arguments mcp.StudioAskArguments) string { return manager.ask(ctx, session, arguments) },
-			Spawn: func(ctx context.Context, arguments mcp.StudioSpawnArguments) string { return manager.spawn(ctx, session, arguments) },
+			Steps: func(ctx context.Context, arguments mcp.StudioStepsArguments) string {
+				return manager.steps(ctx, session, arguments)
+			},
+			Event: func(ctx context.Context, arguments mcp.StudioEventArguments) string {
+				return manager.event(ctx, session, arguments)
+			},
+			AskPM: func(ctx context.Context, arguments mcp.StudioAskPMArguments) string {
+				return manager.askPM(ctx, session, arguments)
+			},
+			Ask: func(ctx context.Context, arguments mcp.StudioAskArguments) string {
+				return manager.ask(ctx, session, arguments)
+			},
+			Spawn: func(ctx context.Context, arguments mcp.StudioSpawnArguments) string {
+				return manager.spawn(ctx, session, arguments)
+			},
 		})
 	default:
 		tools = mcp.StudioSubWorkerTools()
 		token, session.endRun = manager.deps.Runs.BeginStudioSubWorker(mcp.StudioSubWorkerRun{
-			Event: func(ctx context.Context, arguments mcp.StudioEventArguments) string { return manager.event(ctx, session, arguments) },
+			Event: func(ctx context.Context, arguments mcp.StudioEventArguments) string {
+				return manager.event(ctx, session, arguments)
+			},
 		})
 	}
 	var onEvent agent.EventSink

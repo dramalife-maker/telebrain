@@ -220,4 +220,6 @@ type TaskStatusError struct {
 	Status TaskStatus
 }
 
-func (err *TaskStatusError) Error() string { return "任務的狀態是 " + string(err.Status) + "，不能這樣做" }
+func (err *TaskStatusError) Error() string {
+	return "任務的狀態是 " + string(err.Status) + "，不能這樣做"
+}
