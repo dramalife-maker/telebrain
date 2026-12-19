@@ -80,6 +80,7 @@ import (
 	"telebrain/domain/event"
 	followup2 "telebrain/domain/followup"
 	heartbeat2 "telebrain/domain/heartbeat"
+	"telebrain/domain/homemessage"
 	inbox2 "telebrain/domain/inbox"
 	mcpclient2 "telebrain/domain/mcpclient"
 	memory2 "telebrain/domain/memory"
@@ -329,7 +330,14 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	cancelFollowup := command7.NewCancelFollowup(followupRepository)
 	completeFollowup := command7.NewCompleteFollowup(followupRepository, relayRelay, followupNotifier, homeThreads)
 	followupTools := mcp.NewFollowupTools(createFollowup, listFollowups, cancelFollowup, completeFollowup, sessionThreads)
-	handler := mcp.NewHandler(todoTools, messageTools, memoryTools, scheduleTools, inboxTools, generalTools, followupTools, runRegistry)
+	studioRepository := repository.NewStudioRepository(db)
+	publishingRepository := providePublishingStudioRepository(studioRepository, hub)
+	files := agenthome.Files{}
+	modelCatalogRepository := repository.NewModelCatalogRepository(db)
+	homeMessageRepository := repository.NewHomeMessageRepository(db)
+	studioDependencies := provideStudioDependencies(publishingRepository, resolver, runRegistry, files, modelCatalogRepository, addAuditLog, homeMessageRepository, v)
+	studioService := studio.NewService(studioDependencies)
+	handler := mcp.NewHandler(todoTools, messageTools, memoryTools, scheduleTools, inboxTools, generalTools, followupTools, runRegistry, studioService)
 	mcpController := mcp2.NewController(state, runRegistry, handler)
 	viewsController := provideViews()
 	logsController := provideLogs(options)
@@ -363,7 +371,6 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	calendarController := calendar.NewController(getCalendar)
 	heartbeatController := provideHeartbeatController(heartbeatNoticeRepository, workdir, v)
 	changelogController := provideChangelogController()
-	modelCatalogRepository := repository.NewModelCatalogRepository(db)
 	modelLister := provideModelLister(settingsRepository)
 	listModels := modelcatalog.NewListModels(modelCatalogRepository, modelLister)
 	toggleModel := modelcatalog.NewToggleModel(modelCatalogRepository)
@@ -396,7 +403,6 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	topicRecord := provideTopicRecord()
 	listHomeTopics := query.NewListHomeTopics(settingsRepository, topicRecord, sessionRepository)
 	hometopicsController := hometopics.NewController(listHomeTopics)
-	files := agenthome.Files{}
 	agents := query17.NewAgents(settingsRepository, homes, files)
 	saveMemory := command15.NewSaveMemory(agents, files)
 	manageSkills := command15.NewManageSkills(agents, files)
@@ -407,16 +413,12 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	mcpclientController := mcpclient.NewController(listClients, manageClients)
 	getUsage := query19.NewGetUsage(aiRunRepository)
 	usageController := usage2.NewController(getUsage)
-	studioRepository := repository.NewStudioRepository(db)
-	publishingRepository := providePublishingStudioRepository(studioRepository, hub)
 	listStudios := query20.NewListStudios(publishingRepository)
 	getStudio := query20.NewGetStudio(publishingRepository)
 	listMessages := query20.NewListMessages(publishingRepository)
 	listTasks := query20.NewListTasks(publishingRepository)
 	getTask := query20.NewGetTask(publishingRepository)
 	taskLog := query20.NewTaskLog(publishingRepository)
-	studioDependencies := provideStudioDependencies(publishingRepository, resolver, runRegistry, files, modelCatalogRepository, addAuditLog, v)
-	studioService := studio.NewService(studioDependencies)
 	manageStudios := command16.NewManageStudios(studioService, publishingRepository)
 	studioController := studio2.NewController(listStudios, getStudio, listMessages, listTasks, getTask, taskLog, manageStudios)
 	sendToken, err := provideSendToken()
@@ -432,7 +434,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	coworkerQuestionRepository := repository.NewCoworkerQuestionRepository(db)
 	coworkerSetup := provideCoworkerSetup(coworkerQuestionRepository, runRegistry, deleteSession, addMemory)
 	notices := studio.NewNotices(publishingRepository)
-	studioSetup := provideStudioSetup(studioService, notices)
+	studioSetup := provideStudioSetup(studioService, notices, homeMessageRepository)
 	supervisorConversation := provideConversation(conversationService, turnLog, topicRecord, coworkerSetup, manageClients, studioSetup)
 	todosyncDependencies := provideTodoSyncDependencies(syncRepository, syncRepository, todoTypeRepository, syncRepository, remote, hub, optionsFetcher, featureSwitch)
 	todosyncService := todosync.NewService(todosyncDependencies, runner)
@@ -463,7 +465,7 @@ var (
 	)
 
 	// StudioSet provides the studio manager, its notices and the setup the conversation service starts.
-	StudioSet = wire.NewSet(repository.NewStudioRepository, providePublishingStudioRepository, wire.Bind(new(studio3.Repository), new(*studio.PublishingRepository)), provideStudioDependencies, studio.NewNotices, studio.NewService, wire.Bind(new(command16.Operator), new(*studio.Service)), provideStudioSetup)
+	StudioSet = wire.NewSet(repository.NewStudioRepository, providePublishingStudioRepository, wire.Bind(new(studio3.Repository), new(*studio.PublishingRepository)), provideStudioDependencies, studio.NewNotices, studio.NewService, wire.Bind(new(command16.Operator), new(*studio.Service)), provideStudioSetup, repository.NewHomeMessageRepository, wire.Bind(new(homemessage.Repository), new(*repository.HomeMessageRepository)), wire.Bind(new(mcp.StudioCoordinator), new(*studio.Service)))
 
 	// MemorySet provides the long-term memory use cases and their controller.
 	MemorySet = wire.NewSet(command3.NewAddMemory, command3.NewUpdateMemory, command3.NewRemoveMemory, query3.NewListVisibleMemories, query3.NewListActiveMemories, wire.Bind(new(brain2.MemoryReader), new(*query3.ListActiveMemories)), query3.NewListAllMemories, query3.NewListMemoryTags, query12.NewGetChatLabels, wire.Bind(new(memory.LabelProvider), new(*query12.GetChatLabels)), repository.NewInboxHabitRepository, repository.NewCoworkerQuestionRepository, wire.Bind(new(memory.HabitChats), new(*repository.InboxHabitRepository)), memory.NewController, provideMemoryCommands)

@@ -15,7 +15,11 @@ const (
 	MaxOwnerToTaskChars = 2000
 	MaxPMQuestionChars  = 500
 	MaxQuotedOwner      = 3
-	MaxLogChars         = 4000
+	// MaxCopiedChars is the longest owner message copied from the main conversation: the longest Telegram message.
+	MaxCopiedChars = 4096
+	// MaxHandoverChars is the longest text of the coordinator in a handover.
+	MaxHandoverChars = 2000
+	MaxLogChars      = 4000
 	// MaxLogLines is how many output lines a task keeps; older lines are dropped.
 	MaxLogLines = 2000
 	logCutMark  = "…（截斷）"
@@ -36,27 +40,57 @@ var (
 	// ErrQuotedOwner is a list of quoted owner messages that is too long or names a message that is not the owner's
 	// in this studio.
 	ErrQuotedOwner = errors.New("最多附 3 則擁有者訊息，而且只能是這個工作室對話裡擁有者的訊息")
+	// ErrHandoverText is a coordinator text of a handover that is longer than MaxHandoverChars.
+	ErrHandoverText = errors.New("協調者的話最多 2000 字")
 )
 
 // MessageRole is who wrote a message of the conversation of a studio.
 type MessageRole string
 
-// Roles of a message: the owner, the PM through studio_say, or a line Go writes.
+// Roles of a message: the owner, the PM through studio_say, a line Go writes, or a handover of the coordinator.
 const (
-	MessageOwner  MessageRole = "owner"
-	MessagePM     MessageRole = "pm"
-	MessageSystem MessageRole = "system"
+	MessageOwner       MessageRole = "owner"
+	MessagePM          MessageRole = "pm"
+	MessageSystem      MessageRole = "system"
+	MessageCoordinator MessageRole = "coordinator"
 )
 
 // Message is one row of studio_messages. Body is Markdown as written; TaskIDs are the tasks it shows cards of.
+// HomeMessageID is the main-conversation message an owner message was copied from, nil for one written in the studio.
+// SaidAt is when the owner said it: the time of the main-conversation message for a copy, CreatedAt otherwise. Quoted
+// are the copied owner messages a coordinator handover passed on.
 type Message struct {
-	ID        int64
-	StudioID  int64
-	Role      MessageRole
-	Body      string
-	TaskIDs   []int64
-	CreatedAt time.Time
+	ID            int64
+	StudioID      int64
+	Role          MessageRole
+	Body          string
+	TaskIDs       []int64
+	HomeMessageID *int64
+	Quoted        []int64
+	SaidAt        time.Time
+	CreatedAt     time.Time
 }
+
+// Said is when the owner said the message: SaidAt, or CreatedAt when SaidAt is not set.
+func (message Message) Said() time.Time {
+	if message.SaidAt.IsZero() {
+		return message.CreatedAt
+	}
+	return message.SaidAt
+}
+
+// CleanHandoverText returns the coordinator's text of a handover without the spaces around it, or ErrHandoverText;
+// it may be empty.
+func CleanHandoverText(text string) (string, error) {
+	text = strings.TrimSpace(text)
+	if utf8.RuneCountInString(text) > MaxHandoverChars {
+		return "", ErrHandoverText
+	}
+	return text, nil
+}
+
+// EmptyHandover is the body of a handover whose coordinator added nothing.
+const EmptyHandover = "（沒有補充）"
 
 // CleanMessage returns the body without the spaces around it, or ErrMessage.
 func CleanMessage(body string) (string, error) {
@@ -122,14 +156,18 @@ func CleanQuotedOwner(ids []int64) ([]int64, error) {
 }
 
 // PMItem is a prompt that waits for the PM of a studio, kept so a restart loses none. DoneTask marks the end of a
-// task's worker and ReminderTask the reminder for a task's report; 0 for neither.
+// task's worker and ReminderTask the reminder for a task's report; 0 for neither. SourceMessageID is the message of
+// the conversation the prompt carries (an owner message or a coordinator handover), 0 for none; Handover marks a
+// handover of the coordinator, whose outcome goes back to the coordinator.
 type PMItem struct {
-	ID           int64
-	StudioID     int64
-	Body         string
-	DoneTask     int64
-	ReminderTask int64
-	CreatedAt    time.Time
+	ID              int64
+	StudioID        int64
+	Body            string
+	DoneTask        int64
+	ReminderTask    int64
+	SourceMessageID int64
+	Handover        bool
+	CreatedAt       time.Time
 }
 
 // LogKind is what a line of the worker log is.

@@ -112,6 +112,7 @@ func (dispatcher *Dispatcher) Handle(update Update) {
 		Mentioned:      mentioned,
 		Attachment:     attachmentOf(message),
 		IsGroup:        message.Chat.Type != privateChat,
+		Forwarded:      message.ForwardOrigin != nil,
 	}
 	if message.Date > 0 {
 		incoming.SentAt = time.Unix(message.Date, 0)

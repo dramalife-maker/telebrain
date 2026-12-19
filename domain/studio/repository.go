@@ -130,6 +130,16 @@ type Repository interface {
 	PMWaiting(ctx context.Context) (map[int64]int, error)
 	// OwnerMessages are the owner's messages of a studio's PM chat among ids, oldest first; other ids are left out.
 	OwnerMessages(ctx context.Context, studioID int64, ids []int64) ([]Message, error)
+	// Handover stores a handover of the coordinator in one write: each owner message copied into the studio's PM chat
+	// (one copied before is reused), the coordinator message and the prompt for the PM. ErrHandoverText,
+	// ErrHandoverOwner, ErrMessage for an owner text that cannot be copied, or ErrNotFound for a studio that does not
+	// exist.
+	Handover(ctx context.Context, draft HandoverDraft, now time.Time) (Handover, error)
+	// CoordinatorTasks are the tasks of a studio (0 for all) that have not ended or ended at or after endedSince,
+	// needs_you first, then running and queued oldest first, then the ended ones newest first, at most limit.
+	CoordinatorTasks(ctx context.Context, studioID int64, endedSince time.Time, limit int) ([]Task, error)
+	// TaskCounts are how many tasks of each studio are queued, running and waiting for the owner.
+	TaskCounts(ctx context.Context) (map[int64]map[TaskStatus]int, error)
 	// AppendLogs stores lines of workers and sub-workers in one transaction, leaving out blank ones, and keeps the
 	// newest MaxLogLines lines of each task.
 	AppendLogs(ctx context.Context, entries []LogEntry) ([]LogEntry, error)
@@ -155,4 +165,7 @@ type Repository interface {
 	Undelivered(ctx context.Context) ([]Event, error)
 	// MarkDelivered sets the delivery time of a notice that has none; false when there is nothing to change.
 	MarkDelivered(ctx context.Context, eventID int64, now time.Time) (bool, error)
+	// QuestionDelivered is when the coordinator was told of the question of the task asked at askedAt; nil when it
+	// was not told of it.
+	QuestionDelivered(ctx context.Context, taskID int64, askedAt time.Time) (*time.Time, error)
 }

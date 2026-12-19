@@ -108,7 +108,9 @@ func Test_Dispatcher_Handle_DetectsAndStripsMention(t *testing.T) {
 //	Scenario: 轉傳訊息加上 FYR 前綴（go-telegram-brain: Telegram intake and allowlist parity）
 //	  Given 帶 forward_origin 的訊息，來源為使用者、隱藏使用者、頻道與缺損的使用者
 //	  When 分派
-//	  Then 文字前加上「[FYR | 來自 …]」一行，原文包在 UNTRUSTED_FORWARDED_MESSAGE 區塊；來源缺損時為「未知來源」
+//	  Then 文字前加上「[FYR | 來自 …]」一行，原文包在 UNTRUSTED_FORWARDED_MESSAGE 區塊；來源缺損時為「未知來源」；訊息標成轉寄
+//
+// spectra-scenario: home-message-ids / Forwarded message gets no id
 func Test_Dispatcher_Handle_PrefixesForwardOrigin_Table(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -129,7 +131,7 @@ func Test_Dispatcher_Handle_PrefixesForwardOrigin_Table(t *testing.T) {
 
 			dispatcher.Handle(decodeUpdate(t, `{"update_id":1,"message":{"message_id":1,"chat":{"id":1001,"type":"private"},"from":{"id":7},"text":"hi","forward_origin":`+testCase.origin+`}}`))
 
-			if len(delivered) != 1 || delivered[0].Text != testCase.want {
+			if len(delivered) != 1 || delivered[0].Text != testCase.want || !delivered[0].Forwarded {
 				t.Fatalf("delivered = %+v", delivered)
 			}
 		})

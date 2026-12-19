@@ -524,7 +524,7 @@ func Test_TodoTools_TypeList_IncludesTheCachedOptionsOfParameters(t *testing.T) 
 //
 //	Scenario: 工具說明告訴大腦有 options 的參數只能填其中的 value，不要用其他工具查詢選項
 func Test_TypeListToolDescription_TellsTheBrainToUseTheOptions(t *testing.T) {
-	handler := NewHandler(newToolsFixture(t, todo.ConnectorCatalog{}).tools, NewMessageTools(relay.New()), newMemoryToolsOnly(), newScheduleFixture(nil).tools, nil, nil, nil, nil)
+	handler := NewHandler(newToolsFixture(t, todo.ConnectorCatalog{}).tools, NewMessageTools(relay.New()), newMemoryToolsOnly(), newScheduleFixture(nil).tools, nil, nil, nil, nil, nil)
 	body := post(t, handler, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
 	var decoded struct {
 		Result struct {

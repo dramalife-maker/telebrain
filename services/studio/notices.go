@@ -12,11 +12,10 @@ import (
 // Notices are the events the coordinator has not been told of, for the brain to read and mark.
 type Notices struct {
 	repo studio.Repository
-	now  func() time.Time
 }
 
 // NewNotices creates the notices of repo.
-func NewNotices(repo studio.Repository) *Notices { return &Notices{repo: repo, now: time.Now} }
+func NewNotices(repo studio.Repository) *Notices { return &Notices{repo: repo} }
 
 // Pending are the undelivered notices, oldest first, with the name of their studios.
 func (notices *Notices) Pending(ctx context.Context) ([]studio.Notice, error) {
@@ -51,7 +50,7 @@ func (notices *Notices) Pending(ctx context.Context) ([]studio.Notice, error) {
 	return pending, nil
 }
 
-// Mark records that the coordinator was told of the event; false when it was already.
-func (notices *Notices) Mark(ctx context.Context, eventID int64) (bool, error) {
-	return notices.repo.MarkDelivered(ctx, eventID, notices.now())
+// Mark records that the coordinator was told of the event in a turn that started at; false when it was already.
+func (notices *Notices) Mark(ctx context.Context, eventID int64, at time.Time) (bool, error) {
+	return notices.repo.MarkDelivered(ctx, eventID, at)
 }

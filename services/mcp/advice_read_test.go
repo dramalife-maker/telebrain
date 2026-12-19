@@ -166,7 +166,7 @@ func Test_ReadTools_AreNotOfferedToCoworkers(t *testing.T) {
 	runs := NewRunRegistry()
 	memories, _, _ := newMemoryTools()
 	inbox := NewInboxTools(loadedSettings(), nil, nil).WithAdvice(AdviceTools{})
-	handler := NewHandler(newToolsFixture(t, todo.ConnectorCatalog{}).tools, NewMessageTools(relay.New()), memories, newScheduleFixture(nil).tools, inbox, nil, newFollowupFixture(nil).tools, runs)
+	handler := NewHandler(newToolsFixture(t, todo.ConnectorCatalog{}).tools, NewMessageTools(relay.New()), memories, newScheduleFixture(nil).tools, inbox, nil, newFollowupFixture(nil).tools, runs, nil)
 	scheduled, _ := runs.BeginScheduled()
 	followupRun, _ := runs.BeginFollowup(1)
 	coworker, _ := runs.BeginCoworker(CoworkerRun{})

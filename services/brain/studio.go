@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"strconv"
+	"time"
 
 	domain "telebrain/domain/agent"
 	"telebrain/domain/studio"
@@ -14,9 +15,9 @@ type PendingStudioNotices interface {
 	Pending(ctx context.Context) ([]studio.Notice, error)
 }
 
-// StudioNoticeMarker records that the coordinator was told of an event.
+// StudioNoticeMarker records that the coordinator was told of an event, at the start of the turn that told it.
 type StudioNoticeMarker interface {
-	Mark(ctx context.Context, eventID int64) (bool, error)
+	Mark(ctx context.Context, eventID int64, at time.Time) (bool, error)
 }
 
 // StudioNotices connects the brain to the reports and failures of the studios; the zero value gives none.
@@ -64,7 +65,7 @@ func (brain *Brain) DeliverStudio(ctx context.Context) {
 // turn lock of active. A notice whose turn failed stays pending.
 func (brain *Brain) drainStudios(ctx context.Context, active *slot, chatID string, threadID *string) {
 	notices := brain.options.Studios
-	if notices.Pending == nil || notices.Marker == nil || !brain.isMainChat(chatID, threadID) {
+	if notices.Pending == nil || notices.Marker == nil || !brain.isHomeConversation(chatID, threadID) {
 		return
 	}
 	pending, err := notices.Pending.Pending(ctx)
@@ -74,11 +75,12 @@ func (brain *Brain) drainStudios(ctx context.Context, active *slot, chatID strin
 	}
 	for _, notice := range pending {
 		turnCtx := domain.WithStudioRef(domain.WithRunKind(ctx, domain.RunStudioResult), domain.StudioRef{ID: notice.Event.StudioID, Name: notice.StudioName})
+		given := time.Now()
 		if _, err := brain.silentTurn(turnCtx, active, chatID, threadID, studio.NoticePrompt(notice)); err != nil {
 			slog.WarnContext(ctx, "could not give a studio notice to the session", "event", notice.Event.ID, "error", err)
 			continue
 		}
-		if _, err := notices.Marker.Mark(ctx, notice.Event.ID); err != nil {
+		if _, err := notices.Marker.Mark(ctx, notice.Event.ID, given); err != nil {
 			slog.WarnContext(ctx, "could not record a studio notice as given", "event", notice.Event.ID, "error", err)
 		}
 	}

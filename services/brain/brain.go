@@ -126,6 +126,10 @@ type Options struct {
 	Followups FollowupNotices
 	// Studios gives the session of the main conversation the reports and failures of the studios.
 	Studios StudioNotices
+	// HomeMessages keeps the owner's own messages of the main conversation so they get ids; nil keeps none.
+	HomeMessages HomeMessages
+	// AdminID is the sender id of the owner, whose messages of the main conversation get ids.
+	AdminID string
 	// Turns is told how the turns that answer users end; nil records nothing.
 	Turns onboardingdomain.TurnRecorder
 	// Now is time.Now in production.
@@ -147,6 +151,8 @@ type Brain struct {
 	// reminders are what the heartbeat sent and the session of the main conversation has not been told.
 	remindersMutex sync.Mutex
 	reminders      []string
+	// owner is the running turn of the main conversation that an owner message with an id started.
+	owner ownerTurn
 }
 
 type slotKey struct {
@@ -212,8 +218,9 @@ func (brain *Brain) Handle(ctx context.Context, message chat.IncomingMessage) er
 		return err
 	}
 	notice, images := brain.receiveAttachments(ctx, active.cwd, message)
-	text := Tag(message) + brain.takeReminders(message.ConversationID, message.ThreadID) + notice + message.Text
-	err = brain.runTurn(ctx, active, message.ConversationID, message.ThreadID, text, images)
+	homeID := brain.recordHome(ctx, message)
+	text := HomeTag(message, homeID) + brain.takeReminders(message.ConversationID, message.ThreadID) + notice + message.Text
+	err = brain.runTurn(ctx, active, message.ConversationID, message.ThreadID, text, images, homeID)
 	if err != nil {
 		brain.recordFailure(brain.agentOf(ctx, message.ConversationID, message.ThreadID), failureText(err))
 	}
@@ -441,6 +448,9 @@ func (brain *Brain) introduce(ctx context.Context, active *slot, chatID string, 
 	isMain := brain.isMainChat(chatID, threadID)
 	if isMain {
 		briefing := Briefing(brain.options.Brain.Briefing, brain.options.Agents, brain.options.Brain.OperatorSalutation)
+		if brain.options.HomeMessages != nil && brain.isHomeConversation(chatID, threadID) {
+			briefing += "\n\n" + homeMessageNote
+		}
 		_, _ = active.session.Prompt(ctx, briefing)
 		brain.injectMemories(ctx, active, chatID, threadID)
 	}
@@ -618,23 +628,24 @@ type resolvedReply struct {
 }
 
 func (brain *Brain) runPrompt(ctx context.Context, active *slot, chatID string, threadID *string, text string) {
-	if err := brain.runTurn(ctx, active, chatID, threadID, text, nil); err != nil {
+	if err := brain.runTurn(ctx, active, chatID, threadID, text, nil, 0); err != nil {
 		slog.ErrorContext(ctx, "could not run the turn", "chat_id", chatID, "error", err)
 	}
 }
 
-// runTurn runs one ordinary turn once the session is free; it fails when no session can take the turn.
-func (brain *Brain) runTurn(ctx context.Context, active *slot, chatID string, threadID *string, text string, images []string) error {
+// runTurn runs one ordinary turn once the session is free; it fails when no session can take the turn. homeID is the id
+// of the owner message of the main conversation that started the turn, 0 for none.
+func (brain *Brain) runTurn(ctx context.Context, active *slot, chatID string, threadID *string, text string, images []string, homeID int64) error {
 	active.turn.Lock()
 	defer active.turn.Unlock()
-	brain.runHeldTurn(ctx, active, chatID, threadID, text, images, nil)
+	brain.runHeldTurn(ctx, active, chatID, threadID, text, images, nil, homeID)
 	return nil
 }
 
 // runHeldTurn runs one turn on a session whose turn the caller holds; images are the photos of the turn. A turn that
 // discusses an advice replies to the message that started it, takes the reply queued under its own thread id, and leaves
 // its reply in the discussion.
-func (brain *Brain) runHeldTurn(ctx context.Context, active *slot, chatID string, threadID *string, text string, images []string, turn *adviceTurn) {
+func (brain *Brain) runHeldTurn(ctx context.Context, active *slot, chatID string, threadID *string, text string, images []string, turn *adviceTurn, homeID int64) {
 	replyThread := threadID
 	if turn != nil {
 		replyThread = turn.replyThread
@@ -666,7 +677,7 @@ func (brain *Brain) runHeldTurn(ctx context.Context, active *slot, chatID string
 	if turn != nil {
 		kind = domain.RunAdviceDiscussion
 	}
-	promptErr := promptSession(domain.WithRunKind(ctx, kind), active.session, text, images)
+	promptErr := brain.promptOwned(domain.WithRunKind(ctx, kind), active, text, images, homeID)
 	if turn == nil {
 		brain.syncRecord(ctx, active)
 	}
