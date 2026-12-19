@@ -165,4 +165,7 @@ type Repository interface {
 	Undelivered(ctx context.Context) ([]Event, error)
 	// MarkDelivered sets the delivery time of a notice that has none; false when there is nothing to change.
 	MarkDelivered(ctx context.Context, eventID int64, now time.Time) (bool, error)
+	// QuestionDelivered is when the coordinator was told of the question of the task asked at askedAt; nil when it
+	// was not told of it.
+	QuestionDelivered(ctx context.Context, taskID int64, askedAt time.Time) (*time.Time, error)
 }

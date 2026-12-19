@@ -12,9 +12,9 @@ import (
 
 // Feature: 主場訊息
 //
-//	Scenario: 擁有者在主場的訊息存一次，同一則平台訊息再存回同一個編號；依編號照順序讀，沒有的編號略過；90 天前的訊息被清掉
+//	Scenario: 擁有者在主場的訊息存一次，同一則平台訊息再存回同一個編號；依編號照順序讀，沒有的編號略過；7 天前的訊息被清掉
 //	  Given 空的資料庫
-//	  When 存 501、再存一次 501、存帶附件的 502，讀 [2, 9, 1]，清掉 91 天前的
+//	  When 存 501、再存一次 501、存 8 天前帶附件的 502，讀 [2, 9, 1]，清掉 7 天前的
 //	  Then 501 兩次是同一個編號；讀到 502、501；附件只記名稱；清理刪掉送出時間在界線之前的
 //
 // spectra-scenario: home-message-ids / Owner's message gets an id
@@ -26,7 +26,7 @@ func Test_HomeMessageRepository_RecordReadAndPrune(t *testing.T) {
 	first, err := repository.Record(ctx, homemessage.Message{ChatID: "-100", ThreadID: &thread, PlatformMessageID: "501", Body: "  交給整理工作室 ", SentAt: studioNow, CreatedAt: studioNow})
 	again, againErr := repository.Record(ctx, homemessage.Message{ChatID: "-100", ThreadID: &thread, PlatformMessageID: "501", Body: "別的", SentAt: studioNow, CreatedAt: studioNow})
 	photo, photoErr := repository.Record(ctx, homemessage.Message{ChatID: "-100", PlatformMessageID: "502", Attachments: []homemessage.Attachment{{Name: "a.png", Photo: true}},
-		SentAt: studioNow.AddDate(0, 0, -91), CreatedAt: studioNow})
+		SentAt: studioNow.AddDate(0, 0, -8), CreatedAt: studioNow})
 	_, emptyErr := repository.Record(ctx, homemessage.Message{ChatID: "-100", PlatformMessageID: "503", SentAt: studioNow, CreatedAt: studioNow})
 
 	if err != nil || againErr != nil || photoErr != nil || emptyErr == nil || again.ID != first.ID || first.Body != "交給整理工作室" || *first.ThreadID != "5" {
@@ -97,6 +97,22 @@ func Test_StudioRepository_Handover(t *testing.T) {
 	last := events[len(events)-1]
 	if asked.Status != studio.TaskNeedsYou || last.Kind != studio.EventAsked || !last.Notify || last.DetailJSON == nil || !strings.Contains(*last.DetailJSON, "要合併嗎") {
 		t.Errorf("asked %+v, event %+v", asked, last)
+	}
+	if told, err := repository.QuestionDelivered(ctx, handed.ID, *asked.AskedAt); err != nil || told != nil {
+		t.Errorf("question told before delivery: %v %v", told, err)
+	}
+	given := studioNow.Add(2 * time.Minute)
+	if _, err := repository.MarkDelivered(ctx, last.ID, given); err != nil {
+		t.Fatal(err)
+	}
+	if told, err := repository.QuestionDelivered(ctx, handed.ID, *asked.AskedAt); err != nil || told == nil || !told.Equal(given) {
+		t.Errorf("question told %v %v, want %v", told, err, given)
+	}
+
+	long, _ := homemessage.Message{ChatID: "-100", PlatformMessageID: "900", Body: strings.Repeat("字", homemessage.MaxBodyChars),
+		Attachments: []homemessage.Attachment{{Name: "a.png", Photo: true}}}.Clean()
+	if _, err := repository.Handover(ctx, studio.HandoverDraft{StudioID: row.ID, Owner: []studio.HomeWords{{HomeMessageID: 13, Text: long.Text(), SaidAt: studioNow}}}, studioNow); err != nil {
+		t.Errorf("a long message with an attachment was not copied: %v", err)
 	}
 
 	listed, err := repository.CoordinatorTasks(ctx, 0, studioNow.AddDate(0, 0, -3), 30)

@@ -14,10 +14,14 @@ import (
 const (
 	// MaxBodyChars is the longest text kept: the longest Telegram message.
 	MaxBodyChars = 4096
+	// MaxTextChars is the longest Text: the longest owner message a studio conversation takes as a copy.
+	MaxTextChars = 4096
 	// RetentionDays is how long a message is kept after it was sent.
-	RetentionDays = 90
+	RetentionDays = 7
 	// MaxAttachments is how many attachments of one message are named.
 	MaxAttachments = 10
+	// MaxAttachmentNameChars is the longest attachment name kept.
+	MaxAttachmentNameChars = 100
 )
 
 // ErrNotFound is an id no message has.
@@ -42,16 +46,20 @@ type Message struct {
 	CreatedAt         time.Time
 }
 
-// Clean returns the message with its body cut to MaxBodyChars characters and at most MaxAttachments attachments; ok is
-// false for a message with no text and no attachment, or with no chat or platform id.
+// Clean returns the message with its body cut to MaxBodyChars characters and at most MaxAttachments attachments whose
+// names are cut to MaxAttachmentNameChars; ok is false for a message with no text and no attachment, or with no chat or
+// platform id.
 func (message Message) Clean() (Message, bool) {
-	message.Body = strings.TrimSpace(message.Body)
-	if runes := []rune(message.Body); len(runes) > MaxBodyChars {
-		message.Body = string(runes[:MaxBodyChars])
-	}
+	message.Body = cut(strings.TrimSpace(message.Body), MaxBodyChars)
 	if len(message.Attachments) > MaxAttachments {
 		message.Attachments = message.Attachments[:MaxAttachments]
 	}
+	attachments := make([]Attachment, 0, len(message.Attachments))
+	for _, attachment := range message.Attachments {
+		attachment.Name = cut(attachment.Name, MaxAttachmentNameChars)
+		attachments = append(attachments, attachment)
+	}
+	message.Attachments = attachments
 	if message.Attachments == nil {
 		message.Attachments = []Attachment{}
 	}
@@ -59,20 +67,35 @@ func (message Message) Clean() (Message, bool) {
 	return message, ok
 }
 
-// Text is the body as it is copied: the text, then one line per attachment, which the copy names but cannot carry.
+// Text is the body as it is copied: the text, then one line per attachment, which the copy names but cannot carry; at
+// most MaxTextChars characters, the text cut and ending in … when the attachment lines leave it less room.
 func (message Message) Text() string {
-	lines := []string{}
-	if message.Body != "" {
-		lines = append(lines, message.Body)
-	}
+	names := make([]string, 0, len(message.Attachments))
 	for _, attachment := range message.Attachments {
 		kind := "檔案"
 		if attachment.Photo {
 			kind = "圖片"
 		}
-		lines = append(lines, "（附件："+kind+" "+attachment.Name+"，工作室看不到）")
+		names = append(names, "（附件："+kind+" "+cut(attachment.Name, MaxAttachmentNameChars)+"，工作室看不到）")
 	}
-	return strings.Join(lines, "\n")
+	tail := strings.Join(names, "\n")
+	if message.Body == "" {
+		return cut(tail, MaxTextChars)
+	}
+	if tail == "" {
+		return cut(message.Body, MaxTextChars)
+	}
+	room := MaxTextChars - utf8.RuneCountInString(tail) - 1
+	return cut(message.Body, max(room, 1)) + "\n" + tail
+}
+
+// cut is text cut to limit characters, ending in … when it was longer.
+func cut(text string, limit int) string {
+	runes := []rune(text)
+	if len(runes) <= limit {
+		return text
+	}
+	return string(runes[:limit-1]) + "…"
 }
 
 // Repository stores the messages.

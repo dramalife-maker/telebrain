@@ -2,12 +2,14 @@ package brain_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
 
 	"telebrain/domain/chat"
 	"telebrain/domain/homemessage"
+	"telebrain/domain/studio"
 	"telebrain/services/brain"
 )
 
@@ -52,7 +54,7 @@ func Test_Brain_Handle_GivesTheOwnersMessagesIDs(t *testing.T) {
 	fixture.backend.script = func(_ context.Context, _ *fakeSession, prompt string) error {
 		if strings.Contains(prompt, "[chat_id=") {
 			mutex.Lock()
-			owner[prompt] = fixture.brain.OwnerTurn()
+			owner[prompt] = fixture.brain.OwnerTurn() != 0
 			mutex.Unlock()
 			fixture.relay.Put("1001", nil, "好", "plain")
 		}
@@ -92,7 +94,103 @@ func Test_Brain_Handle_GivesTheOwnersMessagesIDs(t *testing.T) {
 			t.Errorf("prompt %q seen %v owner %v, want %v", prompt, seen, got, isOwner)
 		}
 	}
-	if fixture.brain.OwnerTurn() {
+	if fixture.brain.OwnerTurn() != 0 {
 		t.Errorf("OwnerTurn is true after the turns ended")
+	}
+}
+
+// Feature: 主場訊息編號
+//
+//	Scenario: 轉交綁在擁有者這則訊息開的回合：要附上這則的編號、一個回合最多轉交 2 次；回合結束或回合 panic 後都不能再轉交
+//	  Given 擁有者是 7，主場是 chat 1001
+//	  When 擁有者傳「交給整理」（H-1），回合裡依序：只附 H-9、附 H-1 兩次、再附 H-1；之後擁有者傳「會壞掉」（H-2），回合 panic
+//	  Then 只附 H-9 被拒（要附這個回合的訊息）；附 H-1 兩次通過；第三次被拒（2 次上限）；回合結束後與 panic 後都沒有擁有者的回合
+//
+// spectra-scenario: studios / Third handover of one owner turn is refused
+// spectra-scenario: studios / Handover must cite the owner message of the turn
+func Test_Brain_ClaimHandover_IsBoundToTheOwnersTurn(t *testing.T) {
+	home := &fakeHomeMessages{}
+	fixture := newFixture(t, func(options *brain.Options) {
+		options.HomeMessages, options.AdminID = home, "7"
+	})
+	var claims []error
+	fixture.backend.script = func(_ context.Context, _ *fakeSession, prompt string) error {
+		switch {
+		case strings.Contains(prompt, "交給整理"):
+			claims = append(claims, fixture.brain.ClaimHandover([]int64{9}), fixture.brain.ClaimHandover([]int64{1}),
+				fixture.brain.ClaimHandover([]int64{9, 1}), fixture.brain.ClaimHandover([]int64{1}))
+			fixture.relay.Put("1001", nil, "好", "plain")
+		case strings.Contains(prompt, "會壞掉"):
+			panic("the turn broke")
+		}
+		return nil
+	}
+
+	if err := fixture.brain.Handle(t.Context(), message("交給整理")); err != nil {
+		t.Fatal(err)
+	}
+	after := fixture.brain.ClaimHandover([]int64{1})
+	broken := message("會壞掉")
+	broken.MessageID = "6"
+	func() {
+		defer func() { _ = recover() }()
+		_ = fixture.brain.Handle(t.Context(), broken)
+	}()
+
+	if len(claims) != 4 || !errors.Is(claims[0], studio.ErrHandoverNotThisTurn) || !strings.Contains(claims[0].Error(), "H-1") ||
+		claims[1] != nil || claims[2] != nil || !errors.Is(claims[3], studio.ErrHandoverTurnLimit) {
+		t.Fatalf("claims %v", claims)
+	}
+	if !errors.Is(after, studio.ErrNoOwnerTurn) {
+		t.Errorf("after the turn: %v", after)
+	}
+	if fixture.brain.OwnerTurn() != 0 || !errors.Is(fixture.brain.ClaimHandover([]int64{2}), studio.ErrNoOwnerTurn) {
+		t.Errorf("the owner turn outlived a turn that panicked: %d", fixture.brain.OwnerTurn())
+	}
+}
+
+// Feature: 主場訊息編號
+//
+//	Scenario: 只有主場（群組本身或它的主場話題）算主場：另一個群組裡擁有者的訊息沒有編號、不是擁有者的回合，工作室通知也不送進那個群組
+//	  Given 主場是 chat 1001；一則未送達的工作室通知
+//	  When 擁有者在另一個群組 2002 傳「另一個群組」
+//	  Then 沒有存成主場訊息、前綴沒有 msg=、開場不提主場訊息編號；那個回合不是擁有者的回合；那個 session 沒收到工作室通知，通知還沒送達
+//
+// spectra-scenario: home-message-ids / Message in another group gets no id
+func Test_Brain_OtherGroupIsNotTheHome(t *testing.T) {
+	home := &fakeHomeMessages{}
+	notices := &studioNotices{}
+	fixture := newFixture(t, func(options *brain.Options) {
+		options.HomeMessages, options.AdminID = home, "7"
+		options.Studios = brain.StudioNotices{Pending: notices, Marker: notices}
+	})
+	notices.add(41, 3, "整理", "第一份")
+	owner := int64(-1)
+	fixture.backend.script = func(_ context.Context, _ *fakeSession, prompt string) error {
+		if strings.Contains(prompt, "另一個群組") {
+			owner = fixture.brain.OwnerTurn()
+		}
+		return nil
+	}
+	other := message("另一個群組")
+	other.ConversationID = "2002"
+
+	if err := fixture.brain.Handle(t.Context(), other); err != nil {
+		t.Fatal(err)
+	}
+
+	if recorded := home.all(); len(recorded) != 0 {
+		t.Errorf("recorded %+v", recorded)
+	}
+	if owner != 0 {
+		t.Errorf("the turn in another group is the owner's: %d", owner)
+	}
+	for _, prompt := range fixture.backend.snapshotPrompts() {
+		if strings.Contains(prompt, "msg=H-") || strings.Contains(prompt, "studio_send") {
+			t.Errorf("prompt %q has an id", prompt)
+		}
+	}
+	if prompts := fixture.studioPrompts(); len(prompts) != 0 || len(notices.marked) != 0 {
+		t.Errorf("another group got the studio notices: %q, marked %v", prompts, notices.marked)
 	}
 }

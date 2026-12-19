@@ -561,6 +561,16 @@ func (repository *StudioRepository) Undelivered(ctx context.Context) ([]studio.E
 	return repository.events(ctx, `SELECT `+eventColumns+` FROM studio_events WHERE notify = 1 AND delivered_at IS NULL ORDER BY id`)
 }
 
+// QuestionDelivered implements studio.Repository.
+func (repository *StudioRepository) QuestionDelivered(ctx context.Context, taskID int64, askedAt time.Time) (*time.Time, error) {
+	events, err := repository.events(ctx, `SELECT `+eventColumns+` FROM studio_events
+		WHERE task_id = ? AND kind = 'asked' AND notify = 1 AND created_at >= ? ORDER BY id DESC LIMIT 1`, taskID, stamp(askedAt))
+	if err != nil || len(events) == 0 {
+		return nil, err
+	}
+	return events[0].DeliveredAt, nil
+}
+
 // MarkDelivered implements studio.Repository.
 func (repository *StudioRepository) MarkDelivered(ctx context.Context, eventID int64, now time.Time) (bool, error) {
 	result := repository.db.WithContext(ctx).Exec(`UPDATE studio_events SET delivered_at = ? WHERE id = ? AND notify = 1 AND delivered_at IS NULL`, stamp(now), eventID)

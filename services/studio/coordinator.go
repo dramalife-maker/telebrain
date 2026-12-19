@@ -222,8 +222,8 @@ func (manager *Manager) StudioSend(ctx context.Context, arguments mcp.StudioSend
 	if _, err := manager.baseContext(); err != nil {
 		return notRunningAnswer
 	}
-	if manager.options.OwnerTurn == nil || !manager.options.OwnerTurn() {
-		return "錯誤：系統通知的回合不能轉交工作室，先在主對話問擁有者。"
+	if manager.options.ClaimHandover == nil {
+		return "錯誤：" + studio.ErrNoOwnerTurn.Error() + "。"
 	}
 	if manager.deps.HomeMessages == nil {
 		return "錯誤：讀不到主場訊息，不能轉交。"
@@ -267,6 +267,9 @@ func (manager *Manager) StudioSend(ctx context.Context, arguments mcp.StudioSend
 			return fmt.Sprintf("錯誤：%s 是 24 小時以前的訊息，請擁有者再說一次。", ref)
 		}
 		words = append(words, studio.HomeWords{HomeMessageID: id, Text: message.Text(), SaidAt: message.SentAt})
+	}
+	if err := manager.options.ClaimHandover(ids); err != nil {
+		return "錯誤：" + err.Error() + "。"
 	}
 	handover, err := manager.deps.Repo.Handover(context.WithoutCancel(ctx), studio.HandoverDraft{StudioID: config.ID, Text: text, Owner: words}, manager.now())
 	if err != nil {

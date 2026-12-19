@@ -318,9 +318,9 @@ type harness struct {
 	dataDir  string
 	projects *fakeProjects
 	notices  *studioservice.Notices
-	// home keeps the owner's messages of the main conversation; ownerTurn is what Options.OwnerTurn answers.
-	home      *repository.HomeMessageRepository
-	ownerTurn atomic.Bool
+	// home keeps the owner's messages of the main conversation; claim is what Options.ClaimHandover answers.
+	home  *repository.HomeMessageRepository
+	claim atomic.Pointer[error]
 	// build makes a manager on the same database and fakes; stop stops the started one.
 	build func() *studioservice.Manager
 	stop  func()
@@ -366,7 +366,6 @@ func newHarness(t *testing.T, options ...func(*harnessOptions)) *harness {
 	harness.handler = mcp.NewHandler(nil, mcp.NewMessageTools(relay.New()), nil, nil, nil, nil, nil, harness.runs, nil)
 	harness.notices = studioservice.NewNotices(harness.repo)
 	harness.home = repository.NewHomeMessageRepository(db)
-	harness.ownerTurn.Store(true)
 	var managerRepo studiodomain.Repository = harness.repo
 	if settings.repo != nil {
 		managerRepo = settings.repo(harness.repo)
@@ -383,8 +382,13 @@ func newHarness(t *testing.T, options ...func(*harnessOptions)) *harness {
 			},
 			MCPServer: agent.MCPServer{Name: mcp.ServerName, URL: "http://127.0.0.1:1/mcp"},
 			Notifier:  harness.notifier,
-			OwnerTurn: harness.ownerTurn.Load,
-			Limits:    settings.limits,
+			ClaimHandover: func([]int64) error {
+				if refusal := harness.claim.Load(); refusal != nil {
+					return *refusal
+				}
+				return nil
+			},
+			Limits: settings.limits,
 		})
 	}
 	harness.manager = harness.build()

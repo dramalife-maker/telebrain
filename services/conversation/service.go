@@ -268,7 +268,8 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 			Refuses:        func(chatID int64) bool { return config.Chat.Allowed[chatID].IsCoworker() },
 		})
 	}
-	stopStudios := service.startStudios(ctx, toolServer, conversationBrain, conversationBrain.OwnerTurn)
+	stopStudios := service.startStudios(ctx, toolServer, conversationBrain, conversationBrain.ClaimHandover)
+	stopHomePrune := service.startHomePrune(ctx)
 	stopSweep := func() {}
 	if service.downloads.Sweep != nil {
 		stopSweep = service.downloads.Sweep.Start(ctx, downloads.Options{})
@@ -359,6 +360,7 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 		stopHeartbeat()
 		stopScheduler()
 		stopStudios()
+		stopHomePrune()
 		stopSweep()
 		detachNotifier()
 		detachFollowups()

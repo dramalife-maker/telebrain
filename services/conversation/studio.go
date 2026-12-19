@@ -22,7 +22,7 @@ type StudioSetup struct {
 	Notices brain.StudioNotices
 	// HomeMessages keeps the owner's messages of the main conversation, which the coordinator hands to the studios;
 	// nil keeps none.
-	HomeMessages brain.HomeMessages
+	HomeMessages HomeMessageStore
 }
 
 // WithStudios sets the studios the service runs and returns service; call it before Start.
@@ -50,12 +50,12 @@ func (service *Service) studioRules() func(folder string, projectIDs []int64) sc
 
 // startStudios runs the studio manager with the data folder, the rules and the tool server of the running configuration,
 // and the brain as the one its notices go to; the returned function stops it.
-func (service *Service) startStudios(ctx context.Context, server agent.MCPServer, notifier studioservice.Notifier, ownerTurn func() bool) (stop func()) {
+func (service *Service) startStudios(ctx context.Context, server agent.MCPServer, notifier studioservice.Notifier, claimHandover func(cited []int64) error) (stop func()) {
 	if service.studios.Manager == nil {
 		return func() {}
 	}
 	server.Token = ""
 	return service.studios.Manager.Start(ctx, studioservice.Options{
-		DataDir: service.homes.DataDir(), Rules: service.studioRules(), Projects: service.projectLister(), MCPServer: server, Notifier: notifier, OwnerTurn: ownerTurn, Limits: studio.DefaultLimits, Tick: studioservice.DefaultTick,
+		DataDir: service.homes.DataDir(), Rules: service.studioRules(), Projects: service.projectLister(), MCPServer: server, Notifier: notifier, ClaimHandover: claimHandover, Limits: studio.DefaultLimits, Tick: studioservice.DefaultTick,
 	})
 }

@@ -50,24 +50,17 @@ func (repository *HomeMessageRepository) Record(ctx context.Context, message hom
 	if !ok {
 		return homemessage.Message{}, fmt.Errorf("record a main-conversation message: no text, attachment, chat or message id")
 	}
-	var stored homemessage.Message
-	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec(`INSERT INTO home_messages (chat_id, thread_id, platform_message_id, body, attachments_json, sent_at, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (chat_id, platform_message_id) DO NOTHING`,
-			cleaned.ChatID, cleaned.ThreadID, cleaned.PlatformMessageID, cleaned.Body, mustJSON(cleaned.Attachments), stamp(cleaned.SentAt), stamp(cleaned.CreatedAt)).Error; err != nil {
-			return fmt.Errorf("record a main-conversation message: %w", err)
-		}
-		var rows []homeMessageRow
-		if err := tx.Raw(`SELECT `+homeMessageColumns+` FROM home_messages WHERE chat_id = ? AND platform_message_id = ?`, cleaned.ChatID, cleaned.PlatformMessageID).Scan(&rows).Error; err != nil {
-			return fmt.Errorf("read a main-conversation message: %w", err)
-		}
-		if len(rows) == 0 {
-			return homemessage.ErrNotFound
-		}
-		stored = rows[0].message()
-		return nil
-	})
-	return stored, err
+	var rows []homeMessageRow
+	err := repository.db.WithContext(ctx).Raw(`INSERT INTO home_messages (chat_id, thread_id, platform_message_id, body, attachments_json, sent_at, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (chat_id, platform_message_id) DO UPDATE SET id = id RETURNING `+homeMessageColumns,
+		cleaned.ChatID, cleaned.ThreadID, cleaned.PlatformMessageID, cleaned.Body, mustJSON(cleaned.Attachments), stamp(cleaned.SentAt), stamp(cleaned.CreatedAt)).Scan(&rows).Error
+	if err != nil {
+		return homemessage.Message{}, fmt.Errorf("record a main-conversation message: %w", err)
+	}
+	if len(rows) == 0 {
+		return homemessage.Message{}, homemessage.ErrNotFound
+	}
+	return rows[0].message(), nil
 }
 
 // Messages implements homemessage.Repository.

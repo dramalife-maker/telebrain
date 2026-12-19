@@ -6,12 +6,12 @@
 ## 1. 主場訊息編號
 
 - [x] 1.1 `domain/chat.IncomingMessage` 加 `Forwarded`，dispatcher 套轉寄前綴時設為 true；`domain/entityref` 加 `H`（主場訊息）。驗證：dispatcher 測試（轉寄、相簿、一般訊息）、entityref 表格測試。
-- [ ] 1.2 [after: 1.1] migration 建 `home_messages`（先派 dev:dba 審）；repository 寫入（同一則平台訊息不重複）、依編號讀、清理。驗證：暫存資料庫升級跑兩次、重複寫入回同一編號、90 天清理的測試。
+- [x] 1.2 [after: 1.1] migration 建 `home_messages`（先派 dev:dba 審）；repository 寫入（同一則平台訊息不重複）、依編號讀、清理。驗證：暫存資料庫升級跑兩次、重複寫入回同一編號、7 天清理的測試。（dev:dba 審查見 PR #22 審查留言 2026-12-19）
 - [x] 1.3 [after: 1.2] 落實「Owner messages in the main conversation get ids」與「The brain sees the id of an owner message」：`services/brain` 在主場存擁有者訊息、前綴加 `msg=H-<n>`、開場簡報一句。驗證：別人的訊息、轉寄、指令、話題沒有編號；前綴格式；契約測試的 `chat_id` 規則仍抓得到。
 
 ## 2. 工作室資料
 
-- [ ] 2.1 [after: 0.1] migration：重建 `studio_messages`（角色 `coordinator`、內文上限 4096、`home_message_id`、`said_at`、`UNIQUE (studio_id, home_message_id)`）、`studio_tasks.source_message_id`、`studio_events.kind` 加 `handover`（先派 dev:dba 審）。驗證：暫存資料庫升級跑兩次、舊訊息 `said_at` 等於 `created_at`、CHECK 擋下錯的角色。
+- [x] 2.1 [after: 0.1] migration：重建 `studio_messages`（角色 `coordinator`、內文上限 4096、`home_message_id`、`said_at`、`UNIQUE (studio_id, home_message_id)`）、`studio_tasks.source_message_id`、`studio_events.kind` 加 `handover`（先派 dev:dba 審）。驗證：暫存資料庫升級跑兩次、舊訊息 `said_at` 等於 `created_at`、CHECK 擋下錯的角色。（dev:dba 審查見 PR #22 審查留言 2026-12-19；0.1 的封存還沒做）
 - [x] 2.2 [after: 2.1] `domain/studio`：協調者訊息、擁有者訊息的來源與原始時間、任務來源、`handover` 事件；PM 開場 prompt 與轉交 prompt；通知帶 `W-<n>` 與任務編號。驗證：prompt 測試（協調者的話標成不是決定、原話在區塊外、標題在區塊外淨化）。
 
 ## 3. 服務
@@ -41,3 +41,14 @@
 
 - [x] 7.1 main 的 `services/studio/access_test.go` 用 Windows 路徑，在 Linux 上 CI 失敗（d0483ae 起）；改成依作業系統組路徑。驗證：`go test ./services/studio/` 在 Linux 通過。
 - [ ] 7.2 1.2 與 2.1 的 migration 還沒派 dev:dba 審；5.1 的 test-views 與 6.1 的契約測試這裡跑不了（沒有瀏覽器、沒有 sqlite3），要在 Windows 跑。服務層的整段流程已由 `services/studio/coordinator_test.go` 驗證。
+
+## 8. 審查後的修正（PR #22 審查留言，2026-12-19）
+
+- [x] 8.1 協調者的話放進不可信區塊、方括號換全形。驗證：`Test_Handover_PromptKeepsForgedOwnerWordsInTheCoordinatorBlock`。
+- [x] 8.2 主場原話晚於問題送到協調者才算回答。驗證：`Test_Coordinator_QuestionsOnHandedOverTasks`、`Test_StudioRepository_Handover`。
+- [x] 8.3 擁有者回合綁定本回合 `H` 編號、每回合 2 次、`defer` 結束。驗證：`Test_Brain_ClaimHandover_IsBoundToTheOwnersTurn`。
+- [x] 8.4 只有主場算主場（編號、開場一句、工作室通知）。驗證：`Test_Brain_OtherGroupIsNotTheHome`。
+- [x] 8.5 長訊息加附件不超過抄本上限。驗證：`Test_Message_TextFitsACopy`、`Test_StudioRepository_Handover`。
+- [x] 8.6 主場訊息保留 7 天、清理自己跑。驗證：`Test_RunHomePrune_PrunesOnItsOwn`、`Test_HomeMessageRepository_RecordReadAndPrune`。
+- [x] 8.7 PM 處理轉交出錯時通知說出錯。驗證：`Test_Coordinator_FailedHandoverTurnIsReported`。
+- [x] 8.8 `home_messages` 寫入改成一句 `INSERT … RETURNING`。驗證：`Test_HomeMessageRepository_RecordReadAndPrune`。

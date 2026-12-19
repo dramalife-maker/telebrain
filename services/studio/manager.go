@@ -102,10 +102,10 @@ type Options struct {
 	MCPServer agent.MCPServer
 	// Notifier tells the coordinator of the events that wait for it; nil tells nobody.
 	Notifier Notifier
-	// OwnerTurn tells whether the main conversation is running a turn an owner message started; nil refuses every
-	// handover.
-	OwnerTurn func() bool
-	Limits    studio.Limits
+	// ClaimHandover counts one handover of the running turn of the main conversation that an owner message started,
+	// citing the owner messages cited, or refuses it; nil refuses every handover.
+	ClaimHandover func(cited []int64) error
+	Limits        studio.Limits
 	// Tick is how often the time limits and renewals are checked and the notices offered again; 0 checks only when asked.
 	Tick time.Duration
 }

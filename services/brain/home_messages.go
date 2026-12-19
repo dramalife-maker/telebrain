@@ -4,10 +4,13 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
+	"sync"
 
 	"telebrain/domain/chat"
 	"telebrain/domain/entityref"
 	"telebrain/domain/homemessage"
+	"telebrain/domain/studio"
 )
 
 // HomeMessages keeps the owner's messages of the main conversation; *repository.HomeMessageRepository implements it.
@@ -23,7 +26,7 @@ const homeMessageNote = "擁有者在主場自己寫的訊息，前綴會帶 msg
 // none: another sender's, a forwarded one, one outside the main conversation, or one with no text and no attachment.
 func (brain *Brain) recordHome(ctx context.Context, message chat.IncomingMessage) int64 {
 	if brain.options.HomeMessages == nil || brain.options.AdminID == "" || message.SenderID != brain.options.AdminID || message.Forwarded ||
-		!brain.isMainChat(message.ConversationID, message.ThreadID) {
+		!brain.isHomeConversation(message.ConversationID, message.ThreadID) {
 		return 0
 	}
 	sentAt := message.SentAt
@@ -69,5 +72,64 @@ func HomeTag(message chat.IncomingMessage, homeID int64) string {
 	return fmt.Sprintf("[chat_id=%s thread=%s msg=%s]\n", message.ConversationID, thread, entityref.Format(entityref.HomeMessage, homeID))
 }
 
-// OwnerTurn tells whether the main conversation is running a turn that a message of the owner with an id started.
-func (brain *Brain) OwnerTurn() bool { return brain.ownerTurns.Load() > 0 }
+// ownerTurn is the running turn of the main conversation that an owner message with an id started: the id, and how
+// many handovers the turn made.
+type ownerTurn struct {
+	mutex     sync.Mutex
+	homeID    int64
+	handovers int
+}
+
+// promptOwned prompts the session, marking the turn as the owner's while it runs when homeID is not 0.
+func (brain *Brain) promptOwned(ctx context.Context, active *slot, text string, images []string, homeID int64) error {
+	if homeID != 0 {
+		brain.owner.mutex.Lock()
+		brain.owner.homeID, brain.owner.handovers = homeID, 0
+		brain.owner.mutex.Unlock()
+		defer func() {
+			brain.owner.mutex.Lock()
+			if brain.owner.homeID == homeID {
+				brain.owner.homeID, brain.owner.handovers = 0, 0
+			}
+			brain.owner.mutex.Unlock()
+		}()
+	}
+	return promptSession(ctx, active.session, text, images)
+}
+
+// OwnerTurn is the id of the owner message that started the running turn of the main conversation; 0 when none runs.
+func (brain *Brain) OwnerTurn() int64 {
+	brain.owner.mutex.Lock()
+	defer brain.owner.mutex.Unlock()
+	return brain.owner.homeID
+}
+
+// ClaimHandover counts one handover of the running owner turn citing the owner messages cited: studio.ErrNoOwnerTurn
+// when no owner turn runs, studio.ErrHandoverNotThisTurn when cited lacks the message that started the turn, and
+// studio.ErrHandoverTurnLimit when the turn made studio.MaxHandoversPerTurn already.
+func (brain *Brain) ClaimHandover(cited []int64) error {
+	brain.owner.mutex.Lock()
+	defer brain.owner.mutex.Unlock()
+	switch {
+	case brain.owner.homeID == 0:
+		return studio.ErrNoOwnerTurn
+	case !slices.Contains(cited, brain.owner.homeID):
+		return fmt.Errorf("%w：這個回合是 %s", studio.ErrHandoverNotThisTurn, entityref.Format(entityref.HomeMessage, brain.owner.homeID))
+	case brain.owner.handovers >= studio.MaxHandoversPerTurn:
+		return studio.ErrHandoverTurnLimit
+	}
+	brain.owner.handovers++
+	return nil
+}
+
+// isHomeConversation is the main conversation exactly: the chat of the group, in the home topic when there is one.
+func (brain *Brain) isHomeConversation(chatID string, threadID *string) bool {
+	if brain.options.GroupID == 0 {
+		return false
+	}
+	homeChat, homeThread := brain.mainConversation()
+	if chatID != homeChat || (threadID == nil) != (homeThread == nil) {
+		return false
+	}
+	return threadID == nil || *threadID == *homeThread
+}

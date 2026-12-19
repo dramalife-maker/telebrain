@@ -267,12 +267,12 @@ func (manager *Manager) pmTurn(run *studioRun, pm *live, next item) {
 			manager.requeue(run, next)
 		} else {
 			manager.handled(next)
-			manager.handedOver(run, pm, track)
+			manager.handedOver(run, pm, track, err)
 		}
 		return
 	}
 	manager.handled(next)
-	manager.handedOver(run, pm, track)
+	manager.handedOver(run, pm, track, err)
 	if err != nil {
 		manager.conclude(pm, studio.SessionFailed, &studio.Event{Kind: studio.EventFailed, Summary: oneLine("PM 失敗："+err.Error(), studio.MaxSummaryChars)}, false)
 		return
@@ -305,12 +305,16 @@ func inputTokens(usage *agent.Usage) int64 {
 	return total
 }
 
-// handedOver tells the coordinator what the PM did in the turn that handled a handover; other turns tell it nothing.
-func (manager *Manager) handedOver(run *studioRun, pm *live, track *turnTrack) {
+// handedOver tells the coordinator what the PM did in the turn that handled a handover, and the error of a turn that
+// failed; other turns tell it nothing.
+func (manager *Manager) handedOver(run *studioRun, pm *live, track *turnTrack, failure error) {
 	if !track.handover {
 		return
 	}
 	detail := studio.HandoverDetail{MessageID: track.source, Opened: track.opened, Sent: track.sent, Said: track.said}
+	if failure != nil {
+		detail.Failed = failure.Error()
+	}
 	text := detail.JSON()
 	if _, err := manager.deps.Repo.AppendEvent(manager.store(), studio.Event{
 		StudioID: run.id, SessionID: pm.row.ID, Kind: studio.EventHandover, Summary: studio.HandoverSummary(detail), DetailJSON: &text, Notify: true, CreatedAt: manager.now(),
@@ -605,11 +609,9 @@ func (manager *Manager) taskSend(ctx context.Context, pm *live, arguments mcp.St
 	if len(quoted) != len(ids) {
 		return "錯誤：" + studio.ErrQuotedOwner.Error() + "。"
 	}
-	answers := false
-	for _, owner := range quoted {
-		if task.AskedAt != nil && owner.Said().After(*task.AskedAt) {
-			answers = true
-		}
+	answers, err := manager.answers(ctx, task, quoted)
+	if err != nil {
+		return "錯誤：" + err.Error()
 	}
 	sent, _, err := manager.sendWorker(context.WithoutCancel(ctx), task, studio.PMWordsPrompt(message, quoted), answers, "擁有者在對話裡回答（PM 附上原話）")
 	if err != nil {
@@ -617,9 +619,41 @@ func (manager *Manager) taskSend(ctx context.Context, pm *live, arguments mcp.St
 	}
 	manager.tracking(pm, func(track *turnTrack) { track.sent = append(track.sent, studio.RefOf(sent)) })
 	if sent.Status == studio.TaskNeedsYou {
-		return fmt.Sprintf("已轉給任務 #%d 的 worker。它的問題還在等擁有者回答：沒有附上擁有者在問題之後的原話，你的話不算回答。", task.ID)
+		return fmt.Sprintf("已轉給任務 #%d 的 worker。它的問題還在等擁有者回答：沒有附上擁有者在問題之後的原話（主場的話要在問題送到協調者之後才算），你的話不算回答。", task.ID)
 	}
 	return fmt.Sprintf("已轉給任務 #%d 的 worker。", task.ID)
+}
+
+// answers reports whether an owner message of quoted answers the question of the task: one said in the studio after
+// the question was asked, or one copied from the main conversation said after the coordinator was told of the
+// question.
+func (manager *Manager) answers(ctx context.Context, task studio.Task, quoted []studio.Message) (bool, error) {
+	if task.AskedAt == nil {
+		return false, nil
+	}
+	var told *time.Time
+	for _, owner := range quoted {
+		if owner.HomeMessageID == nil {
+			if owner.Said().After(*task.AskedAt) {
+				return true, nil
+			}
+			continue
+		}
+		if told == nil {
+			delivered, err := manager.deps.Repo.QuestionDelivered(ctx, task.ID, *task.AskedAt)
+			if err != nil {
+				return false, fmt.Errorf("讀不到問題送到協調者的時間：%w", err)
+			}
+			if delivered == nil {
+				continue
+			}
+			told = delivered
+		}
+		if owner.Said().After(*told) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // report is studio_report of a PM.
