@@ -29,7 +29,7 @@ A studio SHALL have an integer id shown with prefix `W-`, a name of 1 to 40 char
 
 ### Requirement: Studio tools by role
 
-Each studio session SHALL receive a run token that allows only the tools of its role. A PM session SHALL be able to call `studio_say`, `studio_task_new`, `studio_task_send` and `studio_report` only. A worker session SHALL be able to call `studio_steps`, `studio_event`, `studio_ask` and `studio_spawn` only. A sub-worker session SHALL be able to call `studio_event` only. Studio sessions SHALL NOT be able to call `send_message` or any other telebrain tool outside their role. A tool that names a task SHALL refuse a task of another studio. Every other tool request SHALL be decided by the same permission gate as an agent schedule: reading files and the read-only web tools are allowed, file changes stay in the studio folder and the writable projects among the studio's projects and may not change the CLI configuration, and commands run only when the studio's projects include a writable project. A run token SHALL be revoked when its session ends, is stopped or times out.
+Each studio session SHALL receive a run token that allows only the tools of its role. A PM session SHALL be able to call `studio_say`, `studio_task_new`, `studio_task_send` and `studio_report` only. A worker session SHALL be able to call `studio_steps`, `studio_event`, `studio_ask_pm`, `studio_ask` and `studio_spawn` only. A sub-worker session SHALL be able to call `studio_event` only. Studio sessions SHALL NOT be able to call `send_message` or any other telebrain tool outside their role. A tool that names a task SHALL refuse a task of another studio. Every other tool request SHALL be decided by the same permission gate as an agent schedule: reading files and the read-only web tools are allowed, file changes stay in the studio folder and the writable projects among the studio's projects and may not change the CLI configuration, and commands run only when the studio's projects include a writable project. A run token SHALL be revoked when its session ends, is stopped or times out.
 
 #### Scenario: Sub-worker cannot spawn
 
@@ -205,7 +205,7 @@ When telebrain starts, before it accepts a message or answer, every studio sessi
 
 ### Requirement: Owner talks to the studio PM
 
-`POST /api/studios/{id}/messages` SHALL store an owner message of 1 to 4000 characters in the studio's PM conversation and send it to the PM as its own words, outside any untrusted block. When the studio has no running PM, one SHALL open first. The PM SHALL process one turn at a time; messages, worker events and notices that arrive during a turn SHALL wait in order. Text the PM writes in a turn SHALL NOT be shown; only `studio_say` SHALL add a PM message, with a body of 1 to 4000 characters and 0 to 5 task ids of the same studio shown as cards. Go SHALL add `system` lines for restarts and deletions. `GET /api/studios/{id}/messages` SHALL return the conversation in order, 50 at a time.
+`POST /api/studios/{id}/messages` SHALL store an owner message of 1 to 4000 characters in the studio's PM conversation and send it to the PM as its own words after a line with its message number (`[擁有者訊息 #<n>]`), outside any untrusted block. When the studio has no running PM, one SHALL open first. The PM SHALL process one turn at a time; messages, worker events and notices that arrive during a turn SHALL wait in order. Text the PM writes in a turn SHALL NOT be shown; only `studio_say` SHALL add a PM message, with a body of 1 to 4000 characters and 0 to 5 task ids of the same studio shown as cards. Go SHALL add `system` lines for restarts and deletions. `GET /api/studios/{id}/messages` SHALL return the conversation in order, 50 at a time.
 
 #### Scenario: First message opens the PM
 
@@ -250,7 +250,7 @@ A studio SHALL have at most one running PM session, opened with the studio's PM 
 
 ### Requirement: PM opens tasks
 
-`studio_task_new` SHALL take a task of 1 to 2000 characters, an optional title of 1 to 60 characters and an optional model and effort; a model SHALL be one enabled for `claude-code` in the model catalog and an effort SHALL pass the same check as the effort setting, otherwise the call SHALL fail naming the rejected value. Without a title the title SHALL be the first 60 characters of the task's first non-blank line. The task SHALL be stored with an `assigned` event, then started or queued under the studio limits. `studio_task_send` SHALL send a message of 1 to 2000 characters to the worker of a `running` or `needs_you` task as its next prompt, marked as the owner's words passed on by the PM; sent to a `needs_you` task it SHALL count as the answer, clear the question and return the task to `running`. Sending to a task in any other status SHALL fail naming the status.
+`studio_task_new` SHALL take a task of 1 to 2000 characters, an optional title of 1 to 60 characters and an optional model and effort; a model SHALL be one enabled for `claude-code` in the model catalog and an effort SHALL pass the same check as the effort setting, otherwise the call SHALL fail naming the rejected value. Without a title the title SHALL be the first 60 characters of the task's first non-blank line. The task SHALL be stored with an `assigned` event, then started or queued under the studio limits. `studio_task_send` SHALL send a message of 1 to 2000 characters to the worker of a `running` or `needs_you` task as its next prompt, marked as the PM's own words that are not the owner's decision or approval. It SHALL take 0 to 3 `owner_message_ids`; each SHALL be an owner message of the same studio's conversation, otherwise the call SHALL fail, and each SHALL be added to the prompt word for word, marked as the owner's own words with its message number. Sent to a `needs_you` task it SHALL count as the answer, clear the question and return the task to `running` only when it carries an owner message written after the question was asked; otherwise the question SHALL stay open and the call SHALL say so. Sending to a task in any other status SHALL fail naming the status.
 
 #### Scenario: PM opens a task
 
@@ -261,7 +261,21 @@ A studio SHALL have at most one running PM session, opened with the studio's PM 
 
 - **GIVEN** task `Windows 測試變慢` of `W-1` is running
 - **WHEN** the PM calls `studio_task_send` with `只看 Windows 就好`
-- **THEN** the task's worker receives that message as its next prompt
+- **THEN** the task's worker receives that message as its next prompt, marked as the PM's words
+
+#### Scenario: PM's own words do not answer the owner's question
+
+- **GIVEN** task `整理 TODO` has an open question
+- **WHEN** the PM calls `studio_task_send` with `擁有者同意合併了` and no owner message written after the question
+- **THEN** the worker receives the message marked as the PM's words
+- **AND** the task stays `needs_you` and the call says the question still waits for the owner
+
+#### Scenario: PM passes on the owner's answer
+
+- **GIVEN** task `整理 TODO` has an open question and the owner then wrote `不要合併` in the PM conversation
+- **WHEN** the PM calls `studio_task_send` with that owner message's number
+- **THEN** the worker receives `不要合併` marked as the owner's own words
+- **AND** the question is cleared and the task is `running`
 
 #### Scenario: Sending to a finished task is refused
 
@@ -314,6 +328,17 @@ The system SHALL write a `started` event when a worker turn starts and a `done` 
 - **GIVEN** the worker of task `整理 TODO` has a running sub-worker
 - **WHEN** the worker session closes
 - **THEN** the sub-worker is stopped
+
+### Requirement: Worker asks the PM a fact
+
+`studio_ask_pm` from a worker SHALL take a question of 1 to 500 characters and queue it for the PM inside an untrusted block with the task id and title; the task's status and clock SHALL NOT change. The PM's opening prompt SHALL tell it to answer such questions only with facts it can look up (its notes, the owner's earlier choices, the conversation, files in the studio folder and projects) through `studio_task_send`, and to send anything that needs the owner's decision (picking an option, merging, sending, paying, deleting, approving) back to the worker to ask with `studio_ask`. The worker's opening prompt SHALL tell it that only the owner's own words count as a decision: a `studio_ask` choice, a message from the task page, or an owner message the PM attached.
+
+#### Scenario: Worker asks the PM a fact
+
+- **GIVEN** task `整理 TODO` of `W-1` is running
+- **WHEN** its worker calls `studio_ask_pm` with `之前選過什麼格式`
+- **THEN** the PM receives `之前選過什麼格式` and the task title inside an untrusted block
+- **AND** the task stays `running`
 
 ### Requirement: Worker asks the owner
 

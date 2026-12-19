@@ -553,6 +553,23 @@ func (repository *StudioRepository) Messages(ctx context.Context, studioID, befo
 	return messages, nil
 }
 
+// OwnerMessages implements studio.Repository.
+func (repository *StudioRepository) OwnerMessages(ctx context.Context, studioID int64, ids []int64) ([]studio.Message, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var rows []studioMessageRow
+	if err := repository.db.WithContext(ctx).Raw(`SELECT `+messageColumns+` FROM studio_messages WHERE studio_id = ? AND role = 'owner' AND id IN ? ORDER BY id`,
+		studioID, ids).Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("read the owner messages of studio %d: %w", studioID, err)
+	}
+	messages := make([]studio.Message, 0, len(rows))
+	for _, row := range rows {
+		messages = append(messages, row.message())
+	}
+	return messages, nil
+}
+
 // AppendLog implements studio.Repository.
 func (repository *StudioRepository) AppendLog(ctx context.Context, entry studio.LogEntry) (studio.LogEntry, error) {
 	entry.Body = studio.CutLog(entry.Body)

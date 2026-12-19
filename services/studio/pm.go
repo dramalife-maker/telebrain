@@ -78,7 +78,7 @@ func (manager *Manager) OwnerMessage(ctx context.Context, studioID int64, body s
 	if err != nil {
 		return studio.Message{}, err
 	}
-	manager.enqueue(studioID, item{text: text})
+	manager.enqueue(studioID, item{text: studio.OwnerMessagePrompt(stored)})
 	return stored, nil
 }
 
@@ -426,12 +426,33 @@ func (manager *Manager) taskSend(ctx context.Context, pm *live, arguments mcp.St
 	if err != nil {
 		return "錯誤：" + err.Error() + "。"
 	}
+	ids, err := studio.CleanQuotedOwner(arguments.OwnerMessageIDs)
+	if err != nil {
+		return "錯誤：" + err.Error() + "。"
+	}
 	task, refusal := manager.ownTask(ctx, pm, arguments.TaskID)
 	if refusal != "" {
 		return refusal
 	}
-	if _, err := manager.toWorker(context.WithoutCancel(ctx), task, studio.RelayPrompt(message), "PM 轉述擁有者的話"); err != nil {
+	quoted, err := manager.deps.Repo.OwnerMessages(ctx, pm.row.StudioID, ids)
+	if err != nil {
+		return "錯誤：讀不到擁有者的訊息：" + err.Error()
+	}
+	if len(quoted) != len(ids) {
+		return "錯誤：" + studio.ErrQuotedOwner.Error() + "。"
+	}
+	answers := false
+	for _, owner := range quoted {
+		if task.AskedAt != nil && owner.CreatedAt.After(*task.AskedAt) {
+			answers = true
+		}
+	}
+	sent, err := manager.sendWorker(context.WithoutCancel(ctx), task, studio.PMWordsPrompt(message, quoted), answers, "擁有者在對話裡回答（PM 附上原話）")
+	if err != nil {
 		return fmt.Sprintf("錯誤：任務 #%d：%s。", task.ID, err.Error())
+	}
+	if sent.Status == studio.TaskNeedsYou {
+		return fmt.Sprintf("已轉給任務 #%d 的 worker。它的問題還在等擁有者回答：沒有附上擁有者在問題之後的原話，你的話不算回答。", task.ID)
 	}
 	return fmt.Sprintf("已轉給任務 #%d 的 worker。", task.ID)
 }

@@ -424,6 +424,41 @@ func Test_StudioRepository_Messages(t *testing.T) {
 	}
 }
 
+// Feature: PM 附上擁有者原話
+//
+//	Scenario: 只讀得到這個工作室擁有者的訊息
+//	  Given 一個工作室有擁有者、PM、系統各一句，另一個工作室有一句擁有者的話
+//	  When 用這四句的編號讀擁有者訊息
+//	  Then 只有這個工作室擁有者那一句
+//
+// spectra-scenario: studios / PM passes on the owner's answer
+func Test_StudioRepository_OwnerMessages(t *testing.T) {
+	ctx, repository := newStudioRepository(t)
+	first := repository.mustStudio(ctx, t, "一")
+	second := repository.mustStudio(ctx, t, "二")
+	var ids []int64
+	for _, message := range []studio.Message{
+		{StudioID: first.ID, Role: studio.MessageOwner, Body: "不要合併"},
+		{StudioID: first.ID, Role: studio.MessagePM, Body: "擁有者同意了"},
+		{StudioID: first.ID, Role: studio.MessageSystem, Body: "程式重啟"},
+		{StudioID: second.ID, Role: studio.MessageOwner, Body: "別的工作室"},
+	} {
+		message.CreatedAt = studioNow
+		saved, err := repository.AppendMessage(ctx, message)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, saved.ID)
+	}
+
+	found, err := repository.OwnerMessages(ctx, first.ID, ids)
+	none, _ := repository.OwnerMessages(ctx, first.ID, nil)
+
+	if err != nil || len(found) != 1 || found[0].ID != ids[0] || found[0].Body != "不要合併" || len(none) != 0 {
+		t.Fatalf("found %+v %v, none %+v", found, err, none)
+	}
+}
+
 // Feature: worker 輸出
 //
 //	Scenario: worker 與子 worker 的輸出依序存下，子 worker 的有標記；超過 4000 字截斷並加註記；空白不存

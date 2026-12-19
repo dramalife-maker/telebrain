@@ -23,6 +23,7 @@ type studioFixture struct {
 	steps   []StudioStepsArguments
 	events  []StudioEventArguments
 	asked   []StudioAskArguments
+	askedPM []StudioAskPMArguments
 	spawned []StudioSpawnArguments
 }
 
@@ -54,6 +55,7 @@ func (fixture *studioFixture) worker() (token string, end func()) {
 	return fixture.runs.BeginStudioWorker(StudioWorkerRun{
 		Steps: record(fixture, "steps", &fixture.steps, "步驟已更新"),
 		Event: record(fixture, "event", &fixture.events, "事件已記錄"),
+		AskPM: record(fixture, "ask_pm", &fixture.askedPM, "已送給 PM"),
 		Ask:   record(fixture, "ask", &fixture.asked, "問題已送出"),
 		Spawn: record(fixture, "spawn", &fixture.spawned, "已開子 worker 9"),
 	})
@@ -67,7 +69,7 @@ func (fixture *studioFixture) subWorker() (token string, end func()) {
 
 // Feature: 工作室工具
 //
-//	Scenario: PM 只看得到四個 PM 工具，worker 四個 worker 工具，子 worker 只有 studio_event，常駐大腦沒有工作室工具
+//	Scenario: PM 只看得到四個 PM 工具，worker 五個 worker 工具，子 worker 只有 studio_event，常駐大腦沒有工作室工具
 //	  Given PM、worker、子 worker 與常駐大腦的 token
 //	  When 列工具
 //	  Then 各自只有自己角色的工具
@@ -86,7 +88,7 @@ func Test_Studio_ToolsByRole(t *testing.T) {
 	resident := toolNames(t, postAs(t, fixture.handler, "", listRequest))
 
 	if !slices.Equal(pmTools, []string{"studio_report", "studio_say", "studio_task_new", "studio_task_send"}) ||
-		!slices.Equal(workerTools, []string{"studio_ask", "studio_event", "studio_spawn", "studio_steps"}) ||
+		!slices.Equal(workerTools, []string{"studio_ask", "studio_ask_pm", "studio_event", "studio_spawn", "studio_steps"}) ||
 		!slices.Equal(subTools, []string{"studio_event"}) {
 		t.Fatalf("pm %v, worker %v, sub-worker %v", pmTools, workerTools, subTools)
 	}
@@ -152,17 +154,18 @@ func Test_Studio_ToolsPassTheArgumentsOn(t *testing.T) {
 		postAs(t, fixture.handler, pm, callRequest("studio_say", `{"body":"開好了","task_ids":[3,4]}`)),
 		postAs(t, fixture.handler, pm, callRequest("studio_task_new", `{"task":"列出 TODO","title":"TODO","model":"sonnet","effort":"low"}`)),
 		postAs(t, fixture.handler, pm, callRequest("studio_task_new", `{"task":"再一個"}`)),
-		postAs(t, fixture.handler, pm, callRequest("studio_task_send", `{"task_id":3,"message":"也看 docs"}`)),
+		postAs(t, fixture.handler, pm, callRequest("studio_task_send", `{"task_id":3,"message":"也看 docs","owner_message_ids":[7]}`)),
 		postAs(t, fixture.handler, pm, callRequest("studio_report",
 			`{"task_id":3,"conclusion":"完成","summary":"摘要","blocker":"","needs_decision":true,"evidence":["a.md","b.md"]}`)),
 		postAs(t, fixture.handler, worker, callRequest("studio_steps", `{"steps":[{"text":"讀檔","mark":"done"},{"text":"整理","mark":"doing"}]}`)),
 		postAs(t, fixture.handler, worker, callRequest("studio_event", `{"kind":"blocked","summary":"找不到檔"}`)),
+		postAs(t, fixture.handler, worker, callRequest("studio_ask_pm", `{"question":"之前選過哪個格式？"}`)),
 		postAs(t, fixture.handler, worker, callRequest("studio_ask", `{"question":"要刪舊檔嗎？","options":[{"label":"刪","desc":"省空間"},{"label":"留"}]}`)),
 		postAs(t, fixture.handler, worker, callRequest("studio_spawn", `{"task":"查 docs","model":"opus"}`)),
 		postAs(t, fixture.handler, sub, callRequest("studio_event", `{"kind":"done","summary":"查完"}`)),
 	}
 
-	for position, want := range []string{"已說", "任務 #3 已開始", "任務 #3 已開始", "已轉給 worker", "回報已收到", "步驟已更新", "事件已記錄", "問題已送出", "已開子 worker 9", "事件已記錄"} {
+	for position, want := range []string{"已說", "任務 #3 已開始", "任務 #3 已開始", "已轉給 worker", "回報已收到", "步驟已更新", "事件已記錄", "已送給 PM", "問題已送出", "已開子 worker 9", "事件已記錄"} {
 		if !strings.Contains(answers[position], want) {
 			t.Errorf("answer %d is %s, want %s", position, answers[position], want)
 		}
@@ -175,7 +178,7 @@ func Test_Studio_ToolsPassTheArgumentsOn(t *testing.T) {
 		fixture.opened[1].Title != nil || fixture.opened[1].Model != nil || fixture.opened[1].Effort != nil {
 		t.Errorf("opened %+v", fixture.opened)
 	}
-	if len(fixture.sent) != 1 || fixture.sent[0].TaskID != 3 || fixture.sent[0].Message != "也看 docs" {
+	if len(fixture.sent) != 1 || fixture.sent[0].TaskID != 3 || fixture.sent[0].Message != "也看 docs" || !slices.Equal(fixture.sent[0].OwnerMessageIDs, []int64{7}) {
 		t.Errorf("sent %+v", fixture.sent)
 	}
 	if len(fixture.reports) != 1 || fixture.reports[0].TaskID != 3 || fixture.reports[0].Conclusion != "完成" || !fixture.reports[0].NeedsDecision ||
@@ -184,6 +187,9 @@ func Test_Studio_ToolsPassTheArgumentsOn(t *testing.T) {
 	}
 	if len(fixture.steps) != 1 || !slices.Equal(fixture.steps[0].Steps, []StudioStep{{Text: "讀檔", Mark: "done"}, {Text: "整理", Mark: "doing"}}) {
 		t.Errorf("steps %+v", fixture.steps)
+	}
+	if len(fixture.askedPM) != 1 || fixture.askedPM[0].Question != "之前選過哪個格式？" {
+		t.Errorf("asked the PM %+v", fixture.askedPM)
 	}
 	if len(fixture.asked) != 1 || fixture.asked[0].Question != "要刪舊檔嗎？" ||
 		!slices.Equal(fixture.asked[0].Options, []StudioOption{{Label: "刪", Description: "省空間"}, {Label: "留"}}) {
@@ -195,7 +201,7 @@ func Test_Studio_ToolsPassTheArgumentsOn(t *testing.T) {
 	if len(fixture.events) != 2 || fixture.events[0].Kind != "blocked" || fixture.events[0].Summary != "找不到檔" || fixture.events[1].Kind != "done" {
 		t.Errorf("events %+v", fixture.events)
 	}
-	if !slices.Equal(fixture.calls, []string{"say", "task_new", "task_new", "task_send", "report", "steps", "event", "ask", "spawn", "sub_event"}) {
+	if !slices.Equal(fixture.calls, []string{"say", "task_new", "task_new", "task_send", "report", "steps", "event", "ask_pm", "ask", "spawn", "sub_event"}) {
 		t.Errorf("calls %v", fixture.calls)
 	}
 }

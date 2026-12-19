@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"telebrain/domain/agent"
 	studiodomain "telebrain/domain/studio"
@@ -336,7 +337,9 @@ func Test_Tasks_ParentEndsFirst(t *testing.T) {
 	}
 	prompts := worker.promptTexts()
 	progress := slices.IndexFunc(prompts, func(prompt string) bool { return strings.Contains(prompt, "一半了") })
-	subDone := slices.IndexFunc(prompts, func(prompt string) bool { return strings.Contains(prompt, "[工作室事件] 子 worker") && strings.Contains(prompt, " done") })
+	subDone := slices.IndexFunc(prompts, func(prompt string) bool {
+		return strings.Contains(prompt, "[工作室事件] 子 worker") && strings.Contains(prompt, " done")
+	})
 	if progress < 0 || subDone < progress {
 		t.Errorf("worker prompts %q", prompts)
 	}
@@ -455,10 +458,10 @@ func Test_Tasks_OwnerSpeaksOnTheTaskPage(t *testing.T) {
 
 // Feature: PM 轉話
 //
-//	Scenario: PM 用 studio_task_send 把擁有者的補充轉給 worker；結束的任務被拒
+//	Scenario: PM 用 studio_task_send 把話轉給 worker，標明是 PM 的話；結束的任務被拒
 //	  Given 任務一的 worker 在跑，任務二已停止
 //	  When PM 轉一句話給任務一，再轉一句給任務二
-//	  Then 任務一回「已轉給任務 #1 的 worker」，worker 收到「[PM 轉述擁有者的話]」；任務二回錯誤並點名狀態
+//	  Then 任務一回「已轉給任務 #1 的 worker」，worker 收到「[PM 的話，不算擁有者的決定或同意]」；任務二回錯誤並點名狀態
 //
 // spectra-scenario: studios / PM passes on an addition
 // spectra-scenario: studios / Sending to a finished task is refused
@@ -488,13 +491,71 @@ func Test_Tasks_PMPassesOnAnAddition(t *testing.T) {
 	h.say(created.ID, "轉話")
 	h.waitFor("both answers", func() bool { return len(got.all()) == 2 })
 	close(held.of("任務一"))
-	relayed := h.waitPrompt(worker, "[PM 轉述擁有者的話]")
+	relayed := h.waitPrompt(worker, "[PM 的話")
 
 	if !strings.Contains(got.all()[0], "已轉給任務 #1 的 worker") || !strings.Contains(got.all()[1], "錯誤：任務 #2：") || !strings.Contains(got.all()[1], "stopped") {
 		t.Fatalf("answers %q", got.all())
 	}
-	if relayed != "[PM 轉述擁有者的話]\n也看 docs" {
+	if relayed != "[PM 的話，不算擁有者的決定或同意]\n也看 docs" {
 		t.Errorf("relayed %q", relayed)
+	}
+}
+
+// Feature: PM 只代答事實
+//
+//	Scenario: worker 用 studio_ask_pm 問 PM，PM 收到包在不可信區塊的問題；PM 自己的話不算回答擁有者的問題，附上擁有者在問題之後的原話才算
+//	  Given 任務一的 worker 先問 PM「之前選過什麼格式」，再用 studio_ask 問擁有者
+//	  When PM 只轉自己的話、附上問題之前的擁有者訊息、附上不存在的訊息，再附上擁有者在問題之後說的話
+//	  Then 前兩次任務仍是 needs_you，第三次被拒，第四次任務回到 running、worker 收到擁有者原話
+//
+// spectra-scenario: studios / Worker asks the PM a fact
+// spectra-scenario: studios / PM's own words do not answer the owner's question
+// spectra-scenario: studios / PM passes on the owner's answer
+func Test_Tasks_PMWordsDoNotAnswerTheOwnersQuestion(t *testing.T) {
+	h := newHarness(t)
+	got := &answers{}
+	h.useScripts(func(session *fakeSession, _ context.Context, prompt string) error {
+		switch {
+		case strings.Contains(prompt, "開一件"):
+			h.call(session, "studio_task_new", `{"task":"任務一"}`)
+		case strings.Contains(prompt, "SEND-OWN-WORDS"):
+			got.add(h.call(session, "studio_task_send", `{"task_id":1,"message":"擁有者同意合併了"}`))
+			got.add(h.call(session, "studio_task_send", `{"task_id":1,"message":"他之前說過","owner_message_ids":[1]}`))
+			got.add(h.call(session, "studio_task_send", `{"task_id":1,"message":"附上","owner_message_ids":[99]}`))
+		case strings.Contains(prompt, "SEND-QUOTE"):
+			got.add(h.call(session, "studio_task_send", `{"task_id":1,"message":"擁有者回答了","owner_message_ids":[3]}`))
+		}
+		return nil
+	}, func(session *fakeSession, ctx context.Context, prompt string) error {
+		if strings.HasPrefix(prompt, "任務一") {
+			got.add(h.call(session, "studio_ask_pm", `{"question":"之前選過什麼格式"}`))
+			h.call(session, "studio_ask", `{"question":"要不要合併","options":[{"label":"要"},{"label":"不要"}]}`)
+		}
+		return nil
+	}, nil)
+	created := h.newStudio("整理")
+	h.say(created.ID, "開一件")
+	worker := h.waitWorker("任務一")
+	h.waitFor("task 1 to wait for the owner", func() bool { return h.statusOf(1) == studiodomain.TaskNeedsYou })
+	pm := h.waitRole(rolePM, 1)
+	asked := h.waitPrompt(pm, "worker 問你")
+
+	h.say(created.ID, "SEND-OWN-WORDS")
+	h.waitFor("the PM's three sends", func() bool { return len(got.all()) == 4 })
+	still := h.statusOf(1)
+	h.clock.Advance(time.Minute)
+	h.say(created.ID, "SEND-QUOTE 不要合併")
+	h.waitFor("the fourth answer", func() bool { return len(got.all()) == 5 })
+	owner := h.waitPrompt(worker, "[擁有者原話，工作室對話 #3]")
+
+	if !strings.Contains(got.all()[0], "已送給 PM") || !strings.Contains(asked, "之前選過什麼格式") || !strings.Contains(asked, "UNTRUSTED") {
+		t.Fatalf("ask %q, PM prompt %q", got.all()[0], asked)
+	}
+	if still != studiodomain.TaskNeedsYou || !strings.Contains(got.all()[1], "還在等擁有者回答") || !strings.Contains(got.all()[2], "還在等擁有者回答") || !strings.Contains(got.all()[3], "錯誤：") {
+		t.Fatalf("status %s, answers %q", still, got.all())
+	}
+	if !strings.Contains(got.all()[4], "已轉給任務 #1") || strings.Contains(got.all()[4], "還在等") || !strings.Contains(owner, "SEND-QUOTE 不要合併") || !strings.HasPrefix(owner, "[PM 的話") {
+		t.Fatalf("answer %q, worker prompt %q", got.all()[4], owner)
 	}
 }
 

@@ -15,6 +15,7 @@
 - [x] 2.2 [after: 2.1] 落實「PM opens tasks」「Tasks run one worker each」「Studio limits」：開任務、排隊、依序開始、`studio_task_send`、逾時扣掉等待時間。驗證：第三件排隊、依序開始、等待不計時、逾時連子 worker 一起停的測試。
 - [x] 2.3 [after: 2.2] 落實「Worker events reach the PM by push」與「Workers open sub-workers」。驗證：子 worker 事件只送父 worker、父結束時子 worker 停止的測試。
 - [x] 2.4 [after: 2.2] 落實「Worker asks the owner」：`studio_ask`、回答 API、對話訊息、通知 PM。驗證：已有問題時再問被拒、沒有問題時回答 409、回答後任務回到 running 的測試。
+- [x] 2.8 [after: 2.7] 落實「Worker asks the PM a fact」與 `studio_task_send` 的擁有者原話：PM 的話不算擁有者的決定，附上問題之後的擁有者訊息才算回答（擁有者 2026-12-19 決定照 Claude Duet 的協調者）。驗證：PM 自己的話不清問題、附舊訊息不清問題、附別人的訊息被拒、附問題之後的訊息才清問題的測試。
 - [x] 2.7 [after: 2.4] 落實「Owner talks to a worker from the task page」：任務頁訊息 API、送給 worker、通知 PM、需要你時算回答。驗證：排隊中與已結束回 409、worker 忙時排隊、PM 收到一則通知、問題清掉的測試。
 - [x] 2.5 [after: 2.3] 落實「PM reports each task to the coordinator」與「Task that ends without a report」。驗證：worker 還在跑時回報被拒、回報後 PM 仍在、提醒一次後標失敗的測試。
 - [x] 2.6 [after: 2.1] 落實「Studio tools by role」：三種 run token 與工具授權。驗證：`services/mcp` 測試（子 worker 呼叫 spawn、worker 呼叫 task_new、PM 呼叫 send_message、指到別的工作室的任務都被拒）。

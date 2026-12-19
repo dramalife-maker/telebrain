@@ -15,7 +15,7 @@ import (
 //	Scenario: 每個角色只能呼叫自己的 telebrain 工具，其他 telebrain 工具一律拒絕；寫檔限工作室資料夾與工作室的可寫專案；沒有可寫專案不能執行指令；讀檔允許
 //	  Given 一個 PM、它開的任務的 worker、worker 開的子 worker，工作室沒有專案
 //	  When 對三者的閘門問各種請求，再讓專案清單裡出現一個不屬於工作室的可寫專案
-//	  Then PM 只允許 studio_say、studio_task_new、studio_task_send、studio_report；worker 只允許 studio_steps、studio_event、studio_ask、studio_spawn；子 worker 只允許 studio_event；send_message 與 mytodo_add 都拒絕；工作室資料夾裡寫檔允許、外面與不屬於工作室的專案拒絕；指令一律拒絕；讀檔允許
+//	  Then PM 只允許 studio_say、studio_task_new、studio_task_send、studio_report；worker 只允許 studio_steps、studio_event、studio_ask_pm、studio_ask、studio_spawn；子 worker 只允許 studio_event；send_message 與 mytodo_add 都拒絕；工作室資料夾裡寫檔允許、外面與不屬於工作室的專案拒絕；指令一律拒絕；讀檔允許
 //
 // spectra-scenario: studios / PM cannot send messages
 // spectra-scenario: studios / Worker cannot open a task
@@ -35,10 +35,10 @@ func Test_Tools_GateFollowsTheRole(t *testing.T) {
 	}
 	allowed := map[string][]string{
 		"pm":     {"studio_say", "studio_task_new", "studio_task_send", "studio_report"},
-		"worker": {"studio_steps", "studio_event", "studio_ask", "studio_spawn"},
+		"worker": {"studio_steps", "studio_event", "studio_ask_pm", "studio_ask", "studio_spawn"},
 		"sub":    {"studio_event"},
 	}
-	all := []string{"studio_say", "studio_task_new", "studio_task_send", "studio_report", "studio_steps", "studio_event", "studio_ask", "studio_spawn", "send_message", "mytodo_add"}
+	all := []string{"studio_say", "studio_task_new", "studio_task_send", "studio_report", "studio_steps", "studio_event", "studio_ask_pm", "studio_ask", "studio_spawn", "send_message", "mytodo_add"}
 	gates := map[string]agent.PermissionGate{"pm": pm.options.Gate, "worker": worker.options.Gate, "sub": sub.options.Gate}
 	for role, gate := range gates {
 		for _, name := range all {

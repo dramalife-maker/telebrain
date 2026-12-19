@@ -207,6 +207,12 @@ func (manager *Manager) workerOf(taskID int64) *live {
 // answer; summary is the answered event of such a task. A task in another status is a *studio.TaskStatusError, and one
 // whose worker ended is studio.ErrWorkerEnded.
 func (manager *Manager) toWorker(ctx context.Context, task studio.Task, prompt, summary string) (studio.Task, error) {
+	return manager.sendWorker(ctx, task, prompt, true, summary)
+}
+
+// sendWorker gives the worker of an open task its next prompt; answers clears the question of a task that waits for
+// the owner, with summary as the answered event.
+func (manager *Manager) sendWorker(ctx context.Context, task studio.Task, prompt string, answers bool, summary string) (studio.Task, error) {
 	if !task.Status.Open() {
 		return studio.Task{}, &studio.TaskStatusError{Status: task.Status}
 	}
@@ -214,7 +220,7 @@ func (manager *Manager) toWorker(ctx context.Context, task studio.Task, prompt, 
 	if worker == nil {
 		return studio.Task{}, studio.ErrWorkerEnded
 	}
-	if task.Status == studio.TaskNeedsYou {
+	if task.Status == studio.TaskNeedsYou && answers {
 		answered, err := manager.deps.Repo.Answer(ctx, task.ID, nil, summary, manager.now())
 		if err != nil {
 			return studio.Task{}, err
@@ -318,6 +324,23 @@ func (manager *Manager) ask(ctx context.Context, worker *live, arguments mcp.Stu
 	}
 	manager.enqueue(task.StudioID, item{text: studio.AskedPrompt(task)})
 	return "問題已送給擁有者。請結束這個回合；答案會以下一個訊息送來，等待的時間不算進你的時限。"
+}
+
+// askPM is studio_ask_pm of a worker: its question goes to the PM, whose answer comes back as a later prompt.
+func (manager *Manager) askPM(ctx context.Context, worker *live, arguments mcp.StudioAskPMArguments) string {
+	if refusal := manager.workerClosed(worker); refusal != "" {
+		return refusal
+	}
+	question, err := studio.CleanPMQuestion(arguments.Question)
+	if err != nil {
+		return "錯誤：" + err.Error() + "。"
+	}
+	task, err := manager.deps.Repo.Task(context.WithoutCancel(ctx), worker.taskID())
+	if err != nil {
+		return "錯誤：讀不到任務：" + err.Error()
+	}
+	manager.enqueue(task.StudioID, item{text: studio.AskPMPrompt(task, question)})
+	return "問題已送給 PM。它只回答查得到的事實，答案會以下一個訊息送來；要擁有者決定的事請用 studio_ask。"
 }
 
 // spawn is studio_spawn of a worker: a sub-worker of the same task.

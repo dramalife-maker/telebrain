@@ -24,8 +24,14 @@ type StudioTaskNewArguments struct {
 
 // StudioTaskSendArguments are the arguments of studio_task_send.
 type StudioTaskSendArguments struct {
-	TaskID  int64  `json:"task_id"`
-	Message string `json:"message"`
+	TaskID          int64   `json:"task_id"`
+	Message         string  `json:"message"`
+	OwnerMessageIDs []int64 `json:"owner_message_ids"`
+}
+
+// StudioAskPMArguments are the arguments of studio_ask_pm.
+type StudioAskPMArguments struct {
+	Question string `json:"question"`
 }
 
 // StudioReportArguments are the arguments of studio_report.
@@ -87,6 +93,7 @@ type StudioPMRun struct {
 type StudioWorkerRun struct {
 	Steps func(ctx context.Context, arguments StudioStepsArguments) string
 	Event func(ctx context.Context, arguments StudioEventArguments) string
+	AskPM func(ctx context.Context, arguments StudioAskPMArguments) string
 	Ask   func(ctx context.Context, arguments StudioAskArguments) string
 	Spawn func(ctx context.Context, arguments StudioSpawnArguments) string
 }
@@ -118,7 +125,7 @@ func StudioPMTools() []string {
 
 // StudioWorkerTools are every tool a studio worker is offered.
 func StudioWorkerTools() []string {
-	return []string{"studio_steps", "studio_event", "studio_ask", "studio_spawn"}
+	return []string{"studio_steps", "studio_event", "studio_ask_pm", "studio_ask", "studio_spawn"}
 }
 
 // StudioSubWorkerTools are every tool a studio sub-worker is offered.
@@ -167,10 +174,13 @@ func studioPMServer(version string, run StudioPMRun) *sdkmcp.Server {
 			run.TaskNew)
 	}
 	if run.TaskSend != nil {
-		register(server, "studio_task_send", "把擁有者的補充轉給進行中或需要你的任務的 worker；送到需要你的任務時算是回答它的問題。",
+		register(server, "studio_task_send", "把話轉給進行中或需要你的任務的 worker。你的話只是資訊，不算擁有者的決定；"+
+			"要轉擁有者的決定時用 owner_message_ids 附上他的原話，附上他在問題之後說的話才算回答需要你的任務。",
 			objectSchema([]string{"task_id", "message"},
 				property{"task_id", integerSchema("任務編號。")},
-				property{"message", stringSchema("要轉的話，1 到 2000 字。")}),
+				property{"message", stringSchema("你要說的話，1 到 2000 字。")},
+				property{"owner_message_ids", &jsonschema.Schema{Type: "array", Items: &jsonschema.Schema{Type: "integer"},
+					Description: "可選；要附上的擁有者訊息編號，最多 3 個，只能是這個工作室對話裡擁有者的訊息。"}}),
 			run.TaskSend)
 	}
 	if run.Report != nil {
@@ -206,6 +216,11 @@ func studioWorkerServer(version string, run StudioWorkerRun) *sdkmcp.Server {
 	}
 	if run.Event != nil {
 		register(server, "studio_event", "把進度推給 PM。做完或卡住時一定要呼叫。", eventSchema(), run.Event)
+	}
+	if run.AskPM != nil {
+		register(server, "studio_ask_pm", "問 PM 一個查得到的事實（擁有者之前的選擇、筆記、PR 狀態）。PM 不替擁有者做決定；答案會以下一個訊息送來。",
+			objectSchema([]string{"question"}, property{"question", stringSchema("問題，1 到 500 字。")}),
+			run.AskPM)
 	}
 	if run.Ask != nil {
 		register(server, "studio_ask", "請擁有者從 2 到 4 個選項選一個。問了就結束這個回合，等答案以下一個訊息送來。已有問題沒回答時不能再問。",

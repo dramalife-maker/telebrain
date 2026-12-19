@@ -118,6 +118,8 @@ type Repository interface {
 	AppendMessage(ctx context.Context, message Message) (Message, error)
 	// Messages are the newest lines of a studio's PM chat before beforeID (0 for the newest), oldest first, at most limit.
 	Messages(ctx context.Context, studioID, beforeID int64, limit int) ([]Message, error)
+	// OwnerMessages are the owner's messages of a studio's PM chat among ids, oldest first; other ids are left out.
+	OwnerMessages(ctx context.Context, studioID int64, ids []int64) ([]Message, error)
 	// AppendLog stores a line of a worker's or sub-worker's log; a blank body stores nothing.
 	AppendLog(ctx context.Context, entry LogEntry) (LogEntry, error)
 	// Logs are the log lines of a task's sessions after afterID, oldest first, at most limit.

@@ -13,6 +13,8 @@ const (
 	MaxMessageChars     = 4000
 	MaxMessageTasks     = 5
 	MaxOwnerToTaskChars = 2000
+	MaxPMQuestionChars  = 500
+	MaxQuotedOwner      = 3
 	MaxLogChars         = 4000
 	logCutMark          = "…（截斷）"
 	// MessagePage is how many messages one read returns, LogPage how many log lines.
@@ -27,6 +29,11 @@ var (
 	ErrMessageTasks = errors.New("訊息最多帶 5 件任務，而且只能是這個工作室的任務")
 	// ErrOwnerToTask is a message to a task that is blank or longer than MaxOwnerToTaskChars.
 	ErrOwnerToTask = errors.New("給任務的話必須是 1 到 2000 字")
+	// ErrPMQuestion is a question to the PM that is blank or longer than MaxPMQuestionChars.
+	ErrPMQuestion = errors.New("問 PM 的問題必須是 1 到 500 字")
+	// ErrQuotedOwner is a list of quoted owner messages that is too long or names a message that is not the owner's
+	// in this studio.
+	ErrQuotedOwner = errors.New("最多附 3 則擁有者訊息，而且只能是這個工作室對話裡擁有者的訊息")
 )
 
 // MessageRole is who wrote a message of the conversation of a studio.
@@ -83,6 +90,33 @@ func CleanOwnerToTask(text string) (string, error) {
 		return "", ErrOwnerToTask
 	}
 	return text, nil
+}
+
+// CleanPMQuestion returns a worker's question to the PM without the spaces around it, or ErrPMQuestion.
+func CleanPMQuestion(text string) (string, error) {
+	text = strings.TrimSpace(text)
+	if length := utf8.RuneCountInString(text); length < 1 || length > MaxPMQuestionChars {
+		return "", ErrPMQuestion
+	}
+	return text, nil
+}
+
+// CleanQuotedOwner returns the ids in the order given without repeats, or ErrQuotedOwner for more than
+// MaxQuotedOwner or an id that is not positive.
+func CleanQuotedOwner(ids []int64) ([]int64, error) {
+	cleaned := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if id < 1 {
+			return nil, ErrQuotedOwner
+		}
+		if !slices.Contains(cleaned, id) {
+			cleaned = append(cleaned, id)
+		}
+	}
+	if len(cleaned) > MaxQuotedOwner {
+		return nil, ErrQuotedOwner
+	}
+	return cleaned, nil
 }
 
 // LogKind is what a line of the worker log is.

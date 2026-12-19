@@ -17,7 +17,7 @@ import (
 //	Scenario: 擁有者第一句話開 PM：在工作室資料夾、用工作室的 PM 模型與強度；開場 prompt 帶工作室名稱、筆記與第一句話；寫 started；回合記為 studio_window 並帶工作室；第二句話原文送給同一個 PM
 //	  Given 工作室「整理」（PM 模型 opus、強度 high），沒有 PM
 //	  When 擁有者傳「你好」，再傳「再一句」
-//	  Then 只開一個 session；第一個 prompt 含開場與「你好」，第二個 prompt 就是「再一句」；兩句都存成擁有者訊息；PM 有 started 事件「PM 開始」
+//	  Then 只開一個 session；第一個 prompt 含開場與「你好」，第二個 prompt 是「[擁有者訊息 #2]」加「再一句」；兩句都存成擁有者訊息；PM 有 started 事件「PM 開始」
 //
 // spectra-scenario: studios / First message opens the PM
 func Test_PM_FirstMessageOpensThePM(t *testing.T) {
@@ -31,7 +31,7 @@ func Test_PM_FirstMessageOpensThePM(t *testing.T) {
 
 	prompts := pm.promptTexts()
 	notes := filepath.Join(h.dataDir, "studios", "1", "pm-notes.md")
-	if !strings.Contains(prompts[0], "你是工作室「整理」的 PM") || !strings.Contains(prompts[0], notes) || !strings.HasSuffix(prompts[0], "你好") || prompts[1] != "再一句" {
+	if !strings.Contains(prompts[0], "你是工作室「整理」的 PM") || !strings.Contains(prompts[0], notes) || !strings.HasSuffix(prompts[0], "你好") || prompts[1] != "[擁有者訊息 #2]\n再一句" {
 		t.Fatalf("prompts %q", prompts)
 	}
 	if h.backend.count() != 1 || *pm.options.Model != "opus" || *pm.options.Effort != "high" || pm.options.Cwd != filepath.Join(h.dataDir, "studios", "1") {
@@ -81,7 +81,7 @@ func Test_PM_MessageWaitsForThePMsTurn(t *testing.T) {
 	close(release)
 	h.waitFor("the queued messages", func() bool { return len(pm.promptTexts()) == 3 })
 
-	if waiting != 1 || stored != 3 || !slices.Equal(pm.promptTexts()[1:], []string{"第二句", "第三句"}) {
+	if waiting != 1 || stored != 3 || !slices.Equal(pm.promptTexts()[1:], []string{"[擁有者訊息 #2]\n第二句", "[擁有者訊息 #3]\n第三句"}) {
 		t.Fatalf("prompts while busy %d, stored %d, prompts %q", waiting, stored, pm.promptTexts())
 	}
 }
@@ -222,7 +222,7 @@ func Test_PM_RenewalWaitsForABusyPM(t *testing.T) {
 	h.waitPrompt(pm, "[工作室換新]")
 
 	prompts := pm.promptTexts()
-	if busy != 1 || len(prompts) != 3 || prompts[1] != "排隊的話" {
+	if busy != 1 || len(prompts) != 3 || prompts[1] != "[擁有者訊息 #2]\n排隊的話" {
 		t.Fatalf("prompts while busy %d, then %q", busy, prompts)
 	}
 }

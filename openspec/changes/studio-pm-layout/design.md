@@ -38,7 +38,9 @@ Non-Goals：見 proposal。
 ### 任務與 worker
 
 - PM 用 `studio_task_new` 開任務；有空位就立刻開 worker，沒有就 `queued`。一個 worker 結束（任何狀態）或任務被刪掉時，依 `created_at` 開下一件排隊中的任務。
-- PM 用 `studio_task_send` 把擁有者的補充轉給進行中或需要你的任務；送到需要你的任務時算是回答，問題清掉、任務回到 `running`。
+- PM 用 `studio_task_send` 把話轉給進行中或需要你的任務。PM 的話標成「PM 的話，不算擁有者的決定或同意」。要轉擁有者的決定時，用 `owner_message_ids`（0–3 個，只能是同一個工作室對話裡擁有者的訊息）附上原話，Go 照原文附在後面並標成擁有者原話。送到需要你的任務時，只有附上的擁有者訊息是在問題之後寫的，才算回答（問題清掉、任務回到 `running`）；否則問題留著，工具回覆說明還在等擁有者。
+- PM 代答的範圍照 Claude Duet 的協調者（擁有者 2026-12-19 決定）：worker 用 `studio_ask_pm(question)`（1–500 字）問 PM，問題包成不可信區塊送進 PM 佇列，任務狀態與計時不變。PM 只回答查得到的事實（筆記、擁有者之前的選擇、對話紀錄、工作室資料夾與專案的檔案）；要擁有者決定的事（選方案、合併、寄出、付款、刪除、核准）不代答，請 worker 用 `studio_ask`。worker 的開場 prompt 說明決定只認擁有者自己的話。
+- 擁有者訊息送進 PM 時前面加一行 `[擁有者訊息 #<編號>]`，PM 才知道要附哪一則。
 - 擁有者也可以在任務頁的輸入框直接跟 worker 說（`POST /api/studio-tasks/{id}/messages`，1–2000 字）：照原文送給 worker 當下一個 prompt（擁有者自己的話，不包不可信區塊），worker 忙時排在它的佇列；寫進 worker 紀錄（標「你」）；PM 收到一則通知「擁有者直接跟任務 <標題> 說了：…」。對需要你的任務算是回答。排隊中或已結束的任務回 409，輸入框停用並說明原因。
 - worker 的開場 prompt：任務原文、能用的工具、「先用 `studio_steps` 列步驟」。worker 回合中的文字與工具呼叫（名稱與參數摘要）寫進 `studio_logs` 並推 SSE。
 - worker 回合結束且呼叫過 `studio_event` 的 `done` 時，worker 關閉，任務等 PM 回報；PM 收到 `done` 後用 `studio_report(task_id, …)` 交回報，任務變 `done`。worker 失敗時任務變 `failed`，PM 收到通知。
@@ -83,8 +85,8 @@ Non-Goals：見 proposal。
 
 | 角色 | 工具 |
 | --- | --- |
-| PM | `studio_say(body, task_ids?)`、`studio_task_new(task, title?, model?, effort?)`、`studio_task_send(task_id, message)`、`studio_report(task_id, conclusion, summary, blocker, needs_decision, evidence)` |
-| worker | `studio_steps(steps)`、`studio_event(kind, summary)`、`studio_ask(question, options)`、`studio_spawn(task, model?, effort?)` |
+| PM | `studio_say(body, task_ids?)`、`studio_task_new(task, title?, model?, effort?)`、`studio_task_send(task_id, message, owner_message_ids?)`、`studio_report(task_id, conclusion, summary, blocker, needs_decision, evidence)` |
+| worker | `studio_steps(steps)`、`studio_event(kind, summary)`、`studio_ask_pm(question)`、`studio_ask(question, options)`、`studio_spawn(task, model?, effort?)` |
 | 子 worker | `studio_event(kind, summary)` |
 
 - 模型與強度檢查沿用 skeleton 的 `studio_spawn`。`studio_say` 的 `body` 1–4000 字，`task_ids` 只能是這個工作室的任務。
