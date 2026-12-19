@@ -529,3 +529,25 @@ The task panel SHALL be resizable by dragging its left edge between 320 and 760 
 - **GIVEN** the owner dragged the task panel to 560 pixels
 - **WHEN** the page reloads and the owner opens the task panel
 - **THEN** the panel is 560 pixels wide
+
+### Requirement: Studio sessions are told their folder and projects
+
+The opening prompt of a PM, the first prompt of a worker and the first prompt of a sub-worker SHALL state the studio folder path and list the studio's projects, each with its name, its folder path and whether it is writable, and SHALL state what that allows: file changes only in the studio folder and the writable projects, commands only when a writable project is listed, and reading anywhere. With no project the prompt SHALL say the studio has no project and may change files only in its folder. Project names SHALL pass `untrusted.Sanitize`. When the owner changes the projects of a studio whose PM is open, the system SHALL queue one notice for the PM with the new list, stating that running workers keep the projects they opened with and new tasks use the new list.
+
+#### Scenario: PM knows its projects at the first message
+
+- **GIVEN** studio `W-1` has the writable project `telebrain` at `E:\workspace\github\telebrain` and the read-only project `docs`
+- **WHEN** the owner sends the first message and the PM opens
+- **THEN** the opening prompt lists `telebrain` with its path as writable and `docs` with its path as read-only, and the studio folder path
+
+#### Scenario: Worker knows its projects
+
+- **GIVEN** studio `W-1` has the writable project `telebrain`
+- **WHEN** a task of `W-1` starts its worker
+- **THEN** the worker's first prompt lists `telebrain` with its path as writable
+
+#### Scenario: Changing projects tells the open PM
+
+- **GIVEN** the PM of `W-1` is open
+- **WHEN** the owner adds the project `docs` to `W-1`
+- **THEN** the PM receives one notice listing the new projects and saying running workers keep theirs
