@@ -296,12 +296,17 @@ func Test_Migrate_StudioPMLayout_AddsTheTaskTables(t *testing.T) {
 		"session of another studio's task": `UPDATE studio_sessions SET task_id = 5 WHERE id = 11`,
 		"event of another studio's task":   `INSERT INTO studio_events (studio_id, task_id, kind, summary, created_at) VALUES (1, 5, 'answered', 'x', ` + at + `)`,
 		"delete a studio with tasks":       `DELETE FROM studios WHERE id = 1`,
+		"empty PM prompt":                  `INSERT INTO studio_pm_queue (studio_id, body, created_at) VALUES (1, '', ` + at + `)`,
+		"PM prompt of no studio":           `INSERT INTO studio_pm_queue (studio_id, body, created_at) VALUES (99, 'x', ` + at + `)`,
+		"PM prompt for task 0":             `INSERT INTO studio_pm_queue (studio_id, body, done_task, created_at) VALUES (1, 'x', 0, ` + at + `)`,
 	}
 	for name, statement := range rejected {
 		if db.WithContext(ctx).Exec(statement).Error == nil {
 			t.Errorf("%s was accepted", name)
 		}
 	}
+	execAll(ctx, t, db, `INSERT INTO studio_pm_queue (studio_id, body, done_task, created_at) VALUES (1, '[擁有者訊息 #1]', 2, `+at+`)`)
+	assertRows(ctx, t, db, `SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_studio_pm_queue_studio'`, "idx_studio_pm_queue_studio")
 	execAll(ctx, t, db, `DELETE FROM studio_sessions WHERE id = 12`, `DELETE FROM studio_tasks WHERE id = 2`)
 	assertRows(ctx, t, db, `SELECT (SELECT count(*) FROM studio_sessions WHERE task_id = 2) || ',' || (SELECT count(*) FROM studio_events WHERE task_id = 2) || ',' ||
 		(SELECT count(*) FROM studio_logs) || ',' || (SELECT count(*) FROM studio_messages)`, "0,0,0,1")

@@ -3857,6 +3857,7 @@ button[data-tip-align="start"]:hover::after, button[data-tip-align="start"]:focu
 #view-studios[hidden], #view-studios [hidden] { display: none; }
 #view-studios > .tool-state-container { position: absolute; top: 0; left: 0; right: 0; z-index: 10; }
 #view-studios .field-error { margin: 0; }
+#view-studios button.btn-icon#studio-new-open, #view-studios button.btn-icon#studio-new-open:hover { border: 0; }
 .studios-list { flex: 0 0 248px; min-width: 0; display: flex; flex-direction: column; gap: 4px; overflow: auto; padding: 12px 10px 24px; background: var(--surface); border-right: 1px solid var(--border); }
 .studios-list[data-collapsed="true"] { flex-basis: 64px; align-items: center; padding: 12px 8px 24px; }
 .studios-list-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 0 0 8px; }

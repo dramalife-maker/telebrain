@@ -424,6 +424,46 @@ func Test_StudioRepository_Messages(t *testing.T) {
 	}
 }
 
+// Feature: PM 的佇列
+//
+//	Scenario: 等 PM 的提示存進資料庫，依工作室與順序讀回；處理完的刪掉；數得出每個工作室還有幾則
+//	  Given 兩個工作室
+//	  When 第一個存兩則（一則帶完成的任務），第二個存一則，刪掉第一個的第一則
+//	  Then 讀回第一個剩下的那則（帶任務）和第二個那則；數量是 1 與 1
+//
+// spectra-scenario: studios / Pausing a studio keeps what waits
+func Test_StudioRepository_PMQueue(t *testing.T) {
+	ctx, repository := newStudioRepository(t)
+	first := repository.mustStudio(ctx, t, "一")
+	second := repository.mustStudio(ctx, t, "二")
+	var stored []studio.PMItem
+	for _, item := range []studio.PMItem{
+		{StudioID: first.ID, Body: "[擁有者訊息 #1]\n整理"},
+		{StudioID: second.ID, Body: "[擁有者訊息 #2]\n研究"},
+		{StudioID: first.ID, Body: "worker 已結束", DoneTask: 7},
+	} {
+		item.CreatedAt = studioNow
+		saved, err := repository.QueuePM(ctx, item)
+		if err != nil || saved.ID == 0 {
+			t.Fatal(saved, err)
+		}
+		stored = append(stored, saved)
+	}
+
+	dropErr := repository.DropPM(ctx, stored[0].ID)
+	again := repository.DropPM(ctx, stored[0].ID)
+	queue, err := repository.PMQueue(ctx)
+	waiting, countErr := repository.PMWaiting(ctx)
+
+	if dropErr != nil || again != nil || err != nil || countErr != nil || len(queue) != 2 ||
+		queue[0].ID != stored[2].ID || queue[0].DoneTask != 7 || queue[0].ReminderTask != 0 || queue[1].StudioID != second.ID || queue[1].Body != "[擁有者訊息 #2]\n研究" {
+		t.Fatalf("drop %v %v, queue %+v %v, count %v", dropErr, again, queue, err, countErr)
+	}
+	if waiting[first.ID] != 1 || waiting[second.ID] != 1 {
+		t.Errorf("waiting %v", waiting)
+	}
+}
+
 // Feature: PM 附上擁有者原話
 //
 //	Scenario: 只讀得到這個工作室擁有者的訊息

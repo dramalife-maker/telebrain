@@ -210,17 +210,40 @@ func (manager *Manager) sendWorker(ctx context.Context, task studio.Task, prompt
 		return studio.Task{}, nil, &studio.TaskStatusError{Status: task.Status}
 	}
 	worker := manager.workerOf(task.ID)
-	if worker == nil || !manager.push(worker, prompt) {
+	if worker == nil {
 		return studio.Task{}, nil, studio.ErrWorkerEnded
 	}
-	if task.Status == studio.TaskNeedsYou && answers {
-		answered, err := manager.deps.Repo.Answer(ctx, task.ID, nil, summary, manager.now())
-		if err != nil {
-			return studio.Task{}, nil, err
+	if task.Status != studio.TaskNeedsYou || !answers {
+		if !manager.push(worker, prompt) {
+			return studio.Task{}, nil, studio.ErrWorkerEnded
 		}
-		task = answered
+		return task, worker, nil
 	}
-	return task, worker, nil
+	answered, err := manager.answerThenPush(worker, prompt, func() (studio.Task, error) {
+		return manager.deps.Repo.Answer(ctx, task.ID, nil, summary, manager.now())
+	})
+	if err != nil {
+		return studio.Task{}, nil, err
+	}
+	return answered, worker, nil
+}
+
+// answerThenPush clears the question of a worker's task with answer and queues prompt for the worker as one step: under
+// the manager lock the worker cannot end or start its next turn in between, so it reads the task running when the
+// prompt arrives, and a failed write sends it nothing. studio.ErrWorkerEnded for a worker that has ended.
+func (manager *Manager) answerThenPush(worker *live, prompt string, answer func() (studio.Task, error)) (studio.Task, error) {
+	manager.mutex.Lock()
+	defer manager.mutex.Unlock()
+	if worker.ended {
+		return studio.Task{}, studio.ErrWorkerEnded
+	}
+	task, err := answer()
+	if err != nil {
+		return studio.Task{}, err
+	}
+	worker.queue = append(worker.queue, prompt)
+	manager.startPumpLocked(worker)
+	return task, nil
 }
 
 func (manager *Manager) workerClosed(session *live) string {

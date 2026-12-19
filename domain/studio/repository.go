@@ -120,6 +120,14 @@ type Repository interface {
 	AppendMessage(ctx context.Context, message Message) (Message, error)
 	// Messages are the newest lines of a studio's PM chat before beforeID (0 for the newest), oldest first, at most limit.
 	Messages(ctx context.Context, studioID, beforeID int64, limit int) ([]Message, error)
+	// QueuePM stores a prompt that waits for the PM of a studio and returns it with its id.
+	QueuePM(ctx context.Context, item PMItem) (PMItem, error)
+	// PMQueue are the prompts that wait for the PMs, by studio and in order.
+	PMQueue(ctx context.Context) ([]PMItem, error)
+	// DropPM forgets a prompt the PM has handled; an unknown id is not an error.
+	DropPM(ctx context.Context, id int64) error
+	// PMWaiting is how many prompts wait for the PM of each studio that has any.
+	PMWaiting(ctx context.Context) (map[int64]int, error)
 	// OwnerMessages are the owner's messages of a studio's PM chat among ids, oldest first; other ids are left out.
 	OwnerMessages(ctx context.Context, studioID int64, ids []int64) ([]Message, error)
 	// AppendLogs stores lines of workers and sub-workers in one transaction, leaving out blank ones, and keeps the

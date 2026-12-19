@@ -52,6 +52,7 @@ type Studio struct {
 	Status     string  `json:"status"`
 	State      string  `json:"state"`
 	PMStatus   string  `json:"pm_status"`
+	PMWaiting  int     `json:"pm_waiting"`
 	Running    int     `json:"running_sessions"`
 	NeedsYou   int     `json:"needs_you"`
 	CreatedAt  string  `json:"created_at"`
@@ -542,7 +543,7 @@ func describe(err error, failedMessage string) error {
 func newStudio(summary query.Summary) Studio {
 	return Studio{
 		ID: summary.ID, Name: summary.Name, Purpose: summary.Purpose, ProviderID: summary.ProviderID, ProjectIDs: nonNilIDs(summary.ProjectIDs),
-		PMModel: summary.WindowModel, PMEffort: summary.WindowEffort, Status: string(summary.Status), State: string(summary.State), PMStatus: string(summary.PMStatus),
+		PMModel: summary.WindowModel, PMEffort: summary.WindowEffort, Status: string(summary.Status), State: string(summary.State), PMStatus: string(summary.PMStatus), PMWaiting: summary.PMWaiting,
 		Running: summary.Running, NeedsYou: summary.NeedsYou, CreatedAt: rfc3339(summary.CreatedAt),
 	}
 }

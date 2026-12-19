@@ -557,6 +557,77 @@ func (repository *StudioRepository) Messages(ctx context.Context, studioID, befo
 	return messages, nil
 }
 
+type studioPMItemRow struct {
+	ID           int64
+	StudioID     int64
+	Body         string
+	DoneTask     *int64
+	ReminderTask *int64
+	CreatedAt    models.Time
+}
+
+func zeroIfNil(value *int64) int64 {
+	if value == nil {
+		return 0
+	}
+	return *value
+}
+
+func nilIfZero(value int64) *int64 {
+	if value == 0 {
+		return nil
+	}
+	return &value
+}
+
+// QueuePM implements studio.Repository.
+func (repository *StudioRepository) QueuePM(ctx context.Context, item studio.PMItem) (studio.PMItem, error) {
+	var id int64
+	if err := repository.db.WithContext(ctx).Raw(`INSERT INTO studio_pm_queue (studio_id, body, done_task, reminder_task, created_at) VALUES (?, ?, ?, ?, ?) RETURNING id`,
+		item.StudioID, item.Body, nilIfZero(item.DoneTask), nilIfZero(item.ReminderTask), stamp(item.CreatedAt)).Scan(&id).Error; err != nil {
+		return studio.PMItem{}, fmt.Errorf("queue a prompt for the PM of studio %d: %w", item.StudioID, err)
+	}
+	item.ID = id
+	return item, nil
+}
+
+// PMQueue implements studio.Repository.
+func (repository *StudioRepository) PMQueue(ctx context.Context) ([]studio.PMItem, error) {
+	var rows []studioPMItemRow
+	if err := repository.db.WithContext(ctx).Raw(`SELECT id, studio_id, body, done_task, reminder_task, created_at FROM studio_pm_queue ORDER BY studio_id, id`).Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("read the prompts that wait for the PMs: %w", err)
+	}
+	items := make([]studio.PMItem, 0, len(rows))
+	for _, row := range rows {
+		items = append(items, studio.PMItem{ID: row.ID, StudioID: row.StudioID, Body: row.Body, DoneTask: zeroIfNil(row.DoneTask), ReminderTask: zeroIfNil(row.ReminderTask), CreatedAt: row.CreatedAt.Time})
+	}
+	return items, nil
+}
+
+// DropPM implements studio.Repository.
+func (repository *StudioRepository) DropPM(ctx context.Context, id int64) error {
+	if err := repository.db.WithContext(ctx).Exec(`DELETE FROM studio_pm_queue WHERE id = ?`, id).Error; err != nil {
+		return fmt.Errorf("forget the PM prompt %d: %w", id, err)
+	}
+	return nil
+}
+
+// PMWaiting implements studio.Repository.
+func (repository *StudioRepository) PMWaiting(ctx context.Context) (map[int64]int, error) {
+	var rows []struct {
+		StudioID int64
+		Count    int
+	}
+	if err := repository.db.WithContext(ctx).Raw(`SELECT studio_id, COUNT(*) AS count FROM studio_pm_queue GROUP BY studio_id`).Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("count the prompts that wait for the PMs: %w", err)
+	}
+	waiting := make(map[int64]int, len(rows))
+	for _, row := range rows {
+		waiting[row.StudioID] = row.Count
+	}
+	return waiting, nil
+}
+
 // OwnerMessages implements studio.Repository.
 func (repository *StudioRepository) OwnerMessages(ctx context.Context, studioID int64, ids []int64) ([]studio.Message, error) {
 	if len(ids) == 0 {
@@ -604,26 +675,21 @@ func (repository *StudioRepository) AppendLogs(ctx context.Context, entries []st
 		var tasks []int64
 		for index := range kept {
 			entry := &kept[index]
-			result := tx.Exec(`INSERT INTO studio_logs (session_id, task_id, kind, body, created_at)
-				SELECT id, task_id, ?, ?, ? FROM studio_sessions WHERE id = ? AND task_id IS NOT NULL`,
-				string(entry.Kind), entry.Body, stamp(entry.CreatedAt), entry.SessionID)
-			if result.Error != nil {
-				return fmt.Errorf("store a studio log line: %w", result.Error)
+			var inserted []struct {
+				ID     int64
+				TaskID int64
 			}
-			if result.RowsAffected != 1 {
+			if err := tx.Raw(`INSERT INTO studio_logs (session_id, task_id, kind, body, created_at)
+				SELECT id, task_id, ?, ?, ? FROM studio_sessions WHERE id = ? AND task_id IS NOT NULL RETURNING id, task_id`,
+				string(entry.Kind), entry.Body, stamp(entry.CreatedAt), entry.SessionID).Scan(&inserted).Error; err != nil {
+				return fmt.Errorf("store a studio log line: %w", err)
+			}
+			if len(inserted) != 1 {
 				return fmt.Errorf("store a studio log line of session %d: %w", entry.SessionID, studio.ErrNotFound)
 			}
-			id, err := lastInsertID(tx)
-			if err != nil {
-				return err
-			}
-			entry.ID = id
-			var taskID int64
-			if err := tx.Raw(`SELECT task_id FROM studio_logs WHERE id = ?`, id).Scan(&taskID).Error; err != nil {
-				return fmt.Errorf("read the task of a studio log line: %w", err)
-			}
-			if !slices.Contains(tasks, taskID) {
-				tasks = append(tasks, taskID)
+			entry.ID = inserted[0].ID
+			if !slices.Contains(tasks, inserted[0].TaskID) {
+				tasks = append(tasks, inserted[0].TaskID)
 			}
 		}
 		for _, taskID := range tasks {

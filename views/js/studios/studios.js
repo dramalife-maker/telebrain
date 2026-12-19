@@ -283,6 +283,7 @@ function studioPmStateText(row) {
   if (row.pm_status === 'running') return 'PM 正在回覆';
   if (row.pm_status === 'idle') return 'PM 待命';
   if (row.pm_status === 'blocked') return 'PM 卡住了';
+  if (!row.pm_status && row.pm_waiting > 0 && row.status !== 'paused') return `PM 開不起來，${row.pm_waiting} 則訊息排著，會再試`;
   if (!row.pm_status) return 'PM 還沒開（傳訊息就會開）';
   return `PM ${row.pm_status}`;
 }

@@ -27,10 +27,12 @@ func (manager *Manager) Answer(ctx context.Context, taskID int64, choice int) (s
 	}
 	label := task.Options[choice].Label
 	worker := manager.workerOf(taskID)
-	if worker == nil || !manager.push(worker, studio.AnswerPrompt(label)) {
+	if worker == nil {
 		return studio.Task{}, studio.ErrWorkerEnded
 	}
-	answered, err := manager.deps.Repo.Answer(ctx, taskID, &choice, oneLine("擁有者選了「"+label+"」", studio.MaxSummaryChars), manager.now())
+	answered, err := manager.answerThenPush(worker, studio.AnswerPrompt(label), func() (studio.Task, error) {
+		return manager.deps.Repo.Answer(ctx, taskID, &choice, oneLine("擁有者選了「"+label+"」", studio.MaxSummaryChars), manager.now())
+	})
 	if err != nil {
 		return studio.Task{}, err
 	}

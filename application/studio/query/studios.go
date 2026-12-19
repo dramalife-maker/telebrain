@@ -16,6 +16,8 @@ type Summary struct {
 	PMStatus studio.SessionStatus
 	Running  int
 	NeedsYou int
+	// PMWaiting is how many prompts wait for the PM; with no running PM and an active studio, the PM could not open.
+	PMWaiting int
 }
 
 // ListStudios lists the studios.
@@ -40,9 +42,15 @@ func (query *ListStudios) Handle(ctx context.Context) ([]Summary, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list open studio tasks: %w", err)
 	}
+	waiting, err := query.repo.PMWaiting(ctx)
+	if err != nil {
+		return nil, err
+	}
 	summaries := make([]Summary, 0, len(studios))
 	for _, row := range studios {
-		summaries = append(summaries, summarize(row, running, open))
+		summary := summarize(row, running, open)
+		summary.PMWaiting = waiting[row.ID]
+		summaries = append(summaries, summary)
 	}
 	return summaries, nil
 }
@@ -97,5 +105,11 @@ func (query *GetStudio) Handle(ctx context.Context, id int64) (Summary, error) {
 	if err != nil {
 		return Summary{}, fmt.Errorf("list the tasks of studio %d: %w", id, err)
 	}
-	return summarize(row, running, tasks), nil
+	waiting, err := query.repo.PMWaiting(ctx)
+	if err != nil {
+		return Summary{}, err
+	}
+	summary := summarize(row, running, tasks)
+	summary.PMWaiting = waiting[id]
+	return summary, nil
 }

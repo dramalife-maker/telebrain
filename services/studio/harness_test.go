@@ -318,6 +318,19 @@ type harness struct {
 	dataDir  string
 	projects *fakeProjects
 	notices  *studioservice.Notices
+	// build makes a manager on the same database and fakes; stop stops the started one.
+	build func() *studioservice.Manager
+	stop  func()
+}
+
+// restart stops the running manager and starts a new one on the same database, as a restart of telebrain does.
+func (h *harness) restart() {
+	h.t.Helper()
+	if h.stop != nil {
+		h.stop()
+	}
+	h.manager = h.build()
+	h.stop = h.manager.Start(h.ctx)
 }
 
 type harnessOptions struct {
@@ -353,19 +366,27 @@ func newHarness(t *testing.T, options ...func(*harnessOptions)) *harness {
 	if settings.repo != nil {
 		managerRepo = settings.repo(harness.repo)
 	}
-	harness.manager = studioservice.NewManager(studioservice.Dependencies{
-		Repo: managerRepo, Providers: fakeProviders{backend: harness.backend}, Runs: harness.runs, Files: agenthome.Files{}, Models: fakeModels{}, Now: harness.clock.Now,
-	}, studioservice.Options{
-		DataDir: harness.dataDir,
-		Rules: func(folder string, projectIDs []int64) scheduler.RunRules {
-			return brain.NewHomeGate(folder, projectIDs, harness.projects, nil)
-		},
-		MCPServer: agent.MCPServer{Name: mcp.ServerName, URL: "http://127.0.0.1:1/mcp"},
-		Notifier:  harness.notifier,
-		Limits:    settings.limits,
+	harness.build = func() *studioservice.Manager {
+		return studioservice.NewManager(studioservice.Dependencies{
+			Repo: managerRepo, Providers: fakeProviders{backend: harness.backend}, Runs: harness.runs, Files: agenthome.Files{}, Models: fakeModels{}, Now: harness.clock.Now,
+		}, studioservice.Options{
+			DataDir: harness.dataDir,
+			Rules: func(folder string, projectIDs []int64) scheduler.RunRules {
+				return brain.NewHomeGate(folder, projectIDs, harness.projects, nil)
+			},
+			MCPServer: agent.MCPServer{Name: mcp.ServerName, URL: "http://127.0.0.1:1/mcp"},
+			Notifier:  harness.notifier,
+			Limits:    settings.limits,
+		})
+	}
+	harness.manager = harness.build()
+	t.Cleanup(func() {
+		if harness.stop != nil {
+			harness.stop()
+		}
 	})
 	if !settings.unstarted {
-		t.Cleanup(harness.manager.Start(ctx))
+		harness.stop = harness.manager.Start(ctx)
 	}
 	return harness
 }

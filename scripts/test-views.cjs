@@ -8003,6 +8003,20 @@ async function check(name, body) {
 
     // spectra-scenario: studios / Pausing a studio keeps what waits
     // spectra-scenario: studios / Resuming a studio continues in order
+    // spectra-scenario: studios / PM that cannot open keeps what waits
+    await check('studios tool: the head says the PM could not open and how many messages wait', async () => {
+      const server = studiosServer({ studios: [studioRow(1, '整理', { pm_status: '', pm_waiting: 2 }), studioRow(2, '研究', { pm_status: '', pm_waiting: 3, status: 'paused' })] });
+      const { context, page, errors } = await fixture(browser);
+      await server.routes(context);
+      await page.goto('http://telebrain.test/?view=studios&section=W-1');
+      await page.locator('#studio-pm-line').filter({ hasText: 'PM 開不起來，2 則訊息排著，會再試' }).waitFor();
+      await page.goto('http://telebrain.test/?view=studios&section=W-2');
+      await page.locator('#studio-title').filter({ hasText: '研究' }).waitFor();
+      assert.equal((await page.locator('#studio-pm-line').textContent()).includes('PM 開不起來'), false, 'a paused studio is not reported as failing');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
     await check('studios tool: the … menu pauses and resumes a studio, shows 已暫停, keeps the input usable and works from the keyboard', async () => {
       const server = studiosServer({ studios: [studioRow(1, '整理'), studioRow(2, '研究', { status: 'paused' })] });
       const { context, page, errors } = await fixture(browser);

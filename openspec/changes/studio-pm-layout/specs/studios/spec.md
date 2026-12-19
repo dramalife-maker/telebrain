@@ -213,7 +213,7 @@ When telebrain starts, before it accepts a message or answer, every studio sessi
 
 ### Requirement: Owner talks to the studio PM
 
-`POST /api/studios/{id}/messages` SHALL store an owner message of 1 to 4000 characters in the studio's PM conversation and send it to the PM as its own words after a line with its message number (`[擁有者訊息 #<n>]`), outside any untrusted block. When the studio has no running PM, one SHALL open first. The PM SHALL process one turn at a time; messages, worker events and notices that arrive during a turn SHALL wait in order. Text the PM writes in a turn SHALL NOT be shown; only `studio_say` SHALL add a PM message, with a body of 1 to 4000 characters and 0 to 5 task ids of the same studio shown as cards. Go SHALL add `system` lines for restarts and deletions. `GET /api/studios/{id}/messages` SHALL return the conversation in order, 50 at a time.
+`POST /api/studios/{id}/messages` SHALL store an owner message of 1 to 4000 characters in the studio's PM conversation and send it to the PM as its own words after a line with its message number (`[擁有者訊息 #<n>]`), outside any untrusted block. When the studio has no running PM, one SHALL open first. The PM SHALL process one turn at a time; messages, worker events and notices that arrive during a turn SHALL wait in order. What waits for the PM SHALL be stored in the database and removed once the PM has handled it, so a restart loses none of it; an item whose turn a restart or a PM restart cut SHALL be given again. When a PM cannot open, what waits SHALL stay queued, the conversation SHALL get one system line `PM 開不起來：…` until a PM opens again, the studio SHALL show `PM 開不起來` with the number of waiting items, and the PM SHALL be tried again on the next check five minutes later or at once when the owner sends a message. Text the PM writes in a turn SHALL NOT be shown; only `studio_say` SHALL add a PM message, with a body of 1 to 4000 characters and 0 to 5 task ids of the same studio shown as cards. Go SHALL add `system` lines for restarts and deletions. `GET /api/studios/{id}/messages` SHALL return the conversation in order, 50 at a time.
 
 #### Scenario: First message opens the PM
 
@@ -227,6 +227,13 @@ When telebrain starts, before it accepts a message or answer, every studio sessi
 - **GIVEN** the PM of `W-1` is in a turn
 - **WHEN** the owner sends a message
 - **THEN** the message is stored at once and reaches the PM when its turn ends
+
+#### Scenario: PM that cannot open keeps what waits
+
+- **GIVEN** the AI Provider of `W-1` cannot open a session and a worker's done event waits for the PM
+- **WHEN** the owner sends `還在嗎` and the provider works again
+- **THEN** the conversation has one line `PM 開不起來` and the studio shows the waiting items
+- **AND** the next PM receives the done event and then `還在嗎`
 
 #### Scenario: PM text outside studio_say is hidden
 
@@ -350,7 +357,7 @@ The system SHALL write a `started` event when a worker turn starts and a `done` 
 
 ### Requirement: Worker asks the owner
 
-`studio_ask` SHALL take a question of 1 to 120 characters and 2 to 4 options, each with a label of 1 to 30 characters and a description of 0 to 80 characters, and SHALL fail while the task already has an unanswered question or after the worker wrote its `done` event. While the task has an unanswered question, `studio_event` with kind `done` SHALL fail. Answering SHALL fail with 409 when the task's worker has ended, and the task SHALL keep its question. It SHALL set the task to `needs_you`, start counting the wait, write an `asked` event and queue the question for the PM inside an untrusted block. The option buttons SHALL be shown under the card of that task in the newest PM message that carries it, with the first option filled, and on the task page; their content SHALL come from the task. `POST /api/studio-tasks/{id}/answer` with an option number SHALL fail with 409 when the task has no open question. On success it SHALL record the answer and the wait, clear the question, set the task to `running`, write an `answered` event, add an owner message with the option label to the PM conversation, send the worker `擁有者選了「<label>」` as its next prompt and tell the PM.
+`studio_ask` SHALL take a question of 1 to 120 characters and 2 to 4 options, each with a label of 1 to 30 characters and a description of 0 to 80 characters, and SHALL fail while the task already has an unanswered question or after the worker wrote its `done` event. While the task has an unanswered question, `studio_event` with kind `done` SHALL fail. Answering SHALL fail with 409 when the task's worker has ended, and the task SHALL keep its question. Clearing the question and queueing the answer for the worker SHALL be one step: a worker that ends meanwhile gets nothing written, and an answer that cannot be stored sends the worker nothing. It SHALL set the task to `needs_you`, start counting the wait, write an `asked` event and queue the question for the PM inside an untrusted block. The option buttons SHALL be shown under the card of that task in the newest PM message that carries it, with the first option filled, and on the task page; their content SHALL come from the task. `POST /api/studio-tasks/{id}/answer` with an option number SHALL fail with 409 when the task has no open question. On success it SHALL record the answer and the wait, clear the question, set the task to `running`, write an `answered` event, add an owner message with the option label to the PM conversation, send the worker `擁有者選了「<label>」` as its next prompt and tell the PM.
 
 #### Scenario: Question shows as buttons under the task card
 
@@ -470,6 +477,12 @@ The text and tool calls of every worker and sub-worker turn SHALL be stored as o
 - **GIVEN** studio `W-1` is paused
 - **WHEN** the owner sends two messages
 - **THEN** both messages are stored and the PM receives neither
+
+#### Scenario: Paused queue survives a restart
+
+- **GIVEN** studio `W-1` is paused, the owner sent a message and a worker pushed a progress event
+- **WHEN** telebrain restarts and the owner resumes the studio
+- **THEN** the PM receives the message and then the event
 
 #### Scenario: Paused studio starts no task
 

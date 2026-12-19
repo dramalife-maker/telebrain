@@ -121,6 +121,17 @@ func CleanQuotedOwner(ids []int64) ([]int64, error) {
 	return cleaned, nil
 }
 
+// PMItem is a prompt that waits for the PM of a studio, kept so a restart loses none. DoneTask marks the end of a
+// task's worker and ReminderTask the reminder for a task's report; 0 for neither.
+type PMItem struct {
+	ID           int64
+	StudioID     int64
+	Body         string
+	DoneTask     int64
+	ReminderTask int64
+	CreatedAt    time.Time
+}
+
 // LogKind is what a line of the worker log is.
 type LogKind string
 

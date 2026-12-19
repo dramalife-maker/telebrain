@@ -177,11 +177,24 @@ func (manager *Manager) Start(parent context.Context) (stop func()) {
 	if err != nil {
 		slog.WarnContext(ctx, "could not read which studios are paused", "error", err)
 	}
+	waiting, err := manager.deps.Repo.PMQueue(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "could not read the prompts that wait for the studio PMs", "error", err)
+	}
 	manager.mutex.Lock()
 	for _, config := range studios {
 		manager.runOf(config.ID).paused = config.Status == studio.StatusPaused
 	}
+	for _, stored := range waiting {
+		run := manager.runOf(stored.StudioID)
+		run.queue = append(run.queue, item{id: stored.ID, text: stored.Body, doneTask: stored.DoneTask, reminderTask: stored.ReminderTask})
+	}
 	manager.accepting = true
+	for _, run := range manager.studios {
+		if len(run.queue) > 0 {
+			manager.pumpLocked(run)
+		}
+	}
 	manager.mutex.Unlock()
 	manager.startQueuedStudios(ctx)
 	looping := make(chan struct{})

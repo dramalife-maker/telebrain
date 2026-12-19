@@ -13,10 +13,11 @@ type Migrate1798200000 struct {
 
 // GetDescription of Migrate
 func (*Migrate1798200000) GetDescription() string {
-	return "新增 studio_tasks、studio_messages、studio_logs，studio_sessions 加 task_id，重建 studio_events：工作室改成常駐 PM 與任務"
+	return "新增 studio_tasks、studio_messages、studio_logs、studio_pm_queue，studio_sessions 加 task_id，重建 studio_events：工作室改成常駐 PM 與任務"
 }
 
-// studioTaskTables are the tasks of the studios and the conversation of each studio with its PM. A task holds a question exactly while it waits for the owner, and has ended exactly when ended_at is set;
+// studioTaskTables are the tasks of the studios, the conversation of each studio with its PM and the prompts that wait
+// for each PM. done_task and reminder_task have no foreign key: a prompt about a deleted task is still delivered. A task holds a question exactly while it waits for the owner, and has ended exactly when ended_at is set;
 // started_at is set once it leaves the queue. result_event_id has no foreign key: the event goes with the task.
 const studioTaskTables = `
 CREATE TABLE IF NOT EXISTS studio_tasks (
@@ -58,6 +59,15 @@ CREATE TABLE IF NOT EXISTS studio_messages (
 );
 CREATE INDEX IF NOT EXISTS idx_studio_messages_studio ON studio_messages (studio_id, id);
 CREATE INDEX IF NOT EXISTS idx_studio_messages_created_at ON studio_messages (created_at);
+CREATE TABLE IF NOT EXISTS studio_pm_queue (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  studio_id     INTEGER NOT NULL REFERENCES studios(id) ON DELETE CASCADE,
+  body          TEXT NOT NULL CHECK (length(body) >= 1),
+  done_task     INTEGER CHECK (done_task IS NULL OR done_task > 0),
+  reminder_task INTEGER CHECK (reminder_task IS NULL OR reminder_task > 0),
+  created_at    TEXT NOT NULL CHECK (created_at GLOB ` + instantFormat + `)
+);
+CREATE INDEX IF NOT EXISTS idx_studio_pm_queue_studio ON studio_pm_queue (studio_id, id);
 `
 
 // studioSessionsTable is studio_sessions with the task of a worker or sub-worker; the task belongs to the same studio.

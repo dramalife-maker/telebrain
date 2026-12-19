@@ -17,6 +17,7 @@
 - [x] 2.4 [after: 2.2] 落實「Worker asks the owner」：`studio_ask`、回答 API、對話訊息、通知 PM。驗證：已有問題時再問被拒、沒有問題時回答 409、回答後任務回到 running 的測試。
 - [x] 2.8 [after: 2.7] 落實「Worker asks the PM a fact」與 `studio_task_send` 的擁有者原話：PM 的話不算擁有者的決定，附上問題之後的擁有者訊息才算回答（擁有者 2026-12-19 決定照 Claude Duet 的協調者）。驗證：PM 自己的話不清問題、附舊訊息不清問題、附別人的訊息被拒、附問題之後的訊息才清問題的測試。
 - [x] 2.9 [after: 2.8] PR #21 審查修正：啟動中的 session 可停、PM 佇列不丟、子 worker 逾時、送話先確認 worker、資料庫批次與上限與複合外鍵、標題在區塊外淨化。驗證：見 PR 說明列的測試。
+- [x] 2.10 [after: 2.9] PR #21 複審修正：PM 佇列存進資料庫（暫停中重啟也不丟）、PM 開不起來時佇列留著並稍後重試與標示、回答與送給 worker 一步完成、重試等待可打斷、新增工作室鈕無框。驗證：見 PR 說明列的測試。
 - [x] 3.6 [after: 2.9] 落實「Pausing a studio」：API、服務、畫面。驗證：暫停時訊息不叫醒 PM、不開任務、重啟後仍暫停、繼續後依序處理的測試；controller 與路由測試；畫面測試。
 - [x] 2.7 [after: 2.4] 落實「Owner talks to a worker from the task page」：任務頁訊息 API、送給 worker、通知 PM、需要你時算回答。驗證：排隊中與已結束回 409、worker 忙時排隊、PM 收到一則通知、問題清掉的測試。
 - [x] 2.5 [after: 2.3] 落實「PM reports each task to the coordinator」與「Task that ends without a report」。驗證：worker 還在跑時回報被拒、回報後 PM 仍在、提醒一次後標失敗的測試。

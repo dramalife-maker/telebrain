@@ -17,10 +17,14 @@ import (
 // item is one prompt waiting for the PM of a studio. doneTask marks the end of a task's worker and reminderTask the
 // reminder for a task's report; renew marks the notes prompt before the PM is replaced.
 type item struct {
+	// id is the stored row of the item, 0 for one that is not stored, such as a renewal.
+	id           int64
 	text         string
 	doneTask     int64
 	reminderTask int64
 	renew        bool
+	// owner marks a message of the owner, which tries a PM that could not open again at once.
+	owner bool
 }
 
 // awaitState is how far a task whose worker ended is from its report.
@@ -43,6 +47,10 @@ type studioRun struct {
 	lastInput int64
 	// paused keeps the queue waiting and the PM asleep until the owner resumes the studio.
 	paused bool
+	// openFailedAt is when a PM last could not open while items waited, zero once the owner writes or a PM opens;
+	// openFailing is set from a PM that could not open until one opens, so the owner is told once.
+	openFailedAt time.Time
+	openFailing  bool
 }
 
 // runOf is the run of a studio; the caller holds the mutex.
@@ -81,22 +89,59 @@ func (manager *Manager) OwnerMessage(ctx context.Context, studioID int64, body s
 	if err != nil {
 		return studio.Message{}, err
 	}
-	manager.enqueue(studioID, item{text: studio.OwnerMessagePrompt(stored)})
+	manager.enqueue(studioID, item{text: studio.OwnerMessagePrompt(stored), owner: true})
 	return stored, nil
 }
 
-// enqueue queues a prompt for the PM of a studio and runs the queue when it is not running.
+// persist stores an item for the PM of a studio, so a restart keeps it; a renewal is not stored.
+func (manager *Manager) persist(studioID int64, next *item) {
+	if next.renew || next.id != 0 {
+		return
+	}
+	stored, err := manager.deps.Repo.QueuePM(manager.store(), studio.PMItem{
+		StudioID: studioID, Body: next.text, DoneTask: next.doneTask, ReminderTask: next.reminderTask, CreatedAt: manager.now(),
+	})
+	if err != nil {
+		slog.WarnContext(manager.work(), "could not keep a prompt for a studio PM", "studio", studioID, "error", err)
+		return
+	}
+	next.id = stored.ID
+}
+
+// handled forgets the stored row of an item the PM has handled.
+func (manager *Manager) handled(next item) {
+	if next.id == 0 {
+		return
+	}
+	if err := manager.deps.Repo.DropPM(manager.store(), next.id); err != nil {
+		slog.WarnContext(manager.work(), "could not forget a handled studio PM prompt", "item", next.id, "error", err)
+	}
+}
+
+// enqueue stores a prompt for the PM of a studio, queues it and runs the queue when it is not running. A message of the
+// owner tries a PM that could not open again at once.
 func (manager *Manager) enqueue(studioID int64, next item) {
+	manager.persist(studioID, &next)
 	manager.mutex.Lock()
 	run := manager.runOf(studioID)
 	run.queue = append(run.queue, next)
+	if next.owner {
+		run.openFailedAt = time.Time{}
+	}
 	manager.pumpLocked(run)
 	manager.mutex.Unlock()
 }
 
-// pumpLocked runs the queue of a studio when it is not running; the caller holds the mutex.
+// pmRetryAfter is how long a studio whose PM could not open waits before the next try, unless the owner writes.
+const pmRetryAfter = 5 * time.Minute
+
+// pumpLocked runs the queue of a studio when it is not running, is not paused and its PM may be tried; the caller holds
+// the mutex.
 func (manager *Manager) pumpLocked(run *studioRun) {
 	if run.pumping || run.paused || !manager.accepting {
+		return
+	}
+	if !run.openFailedAt.IsZero() && manager.now().Sub(run.openFailedAt) < pmRetryAfter {
 		return
 	}
 	run.pumping = true
@@ -145,16 +190,20 @@ func (manager *Manager) pumpPM(run *studioRun) {
 			}
 			if err != nil {
 				slog.WarnContext(manager.work(), "could not open a studio PM", "studio", run.id, "error", err)
-				manager.system(run.id, "PM 開不起來："+err.Error())
 				manager.mutex.Lock()
-				for _, dropped := range append([]item{next}, run.queue...) {
-					manager.keepAwaitingLocked(run, dropped)
-				}
-				run.queue = nil
+				first := !run.openFailing
+				run.queue = append([]item{next}, run.queue...)
+				run.openFailedAt, run.openFailing = manager.now(), true
 				run.pumping = false
 				manager.mutex.Unlock()
+				if first {
+					manager.system(run.id, "PM 開不起來："+err.Error()+"。訊息先排著，稍後會再試，你再傳訊息也會馬上再試。")
+				}
 				return
 			}
+			manager.mutex.Lock()
+			run.openFailedAt, run.openFailing = time.Time{}, false
+			manager.mutex.Unlock()
 			pm = opened
 		}
 		manager.pmTurn(run, pm, next)
@@ -168,16 +217,6 @@ func (manager *Manager) requeue(run *studioRun, next item) {
 	manager.mutex.Unlock()
 }
 
-// keepAwaitingLocked keeps the report a dropped item was about owed: the next PM turn reminds the PM of it. The caller
-// holds the mutex.
-func (manager *Manager) keepAwaitingLocked(run *studioRun, dropped item) {
-	for _, taskID := range []int64{dropped.doneTask, dropped.reminderTask} {
-		if taskID != 0 {
-			run.awaiting[taskID] = awaitDelivered
-		}
-	}
-}
-
 // pmTurn runs one turn of the PM with an item and does what follows it.
 func (manager *Manager) pmTurn(run *studioRun, pm *live, next item) {
 	prompt := next.text
@@ -189,6 +228,11 @@ func (manager *Manager) pmTurn(run *studioRun, pm *live, next item) {
 		pm.opening = ""
 	}
 	manager.mutex.Lock()
+	if run.paused {
+		run.queue = append([]item{next}, run.queue...)
+		manager.mutex.Unlock()
+		return
+	}
 	if next.doneTask != 0 {
 		run.awaiting[next.doneTask] = awaitDelivered
 	}
@@ -200,9 +244,12 @@ func (manager *Manager) pmTurn(run *studioRun, pm *live, next item) {
 	if manager.isEnded(pm) {
 		if err != nil && !next.renew {
 			manager.requeue(run, next)
+		} else {
+			manager.handled(next)
 		}
 		return
 	}
+	manager.handled(next)
 	if err != nil {
 		manager.conclude(pm, studio.SessionFailed, &studio.Event{Kind: studio.EventFailed, Summary: oneLine("PM 失敗："+err.Error(), studio.MaxSummaryChars)}, false)
 		return
@@ -262,9 +309,11 @@ func (manager *Manager) afterPMTurn(run *studioRun) {
 		}
 		switch pending[taskID] {
 		case awaitDelivered:
+			reminder := item{text: studio.ReminderPrompt(task), reminderTask: taskID}
+			manager.persist(run.id, &reminder)
 			manager.mutex.Lock()
 			run.awaiting[taskID] = awaitQueued
-			run.queue = append(run.queue, item{text: studio.ReminderPrompt(task), reminderTask: taskID})
+			run.queue = append(run.queue, reminder)
 			manager.mutex.Unlock()
 		case awaitReminded:
 			manager.forget(run, taskID)
@@ -318,7 +367,11 @@ func (manager *Manager) openPM(run *studioRun) (*live, error) {
 		if !errors.Is(err, studio.ErrPMRunning) || attempt >= pmRetries {
 			break
 		}
-		time.Sleep(pmRetryWait)
+		select {
+		case <-manager.work().Done():
+			return nil, ErrNotRunning
+		case <-time.After(pmRetryWait):
+		}
 	}
 	if err != nil {
 		return nil, err
@@ -353,7 +406,7 @@ func (manager *Manager) CheckRenewals() {
 	manager.mutex.Lock()
 	defer manager.mutex.Unlock()
 	for _, run := range manager.studios {
-		if manager.renewDue(run) {
+		if manager.renewDue(run) || len(run.queue) > 0 {
 			manager.pumpLocked(run)
 		}
 	}

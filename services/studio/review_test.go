@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"telebrain/database/repository"
 	studiodomain "telebrain/domain/studio"
 )
 
@@ -134,16 +136,49 @@ func Test_Tasks_SubWorkerOpeningWhenItsParentStops(t *testing.T) {
 	}
 }
 
+// countingRepo counts the PM sessions the database refused to open because another PM still runs, and fails answers
+// while failAnswer is set.
+type countingRepo struct {
+	studiodomain.Repository
+	pmRunning  atomic.Int64
+	failAnswer atomic.Bool
+}
+
+func (repo *countingRepo) OpenSession(ctx context.Context, draft studiodomain.NewSession, now time.Time) (studiodomain.Session, error) {
+	row, err := repo.Repository.OpenSession(ctx, draft, now)
+	if errors.Is(err, studiodomain.ErrPMRunning) {
+		repo.pmRunning.Add(1)
+	}
+	return row, err
+}
+
+func (repo *countingRepo) Answer(ctx context.Context, taskID int64, choice *int, summary string, now time.Time) (studiodomain.Task, error) {
+	if repo.failAnswer.Load() {
+		return studiodomain.Task{}, errors.New("database is locked")
+	}
+	return repo.Repository.Answer(ctx, taskID, choice, summary, now)
+}
+
+func withCountingRepo(counting **countingRepo) func(*harnessOptions) {
+	return func(options *harnessOptions) {
+		options.repo = func(repo *repository.StudioRepository) studiodomain.Repository {
+			*counting = &countingRepo{Repository: repo}
+			return *counting
+		}
+	}
+}
+
 // Feature: 重開 PM
 //
-//	Scenario: PM 回合中被重開，進行中的那則訊息交給新的 PM；之後的訊息也到新的 PM
-//	  Given 第一個 PM 收到「第一句」後一直不結束回合
-//	  When 擁有者重開 PM，再說「第二句」
+//	Scenario: PM 回合中被重開，舊 PM 還在結束時新 PM 先被資料庫拒絕、稍後重試成功；進行中的那則訊息交給新的 PM，之後的訊息也到新的 PM
+//	  Given 第一個 PM 收到「第一句」後一直不結束回合，它的 Cancel 卡住
+//	  When 擁有者重開 PM；等新 PM 至少被拒一次後放開 Cancel；再說「第二句」
 //	  Then 第一個 PM 已關閉；第二個 PM 收到「第一句」與「第二句」
 //
 // spectra-scenario: studios / Restart the PM
 func Test_PM_RestartMidTurnKeepsTheMessage(t *testing.T) {
-	h := newHarness(t)
+	var counting *countingRepo
+	h := newHarness(t, withCountingRepo(&counting))
 	h.useScripts(func(session *fakeSession, ctx context.Context, prompt string) error {
 		if strings.Contains(prompt, "第一句") && len(h.withRole(rolePM)) > 0 && h.withRole(rolePM)[0] == session {
 			return session.hold(ctx, nil)
@@ -154,29 +189,74 @@ func Test_PM_RestartMidTurnKeepsTheMessage(t *testing.T) {
 	h.say(created.ID, "第一句")
 	first := h.waitRole(rolePM, 1)
 	h.waitPrompt(first, "第一句")
+	release := make(chan struct{})
+	first.holdCancel = release
 
-	if restarted, err := h.manager.RestartPM(h.ctx, created.ID); !restarted || err != nil {
-		t.Fatal(restarted, err)
-	}
+	restarted := make(chan bool, 1)
+	go func() {
+		stopped, err := h.manager.RestartPM(h.ctx, created.ID)
+		restarted <- stopped && err == nil
+	}()
+	h.waitFor("the new PM to be refused while the old one ends", func() bool { return counting.pmRunning.Load() >= 1 })
+	close(release)
 	second := h.waitRole(rolePM, 2)
 	h.waitPrompt(second, "第一句")
 	h.say(created.ID, "第二句")
 	h.waitPrompt(second, "第二句")
 
-	if !first.closed.Load() || promptsWith(first, "第二句") != 0 {
+	if !<-restarted || !first.closed.Load() || promptsWith(first, "第二句") != 0 {
 		t.Errorf("first PM closed %v, prompts %q", first.closed.Load(), first.promptTexts())
+	}
+}
+
+// Feature: 回答與送給 worker
+//
+//	Scenario: 回答寫不進資料庫時 worker 什麼都沒收到，任務仍等擁有者；再回答一次成功後 worker 收到選項
+//	  Given 任務一的 worker 問了擁有者，資料庫暫時寫不進回答
+//	  When 擁有者回答，資料庫恢復後再回答
+//	  Then 第一次回答失敗、worker 沒有收到選項、任務仍是 needs_you；第二次成功、worker 收到「擁有者選了「要」」
+//
+// spectra-scenario: studios / Owner answers by a button
+func Test_Tasks_AnswerThatIsNotStoredSendsNothing(t *testing.T) {
+	var counting *countingRepo
+	h := newHarness(t, withCountingRepo(&counting))
+	h.useScripts(h.openTask(), func(session *fakeSession, _ context.Context, prompt string) error {
+		if strings.HasPrefix(prompt, "任務一") {
+			h.call(session, "studio_ask", `{"question":"要不要合併","options":[{"label":"要"},{"label":"不要"}]}`)
+		}
+		return nil
+	}, nil)
+	created := h.newStudio("整理")
+	h.say(created.ID, "開一件")
+	worker := h.waitWorker("任務一")
+	h.waitFor("the question", func() bool { return h.statusOf(1) == studiodomain.TaskNeedsYou })
+
+	counting.failAnswer.Store(true)
+	_, failed := h.manager.Answer(h.ctx, 1, 0)
+	prompts, status := len(worker.promptTexts()), h.statusOf(1)
+	counting.failAnswer.Store(false)
+	if _, err := h.manager.Answer(h.ctx, 1, 0); err != nil {
+		t.Fatal(err)
+	}
+	h.waitPrompt(worker, "擁有者選了「要」")
+
+	if failed == nil || prompts != 1 || status != studiodomain.TaskNeedsYou || promptsWith(worker, "擁有者選了") != 1 {
+		t.Errorf("failed answer %v, prompts then %d, status then %s, prompts now %q", failed, prompts, status, worker.promptTexts())
+	}
+	if created.ID == 0 {
+		t.Fatal("no studio")
 	}
 }
 
 // Feature: PM 開不起來
 //
-//	Scenario: worker 結束時 PM 開不起來，完成通知沒丟：下一個 PM 回合後提醒 PM 交回報
+//	Scenario: PM 開不起來時佇列留著，只寫一行系統訊息；擁有者再說話會馬上再試，tick 要等 5 分鐘才再試；Provider 恢復後 PM 依序收到 worker 的完成通知與擁有者的話
 //	  Given 任務一的 worker 在跑，PM 已重開而沒有 PM 在跑，AI Provider 開不了新的 session
-//	  When worker 交 done 並結束，之後 Provider 恢復，擁有者再說一句
-//	  Then 對話有「PM 開不起來」；新的 PM 在擁有者那句之後收到這件任務的回報提醒
+//	  When worker 交 done 並結束；擁有者說一句；Provider 恢復；tick；5 分鐘後再 tick
+//	  Then 對話只有一行「PM 開不起來」；第一次 tick 沒開 PM；5 分鐘後的 tick 開了 PM，它依序收到 done 通知與擁有者那句
 //
 // spectra-scenario: studios / Task that ends without a report
-func Test_PM_OpenFailureKeepsTheOwedReport(t *testing.T) {
+func Test_PM_OpenFailureKeepsTheQueue(t *testing.T) {
 	h := newHarness(t)
 	release := make(chan struct{})
 	h.useScripts(h.openTask(), func(session *fakeSession, ctx context.Context, prompt string) error {
@@ -195,23 +275,89 @@ func Test_PM_OpenFailureKeepsTheOwedReport(t *testing.T) {
 		t.Fatal(restarted, err)
 	}
 	h.backend.setOpenErr(errors.New("provider down"))
-
-	close(release)
-	h.waitFor("the system line", func() bool {
+	systemLines := func() int {
+		count := 0
 		for _, message := range h.messages(created.ID) {
 			if message.Role == studiodomain.MessageSystem && strings.Contains(message.Body, "PM 開不起來") {
+				count++
+			}
+		}
+		return count
+	}
+
+	close(release)
+	h.waitFor("the system line", func() bool { return systemLines() == 1 })
+	opens := h.backend.opens.Load()
+	h.say(created.ID, "還在嗎")
+	h.waitFor("the owner's message to try again", func() bool { return h.backend.opens.Load() > opens })
+	h.backend.setOpenErr(nil)
+	h.manager.CheckRenewals()
+	early := len(h.withRole(rolePM))
+	h.waitFor("a tick after the wait to open the PM", func() bool {
+		h.clock.Advance(6 * time.Minute)
+		h.manager.CheckRenewals()
+		return len(h.withRole(rolePM)) >= 2
+	})
+
+	pm := h.waitRole(rolePM, 2)
+	h.waitPrompt(pm, "還在嗎")
+	prompts := pm.promptTexts()
+	if early != 1 || systemLines() != 1 || len(prompts) < 2 || !strings.Contains(prompts[0], "worker 已結束") || !strings.Contains(prompts[1], "還在嗎") {
+		t.Errorf("PMs before the wait %d, system lines %d, prompts %q", early, systemLines(), prompts)
+	}
+}
+
+// Feature: 暫停工作室
+//
+//	Scenario: 暫停中擁有者的話與 worker 的事件存進資料庫；telebrain 重啟後再繼續，PM 依序收到它們
+//	  Given 任務一的 worker 在跑，擁有者暫停工作室
+//	  When 擁有者說一句、worker 推一個進度，然後 telebrain 重啟，擁有者按繼續
+//	  Then 重啟後繼續前沒開新的 session；繼續後新的 PM 依序收到擁有者那句與 worker 的進度
+//
+// spectra-scenario: studios / Pausing a studio keeps what waits
+// spectra-scenario: studios / Resuming a studio continues in order
+func Test_Studio_PausedQueueSurvivesARestart(t *testing.T) {
+	h := newHarness(t)
+	release := make(chan struct{})
+	h.useScripts(h.openTask(), func(session *fakeSession, ctx context.Context, prompt string) error {
+		if strings.HasPrefix(prompt, "任務一") {
+			if err := session.hold(ctx, release); err != nil {
+				return err
+			}
+			h.call(session, "studio_event", `{"kind":"progress","summary":"讀完一半"}`)
+			return session.hold(ctx, nil)
+		}
+		return nil
+	}, nil)
+	created := h.newStudio("整理")
+	h.say(created.ID, "開一件")
+	h.waitWorker("任務一")
+	if _, err := h.manager.SetPaused(h.ctx, created.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	h.say(created.ID, "暫停時說的")
+	close(release)
+	h.waitFor("the progress event", func() bool {
+		for _, event := range h.taskEvents(1) {
+			if event.Summary == "讀完一半" {
 				return true
 			}
 		}
 		return false
 	})
-	h.backend.setOpenErr(nil)
-	h.say(created.ID, "再一句")
 
-	pm := h.waitRole(rolePM, 2)
-	reminder := h.waitPrompt(pm, "[工作室提醒]")
-	if !strings.Contains(reminder, "#1") {
-		t.Errorf("reminder %q", reminder)
+	h.restart()
+	opened := h.backend.count()
+	if _, err := h.manager.SetPaused(h.ctx, created.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	h.waitFor("a new PM", func() bool { return len(h.withRole(rolePM)) == 2 })
+	pm := h.withRole(rolePM)[1]
+	h.waitPrompt(pm, "讀完一半")
+
+	prompts := strings.Join(pm.promptTexts(), "\n")
+	if h.backend.count() <= opened || !strings.Contains(prompts, "暫停時說的") || strings.Index(prompts, "暫停時說的") > strings.Index(prompts, "讀完一半") {
+		t.Errorf("opened before resuming %d, prompts %q", opened, pm.promptTexts())
 	}
 }
 
@@ -348,7 +494,7 @@ func Test_Studio_PausedStaysPausedAfterARestart(t *testing.T) {
 	if _, err := h.repo.SetStudioStatus(h.ctx, created.ID, studiodomain.StatusPaused, h.clock.Now()); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(h.manager.Start(h.ctx))
+	h.stop = h.manager.Start(h.ctx)
 
 	h.say(created.ID, "重啟後第一句")
 	opened := h.backend.count()
