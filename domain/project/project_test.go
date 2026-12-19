@@ -72,3 +72,19 @@ func Test_Errors(t *testing.T) {
 		}
 	}
 }
+
+// Feature: 可存取的專案
+//
+//	Scenario: 只有啟用且在清單 id 裡的專案算可存取，順序照原清單
+//	  Given 啟用與停用的專案
+//	  When 以一組 id 篩選
+//	  Then 回啟用且 id 在內的專案；沒有 id 回空
+func Test_Accessible(t *testing.T) {
+	listed := []project.Project{{ID: 3, Enabled: true}, {ID: 1, Enabled: true}, {ID: 2, Enabled: false}, {ID: 4, Enabled: true}}
+
+	got := project.Accessible(listed, []int64{1, 2, 3, 9})
+
+	if len(got) != 2 || got[0].ID != 3 || got[1].ID != 1 || len(project.Accessible(listed, nil)) != 0 {
+		t.Fatalf("accessible = %+v", got)
+	}
+}

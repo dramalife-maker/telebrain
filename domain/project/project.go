@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,6 +24,17 @@ type Project struct {
 	Writable    bool
 	Enabled     bool
 	Description string
+}
+
+// Accessible are the enabled projects of listed whose id is one of ids, in the order of listed.
+func Accessible(listed []Project, ids []int64) []Project {
+	var accessible []Project
+	for _, candidate := range listed {
+		if candidate.Enabled && slices.Contains(ids, candidate.ID) {
+			accessible = append(accessible, candidate)
+		}
+	}
+	return accessible
 }
 
 // Draft is what is written when a project is created or replaced.

@@ -15,6 +15,7 @@ import (
 
 	"telebrain/domain/agent"
 	"telebrain/domain/agenthome"
+	"telebrain/domain/project"
 	"telebrain/domain/studio"
 	"telebrain/services/mcp"
 	"telebrain/services/scheduler"
@@ -79,6 +80,11 @@ type Dependencies struct {
 	Now func() time.Time
 }
 
+// ProjectLister lists every project with its path and whether it is writable.
+type ProjectLister interface {
+	Handle(ctx context.Context) ([]project.Project, error)
+}
+
 // Options are what a started manager is configured with.
 type Options struct {
 	// DataDir is the folder that holds the database; the folders of the studios are in its studios folder.
@@ -86,6 +92,8 @@ type Options struct {
 	// Rules are the rules of a session whose working folder is folder and whose studio may use the projects, as a
 	// schedule has them.
 	Rules func(folder string, projectIDs []int64) scheduler.RunRules
+	// Projects lists the projects the sessions are told of; it must be the list Rules decide from. Nil lists none.
+	Projects ProjectLister
 	// MCPServer is the server the sessions call; each session connects with the token of its own run.
 	MCPServer agent.MCPServer
 	// Notifier tells the coordinator of the events that wait for it; nil tells nobody.
@@ -408,7 +416,54 @@ func (manager *Manager) UpdateStudio(ctx context.Context, id int64, edit studio.
 	if err := manager.checkEditable(ctx, cleaned.ProviderID, cleaned.WindowModel, cleaned.WindowEffort); err != nil {
 		return studio.Studio{}, err
 	}
-	return manager.deps.Repo.UpdateStudio(ctx, id, cleaned, manager.now())
+	current, err := manager.deps.Repo.Studio(ctx, id)
+	if err != nil {
+		return studio.Studio{}, err
+	}
+	updated, err := manager.deps.Repo.UpdateStudio(ctx, id, cleaned, manager.now())
+	if err != nil {
+		return studio.Studio{}, err
+	}
+	if !slices.Equal(current.ProjectIDs, updated.ProjectIDs) {
+		manager.tellProjects(updated)
+	}
+	return updated, nil
+}
+
+// tellProjects queues the new project list for the PM of the studio when one is open or opening.
+func (manager *Manager) tellProjects(config studio.Studio) {
+	ctx := manager.store()
+	running, err := manager.deps.Repo.RunningSessions(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "could not tell a studio PM of its projects", "studio", config.ID, "error", err)
+		return
+	}
+	if !slices.ContainsFunc(running, func(row studio.Session) bool { return row.StudioID == config.ID && row.Role == studio.RolePM }) {
+		return
+	}
+	folder, err := manager.folder(config.ID)
+	if err != nil {
+		slog.WarnContext(ctx, "could not tell a studio PM of its projects", "studio", config.ID, "error", err)
+		return
+	}
+	manager.enqueue(config.ID, item{text: studio.ProjectsNotice(manager.access(ctx, config, folder))})
+}
+
+// access is what a session of the studio with the working folder is told it may reach.
+func (manager *Manager) access(ctx context.Context, config studio.Studio, folder string) studio.Access {
+	access := studio.Access{Folder: folder}
+	if manager.options.Projects == nil {
+		access.Unread = len(config.ProjectIDs) > 0
+		return access
+	}
+	listed, err := manager.options.Projects.Handle(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "could not list the projects of a studio session", "studio", config.ID, "error", err)
+		access.Unread = true
+		return access
+	}
+	access.Projects = project.Accessible(listed, config.ProjectIDs)
+	return access
 }
 
 // folder makes the folder of the studio and returns it.
@@ -439,10 +494,10 @@ func (manager *Manager) abandon(row studio.Session, cause error) {
 	}
 }
 
-// open resolves the provider of the studio, makes its folder and opens the agent of a stored session with first as its
-// first prompt; a failure ends the stored session as failed. errStoppedWhileOpening is a session stopped meanwhile,
-// which has ended already.
-func (manager *Manager) open(row studio.Session, kind sessionKind, first string) (*live, studio.Studio, string, error) {
+// open resolves the provider of the studio, makes its folder and opens the agent of a stored session; prompt, when not
+// nil, makes its first prompt from what the session may reach. A failure ends the stored session as failed.
+// errStoppedWhileOpening is a session stopped meanwhile, which has ended already.
+func (manager *Manager) open(row studio.Session, kind sessionKind, prompt func(studio.Access) string) (*live, studio.Studio, string, error) {
 	ctx := manager.store()
 	config, err := manager.deps.Repo.Studio(ctx, row.StudioID)
 	if err == nil {
@@ -450,6 +505,10 @@ func (manager *Manager) open(row studio.Session, kind sessionKind, first string)
 		if resolved, err = manager.resolve(ctx, config); err == nil {
 			var folder string
 			if folder, err = manager.folder(row.StudioID); err == nil {
+				first := ""
+				if prompt != nil {
+					first = prompt(manager.access(ctx, config, folder))
+				}
 				var session *live
 				if session, err = manager.launch(row, kind, config, folder, resolved, first); err == nil {
 					return session, config, folder, nil

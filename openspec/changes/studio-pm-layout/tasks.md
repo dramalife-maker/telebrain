@@ -46,6 +46,6 @@
 
 ## 7. 擁有者實測回饋（2026-12-19）
 
-- [ ] 7.1 落實「Studio sessions are told their folder and projects」：PM 開場、worker 與子 worker 第一個 prompt 列出工作室資料夾、每個專案的名稱、路徑、可寫或唯讀，以及這代表能做什麼；沒有專案時寫明。驗證：`domain/studio` prompt 測試（有可寫、有唯讀、沒有專案三種），`services/studio` 測試確認 PM 開場與 worker 第一個 prompt 真的帶上清單。
-- [ ] 7.2 [after: 7.1] PM 開著時擁有者改專案，排一則通知給 PM（新清單，進行中的 worker 照舊）。驗證：`services/studio` 測試：PATCH 專案後 PM 收到一則通知；PM 沒開時不排。
+- [x] 7.1 落實「Studio sessions are told their folder and projects」：PM 開場、worker 與子 worker 第一個 prompt 列出工作室資料夾、每個專案的名稱、路徑、可寫或唯讀，以及這代表能做什麼；沒有專案時寫明。驗證：`domain/studio` prompt 測試（有可寫、有唯讀、沒有專案三種），`services/studio` 測試確認 PM 開場與 worker 第一個 prompt 真的帶上清單。
+- [x] 7.2 [after: 7.1] PM 開著時擁有者改專案，排一則通知給 PM（新清單，進行中的 worker 照舊）。驗證：`services/studio` 測試：PATCH 專案後 PM 收到一則通知；PM 沒開時不排。
 - [ ] 7.3 [after: 7.2] `docs/subsystems/studios.md` 同步；`make test`、`make linter`；契約測試跑工作室那幾個。

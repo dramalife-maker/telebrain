@@ -29,7 +29,7 @@ func (manager *Manager) startQueued(studioID int64) {
 		if !found {
 			return
 		}
-		if _, _, _, err := manager.open(started.Worker, kindWorker, studio.WorkerPrompt(started.Task.TaskText)); err != nil && !errors.Is(err, errStoppedWhileOpening) {
+		if _, _, _, err := manager.open(started.Worker, kindWorker, func(access studio.Access) string { return studio.WorkerPrompt(started.Task.TaskText, access) }); err != nil && !errors.Is(err, errStoppedWhileOpening) {
 			summary := oneLine("worker 沒能開起來："+err.Error(), studio.MaxSummaryChars)
 			manager.failTask(started.Task, summary)
 		}
@@ -389,7 +389,7 @@ func (manager *Manager) spawn(ctx context.Context, worker *live, arguments mcp.S
 	if err != nil {
 		return "錯誤：開不了子 worker：" + err.Error()
 	}
-	sub, _, _, err := manager.open(row, kindSub, studio.SubWorkerPrompt(task))
+	sub, _, _, err := manager.open(row, kindSub, func(access studio.Access) string { return studio.SubWorkerPrompt(task, access) })
 	if errors.Is(err, errParentGone) || errors.Is(err, errStoppedWhileOpening) {
 		return "錯誤：這個 worker 已經結束，不能再開子 worker。"
 	}

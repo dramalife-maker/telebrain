@@ -120,8 +120,8 @@ func (gate *HomeGate) writableProjects(ctx context.Context) []string {
 		slog.WarnContext(ctx, "could not list the projects for a permission request", "error", err)
 	}
 	var folders []string
-	for _, candidate := range listed {
-		if candidate.Enabled && candidate.Writable && slices.Contains(gate.accessible, candidate.ID) {
+	for _, candidate := range project.Accessible(listed, gate.accessible) {
+		if candidate.Writable {
 			folders = append(folders, candidate.Path)
 		}
 	}

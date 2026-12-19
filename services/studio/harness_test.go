@@ -370,7 +370,8 @@ func newHarness(t *testing.T, options ...func(*harnessOptions)) *harness {
 		return studioservice.NewManager(studioservice.Dependencies{
 			Repo: managerRepo, Providers: fakeProviders{backend: harness.backend}, Runs: harness.runs, Files: agenthome.Files{}, Models: fakeModels{}, Now: harness.clock.Now,
 		}, studioservice.Options{
-			DataDir: harness.dataDir,
+			DataDir:  harness.dataDir,
+			Projects: harness.projects,
 			Rules: func(folder string, projectIDs []int64) scheduler.RunRules {
 				return brain.NewHomeGate(folder, projectIDs, harness.projects, nil)
 			},

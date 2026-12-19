@@ -28,13 +28,18 @@ func (service *Service) WithStudios(setup StudioSetup) *Service {
 	return service
 }
 
+// projectLister lists the projects for the studios, nil when the service has no project use cases.
+func (service *Service) projectLister() brain.ProjectLister {
+	if service.projects.List == nil {
+		return nil
+	}
+	return service.projects.List
+}
+
 // studioRules makes the gate of a studio session: its folder and the projects of its studio count, when the service has
 // the project use cases.
 func (service *Service) studioRules() func(folder string, projectIDs []int64) scheduler.RunRules {
-	var lister brain.ProjectLister
-	if service.projects.List != nil {
-		lister = service.projects.List
-	}
+	lister := service.projectLister()
 	return func(folder string, projectIDs []int64) scheduler.RunRules {
 		return brain.NewHomeGate(folder, projectIDs, lister, service.audit)
 	}
@@ -48,6 +53,6 @@ func (service *Service) startStudios(ctx context.Context, server agent.MCPServer
 	}
 	server.Token = ""
 	return service.studios.Manager.Start(ctx, studioservice.Options{
-		DataDir: service.homes.DataDir(), Rules: service.studioRules(), MCPServer: server, Notifier: notifier, Limits: studio.DefaultLimits, Tick: studioservice.DefaultTick,
+		DataDir: service.homes.DataDir(), Rules: service.studioRules(), Projects: service.projectLister(), MCPServer: server, Notifier: notifier, Limits: studio.DefaultLimits, Tick: studioservice.DefaultTick,
 	})
 }

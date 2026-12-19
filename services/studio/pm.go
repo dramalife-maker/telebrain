@@ -376,7 +376,7 @@ func (manager *Manager) openPM(run *studioRun) (*live, error) {
 	if err != nil {
 		return nil, err
 	}
-	pm, _, folder, err := manager.open(row, kindPM, "")
+	pm, opened, folder, err := manager.open(row, kindPM, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -393,7 +393,7 @@ func (manager *Manager) openPM(run *studioRun) (*live, error) {
 		slog.WarnContext(ctx, "could not list the tasks of a studio for its PM", "studio", run.id, "error", err)
 	}
 	open := slices.DeleteFunc(tasks, func(task studio.Task) bool { return task.Status.Ended() })
-	pm.opening = studio.PMOpeningPrompt(config.Name, skills, filepath.Join(folder, studio.NotesFile), open)
+	pm.opening = studio.PMOpeningPrompt(config.Name, skills, filepath.Join(folder, studio.NotesFile), open, manager.access(ctx, opened, folder))
 	manager.record(pm, studio.EventStarted, "PM 開始")
 	manager.mutex.Lock()
 	run.pm = pm
