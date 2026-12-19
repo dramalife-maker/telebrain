@@ -8212,7 +8212,7 @@ async function check(name, body) {
       await page.locator('#studio-title').filter({ hasText: '整理' }).waitFor();
       assert.deepEqual(JSON.parse(server.calls.at(-1)[2]), { name: '整理', purpose: '整理專案 TODO', provider_id: 1, project_ids: [2], pm_model: 'sonnet', pm_effort: 'high' });
       assert.equal(await page.locator('#studio-form-overlay').isVisible(), false);
-      assert.equal(await page.locator('#studio-pm-line').textContent(), 'W-1 · PM 還沒開（傳訊息就會開） · sonnet／high · 專案 docs');
+      assert.equal(await page.locator('#studio-pm-line').textContent(), 'W-1 · sonnet／high · 專案 docs');
       assert.equal(await page.locator('#studio-provider-notice').isVisible(), false);
       assert.equal(new URL(page.url()).searchParams.get('section'), 'W-1');
       assert.deepEqual(errors, []);

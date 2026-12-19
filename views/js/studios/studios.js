@@ -284,7 +284,7 @@ function studioPmStateText(row) {
   if (row.pm_status === 'idle') return 'PM 待命';
   if (row.pm_status === 'blocked') return 'PM 卡住了';
   if (!row.pm_status && row.pm_waiting > 0 && row.status !== 'paused') return `PM 開不起來，${row.pm_waiting} 則訊息排著，會再試`;
-  if (!row.pm_status) return 'PM 還沒開（傳訊息就會開）';
+  if (!row.pm_status) return '';
   return `PM ${row.pm_status}`;
 }
 
@@ -297,7 +297,7 @@ function renderStudioHead() {
   const projects = studioProjectNames(row);
   el('studio-pm-line').textContent = [
     studioRef(row.id), studioPmStateText(row), model, projects.length ? `專案 ${projects.join('、')}` : '沒有專案',
-  ].join(' · ');
+  ].filter(Boolean).join(' · ');
   el('studio-pm-line').title = el('studio-pm-line').textContent;
   const pill = el('studio-need-pill');
   pill.hidden = !(row.needs_you > 0);
