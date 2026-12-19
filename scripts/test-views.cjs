@@ -8345,6 +8345,19 @@ async function check(name, body) {
         await fits(width, 'the PM conversation');
         await page.screenshot({ path: path.join(output, `studios-pm-${width}.png`) });
       }
+      // spectra-scenario: studios / Studios tool in the control panel
+      await page.setViewportSize({ width: 390, height: 900 });
+      await settleLayout(page);
+      const ownerBubble = page.locator('#studio-messages .studio-msg[data-role="owner"] .studio-bubble').first();
+      await ownerBubble.scrollIntoViewIfNeeded();
+      await settleLayout(page);
+      const bubble = await ownerBubble.boundingBox();
+      const head = await page.locator('#view-studios .studio-head').boundingBox();
+      const composeBox = await page.locator('#studio-compose').boundingBox();
+      assert(bubble && bubble.width >= 150 && bubble.height >= 40, `the owner message is squeezed at 390: ${JSON.stringify(bubble)}`);
+      assert(bubble.y >= head.y + head.height - 1, 'the owner message is under the studio head at 390');
+      assert.equal(await page.evaluate(([x, y]) => Boolean(document.elementFromPoint(x, y)?.closest('#studio-messages .studio-msg[data-role="owner"]')), [bubble.x + bubble.width / 2, bubble.y + Math.min(bubble.height / 2, 20)]), true, 'the owner message can be seen at 390');
+      assert(composeBox.height <= 900 * 0.12, `the PM input takes ${composeBox.height}px of 900 at 390`);
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.locator('#studio-need-pill').click();
       await page.locator('#studio-task-title').filter({ hasText: '整理 TODO' }).waitFor();
@@ -12832,7 +12845,7 @@ async function check(name, body) {
       await page.locator('#schedule-nav, nav.tools').first().waitFor();
       const order = await page.evaluate(() => [...document.scripts].map(script => new URL(script.src).pathname).filter(Boolean));
       const shared = order.filter(name => name.startsWith('/static/js/shared/'));
-      assert.deepEqual(shared, ['timezone', 'date', 'icons', 'todo-store', 'draft-diff', 'entity-ref', 'advice-memo', 'advice-send', 'todo-params'].map(name => `/static/js/shared/${name}.js`));
+      assert.deepEqual(shared, ['timezone', 'date', 'icons', 'todo-store', 'draft-diff', 'entity-ref', 'advice-memo', 'advice-send', 'todo-params', 'markdown'].map(name => `/static/js/shared/${name}.js`));
       assert.deepEqual(order.slice(0, shared.length), shared, 'the shared files come first');
       const missing = await page.evaluate(() => ['scheduleTimeText', 'ymd', 'parseYmd', 'monthGridWeeks', 'monthRange', 'weekDays', 'memoryToday', 'memoryExtended', 'iconSvg', 'decorateButton', 'todoRecord', 'todoStoreSet', 'todoStoreReload', 'diffDraftProposal', 'memoDraftOf', 'adviceKindLabel', 'isInformationalAdvice', 'advicePlaceholderCount', 'adviceSendProblem', 'adviceThreadEntries']
         .filter(name => typeof window[name] !== 'function').concat(typeof TAIWAN_TIMEZONE === 'string' && TAIWAN_TIMEZONE === 'Asia/Taipei' ? [] : ['TAIWAN_TIMEZONE']));

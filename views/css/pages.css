@@ -4039,9 +4039,14 @@ button.studio-fold[aria-expanded="true"] .icon { transform: rotate(90deg); }
   .studios-list, .studios-list[data-collapsed="true"] { flex: 0 0 auto; max-height: 30vh; padding: 8px 12px; border-right: 0; border-bottom: 1px solid var(--border); align-items: stretch; }
   .studios-list[data-collapsed="true"] .studios-list-head { flex-direction: row; }
   .studios-list[data-collapsed="true"] .studios-items { flex-direction: row; flex-wrap: wrap; gap: 6px; }
-  .studio-head { padding: 10px 16px 24px; }
-  .studio-conversation { padding: 92px 16px 12px; }
-  .studio-compose { margin: 0 12px 12px; }
+  .studio-head { position: static; flex: none; flex-wrap: nowrap; gap: 6px; padding: 8px 12px; background: var(--bg); border-bottom: 1px solid var(--border); }
+  .studio-head-text { flex: 1 1 0; }
+  .studio-pm-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .studio-conversation { padding: 12px 16px; }
+  .studio-compose { margin: 0 12px 12px; padding: 6px 8px 6px 12px; flex-direction: row; align-items: flex-end; gap: 6px; }
+  .studio-compose textarea { flex: 1 1 auto; min-height: 36px; max-height: 25vh; padding: 6px 2px; }
+  .studio-compose .field-error { order: 3; }
+  .studio-compose-actions { flex: none; }
   .studio-msg[data-role="owner"] .studio-msg-body, .studio-msg[data-role="pm"] .studio-msg-body { max-width: 100%; }
   .studio-msg[data-role="pm"] .studio-avatar { display: none; }
   .studio-replying { margin-left: 0; }

@@ -298,6 +298,7 @@ function renderStudioHead() {
   el('studio-pm-line').textContent = [
     studioRef(row.id), studioPmStateText(row), model, projects.length ? `專案 ${projects.join('、')}` : '沒有專案',
   ].join(' · ');
+  el('studio-pm-line').title = el('studio-pm-line').textContent;
   const pill = el('studio-need-pill');
   pill.hidden = !(row.needs_you > 0);
   pill.textContent = `${row.needs_you} 件需要你`;
