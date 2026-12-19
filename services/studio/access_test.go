@@ -3,6 +3,7 @@ package studio_test
 import (
 	"context"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -11,11 +12,24 @@ import (
 	studiodomain "telebrain/domain/studio"
 )
 
-const (
-	telebrainLine = `- telebrain（可寫）E:\workspace\github\telebrain`
-	docsLine      = `- docs（唯讀）E:\docs`
-	noticeMark    = "擁有者改了這個工作室的專案"
+const noticeMark = "擁有者改了這個工作室的專案"
+
+// The project folders are absolute on the system the tests run on: under E:\ on Windows, under / elsewhere.
+var (
+	telebrainPath = absolute("workspace", "github", "telebrain")
+	docsPath      = absolute("docs")
+	otherPath     = absolute("other")
+	telebrainLine = "- telebrain（可寫）" + telebrainPath
+	docsLine      = "- docs（唯讀）" + docsPath
 )
+
+func absolute(parts ...string) string {
+	root := "/"
+	if runtime.GOOS == "windows" {
+		root = `E:\`
+	}
+	return filepath.Join(append([]string{root}, parts...)...)
+}
 
 // withProjects is a harness that knows the writable project 1 and the read-only project 2, and a studio with the given
 // ones.
@@ -25,9 +39,9 @@ func withProjects(t *testing.T, ids ...int64) (*harness, studiodomain.Studio) {
 	h.addProject(1)
 	h.addProject(2)
 	h.projects.projects = []project.Project{
-		{ID: 1, Name: "telebrain", Path: `E:\workspace\github\telebrain`, Enabled: true, Writable: true},
-		{ID: 2, Name: "docs", Path: `E:\docs`, Enabled: true},
-		{ID: 3, Name: "別人的", Path: `E:\other`, Enabled: true, Writable: true},
+		{ID: 1, Name: "telebrain", Path: telebrainPath, Enabled: true, Writable: true},
+		{ID: 2, Name: "docs", Path: docsPath, Enabled: true},
+		{ID: 3, Name: "別人的", Path: otherPath, Enabled: true, Writable: true},
 	}
 	created, err := h.manager.CreateStudio(h.ctx, studiodomain.Draft{Name: "整理", ProviderID: claudeProviderID, ProjectIDs: ids})
 	if err != nil {
@@ -80,8 +94,9 @@ func Test_PM_IsToldItsFolderAndProjects(t *testing.T) {
 	edit := func(path string) bool {
 		return pm.options.Gate.Allow(context.Background(), agent.PermissionAsk{Kind: "edit", Title: "Write", Paths: []string{path}})
 	}
-	if !edit(`E:\workspace\github\telebrain\a.md`) || edit(`E:\docs\a.md`) || edit(`E:\other\a.md`) {
-		t.Errorf("the gate disagrees with the prompt: telebrain %v, docs %v, other %v", edit(`E:\workspace\github\telebrain\a.md`), edit(`E:\docs\a.md`), edit(`E:\other\a.md`))
+	inTelebrain, inDocs, inOther := filepath.Join(telebrainPath, "a.md"), filepath.Join(docsPath, "a.md"), filepath.Join(otherPath, "a.md")
+	if !edit(inTelebrain) || edit(inDocs) || edit(inOther) {
+		t.Errorf("the gate disagrees with the prompt: telebrain %v, docs %v, other %v", edit(inTelebrain), edit(inDocs), edit(inOther))
 	}
 }
 
