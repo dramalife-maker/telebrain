@@ -227,6 +227,8 @@ func Test_Studios_StopCancelsTheTaskAndRecordsIt(t *testing.T) {
 		tasks := studioTasks(ctx, t, inst, id)
 		return len(tasks) == 1 && tasks[0]["status"] == "running"
 	})
+	// the task reads running before the session of its worker is open; a prompt the worker got shows that it is
+	inst.Agent.WaitPrompt(t, workerTaskMark, 3*eventTimeout)
 
 	stopped := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, "/api/studio-tasks/1/stop", nil).DecodeObject(t)
 
