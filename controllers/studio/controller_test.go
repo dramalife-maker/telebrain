@@ -418,7 +418,9 @@ func Test_Controller_Tasks_DetailAndLog(t *testing.T) {
 	listStatus, list := f.request(http.MethodGet, fmt.Sprintf("/api/studios/%d/tasks", row.ID), "")
 	detailStatus, detail := f.request(http.MethodGet, fmt.Sprintf("/api/studio-tasks/%d", taskID), "")
 	_, log := f.request(http.MethodGet, fmt.Sprintf("/api/studio-tasks/%d/log", taskID), "")
+	firstStatus, first := f.request(http.MethodGet, fmt.Sprintf("/api/studio-tasks/%d/log?after=0", taskID), "")
 	_, after := f.request(http.MethodGet, fmt.Sprintf("/api/studio-tasks/%d/log?after=%d", taskID, firstLog), "")
+	negative, _ := f.request(http.MethodGet, fmt.Sprintf("/api/studio-tasks/%d/log?after=-1", taskID), "")
 	missing, _ := f.request(http.MethodGet, "/api/studio-tasks/99", "")
 	missingLog, _ := f.request(http.MethodGet, "/api/studio-tasks/99/log", "")
 
@@ -448,6 +450,9 @@ func Test_Controller_Tasks_DetailAndLog(t *testing.T) {
 	entries, later := objects(log["entries"]), objects(after["entries"])
 	if len(entries) != 2 || entries[0]["kind"] != "text" || entries[1]["kind"] != "tool" || entries[1]["sub"] != false || len(later) != 1 || later[0]["body"] != "Read TODO.md" {
 		t.Errorf("log %v, after %v", entries, later)
+	}
+	if firstStatus != http.StatusOK || len(objects(first["entries"])) != 2 || negative != http.StatusBadRequest {
+		t.Errorf("after=0 %d %v, after=-1 %d", firstStatus, first, negative)
 	}
 	if missing != http.StatusNotFound || missingLog != http.StatusNotFound {
 		t.Errorf("missing %d, missing log %d", missing, missingLog)

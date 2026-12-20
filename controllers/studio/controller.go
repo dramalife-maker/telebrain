@@ -486,15 +486,15 @@ func (controller *Controller) Delete(req *handler.EmptyRequest) (OKResponse, err
 	return OKResponse{OK: true}, nil
 }
 
-// cursorQuery is the positive id in the query parameter, 0 when it is left out.
+// cursorQuery is the id in the query parameter; 0, or a parameter left out, means no cursor.
 func cursorQuery(ctx fiber.Ctx, name string) (int64, error) {
 	raw := ctx.Query(name)
 	if raw == "" {
 		return 0, nil
 	}
 	id, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || id < 1 {
-		return 0, errorpkg.ErrInvalidParameter.Err().WithMessage("%s 須為正整數", name)
+	if err != nil || id < 0 {
+		return 0, errorpkg.ErrInvalidParameter.Err().WithMessage("%s 須為 0 或正整數", name)
 	}
 	return id, nil
 }
