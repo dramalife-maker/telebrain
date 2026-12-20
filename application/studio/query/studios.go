@@ -8,14 +8,14 @@ import (
 	"telebrain/domain/studio"
 )
 
-// Summary is a studio as the list shows it: its state, the status of its running PM ("" for none), how many sessions
-// run and how many tasks wait for the owner.
+// Summary is a studio as the list shows it: its state, the status of its running PM ("" for none), how many tasks have
+// a running worker and how many wait for the owner.
 type Summary struct {
 	studio.Studio
-	State    studio.State
-	PMStatus studio.SessionStatus
-	Running  int
-	NeedsYou int
+	State        studio.State
+	PMStatus     studio.SessionStatus
+	RunningTasks int
+	NeedsYou     int
 	// PMWaiting is how many prompts wait for the PM; with no running PM and an active studio, the PM could not open.
 	PMWaiting int
 }
@@ -72,8 +72,8 @@ func summarize(row studio.Studio, running []studio.Session, open []studio.Task) 
 			summary.NeedsYou++
 		}
 	}
-	summary.State = studio.StateOf(own)
-	summary.Running = len(own)
+	summary.State = studio.StateOf(row.Status, own)
+	summary.RunningTasks = studio.RunningTasks(own)
 	return summary
 }
 

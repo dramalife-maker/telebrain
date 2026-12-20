@@ -250,12 +250,15 @@ func objects(value any) []map[string]any {
 
 // Feature: 工作室 API
 //
-//	Scenario: 清單帶出狀態、PM 狀態與需要你的任務數；沒 PM 的 pm_status 是空字串；PM 模型與強度用 pm_ 開頭的欄位
-//	  Given W-1 沒有 session；W-2 有閒置的 PM 與一件等擁有者回答的任務；W-3 的 worker 卡住
+//	Scenario: 清單帶出狀態、PM 狀態、worker 在跑的任務數與需要你的任務數；沒 PM 的 pm_status 是空字串；PM 模型與強度用 pm_ 開頭的欄位
+//	  Given W-1 沒有 session；W-2 有閒置的 PM 與一件等擁有者回答、worker 回合已結束的任務；W-3 的 worker 卡住；W-4 只開著 PM；W-5 的 worker 在跑；W-6 暫停
 //	  When 讀 /api/studios
-//	  Then 狀態依序 idle、working、stuck；W-2 的 needs_you 是 1、pm_status 是 idle；每個工作室的 running_sessions 是自己的執行中數
+//	  Then 狀態依序 idle、idle、stuck、idle、working、paused；只有 W-5 的 running_tasks 是 1；W-2 的 needs_you 是 1、pm_status 是 idle
 //
 // spectra-scenario: studios / Status follows events
+// spectra-scenario: studios / Open PM alone is idle
+// spectra-scenario: studios / Running worker pulses
+// spectra-scenario: studios / Paused studio is yellow
 func Test_Controller_List_ShowsStateAndNeedsYou(t *testing.T) {
 	f := newFixture(t)
 	f.studio("閒置")
@@ -264,22 +267,35 @@ func Test_Controller_List_ShowsStateAndNeedsYou(t *testing.T) {
 	if _, err := f.repo.SetStatus(f.ctx, busyPM.ID, studio.SessionIdle, f.now); err != nil {
 		t.Fatal(err)
 	}
-	f.ask(f.started(busy.ID, busyPM.ID, "整理 TODO"))
+	asking := f.started(busy.ID, busyPM.ID, "整理 TODO")
+	f.ask(asking)
+	if _, err := f.repo.SetStatus(f.ctx, asking.Worker.ID, studio.SessionIdle, f.now); err != nil {
+		t.Fatal(err)
+	}
 	stuck := f.studio("卡住")
 	stuckStarted := f.started(stuck.ID, f.pm(stuck.ID).ID, "掃描")
 	if _, err := f.repo.SetStatus(f.ctx, stuckStarted.Worker.ID, studio.SessionBlocked, f.now); err != nil {
+		t.Fatal(err)
+	}
+	f.pm(f.studio("只開 PM").ID)
+	working := f.studio("工作中")
+	f.started(working.ID, f.pm(working.ID).ID, "盤點")
+	paused := f.studio("暫停")
+	f.pm(paused.ID)
+	if _, err := f.repo.SetStudioStatus(f.ctx, paused.ID, studio.StatusPaused, f.now); err != nil {
 		t.Fatal(err)
 	}
 
 	status, body := f.request(http.MethodGet, "/api/studios", "")
 
 	studios := objects(body["studios"])
-	if status != http.StatusOK || len(studios) != 3 {
+	if status != http.StatusOK || len(studios) != 6 {
 		t.Fatalf("status %d, body %v", status, body)
 	}
-	wantStates, wantRunning, wantNeedsYou := []string{"idle", "working", "stuck"}, []float64{0, 2, 2}, []float64{0, 1, 0}
+	wantStates := []string{"idle", "idle", "stuck", "idle", "working", "paused"}
+	wantRunning, wantNeedsYou := []float64{0, 0, 0, 0, 1, 0}, []float64{0, 1, 0, 0, 0, 0}
 	for index, row := range studios {
-		if row["state"] != wantStates[index] || row["running_sessions"] != wantRunning[index] || row["needs_you"] != wantNeedsYou[index] {
+		if row["state"] != wantStates[index] || row["running_tasks"] != wantRunning[index] || row["needs_you"] != wantNeedsYou[index] {
 			t.Errorf("studio %d: %v", index, row)
 		}
 	}

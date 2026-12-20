@@ -39,24 +39,24 @@ func NewController(list *query.ListStudios, get *query.GetStudio, messages *quer
 	return &Controller{list: list, get: get, messages: messages, tasks: tasks, task: task, log: log, manage: manage}
 }
 
-// Studio is a studio of the list. State is idle, working or stuck; PMStatus is the status of its running PM, "" for
-// none; NeedsYou counts the tasks that wait for the owner. ProviderID is null for a studio that was made before the
-// provider was kept.
+// Studio is a studio of the list. State is idle, working, stuck or paused; PMStatus is the status of its running PM, ""
+// for none; RunningTasks counts the tasks with a running worker and NeedsYou those that wait for the owner. ProviderID
+// is null for a studio that was made before the provider was kept.
 type Studio struct {
-	ID         int64   `json:"id"`
-	Name       string  `json:"name"`
-	Purpose    string  `json:"purpose"`
-	ProviderID *int64  `json:"provider_id"`
-	ProjectIDs []int64 `json:"project_ids"`
-	PMModel    string  `json:"pm_model"`
-	PMEffort   string  `json:"pm_effort"`
-	Status     string  `json:"status"`
-	State      string  `json:"state"`
-	PMStatus   string  `json:"pm_status"`
-	PMWaiting  int     `json:"pm_waiting"`
-	Running    int     `json:"running_sessions"`
-	NeedsYou   int     `json:"needs_you"`
-	CreatedAt  string  `json:"created_at"`
+	ID           int64   `json:"id"`
+	Name         string  `json:"name"`
+	Purpose      string  `json:"purpose"`
+	ProviderID   *int64  `json:"provider_id"`
+	ProjectIDs   []int64 `json:"project_ids"`
+	PMModel      string  `json:"pm_model"`
+	PMEffort     string  `json:"pm_effort"`
+	Status       string  `json:"status"`
+	State        string  `json:"state"`
+	PMStatus     string  `json:"pm_status"`
+	PMWaiting    int     `json:"pm_waiting"`
+	RunningTasks int     `json:"running_tasks"`
+	NeedsYou     int     `json:"needs_you"`
+	CreatedAt    string  `json:"created_at"`
 }
 
 // ListResponse is the body of GET /api/studios.
@@ -569,7 +569,7 @@ func newStudio(summary query.Summary) Studio {
 	return Studio{
 		ID: summary.ID, Name: summary.Name, Purpose: summary.Purpose, ProviderID: summary.ProviderID, ProjectIDs: nonNilIDs(summary.ProjectIDs),
 		PMModel: summary.WindowModel, PMEffort: summary.WindowEffort, Status: string(summary.Status), State: string(summary.State), PMStatus: string(summary.PMStatus), PMWaiting: summary.PMWaiting,
-		Running: summary.Running, NeedsYou: summary.NeedsYou, CreatedAt: rfc3339(summary.CreatedAt),
+		RunningTasks: summary.RunningTasks, NeedsYou: summary.NeedsYou, CreatedAt: rfc3339(summary.CreatedAt),
 	}
 }
 

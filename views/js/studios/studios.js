@@ -32,7 +32,7 @@ const STUDIO_PANEL_MAX = 760;
 const STUDIO_PANEL_KEY = 'telebrain.studios.panelWidth';
 const STUDIO_COLLAPSE_KEY = 'telebrain.studios.listCollapsed';
 
-const STUDIO_STATE_LABELS = { idle: '閒置', working: '工作中', stuck: '卡住' };
+const STUDIO_STATE_LABELS = { idle: '閒置', working: '工作中', stuck: '卡住', paused: '已暫停' };
 const STUDIO_TASK_LABELS = {
   queued: '排隊中', running: '進行中', needs_you: '需要你', done: '已完成', failed: '失敗', stopped: '已停止',
 };
@@ -228,7 +228,7 @@ function renderStudiosList() {
     const meta = document.createElement('span');
     meta.className = 'studio-item-meta';
     const state = STUDIO_STATE_LABELS[row.state] || row.state;
-    meta.textContent = row.running_sessions > 0 ? `${state} · ${row.running_sessions} 件在跑` : state;
+    meta.textContent = row.running_tasks > 0 ? `${state} · ${row.running_tasks} 件在跑` : state;
     text.append(name, meta);
     button.append(dot, initial, text);
     if (row.needs_you > 0) {

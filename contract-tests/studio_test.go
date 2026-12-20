@@ -343,10 +343,10 @@ func Test_Studios_ThirdTaskIsQueued(t *testing.T) {
 	listed := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet, "/api/studios", nil).DecodeObject(t)
 	running := 0.0
 	for _, element := range readList(t, listed, "studios") {
-		running += readNumber(t, element.(map[string]any), "running_sessions")
+		running += readNumber(t, element.(map[string]any), "running_tasks")
 	}
-	if running != 6 {
-		t.Fatalf("running sessions = %v, want 2 PMs and 4 workers", running)
+	if running != 4 {
+		t.Fatalf("running tasks = %v, want 2 in each studio", running)
 	}
 	queued := int(readNumber(t, studioTasks(ctx, t, inst, first)[2], "id"))
 	refused := inst.Console.Expect(ctx, t, http.StatusConflict, http.MethodPost, fmt.Sprintf("/api/studio-tasks/%d/messages", queued), map[string]any{"body": "先做"}).DecodeObject(t)

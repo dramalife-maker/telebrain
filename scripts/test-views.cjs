@@ -133,7 +133,7 @@ function studiosServer({ studios = [], messages = {}, tasks = [], details = {}, 
       if (parts[2] === 'studios') {
         if (url.pathname === '/api/studios' && method === 'GET') return answer({ studios: state.studios });
         if (url.pathname === '/api/studios' && method === 'POST') {
-          const created = { id: state.studios.length + 1, name: body.name, purpose: body.purpose, provider_id: body.provider_id, project_ids: body.project_ids, pm_model: body.pm_model, pm_effort: body.pm_effort, state: 'idle', pm_status: '', running_sessions: 0, needs_you: 0, created_at: '2026-12-18T10:00:00+08:00' };
+          const created = { id: state.studios.length + 1, name: body.name, purpose: body.purpose, provider_id: body.provider_id, project_ids: body.project_ids, pm_model: body.pm_model, pm_effort: body.pm_effort, state: 'idle', pm_status: '', running_tasks: 0, needs_you: 0, created_at: '2026-12-18T10:00:00+08:00' };
           state.studios = [...state.studios, created];
           return answer({ ok: true, studio: created });
         }
@@ -212,7 +212,7 @@ const studioProjectsFixture = [
   { id: 1, name: 'telebrain', path: 'C:\\\\telebrain', aliases: [], writable: true, enabled: true, description: '' },
   { id: 2, name: 'docs', path: 'C:\\\\docs', aliases: [], writable: false, enabled: true, description: '' },
 ];
-const studioRow = (id, name, extra = {}) => ({ id, name, purpose: '整理專案 TODO', provider_id: 1, project_ids: [], pm_model: 'opus', pm_effort: 'high', state: 'idle', pm_status: 'idle', running_sessions: 0, needs_you: 0, status: 'active', created_at: '2026-12-18T09:00:00+08:00', ...extra });
+const studioRow = (id, name, extra = {}) => ({ id, name, purpose: '整理專案 TODO', provider_id: 1, project_ids: [], pm_model: 'opus', pm_effort: 'high', state: 'idle', pm_status: 'idle', running_tasks: 0, needs_you: 0, status: 'active', created_at: '2026-12-18T09:00:00+08:00', ...extra });
 const studioTask = (id, title, status, extra = {}) => ({
   id, studio_id: 1, title, task: `請${title}，完成後回報`, model: 'opus', effort: 'high', status, summary: '', steps: [], question: '', options: [], answer: '',
   created_at: '2026-12-18T09:30:00+08:00', started_at: status === 'queued' ? null : '2026-12-18T09:31:00+08:00', ended_at: ['done', 'failed', 'stopped'].includes(status) ? '2026-12-18T09:55:00+08:00' : null, ...extra,
@@ -7668,7 +7668,7 @@ async function check(name, body) {
     // spectra-scenario: studios / Status follows events
     await check('studios tool: restored from the URL, the task panel and the header pill follow the events without a reload', async () => {
       const server = studiosServer({
-        studios: [studioRow(1, '整理'), studioRow(2, '研究', { state: 'working', running_sessions: 1 })],
+        studios: [studioRow(1, '整理'), studioRow(2, '研究', { state: 'working', running_tasks: 1 })],
         messages: { 2: [studioMessage(1, 'owner', '整理 TODO'), studioMessage(2, 'pm', '開了一件任務。', [1])] },
         tasks: [studioTask(1, '整理 TODO', 'running', { studio_id: 2, steps: [{ text: '讀 TODO', mark: 'done' }, { text: '分組', mark: 'doing' }] })],
       });
@@ -7692,7 +7692,7 @@ async function check(name, body) {
       assert.equal(await page.locator('#studio-task-groups [data-task="1"] .studio-task-item-meta').textContent().then(text => text.split(' · ')[0]), '步驟 1／2');
 
       server.tasks = [studioTask(1, '整理 TODO', 'needs_you', { studio_id: 2, ...studioQuestion })];
-      server.studios = [studioRow(1, '整理'), studioRow(2, '研究', { state: 'working', running_sessions: 1, needs_you: 1 })];
+      server.studios = [studioRow(1, '整理'), studioRow(2, '研究', { state: 'working', running_tasks: 1, needs_you: 1 })];
       await page.evaluate(() => window.__tbEventSource._emit('studios', '{}'));
       await page.locator('#studio-task-groups [data-group="needs_you"] [data-task="1"]').waitFor();
       assert.equal(await page.locator('#studio-task-groups [data-group="running"]').count(), 0);
@@ -7847,7 +7847,7 @@ async function check(name, body) {
     await check('studios tool: the task page shows steps, updates, live output and result, talks to the worker and stops it', async () => {
       const at = '2026-12-18T10:00:00+08:00';
       const server = studiosServer({
-        studios: [studioRow(1, '整理', { state: 'working', running_sessions: 2, needs_you: 1 })],
+        studios: [studioRow(1, '整理', { state: 'working', running_tasks: 2, needs_you: 1 })],
         tasks: [
           studioTask(1, 'Windows 測試變慢', 'running', { summary: '找到兩個慢的測試', steps: [{ text: '跑一次測試', mark: 'done' }, { text: '找出慢的', mark: 'done' }, { text: '看原因', mark: 'doing' }, { text: '寫結論', mark: 'todo' }] }),
           studioTask(2, '整理 TODO', 'needs_you', studioQuestion),
@@ -7946,7 +7946,7 @@ async function check(name, body) {
     // spectra-scenario: studios / Owner sees what the coordinator passed on
     await check('studios tool: a coordinator handover shows on the left and the owner words it copied are marked as from the main chat', async () => {
       const server = studiosServer({
-        studios: [studioRow(1, '整理', { state: 'working', running_sessions: 1 })],
+        studios: [studioRow(1, '整理', { state: 'working', running_tasks: 1 })],
         messages: { 1: [
           studioMessage(1, 'owner', '交給整理工作室，把 TODO 依模組分組', [], { home_message: 'H-12', said_at: '2026-12-18T09:15:00+08:00' }),
           studioMessage(2, 'coordinator', '擁有者想把 TODO 依模組分組', [], { passed: 1 }),
@@ -8080,7 +8080,7 @@ async function check(name, body) {
 
     await check('studios tool: renaming and deleting from the task page menu', async () => {
       const server = studiosServer({
-        studios: [studioRow(1, '整理', { state: 'working', running_sessions: 1 })],
+        studios: [studioRow(1, '整理', { state: 'working', running_tasks: 1 })],
         messages: { 1: [studioMessage(1, 'pm', '開了兩件任務。', [1, 2])] },
         tasks: [studioTask(1, '整理 TODO', 'running'), studioTask(2, '整理 CHANGELOG', 'queued')],
         details: { 1: { worker_running: true } },
@@ -8457,10 +8457,60 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: studios / Open PM alone is idle
+    // spectra-scenario: studios / Running worker pulses
+    // spectra-scenario: studios / Paused studio is yellow
+    await check('studios tool: each studio state has its own dot, the working one pulses unless motion is reduced, also in the collapsed list and at 390', async () => {
+      const rows = [
+        studioRow(1, '閒置室', { pm_status: 'idle' }),
+        studioRow(2, '工作室', { state: 'working', running_tasks: 1 }),
+        studioRow(3, '卡住室', { state: 'stuck' }),
+        studioRow(4, '暫停室', { state: 'paused', status: 'paused' }),
+      ];
+      const green = 'rgb(21, 128, 61)', red = 'rgb(180, 35, 24)', yellow = 'rgb(202, 138, 4)';
+      const dots = page => page.locator('#studios-items .studio-item-dot').evaluateAll(nodes => nodes.map(node => {
+        const style = getComputedStyle(node);
+        const box = node.getBoundingClientRect();
+        const shown = style.visibility === 'visible' && style.display !== 'none' && box.width > 0;
+        return [shown ? style.backgroundColor : '', node.getAnimations().length > 0];
+      }));
+      const metas = ['閒置', '工作中 · 1 件在跑', '卡住', '已暫停'];
+      for (const reducedMotion of ['no-preference', 'reduce']) {
+        const server = studiosServer({ studios: rows });
+        const { context, page, errors } = await fixture(browser, { reducedMotion });
+        await server.routes(context);
+        await page.goto('http://telebrain.test/?view=studios&section=W-1');
+        await page.locator('#studios-items .studio-item').nth(3).waitFor();
+        const pulses = reducedMotion === 'no-preference';
+        const expected = [['', false], [green, pulses], [red, false], [yellow, false]];
+        assert.deepEqual(await page.locator('#studios-items .studio-item-meta').allTextContents(), metas);
+        assert.deepEqual(await dots(page), expected, `the list, ${reducedMotion}`);
+        if (pulses) {
+          const timing = await page.locator('#studios-items .studio-item[data-state="working"] .studio-item-dot').evaluate(node => {
+            const { duration, iterations } = node.getAnimations()[0].effect.getTiming();
+            return [duration >= 1500, iterations === Infinity];
+          });
+          assert.deepEqual(timing, [true, true], 'the pulse is slow and goes on');
+        }
+        await page.locator('#studios-collapse').click();
+        await settleLayout(page);
+        assert.deepEqual(await dots(page), expected, `the collapsed list, ${reducedMotion}`);
+        if (pulses) await page.screenshot({ path: path.join(output, 'studios-dots-collapsed-1440.png') });
+        await page.locator('#studios-collapse').click();
+        if (pulses) await page.screenshot({ path: path.join(output, 'studios-dots-1440.png') });
+        await page.setViewportSize({ width: 390, height: 844 });
+        await settleLayout(page);
+        assert.deepEqual(await dots(page), expected, `at 390, ${reducedMotion}`);
+        if (pulses) await page.screenshot({ path: path.join(output, 'studios-dots-390.png') });
+        assert.deepEqual(errors, []);
+        await context.close();
+      }
+    });
+
     await check('studios tool: takes no space while another tool is active, and fits 1440, 1024 and 390 wide with the task page open', async () => {
       const long = '整理專案 TODO，把重複的待辦合併，並把過期的標起來給我確認，最後把結果寫成一份很長很長很長的清單報告交回來，路徑 E:\\workspace\\某個很長很長很長很長的路徑\\README.md';
       const server = studiosServer({
-        studios: [studioRow(1, '整理', { state: 'stuck', running_sessions: 2, needs_you: 1, project_ids: [1, 2] }), studioRow(2, '研究'), studioRow(3, '一個名稱很長很長很長很長很長很長很長的工作室', { state: 'working', running_sessions: 1 })],
+        studios: [studioRow(1, '整理', { state: 'stuck', running_tasks: 2, needs_you: 1, project_ids: [1, 2] }), studioRow(2, '研究'), studioRow(3, '一個名稱很長很長很長很長很長很長很長的工作室', { state: 'working', running_tasks: 1 })],
         messages: { 1: [studioMessage(1, 'owner', long), studioMessage(2, 'pm', `收到。\n\n- 先掃描\n- 再分組\n\n\`\`\`\n${long}\n\`\`\``, [1, 2]), studioMessage(3, 'pm', '它有個問題要你決定。', [1])] },
         tasks: [
           studioTask(1, '整理 TODO 並合併重複的項目，這個標題也很長很長', 'needs_you', { ...studioQuestion, summary: long, steps: [{ text: long, mark: 'done' }, { text: '分組', mark: 'doing' }] }),
@@ -8500,7 +8550,30 @@ async function check(name, body) {
       assert.equal(await page.evaluate(([x, y]) => Boolean(document.elementFromPoint(x, y)?.closest('#studio-messages .studio-msg[data-role="owner"]')), [bubble.x + bubble.width / 2, bubble.y + Math.min(bubble.height / 2, 20)]), true, 'the owner message can be seen at 390');
       assert(composeBox.height <= 900 * 0.12, `the PM input takes ${composeBox.height}px of 900 at 390`);
       await page.setViewportSize({ width: 1440, height: 900 });
-      await page.locator('#studio-need-pill').click();
+      const needs = page.locator('#studio-need-pill');
+      const needsStyle = () => needs.evaluate(node => {
+        const style = getComputedStyle(node);
+        const probe = node.appendChild(document.createElement('i'));
+        probe.style.color = 'var(--dirty-text)';
+        const dirty = getComputedStyle(probe).color;
+        probe.remove();
+        return {
+          border: style.borderTopWidth, background: style.backgroundColor, dot: getComputedStyle(node, '::before').content,
+          colored: style.color === dirty, underline: style.textDecorationLine, outline: style.outlineStyle === 'none' ? 0 : parseFloat(style.outlineWidth),
+        };
+      });
+      const plain = { border: '0px', background: 'rgba(0, 0, 0, 0)', dot: 'none', colored: true, underline: 'none', outline: 0 };
+      await page.mouse.move(0, 0);
+      assert.deepEqual(await needsStyle(), plain, 'the needs-you count is plain text');
+      await page.screenshot({ path: path.join(output, 'studios-need-1440.png') });
+      await needs.hover();
+      assert.deepEqual(await needsStyle(), { ...plain, underline: 'underline' }, 'hovering underlines it');
+      await page.mouse.move(0, 0);
+      await needs.focus();
+      await page.keyboard.press('Shift+Tab');
+      await page.keyboard.press('Tab');
+      assert.deepEqual(await needsStyle(), { ...plain, outline: 2 }, 'keyboard focus outlines it');
+      await needs.click();
       await page.locator('#studio-task-title').filter({ hasText: '整理 TODO' }).waitFor();
       await page.locator('#studio-task-log .studio-log').nth(2).waitFor();
       assert.deepEqual(await page.locator('#studio-task-log .studio-log-label').allInnerTexts(), ['worker', '工具', 'worker（S-1）']);

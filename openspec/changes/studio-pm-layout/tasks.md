@@ -61,6 +61,6 @@
 
 ## 9. 工作室清單的狀態圓點（擁有者 2026-12-20）
 
-- [ ] 9.1 落實「Studio list shows what each studio is doing」後端：`domain/studio.StateOf` 不把 PM 算成工作中，暫停的工作室狀態是 `paused`，件數只算 worker 在跑的任務。驗證：`domain/studio` 表格測試（只有 PM 開著是 idle、worker 在跑是 working、worker blocked 是 stuck、暫停時是 paused）、`application/studio` 或 controller 測試。
-- [ ] 9.2 [after: 9.1] 清單圓點：閒置不顯示、工作中綠色慢速呼吸閃爍（`prefers-reduced-motion` 時不動）、卡住紅色不閃、已暫停黃色（`--warn`）不閃；收合時同樣規則。驗證：`scripts/test-views.cjs`（四種狀態的圓點是否存在、顏色、是否有動畫，以及 reduced motion 時沒有動畫），含 390px 與收合清單截圖。
-- [ ] 9.3 [after: 9.2] `docs/subsystems/studios.md` 同步；`make test`、`make linter`、`test-views`。
+- [x] 9.1 落實「Studio list shows what each studio is doing」後端：`domain/studio.StateOf` 不把 PM 算成工作中，暫停的工作室狀態是 `paused`，件數只算 worker 在跑的任務。驗證：`domain/studio` 表格測試（只有 PM 開著是 idle、worker 在跑是 working、worker blocked 是 stuck、暫停時是 paused）、`application/studio` 或 controller 測試。
+- [x] 9.2 [after: 9.1] 清單圓點：閒置不顯示、工作中綠色慢速呼吸閃爍（`prefers-reduced-motion` 時不動）、卡住紅色不閃、已暫停黃色（`--warn`）不閃；收合時同樣規則。驗證：`scripts/test-views.cjs`（四種狀態的圓點是否存在、顏色、是否有動畫，以及 reduced motion 時沒有動畫），含 390px 與收合清單截圖。
+- [x] 9.3 [after: 9.2] `docs/subsystems/studios.md` 同步；`make test`、`make linter`、`test-views`。
