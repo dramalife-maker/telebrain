@@ -58,6 +58,7 @@
 - [x] 8.4 [after: 8.3] `docs/subsystems/studios.md` 同步；`make test`、`make linter`、`test-views`；契約測試加一個「重啟後接續」的情境。
 
 - [x] 8.5 [after: 8.2] 落實「Resuming a task that was waiting for the owner」：接續時從任務最後一筆 `asked` 事件（之後沒有 `answered`）取回問題與選項，不靠被清空的任務欄位、不加 migration；接續後回到 `needs_you`、按鈕回來、不開 worker；擁有者回答後才開 worker（接回或開新），帶接續提示與答案。驗證：repository 測試（打斷後仍能從 `asked` 事件取回問題與選項）、`services/studio` 決定性測試（接續後不開 worker、回答後才開並帶答案）、test-views（接續後選項按鈕出現）。
+- [x] 8.6 [after: 8.5] 接續「等擁有者回答」的任務（不開 worker）也在同一交易寫一筆不帶 session 的 `started` 事件，摘要「接續（等擁有者回答）」；PM 照樣收到一則接續通知。驗證：`database/repository` 測試（接續後 `TaskEvents` 最後一筆是它）、`services/studio` 測試（PM 通知）。
 
 ## 9. 工作室清單的狀態圓點（擁有者 2026-12-20）
 

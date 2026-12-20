@@ -300,7 +300,8 @@ func (repository *StudioRepository) Resumable(ctx context.Context, taskID int64)
 func (repository *StudioRepository) ResumeTask(ctx context.Context, taskID int64, now time.Time) (studio.Task, error) {
 	var resumed studio.Task
 	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if _, err := resumable(tx, taskID); err != nil {
+		task, err := resumable(tx, taskID)
+		if err != nil {
 			return err
 		}
 		asked, askedAt, waiting, err := openQuestion(tx, taskID)
@@ -310,6 +311,10 @@ func (repository *StudioRepository) ResumeTask(ctx context.Context, taskID int64
 		if waiting {
 			err = tx.Exec(`UPDATE studio_tasks SET status = 'needs_you', question = ?, options_json = ?, asked_at = ?, started_at = ?, ended_at = NULL, waited_seconds = 0, answer = NULL WHERE id = ?`,
 				asked.Question, mustJSON(asked.Options), stamp(askedAt), stamp(now), taskID).Error
+			if err == nil {
+				// no worker opens, so the resume is recorded here
+				_, err = insertEvent(tx, studio.Event{StudioID: task.StudioID, TaskID: &taskID, Kind: studio.EventStarted, Summary: "接續（等擁有者回答）", CreatedAt: now})
+			}
 		} else {
 			err = tx.Exec(`UPDATE studio_tasks SET status = 'queued', started_at = NULL, ended_at = NULL, waited_seconds = 0, answer = NULL WHERE id = ?`, taskID).Error
 		}

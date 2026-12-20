@@ -360,6 +360,7 @@ func Test_ResumeTask_BringsBackTheQuestion(t *testing.T) {
 	stage.backend.resumable = true
 
 	task := stage.resume(1)
+	stage.waitFor("the PM to be told", func() bool { return len(stage.resumeNotices()) == 1 })
 	stage.restart()
 	waiting := stage.task(1)
 	before := stage.backend.resumedIDs()

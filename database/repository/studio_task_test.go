@@ -880,7 +880,7 @@ func Test_StudioRepository_EndTask_Queued(t *testing.T) {
 //	Scenario: 在等擁有者時被重啟打斷的任務，接續後回 needs_you 帶原本的問題、選項與提問時間；沒有 worker 時回答會回到佇列；沒有 worker 在等回答的任務不受下一次重啟影響
 //	  Given 一件擁有者開的任務停在問題上，程式重啟
 //	  When 接續、再重啟、回答
-//	  Then 打斷後任務 failed 且問題清空，事件仍取得回；接續後 needs_you、問題、選項與 asked_at 原樣；再重啟狀態不變；回答後 queued、答案記下、開新 worker 寫「接續」
+//	  Then 打斷後任務 failed 且問題清空，事件仍取得回；接續後 needs_you、問題、選項與 asked_at 原樣，任務事件多一筆不帶 session 的「接續（等擁有者回答）」；再重啟狀態不變；回答後 queued、答案記下、開新 worker 寫「接續」
 //
 // spectra-scenario: studios / Buttons come back after a restart
 // spectra-scenario: studios / Answer starts the resumed worker
@@ -898,6 +898,7 @@ func Test_StudioRepository_ResumeTask_Waiting(t *testing.T) {
 	cut, _ := repository.Task(ctx, started.Task.ID)
 
 	resumed, err := repository.ResumeTask(ctx, started.Task.ID, studioNow.Add(3*time.Minute))
+	recorded, recordedErr := repository.TaskEvents(ctx, started.Task.ID)
 	again, againErr := repository.InterruptRunning(ctx, studioNow.Add(4*time.Minute))
 	waiting, _ := repository.Task(ctx, started.Task.ID)
 
@@ -906,6 +907,12 @@ func Test_StudioRepository_ResumeTask_Waiting(t *testing.T) {
 	}
 	if err != nil || resumed.Status != studio.TaskNeedsYou || resumed.Question != "要合併嗎" || !slices.Equal(resumed.Options, options) || !resumed.AskedAt.Equal(*asked.AskedAt) || resumed.EndedAt != nil {
 		t.Fatalf("resumed %+v, %v", resumed, err)
+	}
+	if recordedErr != nil || len(recorded) == 0 {
+		t.Fatalf("events %+v, %v", recorded, recordedErr)
+	}
+	if last := recorded[len(recorded)-1]; last.Kind != studio.EventStarted || last.Summary != "接續（等擁有者回答）" || last.SessionID != 0 || !last.CreatedAt.Equal(studioNow.Add(3*time.Minute)) {
+		t.Errorf("the resume event %+v", last)
 	}
 	if againErr != nil || len(again.Tasks) != 0 || waiting.Status != studio.TaskNeedsYou {
 		t.Fatalf("second restart interrupted %+v, %v; task %v", again.Tasks, againErr, waiting.Status)
