@@ -113,6 +113,10 @@ func (fake *operatorFake) StopTask(_ context.Context, taskID int64) (bool, error
 	return fake.stopOK, fake.record("stop %d", taskID)
 }
 
+func (fake *operatorFake) ResumeTask(_ context.Context, taskID int64) (studio.Task, error) {
+	return studio.Task{ID: taskID, Title: "掃描", Status: studio.TaskRunning}, fake.record("resume %d", taskID)
+}
+
 func (fake *operatorFake) DeleteTask(_ context.Context, taskID int64) error {
 	return fake.record("delete %d", taskID)
 }
@@ -160,6 +164,7 @@ func newFixture(t *testing.T) *fixture {
 	api.Post("/studio-tasks/:id/answer", handler.BodyHandler(controller.Answer))
 	api.Post("/studio-tasks/:id/messages", handler.BodyHandler(controller.Tell))
 	api.Post("/studio-tasks/:id/stop", handler.ResponseHandler(controller.Stop))
+	api.Post("/studio-tasks/:id/resume", handler.ResponseHandler(controller.ResumeTask))
 	api.Get("/studio-tasks/:id/log", handler.ResponseHandler(controller.Log))
 	return &fixture{t: t, ctx: ctx, repo: repo, operator: operator, app: app, now: time.Date(2026, 12, 18, 10, 0, 0, 0, taipei.Location)}
 }
@@ -623,5 +628,77 @@ func Test_Controller_Update_KeepsWhatIsLeftOut(t *testing.T) {
 	}
 	if updated, _ := firstBody["studio"].(map[string]any); updated["purpose"] != "新用途" || updated["pm_model"] != "opus" {
 		t.Errorf("patch answer %v", firstBody)
+	}
+}
+
+// Feature: 接續被重啟打斷的任務
+//
+//	Scenario: 接續路由把任務交給工作室服務並回任務；被拒的任務回 409 並寫明狀態；壞 id 400
+//	  Given 工作室服務
+//	  When 接續任務 3、接續一件不能接續的、接續 abc
+//	  Then 第一個 200 帶 running 的任務；第二個 409 訊息含狀態；第三個 400
+//
+// spectra-scenario: studios / Only interrupted tasks resume
+func Test_Controller_ResumeTask(t *testing.T) {
+	f := newFixture(t)
+
+	status, body := f.request(http.MethodPost, "/api/studio-tasks/3/resume", "")
+	f.operator.err = &studio.NotResumableError{Status: studio.TaskDone}
+	refused, refusal := f.request(http.MethodPost, "/api/studio-tasks/4/resume", "")
+	bad, _ := f.request(http.MethodPost, "/api/studio-tasks/abc/resume", "")
+	f.operator.err = &studio.NotResumableError{Status: studio.TaskStopped}
+	stopped, stoppedBody := f.request(http.MethodPost, "/api/studio-tasks/4/resume", "")
+
+	task, _ := body["task"].(map[string]any)
+	if status != http.StatusOK || task["id"] != float64(3) || task["status"] != "running" {
+		t.Errorf("resume %d %v", status, body)
+	}
+	message, _ := refusal["error"].(string)
+	if refused != http.StatusConflict || !strings.Contains(message, "done") || !strings.Contains(message, "被程式重啟打斷") || bad != http.StatusBadRequest {
+		t.Errorf("refused %d %q, bad id %d", refused, message, bad)
+	}
+	if reason, _ := stoppedBody["error"].(string); stopped != http.StatusConflict || !strings.Contains(reason, "stopped") {
+		t.Errorf("stopped %d %q", stopped, reason)
+	}
+}
+
+// Feature: 接續被重啟打斷的任務
+//
+//	Scenario: 任務詳情寫明能不能接續；接續後任務有兩個 worker session，worker_running 看的是還在跑的那個
+//	  Given 一件被重啟打斷的任務
+//	  When 讀詳情，放回佇列並開新的 worker 後再讀
+//	  Then 先是 resumable true、worker_running false；之後 resumable false、worker_running true
+//
+// spectra-scenario: studios / Resume after a restart
+func Test_Controller_Task_TellsWhetherItCanResume(t *testing.T) {
+	f := newFixture(t)
+	row := f.studio("整理")
+	pm, err := f.repo.OpenSession(f.ctx, studio.NewSession{StudioID: row.ID, Role: studio.RolePM, TaskText: "PM"}, f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := f.repo.CreateTask(f.ctx, studio.NewTask{StudioID: row.ID, TaskText: "整理 TODO"}, pm.ID, f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := func() {
+		if _, ok, err := f.repo.StartNext(f.ctx, row.ID, studio.DefaultLimits, f.now); err != nil || !ok {
+			t.Fatalf("start: %v %v", ok, err)
+		}
+	}
+	start()
+	if _, err := f.repo.InterruptRunning(f.ctx, f.now); err != nil {
+		t.Fatal(err)
+	}
+
+	_, interrupted := f.request(http.MethodGet, fmt.Sprintf("/api/studio-tasks/%d", task.ID), "")
+	if _, err := f.repo.ResumeTask(f.ctx, task.ID, f.now); err != nil {
+		t.Fatal(err)
+	}
+	start()
+	_, resumed := f.request(http.MethodGet, fmt.Sprintf("/api/studio-tasks/%d", task.ID), "")
+
+	if interrupted["resumable"] != true || interrupted["worker_running"] != false || resumed["resumable"] != false || resumed["worker_running"] != true {
+		t.Fatalf("interrupted %v %v, resumed %v %v", interrupted["resumable"], interrupted["worker_running"], resumed["resumable"], resumed["worker_running"])
 	}
 }

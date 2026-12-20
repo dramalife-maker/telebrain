@@ -170,6 +170,7 @@ type TaskResponse struct {
 	Events        []Event `json:"events"`
 	Result        *Result `json:"result"`
 	WorkerRunning bool    `json:"worker_running"`
+	Resumable     bool    `json:"resumable"`
 }
 
 // LogEntry is a line of a task's worker output; Kind is text, tool or owner and Sub marks a sub-worker's line.
@@ -391,7 +392,7 @@ func (controller *Controller) Task(req *handler.EmptyRequest) (TaskResponse, err
 	if err != nil {
 		return TaskResponse{}, describe(err, "讀取任務失敗")
 	}
-	response := TaskResponse{Task: newTask(detail.TaskView), Events: make([]Event, 0, len(detail.Events)), WorkerRunning: detail.WorkerRunning}
+	response := TaskResponse{Task: newTask(detail.TaskView), Events: make([]Event, 0, len(detail.Events)), WorkerRunning: detail.WorkerRunning, Resumable: detail.Resumable}
 	for _, event := range detail.Events {
 		response.Events = append(response.Events, Event{ID: event.ID, Kind: string(event.Kind), Summary: event.Summary, At: rfc3339(event.CreatedAt)})
 	}
@@ -461,6 +462,19 @@ func (controller *Controller) Tell(req *handler.BodyRequest[MessageRequest]) err
 	return req.Ctx.JSON(TaskWriteResponse{OK: true, Task: newTask(query.TaskView{Task: task})})
 }
 
+// ResumeTask resumes a task a restart interrupted.
+func (controller *Controller) ResumeTask(req *handler.EmptyRequest) (TaskWriteResponse, error) {
+	id, err := idParameter(req.Ctx, "id")
+	if err != nil {
+		return TaskWriteResponse{}, err
+	}
+	task, err := controller.manage.ResumeTask(req.Ctx.Context(), id)
+	if err != nil {
+		return TaskWriteResponse{}, describe(err, "接續任務失敗")
+	}
+	return TaskWriteResponse{OK: true, Task: newTask(query.TaskView{Task: task})}, nil
+}
+
 // Stop stops a task with its worker and sub-workers.
 func (controller *Controller) Stop(req *handler.EmptyRequest) (StopResponse, error) {
 	id, err := idParameter(req.Ctx, "id")
@@ -517,6 +531,7 @@ func describe(err error, failedMessage string) error {
 	var providerRefused *studio.ProviderRefused
 	var reportError *studio.ReportError
 	var statusError *studio.TaskStatusError
+	var notResumable *studio.NotResumableError
 	switch {
 	case errors.Is(err, studio.ErrName), errors.Is(err, studio.ErrPurpose), errors.Is(err, studio.ErrTask),
 		errors.Is(err, studio.ErrTitle), errors.Is(err, studio.ErrMessage), errors.Is(err, studio.ErrOwnerToTask),
@@ -536,6 +551,8 @@ func describe(err error, failedMessage string) error {
 		return conflict("已經有同名的工作室")
 	case errors.As(err, &statusError):
 		return conflict("%s", statusError.Error())
+	case errors.As(err, &notResumable):
+		return conflict("%s", notResumable.Error())
 	case errors.Is(err, studio.ErrNoQuestion), errors.Is(err, studio.ErrWorkerEnded):
 		return conflict("%s", err.Error())
 	case errors.Is(err, studio.ErrNotFound):

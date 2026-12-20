@@ -894,9 +894,12 @@ function renderStudioTaskPage() {
   note.hidden = open;
   note.textContent = task.status === 'queued'
     ? '這件任務還在排隊，開始後才能跟它說話。'
-    : '這件任務已結束，不能再跟 worker 說話；要接著做請跟 PM 說。';
+    : data.resumable ? '這件任務被程式重啟中斷了，按「接續」讓 worker 接著做。' : '這件任務已結束，不能再跟 worker 說話；要接著做請跟 PM 說。';
+  const resume = el('studio-task-resume');
+  resume.hidden = !data.resumable;
+  resume.disabled = false;
   input.placeholder = task.status === 'needs_you' ? '回答 worker 的問題，或補充說明' : '跟這件任務說';
-  el('studio-task-stop').hidden = !running;
+  el('studio-task-stop').hidden = !(open || data.worker_running);
 }
 
 function renderStudioTaskResult(result) {
@@ -1008,6 +1011,19 @@ function confirmStopStudioTask() {
       await refreshStudios().catch(err => toolLoadFailure('studios', err));
     },
   });
+}
+
+// 接續被程式重啟中斷的任務；按下後停用按鈕，任務重讀後按它的狀態重畫。
+async function resumeStudioTask() {
+  const data = studioTaskDetail;
+  if (!data) return;
+  el('studio-task-resume').disabled = true;
+  try {
+    await studioRequestJSON(`/api/studio-tasks/${data.task.id}/resume`, { method: 'POST' });
+  } catch (err) {
+    showBanner('error', `接續失敗：${err.message}`);
+  }
+  await refreshStudios().catch(err => toolLoadFailure('studios', err));
 }
 
 function toggleStudioTaskMenu() {
@@ -1247,6 +1263,7 @@ el('studio-steps-toggle').addEventListener('click', toggleStudioSteps);
 el('studio-task-compose').addEventListener('submit', submitStudioTaskMessage);
 el('studio-task-message').addEventListener('keydown', studioSubmitOnEnter(el('studio-task-compose')));
 el('studio-task-stop').addEventListener('click', confirmStopStudioTask);
+el('studio-task-resume').addEventListener('click', resumeStudioTask);
 el('studio-form-cancel').addEventListener('click', () => closeStudioForm());
 el('studio-form').addEventListener('submit', submitStudioForm);
 el('studio-restart-pm').addEventListener('click', confirmRestartStudioPm);

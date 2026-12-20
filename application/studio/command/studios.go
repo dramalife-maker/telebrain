@@ -19,6 +19,7 @@ type Operator interface {
 	OwnerToTask(ctx context.Context, taskID int64, text string) (studio.Task, error)
 	RenameTask(ctx context.Context, taskID int64, title string) (studio.Task, error)
 	StopTask(ctx context.Context, taskID int64) (bool, error)
+	ResumeTask(ctx context.Context, taskID int64) (studio.Task, error)
 	DeleteTask(ctx context.Context, taskID int64) error
 }
 
@@ -109,6 +110,11 @@ func (manage *ManageStudios) TellTask(ctx context.Context, taskID int64, text st
 // Rename changes the title of a task.
 func (manage *ManageStudios) Rename(ctx context.Context, taskID int64, title string) (studio.Task, error) {
 	return manage.operator.RenameTask(ctx, taskID, title)
+}
+
+// ResumeTask resumes a task a restart interrupted and returns it as it is now.
+func (manage *ManageStudios) ResumeTask(ctx context.Context, taskID int64) (studio.Task, error) {
+	return manage.operator.ResumeTask(ctx, taskID)
 }
 
 // Stop stops a task; false when it had ended.

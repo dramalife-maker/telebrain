@@ -774,3 +774,180 @@ func Test_StudioRepository_OpenTaskQueriesUseIndexes(t *testing.T) {
 		}
 	}
 }
+
+// Feature: 接續被重啟打斷的任務
+//
+//	Scenario: 只有最後一個 worker 被重啟打斷的失敗任務可以放回佇列：清掉開始與結束時間、保留內容；再開始時寫「接續」
+//	  Given 一件被重啟打斷的任務、一件 worker 自己失敗的任務、一件執行中的任務
+//	  When 各自接續，接續後開始，再被打斷一次後讓新 worker 失敗
+//	  Then 只有被打斷的放回佇列（queued、無開始與結束時間、步驟與文字不變）；新 worker 的 started 事件是「接續」；之後那次失敗的任務不能再接續
+//
+// spectra-scenario: studios / Only interrupted tasks resume
+func Test_StudioRepository_ResumeTask(t *testing.T) {
+	ctx, repository := newStudioRepository(t)
+	_, interrupted := repository.mustRunningTask(ctx, t, "一", "整理 TODO")
+	repository.mustOpen(ctx, t, sub(interrupted))
+	steps := []studio.Step{{Text: "讀清單", Mark: studio.StepDone}}
+	if _, err := repository.SetSteps(ctx, interrupted.Task.ID, interrupted.Worker.ID, steps, studioNow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repository.InterruptRunning(ctx, studioNow.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	_, failed := repository.mustRunningTask(ctx, t, "二", "會失敗")
+	if _, err := repository.SetStatus(ctx, failed.Worker.ID, studio.SessionFailed, studioNow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repository.EndTask(ctx, failed.Task.ID, studio.TaskFailed, studio.Event{StudioID: failed.Task.StudioID, SessionID: failed.Worker.ID, Kind: studio.EventFailed, Summary: "壞了", CreatedAt: studioNow}, studioNow); err != nil {
+		t.Fatal(err)
+	}
+	_, running := repository.mustRunningTask(ctx, t, "三", "跑著")
+
+	can, canErr := repository.Resumable(ctx, interrupted.Task.ID)
+	cannot, cannotErr := repository.Resumable(ctx, failed.Task.ID)
+	resumed, err := repository.ResumeTask(ctx, interrupted.Task.ID, studioNow.Add(2*time.Minute))
+	_, failedErr := repository.ResumeTask(ctx, failed.Task.ID, studioNow)
+	_, runningErr := repository.ResumeTask(ctx, running.Task.ID, studioNow)
+	_, missingErr := repository.ResumeTask(ctx, 999, studioNow)
+
+	if !can || canErr != nil || cannot || cannotErr != nil {
+		t.Fatalf("resumable %v %v, %v %v", can, canErr, cannot, cannotErr)
+	}
+	if err != nil || resumed.Status != studio.TaskQueued || resumed.StartedAt != nil || resumed.EndedAt != nil || resumed.TaskText != "整理 TODO" || !slices.Equal(resumed.Steps, steps) {
+		t.Fatalf("resumed %+v, %v", resumed, err)
+	}
+	var refused *studio.NotResumableError
+	if !errors.As(failedErr, &refused) || refused.Status != studio.TaskFailed || !errors.As(runningErr, &refused) || refused.Status != studio.TaskRunning || !errors.Is(missingErr, studio.ErrNotFound) {
+		t.Errorf("failed %v, running %v, missing %v", failedErr, runningErr, missingErr)
+	}
+
+	again := repository.mustStart(ctx, t, interrupted.Task.StudioID)
+	events, _ := repository.Events(ctx, again.Worker.ID)
+	first, _ := repository.Events(ctx, interrupted.Worker.ID)
+	if again.Task.ID != interrupted.Task.ID || again.Worker.ID == interrupted.Worker.ID || len(events) != 1 || events[0].Summary != "接續" || first[0].Summary != "worker 開始" {
+		t.Fatalf("started again %+v, events %+v, first %+v", again, events, first)
+	}
+	if _, err := repository.EndTask(ctx, again.Task.ID, studio.TaskFailed, studio.Event{StudioID: again.Task.StudioID, SessionID: again.Worker.ID, Kind: studio.EventFailed, Summary: "又壞了", CreatedAt: studioNow}, studioNow); err != nil {
+		t.Fatal(err)
+	}
+	if can, _ := repository.Resumable(ctx, again.Task.ID); can {
+		t.Error("a task whose resumed worker failed can be resumed again")
+	}
+}
+
+// Feature: 停止排隊中的任務
+//
+//	Scenario: 排隊中的任務可以停止，開始與結束時間都是停止的時間；接續後在排隊時停止的任務不能再接續
+//	  Given 一件從沒開始的任務、一件被重啟打斷後接續而排隊的任務
+//	  When 停止兩件，再接續後者
+//	  Then 兩件都 stopped；第二件回 NotResumableError 帶 stopped、resumable 為 false
+//
+// spectra-scenario: studios / Only interrupted tasks resume
+func Test_StudioRepository_EndTask_Queued(t *testing.T) {
+	ctx, repository := newStudioRepository(t)
+	opened, interrupted := repository.mustRunningTask(ctx, t, "一", "整理 TODO")
+	if _, err := repository.InterruptRunning(ctx, studioNow); err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := repository.ResumeTask(ctx, interrupted.Task.ID, studioNow)
+	if err != nil || resumed.Status != studio.TaskQueued {
+		t.Fatalf("resumed %+v, %v", resumed, err)
+	}
+	fresh := repository.mustTask(ctx, t, interrupted.Task.StudioID, opened.ID, "盤點設定頁")
+	stoppedAt := studioNow.Add(time.Minute)
+
+	for _, task := range []studio.Task{fresh, resumed} {
+		ended, err := repository.EndTask(ctx, task.ID, studio.TaskStopped, studio.Event{StudioID: task.StudioID, Kind: studio.EventStopped, Summary: "擁有者停止", CreatedAt: stoppedAt}, stoppedAt)
+		if err != nil || !ended {
+			t.Fatalf("stop task %d: %v, %v", task.ID, ended, err)
+		}
+		got, _ := repository.Task(ctx, task.ID)
+		if got.Status != studio.TaskStopped || got.StartedAt == nil || !got.StartedAt.Equal(stoppedAt) || got.EndedAt == nil || !got.EndedAt.Equal(stoppedAt) {
+			t.Errorf("stopped task %+v", got)
+		}
+	}
+	can, canErr := repository.Resumable(ctx, resumed.ID)
+	_, again := repository.ResumeTask(ctx, resumed.ID, stoppedAt)
+
+	var refused *studio.NotResumableError
+	if can || canErr != nil || !errors.As(again, &refused) || refused.Status != studio.TaskStopped {
+		t.Errorf("resumable %v %v, resume again %v", can, canErr, again)
+	}
+}
+
+// Feature: 接續在等擁有者回答的任務
+//
+//	Scenario: 在等擁有者時被重啟打斷的任務，接續後回 needs_you 帶原本的問題、選項與提問時間；沒有 worker 時回答會回到佇列；沒有 worker 在等回答的任務不受下一次重啟影響
+//	  Given 一件擁有者開的任務停在問題上，程式重啟
+//	  When 接續、再重啟、回答
+//	  Then 打斷後任務 failed 且問題清空，事件仍取得回；接續後 needs_you、問題、選項與 asked_at 原樣；再重啟狀態不變；回答後 queued、答案記下、開新 worker 寫「接續」
+//
+// spectra-scenario: studios / Buttons come back after a restart
+// spectra-scenario: studios / Answer starts the resumed worker
+func Test_StudioRepository_ResumeTask_Waiting(t *testing.T) {
+	ctx, repository := newStudioRepository(t)
+	_, started := repository.mustRunningTask(ctx, t, "一", "整理 TODO")
+	options := []studio.Option{{Label: "合併重複的"}, {Label: "全部保留", Desc: "照原樣"}}
+	asked, err := repository.Ask(ctx, started.Task.ID, started.Worker.ID, "要合併嗎", options, studioNow.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repository.InterruptRunning(ctx, studioNow.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	cut, _ := repository.Task(ctx, started.Task.ID)
+
+	resumed, err := repository.ResumeTask(ctx, started.Task.ID, studioNow.Add(3*time.Minute))
+	again, againErr := repository.InterruptRunning(ctx, studioNow.Add(4*time.Minute))
+	waiting, _ := repository.Task(ctx, started.Task.ID)
+
+	if cut.Status != studio.TaskFailed || cut.Question != "" || len(cut.Options) != 0 {
+		t.Fatalf("interrupted %+v", cut)
+	}
+	if err != nil || resumed.Status != studio.TaskNeedsYou || resumed.Question != "要合併嗎" || !slices.Equal(resumed.Options, options) || !resumed.AskedAt.Equal(*asked.AskedAt) || resumed.EndedAt != nil {
+		t.Fatalf("resumed %+v, %v", resumed, err)
+	}
+	if againErr != nil || len(again.Tasks) != 0 || waiting.Status != studio.TaskNeedsYou {
+		t.Fatalf("second restart interrupted %+v, %v; task %v", again.Tasks, againErr, waiting.Status)
+	}
+
+	choice := 1
+	answered, err := repository.Answer(ctx, started.Task.ID, &choice, "擁有者選了「全部保留」", studioNow.Add(5*time.Minute))
+	if err != nil || answered.Status != studio.TaskQueued || answered.StartedAt != nil || answered.Question != "" || answered.Answer == nil || *answered.Answer != 1 {
+		t.Fatalf("answered %+v, %v", answered, err)
+	}
+	next := repository.mustStart(ctx, t, started.Task.StudioID)
+	events, _ := repository.Events(ctx, next.Worker.ID)
+	if next.Task.ID != started.Task.ID || len(events) != 1 || events[0].Summary != "接續" {
+		t.Errorf("started %+v, events %+v", next.Task, events)
+	}
+}
+
+// Feature: 接續在等擁有者回答的任務
+//
+//	Scenario: 已經回答過的問題不再回來
+//	  Given 任務問過、擁有者回答過，之後被重啟打斷
+//	  When 接續
+//	  Then 任務回到佇列，沒有問題
+//
+// spectra-scenario: studios / Resume after a restart
+func Test_StudioRepository_ResumeTask_AfterAnAnswer(t *testing.T) {
+	ctx, repository := newStudioRepository(t)
+	_, started := repository.mustRunningTask(ctx, t, "一", "整理 TODO")
+	if _, err := repository.Ask(ctx, started.Task.ID, started.Worker.ID, "要合併嗎", []studio.Option{{Label: "是"}, {Label: "否"}}, studioNow); err != nil {
+		t.Fatal(err)
+	}
+	choice := 0
+	if _, err := repository.Answer(ctx, started.Task.ID, &choice, "擁有者選了「是」", studioNow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repository.InterruptRunning(ctx, studioNow); err != nil {
+		t.Fatal(err)
+	}
+
+	resumed, err := repository.ResumeTask(ctx, started.Task.ID, studioNow)
+
+	if err != nil || resumed.Status != studio.TaskQueued || resumed.Question != "" {
+		t.Fatalf("resumed %+v, %v", resumed, err)
+	}
+}

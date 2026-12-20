@@ -55,6 +55,15 @@ func (repo *PublishingRepository) SetStudioStatus(ctx context.Context, id int64,
 	return result, err
 }
 
+// ResumeTask implements studio.Repository.
+func (repo *PublishingRepository) ResumeTask(ctx context.Context, taskID int64, now time.Time) (studio.Task, error) {
+	task, err := repo.Repository.ResumeTask(ctx, taskID, now)
+	if err == nil {
+		repo.publish()
+	}
+	return task, err
+}
+
 // OpenSession implements studio.Repository.
 func (repo *PublishingRepository) OpenSession(ctx context.Context, session studio.NewSession, now time.Time) (studio.Session, error) {
 	result, err := repo.Repository.OpenSession(ctx, session, now)

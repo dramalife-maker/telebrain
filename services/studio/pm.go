@@ -435,7 +435,7 @@ func (manager *Manager) openPM(run *studioRun) (*live, error) {
 	if err != nil {
 		return nil, err
 	}
-	pm, opened, folder, err := manager.open(row, kindPM, nil)
+	pm, opened, folder, err := manager.open(row, kindPM, nil, nil)
 	if err != nil {
 		return nil, err
 	}

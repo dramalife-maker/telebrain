@@ -163,7 +163,13 @@ function studiosServer({ studios = [], messages = {}, tasks = [], details = {}, 
       const task = state.tasks.find(entry => entry.id === id);
       if (!task) return answer({ ok: false, error: '找不到這件任務' }, 404);
       const detail = state.details[id] || {};
-      if (!action && method === 'GET') return answer({ task, events: detail.events || [], result: detail.result || null, worker_running: !!detail.worker_running });
+      if (!action && method === 'GET') return answer({ task, events: detail.events || [], result: detail.result || null, worker_running: !!detail.worker_running, resumable: !!detail.resumable });
+      if (action === 'resume') {
+        if (!detail.resumable) return answer({ ok: false, error: `任務的狀態是 ${task.status}，只有被程式重啟打斷的任務可以接續` }, 409);
+        updateTask(id, detail.waiting ? { status: 'needs_you', ended_at: null, ...detail.waiting } : { status: 'running', ended_at: null });
+        state.details[id] = { ...detail, resumable: false, worker_running: !detail.waiting };
+        return answer({ ok: true, task: state.tasks.find(entry => entry.id === id) });
+      }
       if (!action && method === 'PATCH') {
         updateTask(id, { title: body.title });
         return answer({ ok: true, task: state.tasks.find(entry => entry.id === id) });
@@ -7967,6 +7973,84 @@ async function check(name, body) {
       await page.locator('#studio-messages .studio-card[data-task="1"]').click();
       await page.locator('#studio-task-title').filter({ hasText: '整理 TODO' }).waitFor();
       assert.match(await page.locator('#studio-task-meta').textContent(), /來源：協調者轉交 #2/);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: studios / Resume after a restart
+    // spectra-scenario: studios / Only interrupted tasks resume
+    await check('studios tool: a task a restart interrupted offers 接續, which resumes it', async () => {
+      const server = studiosServer({
+        studios: [studioRow(1, '整理')],
+        tasks: [
+          studioTask(1, '掃描專案', 'failed', { summary: '程式重啟', ended_at: '2026-12-18T10:30:00+08:00' }),
+          studioTask(2, '會失敗', 'failed', { summary: '壞了', ended_at: '2026-12-18T10:30:00+08:00' }),
+        ],
+        details: { 1: { resumable: true }, 2: {} },
+      });
+      const { context, page, errors } = await fixture(browser);
+      await server.routes(context);
+      await page.goto('http://telebrain.test/?view=studios&section=W-1');
+      await page.locator('#studio-body').waitFor();
+      await page.locator('#studio-panel-toggle').click();
+      await page.locator('#studio-task-groups [data-group="done"] .studio-fold').click();
+      await page.locator('#studio-task-groups [data-task="2"]').click();
+      await page.locator('#studio-task-title').filter({ hasText: '會失敗' }).waitFor();
+      assert.equal(await page.locator('#studio-task-resume').isVisible(), false, 'a task that failed on its own offers no resume');
+      await page.locator('#studio-task-back').click();
+      await page.locator('#studio-task-groups [data-task="1"]').click();
+      const resume = page.locator('#studio-task-resume');
+      await resume.waitFor();
+      assert.equal(await resume.evaluate(node => node.classList.contains('btn-icon-text') && node.querySelector('use').getAttribute('href') === '#i-play' && node.textContent.trim() === '接續'), true, 'an icon button labelled 接續');
+      assert.equal(await page.locator('#studio-task-compose-note').textContent(), '這件任務被程式重啟中斷了，按「接續」讓 worker 接著做。');
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        await settleLayout(page);
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `the task page overflows at ${width}`);
+        assert.equal(await resume.isVisible(), true, `the resume button is reachable at ${width}`);
+        if (width === 390) {
+          const box = selector => page.locator(selector).boundingBox();
+          const [compose, note, input, send] = await Promise.all(['#studio-task-compose', '#studio-task-compose-note', '#studio-task-message', '#studio-task-send'].map(box));
+          assert(note.width >= compose.width * 0.85, `the note takes ${Math.round(note.width)} of the ${Math.round(compose.width)} wide composer`);
+          assert(note.y + note.height <= input.y + 1, 'the note sits on its own line above the input');
+          assert(input.width >= compose.width * 0.6 && send.y < input.y + input.height && send.y + send.height > input.y, 'the input keeps its width, beside the send button');
+        }
+        await page.screenshot({ path: path.join(output, `studios-resume-${width}.png`), fullPage: true });
+      }
+      await page.setViewportSize({ width: 1280, height: 800 });
+
+      await resume.click();
+      await page.locator('#studio-task-status').filter({ hasText: '進行中' }).waitFor();
+      assert.equal(await resume.isVisible(), false);
+      assert.deepEqual(server.calls.map(call => [call[0], call[1]]), [['POST', '/api/studio-tasks/1/resume']]);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: studios / Buttons come back after a restart
+    // spectra-scenario: studios / Answer starts the resumed worker
+    await check('studios tool: resuming a task that waited for the owner brings back its option buttons', async () => {
+      const server = studiosServer({
+        studios: [studioRow(1, '整理')],
+        tasks: [studioTask(1, '整理 TODO', 'failed', { summary: '程式重啟', ended_at: '2026-12-18T10:30:00+08:00' })],
+        details: { 1: { resumable: true, waiting: studioQuestion } },
+      });
+      const { context, page, errors } = await fixture(browser);
+      await server.routes(context);
+      await page.goto('http://telebrain.test/?view=studios&section=W-1');
+      await page.locator('#studio-body').waitFor();
+      await page.locator('#studio-panel-toggle').click();
+      await page.locator('#studio-task-groups [data-group="done"] .studio-fold').click();
+      await page.locator('#studio-task-groups [data-task="1"]').click();
+      await page.locator('#studio-task-resume').click();
+      await page.locator('#studio-task-ask').waitFor();
+      assert.equal(await page.locator('#studio-task-question').textContent(), studioQuestion.question);
+      assert.equal(await page.locator('#studio-task-options button').count(), studioQuestion.options.length);
+      assert.equal(await page.locator('#studio-task-resume').isVisible(), false);
+      assert.equal(await page.locator('#studio-task-stop').isVisible(), true, 'a task that waits with no worker can still be stopped');
+      await page.locator('#studio-task-options button').first().click();
+      await expectCall(() => server.calls.length === 2);
+      assert.deepEqual([server.calls[1][1], JSON.parse(server.calls[1][2])], ['/api/studio-tasks/1/answer', { option: 1 }]);
       assert.deepEqual(errors, []);
       await context.close();
     });

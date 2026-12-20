@@ -582,7 +582,7 @@ A task whose worker a restart interrupted (its last worker session ended with an
 
 ### Requirement: Resuming a task that was waiting for the owner
 
-When a restart interrupts a task that waits for the owner (`needs_you`), the system SHALL keep its question and options in the `interrupted` event of that task. Resuming such a task SHALL put it back to `needs_you` with the same question and options, so the option buttons show again, and SHALL NOT start a worker until the owner answers. When the owner answers (a button or the task page), the system SHALL start the worker of the task as for a resumed task, under the same limits and pause, and give it the continue prompt followed by the owner's answer.
+A task a restart interrupted while it waited for the owner (`needs_you`) is one whose latest `asked` event has no later `answered` event; its question and options SHALL be recovered from that `asked` event, which a restart does not change; every `asked` event SHALL store the question and options. When they cannot be recovered (an event written before this rule), resuming SHALL start the worker as for any resumed task, with a continue prompt that tells it it was waiting for the owner and asks it to ask the same question again with `studio_ask`. Resuming such a task SHALL put it back to `needs_you` with the same question and options, so the option buttons show again, and SHALL NOT start a worker until the owner answers. When the owner answers (a button or the task page), the system SHALL start the worker of the task as for a resumed task, under the same limits and pause, and give it the continue prompt followed by the owner's answer.
 
 #### Scenario: Buttons come back after a restart
 

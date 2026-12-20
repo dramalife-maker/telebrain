@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -254,6 +255,64 @@ func Test_Studios_StopCancelsTheTaskAndRecordsIt(t *testing.T) {
 	if studio := studioDetail(ctx, t, inst, id); readString(t, studio, "pm_status") == "" {
 		t.Fatalf("the PM ended with the task: %v", studio)
 	}
+}
+
+// Feature: studios — a task a restart interrupted is resumed
+func Test_Studios_ResumeAfterARestart(t *testing.T) {
+	verifies(t, "studios", "Resume after a restart")
+	verifies(t, "studios", "Only interrupted tasks resume")
+	const continued = "你剛才被程式重啟中斷"
+	ctx, inst := startWith(t, harness.Options{AgentNames: []string{studioTestAgent}})
+	inst.Agent.SetScript(t, harness.Script{Rules: []harness.Rule{
+		{Match: continued, Actions: []harness.Action{{DelayMs: 120000}, {Reply: "接著做完了"}}},
+		{Match: workerTaskMark, Actions: []harness.Action{{DelayMs: 120000}, {Reply: "worker 做完了"}}},
+		{Match: ownerTaskMark, Actions: []harness.Action{
+			{Call: &harness.Call{Tool: "studio_task_new", Args: map[string]any{"task": workerTaskMark + " 慢慢做"}}},
+			{Reply: "已開任務"},
+		}},
+	}})
+	id := createStudio(ctx, t, inst, "整理")
+	sayToStudio(ctx, t, inst, id, ownerTaskMark+" 整理")
+	inst.Agent.WaitPrompt(t, workerTaskMark, 3*eventTimeout)
+	worker := ""
+	for _, session := range inst.Agent.ListSessions() {
+		if len(session.Prompts) > 0 && strings.HasPrefix(session.Prompts[0], workerTaskMark) {
+			worker = session.ID
+		}
+	}
+	if worker == "" {
+		t.Fatal("no agent session of the worker")
+	}
+	busy := inst.Console.Expect(ctx, t, http.StatusConflict, http.MethodPost, "/api/studio-tasks/1/resume", nil).DecodeObject(t)
+	if !strings.Contains(readString(t, busy, "error"), "running") {
+		t.Fatalf("resume of a running task = %v", busy)
+	}
+
+	inst.Restart(ctx, t)
+
+	before := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet, "/api/studio-tasks/1", nil).DecodeObject(t)
+	if readString(t, readObject(t, before, "task"), "status") != "failed" || before["resumable"] != true {
+		t.Fatalf("task after the restart = %v", before)
+	}
+
+	resumed := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, "/api/studio-tasks/1/resume", nil).DecodeObject(t)
+
+	if readString(t, readObject(t, resumed, "task"), "status") != "running" {
+		t.Fatalf("resumed = %v", resumed)
+	}
+	inst.Agent.WaitPrompt(t, continued, 3*eventTimeout)
+	if resumes := inst.Agent.ListResumes(); !slices.Contains(resumes, worker) {
+		t.Fatalf("resumed sessions %v, want the worker's %s", resumes, worker)
+	}
+	detail := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet, "/api/studio-tasks/1", nil).DecodeObject(t)
+	summaries := []string{}
+	for _, element := range readList(t, detail, "events") {
+		summaries = append(summaries, readString(t, element.(map[string]any), "summary"))
+	}
+	if detail["resumable"] != false || detail["worker_running"] != true || !slices.Contains(summaries, "接續") {
+		t.Fatalf("task after the resume = %v, events %v", detail, summaries)
+	}
+	inst.Agent.WaitPrompt(t, "擁有者接續了被程式重啟打斷的任務", 3*eventTimeout)
 }
 
 // Feature: studios — two tasks per studio run, the rest queue

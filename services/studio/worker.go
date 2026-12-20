@@ -29,11 +29,135 @@ func (manager *Manager) startQueued(studioID int64) {
 		if !found {
 			return
 		}
-		if _, _, _, err := manager.open(started.Worker, kindWorker, func(access studio.Access) string { return studio.WorkerPrompt(started.Task.TaskText, access) }); err != nil && !errors.Is(err, errStoppedWhileOpening) {
+		prompt, again := manager.firstPrompt(started)
+		if _, _, _, err := manager.open(started.Worker, kindWorker, prompt, again); err != nil && !errors.Is(err, errStoppedWhileOpening) {
 			summary := oneLine("worker 沒能開起來："+err.Error(), studio.MaxSummaryChars)
 			manager.failTask(started.Task, summary)
 		}
 	}
+}
+
+// firstPrompt is the first prompt of the worker of a started task, and what it goes on with: nothing for a new task; for
+// one a restart interrupted, the agent session of its last worker, or a new one that is told the steps and the last
+// event of that worker.
+func (manager *Manager) firstPrompt(started studio.Started) (func(studio.Access) string, *resumption) {
+	ctx := manager.store()
+	fresh := func(access studio.Access) string { return studio.WorkerPrompt(started.Task.TaskText, access) }
+	sessions, err := manager.deps.Repo.TaskSessions(ctx, started.Task.ID)
+	if err != nil {
+		slog.WarnContext(ctx, "could not read the earlier workers of a studio task", "task", started.Task.ID, "error", err)
+		return fresh, nil
+	}
+	earlier := mainWorker(sessions, started.Worker.ID)
+	if earlier == nil {
+		return fresh, nil
+	}
+	history := manager.historyOf(ctx, started.Task.ID, earlier.ID)
+	suffix, continued := "", studio.ContinuePrompt
+	// it waited for the owner on a question whose options were not kept
+	askAgain := history.answered == "" && history.unanswered != ""
+	switch {
+	case history.answered != "":
+		suffix = manager.keptAnswer(ctx, started.Task.ID, earlier.ID, history.answered)
+	case askAgain:
+		continued = studio.AskAgainPrompt
+	}
+	otherwise := func(access studio.Access) string {
+		prompt := studio.ResumedWorkerPrompt(started.Task, history.last, access) + suffix
+		if askAgain {
+			prompt += studio.AskAgainNote(history.unanswered)
+		}
+		return prompt
+	}
+	if earlier.ACPSessionID == nil {
+		return otherwise, nil
+	}
+	again := &resumption{agentSessionID: *earlier.ACPSessionID, otherwise: otherwise}
+	return func(access studio.Access) string { return continued(access) + suffix }, again
+}
+
+// interruption is what the events of a task tell the worker that goes on after the interrupted one.
+type interruption struct {
+	// last is the summary of the last event of the interrupted worker.
+	last string
+	// answered is the summary of the answer the owner gave after the interruption, "" for none.
+	answered string
+	// unanswered is the summary of the question the owner has not answered, "" for none.
+	unanswered string
+}
+
+func (manager *Manager) historyOf(ctx context.Context, taskID, sessionID int64) interruption {
+	history := interruption{last: "（沒有）"}
+	events, err := manager.deps.Repo.TaskEvents(ctx, taskID)
+	if err != nil {
+		slog.WarnContext(ctx, "could not read the events of a resumed studio task", "task", taskID, "error", err)
+		return history
+	}
+	interrupted := false
+	for _, event := range events {
+		if event.SessionID == sessionID && event.Kind != studio.EventInterrupted {
+			history.last = event.Summary
+		}
+		switch {
+		case event.Kind == studio.EventAsked:
+			history.unanswered = event.Summary
+		case event.Kind == studio.EventAnswered:
+			history.unanswered = ""
+			if interrupted {
+				history.answered = event.Summary
+			}
+		case event.Kind == studio.EventInterrupted && event.SessionID == sessionID:
+			interrupted = true
+		}
+	}
+	return history
+}
+
+// mainWorker is the newest worker session of a task among sessions, leaving out the session except and the sub-workers,
+// whose parent is a session of the same task; nil when there is none.
+func mainWorker(sessions []studio.Session, except int64) *studio.Session {
+	ofTask := map[int64]bool{}
+	for _, row := range sessions {
+		ofTask[row.ID] = true
+	}
+	var found *studio.Session
+	for _, row := range sessions {
+		sub := row.ParentID != nil && ofTask[*row.ParentID]
+		if row.Role == studio.RoleWorker && !sub && row.ID != except && (found == nil || row.ID > found.ID) {
+			found = &row
+		}
+	}
+	return found
+}
+
+// keptAnswer is what the worker is to be told of an answer given after the worker session was interrupted, as the end of
+// a prompt: the newest owner line in the output of that session, or summary once the output is pruned.
+func (manager *Manager) keptAnswer(ctx context.Context, taskID, sessionID int64, summary string) string {
+	entries, err := manager.deps.Repo.Logs(ctx, taskID, 0, studio.MaxLogLines)
+	if err != nil {
+		slog.WarnContext(ctx, "could not read the answer of a resumed studio task", "task", taskID, "error", err)
+	}
+	for index := len(entries) - 1; index >= 0; index-- {
+		if entries[index].SessionID == sessionID && entries[index].Kind == studio.LogOwner {
+			return "\n\n" + entries[index].Body
+		}
+	}
+	return "\n\n" + summary
+}
+
+// ResumeTask puts a task a restart interrupted back in the queue, tells the PM and starts it when the studio has room
+// and is not paused. ErrNotRunning, studio.ErrNotFound and *studio.NotResumableError otherwise.
+func (manager *Manager) ResumeTask(ctx context.Context, taskID int64) (studio.Task, error) {
+	if _, err := manager.baseContext(); err != nil {
+		return studio.Task{}, err
+	}
+	task, err := manager.deps.Repo.ResumeTask(ctx, taskID, manager.now())
+	if err != nil {
+		return studio.Task{}, err
+	}
+	manager.enqueue(task.StudioID, item{text: studio.ResumedNotice(task)})
+	manager.startQueued(task.StudioID)
+	return manager.deps.Repo.Task(ctx, taskID)
 }
 
 // failTask marks a task failed and tells the PM.
@@ -211,6 +335,11 @@ func (manager *Manager) sendWorker(ctx context.Context, task studio.Task, prompt
 	}
 	worker := manager.workerOf(task.ID)
 	if worker == nil {
+		if task.Status == studio.TaskNeedsYou && answers {
+			// a resumed task that waits for the owner; no worker is returned
+			answered, err := manager.answerResumed(ctx, task, nil, summary, prompt)
+			return answered, nil, err
+		}
 		return studio.Task{}, nil, studio.ErrWorkerEnded
 	}
 	if task.Status != studio.TaskNeedsYou || !answers {
@@ -389,7 +518,7 @@ func (manager *Manager) spawn(ctx context.Context, worker *live, arguments mcp.S
 	if err != nil {
 		return "錯誤：開不了子 worker：" + err.Error()
 	}
-	sub, _, _, err := manager.open(row, kindSub, func(access studio.Access) string { return studio.SubWorkerPrompt(task, access) })
+	sub, _, _, err := manager.open(row, kindSub, func(access studio.Access) string { return studio.SubWorkerPrompt(task, access) }, nil)
 	if errors.Is(err, errParentGone) || errors.Is(err, errStoppedWhileOpening) {
 		return "錯誤：這個 worker 已經結束，不能再開子 worker。"
 	}
