@@ -52,7 +52,9 @@
 
 ## 8. 被重啟打斷的任務可以接續（擁有者 2026-12-20）
 
-- [ ] 8.1 實測（約 30 分鐘為限，在暫存目錄、假的工作室資料夾，不接正式資料）：claude-code 的 ACP `session/resume` 接回舊 session 時，新的 `mcpServers`（新的 run token）是否生效、舊的工具清單是否沿用。結果寫進 design；接回後拿不到工具就一律走「開新 session」的路。
+- [x] 8.1 實測（約 30 分鐘為限，在暫存目錄、假的工作室資料夾，不接正式資料）：claude-code 的 ACP `session/resume` 接回舊 session 時，新的 `mcpServers`（新的 run token）是否生效、舊的工具清單是否沿用。結果寫進 design；接回後拿不到工具就一律走「開新 session」的路。
 - [ ] 8.2 [after: 8.1] 落實「Resuming a task a restart interrupted」：`POST /api/studio-tasks/{id}/resume`、只接受被重啟打斷的任務、排隊與暫停規則、先接回舊 agent session 失敗再開新的、`started` 事件「接續」、通知 PM；不加 migration。驗證：`services/studio` 決定性測試（接回成功、接回失敗改開新、滿 2 件時排隊、暫停時不開、非 interrupted 回 409），`controllers/studio` 與路由同源測試。
 - [ ] 8.3 [after: 8.2] 任務頁對被重啟打斷的任務顯示「接續」鈕（圖示優先，`btn-icon-text`），按下後即時更新。驗證：`scripts/test-views.cjs`，含 390px。
 - [ ] 8.4 [after: 8.3] `docs/subsystems/studios.md` 同步；`make test`、`make linter`、`test-views`；契約測試加一個「重啟後接續」的情境。
+
+- [ ] 8.5 [after: 8.2] 落實「Resuming a task that was waiting for the owner」：重啟打斷 `needs_you` 的任務時，把問題與選項存進那筆 `interrupted` 事件（`detail_json`），不要靠被清空的任務欄位；接續後回到 `needs_you`、按鈕回來、不開 worker；擁有者回答後才開 worker（接回或開新），帶接續提示與答案。驗證：repository 測試（打斷時事件留住問題與選項）、`services/studio` 決定性測試（接續後不開 worker、回答後才開並帶答案）、test-views（接續後選項按鈕出現）。

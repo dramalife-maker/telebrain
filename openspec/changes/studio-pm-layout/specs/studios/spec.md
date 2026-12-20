@@ -579,3 +579,19 @@ A task whose worker a restart interrupted (its last worker session ended with an
 
 - **WHEN** the owner resumes a task that is done, stopped, or failed for another reason
 - **THEN** the request fails with 409 naming its status and nothing changes
+
+### Requirement: Resuming a task that was waiting for the owner
+
+When a restart interrupts a task that waits for the owner (`needs_you`), the system SHALL keep its question and options in the `interrupted` event of that task. Resuming such a task SHALL put it back to `needs_you` with the same question and options, so the option buttons show again, and SHALL NOT start a worker until the owner answers. When the owner answers (a button or the task page), the system SHALL start the worker of the task as for a resumed task, under the same limits and pause, and give it the continue prompt followed by the owner's answer.
+
+#### Scenario: Buttons come back after a restart
+
+- **GIVEN** task #3 of `W-1` waited for the owner with options `合併重複的` and `全部保留` when a restart interrupted it
+- **WHEN** the owner presses `接續`
+- **THEN** task #3 is `needs_you` with the same question and the two option buttons, and no worker runs
+
+#### Scenario: Answer starts the resumed worker
+
+- **GIVEN** resumed task #3 waits for the owner again
+- **WHEN** the owner presses `合併重複的`
+- **THEN** a worker of task #3 starts with the continue prompt and the answer `合併重複的`
