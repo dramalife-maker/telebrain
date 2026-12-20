@@ -58,3 +58,9 @@
 - [x] 8.4 [after: 8.3] `docs/subsystems/studios.md` 同步；`make test`、`make linter`、`test-views`；契約測試加一個「重啟後接續」的情境。
 
 - [x] 8.5 [after: 8.2] 落實「Resuming a task that was waiting for the owner」：接續時從任務最後一筆 `asked` 事件（之後沒有 `answered`）取回問題與選項，不靠被清空的任務欄位、不加 migration；接續後回到 `needs_you`、按鈕回來、不開 worker；擁有者回答後才開 worker（接回或開新），帶接續提示與答案。驗證：repository 測試（打斷後仍能從 `asked` 事件取回問題與選項）、`services/studio` 決定性測試（接續後不開 worker、回答後才開並帶答案）、test-views（接續後選項按鈕出現）。
+
+## 9. 工作室清單的狀態圓點（擁有者 2026-12-20）
+
+- [ ] 9.1 落實「Studio list shows what each studio is doing」後端：`domain/studio.StateOf` 不把 PM 算成工作中，暫停的工作室狀態是 `paused`，件數只算 worker 在跑的任務。驗證：`domain/studio` 表格測試（只有 PM 開著是 idle、worker 在跑是 working、worker blocked 是 stuck、暫停時是 paused）、`application/studio` 或 controller 測試。
+- [ ] 9.2 [after: 9.1] 清單圓點：閒置不顯示、工作中綠色慢速呼吸閃爍（`prefers-reduced-motion` 時不動）、卡住紅色不閃、已暫停黃色（`--warn`）不閃；收合時同樣規則。驗證：`scripts/test-views.cjs`（四種狀態的圓點是否存在、顏色、是否有動畫，以及 reduced motion 時沒有動畫），含 390px 與收合清單截圖。
+- [ ] 9.3 [after: 9.2] `docs/subsystems/studios.md` 同步；`make test`、`make linter`、`test-views`。

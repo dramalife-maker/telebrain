@@ -595,3 +595,25 @@ A task a restart interrupted while it waited for the owner (`needs_you`) is one 
 - **GIVEN** resumed task #3 waits for the owner again
 - **WHEN** the owner presses `合併重複的`
 - **THEN** a worker of task #3 starts with the continue prompt and the answer `合併重複的`
+
+### Requirement: Studio list shows what each studio is doing
+
+A studio's state SHALL be `paused` when the studio is paused, otherwise `stuck` when a worker or sub-worker of it is blocked, otherwise `working` when a worker or sub-worker of it is running, otherwise `idle`; an open PM SHALL NOT make a studio `working`. The count after the state SHALL be the number of tasks whose worker is running. In the studios list a studio SHALL show no dot when `idle`, a green dot that slowly pulses when `working`, a red dot that does not pulse when `stuck`, and a yellow dot that does not pulse when `paused`, with the state text `閒置`, `工作中`, `卡住` or `已暫停`. The pulse SHALL stop when the user asks for reduced motion. The badge with the number of tasks that need the owner SHALL stay as it is.
+
+#### Scenario: Open PM alone is idle
+
+- **GIVEN** the PM of `W-1` is open and waits for the owner, and no worker runs
+- **WHEN** the studios list is shown
+- **THEN** `W-1` reads `閒置` and shows no dot
+
+#### Scenario: Running worker pulses
+
+- **GIVEN** one worker of `W-1` runs
+- **WHEN** the studios list is shown
+- **THEN** `W-1` reads `工作中 · 1 件在跑` with a pulsing green dot
+
+#### Scenario: Paused studio is yellow
+
+- **GIVEN** `W-1` is paused
+- **WHEN** the studios list is shown
+- **THEN** `W-1` reads `已暫停` with a yellow dot that does not pulse
