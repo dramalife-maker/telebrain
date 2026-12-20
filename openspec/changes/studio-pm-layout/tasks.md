@@ -49,3 +49,10 @@
 - [x] 7.1 落實「Studio sessions are told their folder and projects」：PM 開場、worker 與子 worker 第一個 prompt 列出工作室資料夾、每個專案的名稱、路徑、可寫或唯讀，以及這代表能做什麼；沒有專案時寫明。驗證：`domain/studio` prompt 測試（有可寫、有唯讀、沒有專案三種），`services/studio` 測試確認 PM 開場與 worker 第一個 prompt 真的帶上清單。
 - [x] 7.2 [after: 7.1] PM 開著時擁有者改專案，排一則通知給 PM（新清單，進行中的 worker 照舊）。驗證：`services/studio` 測試：PATCH 專案後 PM 收到一則通知；PM 沒開時不排。
 - [ ] 7.3 [after: 7.2] `docs/subsystems/studios.md` 同步；`make test`、`make linter`；契約測試跑工作室那幾個。
+
+## 8. 被重啟打斷的任務可以接續（擁有者 2026-12-20）
+
+- [ ] 8.1 實測（約 30 分鐘為限，在暫存目錄、假的工作室資料夾，不接正式資料）：claude-code 的 ACP `session/resume` 接回舊 session 時，新的 `mcpServers`（新的 run token）是否生效、舊的工具清單是否沿用。結果寫進 design；接回後拿不到工具就一律走「開新 session」的路。
+- [ ] 8.2 [after: 8.1] 落實「Resuming a task a restart interrupted」：`POST /api/studio-tasks/{id}/resume`、只接受被重啟打斷的任務、排隊與暫停規則、先接回舊 agent session 失敗再開新的、`started` 事件「接續」、通知 PM；不加 migration。驗證：`services/studio` 決定性測試（接回成功、接回失敗改開新、滿 2 件時排隊、暫停時不開、非 interrupted 回 409），`controllers/studio` 與路由同源測試。
+- [ ] 8.3 [after: 8.2] 任務頁對被重啟打斷的任務顯示「接續」鈕（圖示優先，`btn-icon-text`），按下後即時更新。驗證：`scripts/test-views.cjs`，含 390px。
+- [ ] 8.4 [after: 8.3] `docs/subsystems/studios.md` 同步；`make test`、`make linter`、`test-views`；契約測試加一個「重啟後接續」的情境。

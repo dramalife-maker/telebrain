@@ -551,3 +551,31 @@ The opening prompt of a PM, the first prompt of a worker and the first prompt of
 - **GIVEN** the PM of `W-1` is open
 - **WHEN** the owner adds the project `docs` to `W-1`
 - **THEN** the PM receives one notice listing the new projects and saying running workers keep theirs
+
+### Requirement: Resuming a task a restart interrupted
+
+A task whose worker a restart interrupted (its last worker session ended with an `interrupted` event) SHALL offer `接續` on its task page, and `POST /api/studio-tasks/{id}/resume` SHALL resume it; any other task SHALL be refused with 409 naming its status. Resuming SHALL put the task back in the queue under the same limits and pause as a new task (it starts at once when the studio has room and is not paused), keep its text, steps, title, events and source, and start a new worker session of the task. The new worker SHALL first try to resume the interrupted worker's agent session with the prompt `你剛才被程式重啟中斷。請先看你的步驟與工作室資料夾、專案裡已經改過的東西，再接著做；做完一樣用 studio_event 回報 done。`, given the current run token and the studio's current folder and projects; when that session cannot be resumed it SHALL open a new session whose first prompt is the worker prompt of the task followed by its steps and the summary of its last event, stating it continues an interrupted task. Sub-workers SHALL NOT be resumed. The system SHALL write a `started` event with summary `接續` and queue one notice for the PM that the owner resumed the task. Resuming SHALL NOT need a database migration.
+
+#### Scenario: Resume after a restart
+
+- **GIVEN** task #3 of `W-1` failed because a restart interrupted its worker, and `W-1` has room and is not paused
+- **WHEN** the owner presses `接續` on the task page
+- **THEN** task #3 is running with a new worker session that resumed the interrupted agent session with the continue prompt
+- **AND** the PM receives one notice that the owner resumed task #3
+
+#### Scenario: Agent session cannot be resumed
+
+- **GIVEN** task #3 was interrupted and its agent session cannot be resumed
+- **WHEN** the owner resumes it
+- **THEN** a new agent session opens with the task, its steps and its last progress, stating it continues an interrupted task
+
+#### Scenario: Resume waits for room
+
+- **GIVEN** `W-1` already runs 2 tasks
+- **WHEN** the owner resumes interrupted task #3
+- **THEN** task #3 is queued and starts when a running task ends
+
+#### Scenario: Only interrupted tasks resume
+
+- **WHEN** the owner resumes a task that is done, stopped, or failed for another reason
+- **THEN** the request fails with 409 naming its status and nothing changes
