@@ -3867,9 +3867,8 @@ button[data-tip-align="start"]:hover::after, button[data-tip-align="start"]:focu
 .studio-item:hover { background: var(--nav-hover); }
 .studio-item[aria-current="true"] { background: var(--selected); }
 .studio-item-dot { flex: none; width: 8px; height: 8px; border-radius: 999px; visibility: hidden; }
-.studio-item:is([data-state="working"], [data-state="stuck"], [data-state="paused"]) .studio-item-dot { visibility: visible; }
+.studio-item:is([data-state="working"], [data-state="paused"]) .studio-item-dot { visibility: visible; }
 .studio-item[data-state="working"] .studio-item-dot { background: var(--success); }
-.studio-item[data-state="stuck"] .studio-item-dot { background: var(--danger); }
 .studio-item[data-state="paused"] .studio-item-dot { background: var(--warn); }
 @media (prefers-reduced-motion: no-preference) {
   .studio-item[data-state="working"] .studio-item-dot { animation: studio-pulse 2s ease-in-out infinite; }

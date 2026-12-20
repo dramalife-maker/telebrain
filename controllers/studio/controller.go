@@ -39,7 +39,7 @@ func NewController(list *query.ListStudios, get *query.GetStudio, messages *quer
 	return &Controller{list: list, get: get, messages: messages, tasks: tasks, task: task, log: log, manage: manage}
 }
 
-// Studio is a studio of the list. State is idle, working, stuck or paused; PMStatus is the status of its running PM, ""
+// Studio is a studio of the list. State is idle, working or paused; PMStatus is the status of its running PM, ""
 // for none; RunningTasks counts the tasks with a running worker and NeedsYou those that wait for the owner. ProviderID
 // is null for a studio that was made before the provider was kept.
 type Studio struct {

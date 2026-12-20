@@ -251,9 +251,9 @@ func objects(value any) []map[string]any {
 // Feature: 工作室 API
 //
 //	Scenario: 清單帶出狀態、PM 狀態、worker 在跑的任務數與需要你的任務數；沒 PM 的 pm_status 是空字串；PM 模型與強度用 pm_ 開頭的欄位
-//	  Given W-1 沒有 session；W-2 有閒置的 PM 與一件等擁有者回答、worker 回合已結束的任務；W-3 的 worker 卡住；W-4 只開著 PM；W-5 的 worker 在跑；W-6 暫停
+//	  Given W-1 沒有 session；W-2 有閒置的 PM 與一件等擁有者回答、worker 回合已結束的任務；W-3 的 worker 回報 blocked、回合未結束；W-4 只開著 PM；W-5 的 worker 在跑；W-6 暫停
 //	  When 讀 /api/studios
-//	  Then 狀態依序 idle、idle、stuck、idle、working、paused；只有 W-5 的 running_tasks 是 1；W-2 的 needs_you 是 1、pm_status 是 idle
+//	  Then 狀態依序 idle、idle、working、idle、working、paused；W-3 與 W-5 的 running_tasks 是 1；W-2 的 needs_you 是 1、pm_status 是 idle
 //
 // spectra-scenario: studios / Status follows events
 // spectra-scenario: studios / Open PM alone is idle
@@ -272,9 +272,9 @@ func Test_Controller_List_ShowsStateAndNeedsYou(t *testing.T) {
 	if _, err := f.repo.SetStatus(f.ctx, asking.Worker.ID, studio.SessionIdle, f.now); err != nil {
 		t.Fatal(err)
 	}
-	stuck := f.studio("卡住")
-	stuckStarted := f.started(stuck.ID, f.pm(stuck.ID).ID, "掃描")
-	if _, err := f.repo.SetStatus(f.ctx, stuckStarted.Worker.ID, studio.SessionBlocked, f.now); err != nil {
+	blocked := f.studio("回報 blocked")
+	blockedStarted := f.started(blocked.ID, f.pm(blocked.ID).ID, "掃描")
+	if _, err := f.repo.SetStatus(f.ctx, blockedStarted.Worker.ID, studio.SessionBlocked, f.now); err != nil {
 		t.Fatal(err)
 	}
 	f.pm(f.studio("只開 PM").ID)
@@ -292,8 +292,8 @@ func Test_Controller_List_ShowsStateAndNeedsYou(t *testing.T) {
 	if status != http.StatusOK || len(studios) != 6 {
 		t.Fatalf("status %d, body %v", status, body)
 	}
-	wantStates := []string{"idle", "idle", "stuck", "idle", "working", "paused"}
-	wantRunning, wantNeedsYou := []float64{0, 0, 0, 0, 1, 0}, []float64{0, 1, 0, 0, 0, 0}
+	wantStates := []string{"idle", "idle", "working", "idle", "working", "paused"}
+	wantRunning, wantNeedsYou := []float64{0, 0, 1, 0, 1, 0}, []float64{0, 1, 0, 0, 0, 0}
 	for index, row := range studios {
 		if row["state"] != wantStates[index] || row["running_tasks"] != wantRunning[index] || row["needs_you"] != wantNeedsYou[index] {
 			t.Errorf("studio %d: %v", index, row)

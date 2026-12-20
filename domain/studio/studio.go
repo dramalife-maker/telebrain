@@ -59,7 +59,7 @@ func (refused *ModelRefused) Unwrap() error { return refused.Cause }
 // Status is the state of a studio.
 type Status string
 
-// Statuses of a studio. Busy, idle and stuck are derived from its sessions and not stored.
+// Statuses of a studio. Whether it is working or idle is derived from its sessions and not stored.
 const (
 	StatusActive Status = "active"
 	StatusPaused Status = "paused"

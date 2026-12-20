@@ -8464,27 +8464,27 @@ async function check(name, body) {
       const rows = [
         studioRow(1, '閒置室', { pm_status: 'idle' }),
         studioRow(2, '工作室', { state: 'working', running_tasks: 1 }),
-        studioRow(3, '卡住室', { state: 'stuck' }),
-        studioRow(4, '暫停室', { state: 'paused', status: 'paused' }),
+        studioRow(3, '暫停室', { state: 'paused', status: 'paused' }),
       ];
-      const green = 'rgb(21, 128, 61)', red = 'rgb(180, 35, 24)', yellow = 'rgb(202, 138, 4)';
+      const green = 'rgb(21, 128, 61)', yellow = 'rgb(202, 138, 4)';
       const dots = page => page.locator('#studios-items .studio-item-dot').evaluateAll(nodes => nodes.map(node => {
         const style = getComputedStyle(node);
         const box = node.getBoundingClientRect();
         const shown = style.visibility === 'visible' && style.display !== 'none' && box.width > 0;
         return [shown ? style.backgroundColor : '', node.getAnimations().length > 0];
       }));
-      const metas = ['閒置', '工作中 · 1 件在跑', '卡住', '已暫停'];
+      const metas = ['閒置', '工作中 · 1 件在跑', '已暫停'];
       for (const reducedMotion of ['no-preference', 'reduce']) {
         const server = studiosServer({ studios: rows });
         const { context, page, errors } = await fixture(browser, { reducedMotion });
         await server.routes(context);
         await page.goto('http://telebrain.test/?view=studios&section=W-1');
-        await page.locator('#studios-items .studio-item').nth(3).waitFor();
+        await page.locator('#studios-items .studio-item').nth(2).waitFor();
         const pulses = reducedMotion === 'no-preference';
-        const expected = [['', false], [green, pulses], [red, false], [yellow, false]];
+        const expected = [['', false], [green, pulses], [yellow, false]];
         assert.deepEqual(await page.locator('#studios-items .studio-item-meta').allTextContents(), metas);
         assert.deepEqual(await dots(page), expected, `the list, ${reducedMotion}`);
+        assert.equal((await page.locator('#view-studios').innerText()).includes('卡住'), false, 'no studio reads as stuck');
         if (pulses) {
           const timing = await page.locator('#studios-items .studio-item[data-state="working"] .studio-item-dot').evaluate(node => {
             const { duration, iterations } = node.getAnimations()[0].effect.getTiming();
@@ -8510,7 +8510,7 @@ async function check(name, body) {
     await check('studios tool: takes no space while another tool is active, and fits 1440, 1024 and 390 wide with the task page open', async () => {
       const long = '整理專案 TODO，把重複的待辦合併，並把過期的標起來給我確認，最後把結果寫成一份很長很長很長的清單報告交回來，路徑 E:\\workspace\\某個很長很長很長很長的路徑\\README.md';
       const server = studiosServer({
-        studios: [studioRow(1, '整理', { state: 'stuck', running_tasks: 2, needs_you: 1, project_ids: [1, 2] }), studioRow(2, '研究'), studioRow(3, '一個名稱很長很長很長很長很長很長很長的工作室', { state: 'working', running_tasks: 1 })],
+        studios: [studioRow(1, '整理', { state: 'working', running_tasks: 2, needs_you: 1, project_ids: [1, 2] }), studioRow(2, '研究'), studioRow(3, '一個名稱很長很長很長很長很長很長很長的工作室', { state: 'working', running_tasks: 1 })],
         messages: { 1: [studioMessage(1, 'owner', long), studioMessage(2, 'pm', `收到。\n\n- 先掃描\n- 再分組\n\n\`\`\`\n${long}\n\`\`\``, [1, 2]), studioMessage(3, 'pm', '它有個問題要你決定。', [1])] },
         tasks: [
           studioTask(1, '整理 TODO 並合併重複的項目，這個標題也很長很長', 'needs_you', { ...studioQuestion, summary: long, steps: [{ text: long, mark: 'done' }, { text: '分組', mark: 'doing' }] }),

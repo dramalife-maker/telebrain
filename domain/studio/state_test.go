@@ -34,10 +34,10 @@ func Test_StateOf(t *testing.T) {
 		{"a worker runs", StatusActive, []Session{pm(SessionIdle), worker(&first, SessionRunning)}, StateWorking, 1},
 		{"a sub-worker runs while its worker waits", StatusActive, []Session{worker(&first, SessionIdle), worker(&first, SessionRunning)}, StateWorking, 1},
 		{"a worker and its sub-worker are one task", StatusActive, []Session{worker(&first, SessionRunning), worker(&first, SessionRunning), worker(&second, SessionRunning)}, StateWorking, 2},
-		{"a worker is blocked", StatusActive, []Session{worker(&first, SessionRunning), worker(&second, SessionBlocked)}, StateStuck, 1},
-		{"the blocked one comes first", StatusActive, []Session{worker(&first, SessionBlocked), worker(&second, SessionRunning)}, StateStuck, 1},
+		{"a blocked worker is still working", StatusActive, []Session{worker(&first, SessionBlocked)}, StateWorking, 1},
+		{"a blocked and a running worker", StatusActive, []Session{worker(&first, SessionBlocked), worker(&second, SessionRunning)}, StateWorking, 2},
 		{"paused with nothing open", StatusPaused, nil, StatePaused, 0},
-		{"paused over a blocked and a running worker", StatusPaused, []Session{worker(&first, SessionBlocked), worker(&second, SessionRunning)}, StatePaused, 1},
+		{"paused over a blocked and a running worker", StatusPaused, []Session{worker(&first, SessionBlocked), worker(&second, SessionRunning)}, StatePaused, 2},
 	}
 	for _, testCase := range cases {
 		if got := StateOf(testCase.given, testCase.open); got != testCase.want {
