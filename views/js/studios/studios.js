@@ -861,11 +861,13 @@ function renderStudioTaskPage() {
   summary.hidden = !task.summary;
   summary.textContent = task.summary || '';
   const model = [task.model, task.effort].filter(Boolean).join('／');
+  // 排隊中就被停止的任務，started_at 記的是停止的時間（與 ended_at 相同），不是真的開始過。
+  const neverStarted = task.status === 'stopped' && task.started_at && task.started_at === task.ended_at;
   el('studio-task-meta').textContent = [
     model ? `worker ${model}` : '',
     task.handover ? `來源：協調者轉交 #${task.handover}` : '來源：工作室',
     `建立 ${studioTimeText(task.created_at)}`,
-    task.started_at ? `開始 ${studioTimeText(task.started_at)}` : '',
+    neverStarted ? '未開始就停止' : (task.started_at ? `開始 ${studioTimeText(task.started_at)}` : ''),
     task.ended_at ? `結束 ${studioTimeText(task.ended_at)}` : '',
   ].filter(Boolean).join(' · ');
 

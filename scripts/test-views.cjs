@@ -7977,6 +7977,29 @@ async function check(name, body) {
       await context.close();
     });
 
+    await check('studios tool: a task stopped while queued says it never started', async () => {
+      const at = '2026-12-20T15:00:00+08:00';
+      const server = studiosServer({
+        studios: [studioRow(1, '整理')],
+        tasks: [studioTask(1, '整理 TODO', 'stopped', { started_at: at, ended_at: at }), studioTask(2, '整理 CHANGELOG', 'stopped', { started_at: '2026-12-20T14:00:00+08:00', ended_at: at })],
+      });
+      const { context, page, errors } = await fixture(browser);
+      await server.routes(context);
+      await page.goto('http://telebrain.test/?view=studios&section=W-1');
+      await page.locator('#studio-title').filter({ hasText: '整理' }).waitFor();
+      await page.evaluate(() => openStudioTaskPage(1));
+      await page.locator('#studio-task-title').filter({ hasText: '整理 TODO' }).waitFor();
+      const never = await page.locator('#studio-task-meta').textContent();
+      assert.match(never, /未開始就停止/);
+      assert.doesNotMatch(never, /開始 \d/);
+      await page.evaluate(() => openStudioTaskPage(2));
+      await page.locator('#studio-task-title').filter({ hasText: '整理 CHANGELOG' }).waitFor();
+      assert.match(await page.locator('#studio-task-meta').textContent(), /開始 /);
+      assert.doesNotMatch(await page.locator('#studio-task-meta').textContent(), /未開始就停止/);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
     // spectra-scenario: studios / Resume after a restart
     // spectra-scenario: studios / Only interrupted tasks resume
     await check('studios tool: a task a restart interrupted offers 接續, which resumes it', async () => {
