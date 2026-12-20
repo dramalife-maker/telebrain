@@ -15,6 +15,7 @@ import (
 
 	"telebrain/domain/agent"
 	"telebrain/domain/agenthome"
+	"telebrain/domain/homemessage"
 	"telebrain/domain/project"
 	"telebrain/domain/studio"
 	"telebrain/services/mcp"
@@ -76,6 +77,9 @@ type Dependencies struct {
 	Models    ModelRules
 	// Audit records the permission requests the gates refuse; nil records none.
 	Audit scheduler.AuditWriter
+	// HomeMessages are the owner's messages of the main conversation a handover copies; nil refuses every handover
+	// and keeps none.
+	HomeMessages homemessage.Repository
 	// Now is time.Now in production.
 	Now func() time.Time
 }
@@ -98,7 +102,10 @@ type Options struct {
 	MCPServer agent.MCPServer
 	// Notifier tells the coordinator of the events that wait for it; nil tells nobody.
 	Notifier Notifier
-	Limits   studio.Limits
+	// ClaimHandover counts one handover of the running turn of the main conversation that an owner message started,
+	// citing the owner messages cited, or refuses it; nil refuses every handover.
+	ClaimHandover func(cited []int64) error
+	Limits        studio.Limits
 	// Tick is how often the time limits and renewals are checked and the notices offered again; 0 checks only when asked.
 	Tick time.Duration
 }
@@ -195,7 +202,9 @@ func (manager *Manager) Start(parent context.Context) (stop func()) {
 	}
 	for _, stored := range waiting {
 		run := manager.runOf(stored.StudioID)
-		run.queue = append(run.queue, item{id: stored.ID, text: stored.Body, doneTask: stored.DoneTask, reminderTask: stored.ReminderTask})
+		run.queue = append(run.queue, item{
+			id: stored.ID, text: stored.Body, doneTask: stored.DoneTask, reminderTask: stored.ReminderTask, source: stored.SourceMessageID, handover: stored.Handover,
+		})
 	}
 	manager.accepting = true
 	for _, run := range manager.studios {

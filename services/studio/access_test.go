@@ -14,22 +14,21 @@ import (
 
 const noticeMark = "擁有者改了這個工作室的專案"
 
-// The project folders are absolute on the system the tests run on: under E:\ on Windows, under / elsewhere.
+// root is an absolute folder of the operating system the test runs on; the project paths are under it.
+var root = func() string {
+	if runtime.GOOS == "windows" {
+		return `E:\`
+	}
+	return "/e"
+}()
+
 var (
-	telebrainPath = absolute("workspace", "github", "telebrain")
-	docsPath      = absolute("docs")
-	otherPath     = absolute("other")
+	telebrainPath = filepath.Join(root, "workspace", "github", "telebrain")
+	docsPath      = filepath.Join(root, "docs")
+	otherPath     = filepath.Join(root, "other")
 	telebrainLine = "- telebrain（可寫）" + telebrainPath
 	docsLine      = "- docs（唯讀）" + docsPath
 )
-
-func absolute(parts ...string) string {
-	root := "/"
-	if runtime.GOOS == "windows" {
-		root = `E:\`
-	}
-	return filepath.Join(append([]string{root}, parts...)...)
-}
 
 // withProjects is a harness that knows the writable project 1 and the read-only project 2, and a studio with the given
 // ones.

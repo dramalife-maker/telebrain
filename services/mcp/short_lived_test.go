@@ -77,7 +77,7 @@ func newShortLivedFixture(t *testing.T) *shortLivedFixture {
 	for range 2 {
 		followups.tools.Add(t.Context(), followupArguments())
 	}
-	handler := NewHandler(newToolsFixture(t, todo.ConnectorCatalog{}).tools, NewMessageTools(relay.New()), newMemoryToolsOnly(), schedules.tools, nil, nil, followups.tools, runs)
+	handler := NewHandler(newToolsFixture(t, todo.ConnectorCatalog{}).tools, NewMessageTools(relay.New()), newMemoryToolsOnly(), schedules.tools, nil, nil, followups.tools, runs, nil)
 	return &shortLivedFixture{handler: handler, runs: runs, schedules: schedules, followups: followups}
 }
 
@@ -241,7 +241,7 @@ func Test_ShortLived_ScheduledRunCannotCallHeartbeatAdd(t *testing.T) {
 	directory, runs := t.TempDir(), NewRunRegistry()
 	general := NewGeneralTools(nil, nil, nil, time.Now)
 	general.WithHeartbeat(directory)
-	handler := NewHandler(newToolsFixture(t, todo.ConnectorCatalog{}).tools, NewMessageTools(relay.New()), newMemoryToolsOnly(), newScheduleFixture(nil).tools, nil, general, nil, runs)
+	handler := NewHandler(newToolsFixture(t, todo.ConnectorCatalog{}).tools, NewMessageTools(relay.New()), newMemoryToolsOnly(), newScheduleFixture(nil).tools, nil, general, nil, runs, nil)
 	token, end := runs.BeginScheduled()
 	defer end()
 
@@ -268,7 +268,7 @@ func Test_Discussion_SessionCannotWriteMemories(t *testing.T) {
 	runs := NewRunRegistry()
 	memories, repository, publisher := newMemoryTools()
 	inbox := NewInboxTools(loadedSettings(), nil, nil).WithAdvice(AdviceTools{})
-	handler := NewHandler(newToolsFixture(t, todo.ConnectorCatalog{}).tools, NewMessageTools(relay.New()), memories, newScheduleFixture(nil).tools, inbox, nil, nil, runs)
+	handler := NewHandler(newToolsFixture(t, todo.ConnectorCatalog{}).tools, NewMessageTools(relay.New()), memories, newScheduleFixture(nil).tools, inbox, nil, nil, runs, nil)
 	token, end := runs.BeginDiscussion(7)
 
 	discussion := toolNames(t, postAs(t, handler, token, listRequest))
@@ -309,7 +309,7 @@ func Test_ShortLived_HeartbeatRunMayEditTheChecklist(t *testing.T) {
 	directory, runs := t.TempDir(), NewRunRegistry()
 	general := NewGeneralTools(nil, nil, nil, time.Now)
 	general.WithHeartbeat(directory)
-	handler := NewHandler(newToolsFixture(t, todo.ConnectorCatalog{}).tools, NewMessageTools(relay.New()), newMemoryToolsOnly(), newScheduleFixture(nil).tools, nil, general, nil, runs)
+	handler := NewHandler(newToolsFixture(t, todo.ConnectorCatalog{}).tools, NewMessageTools(relay.New()), newMemoryToolsOnly(), newScheduleFixture(nil).tools, nil, general, nil, runs, nil)
 	beat, end := runs.BeginHeartbeat()
 	scheduledToken, endScheduled := runs.BeginScheduled()
 	defer endScheduled()
@@ -351,7 +351,7 @@ func Test_ShortLived_BriefingRunCannotEditTheChecklist(t *testing.T) {
 	directory, runs := t.TempDir(), NewRunRegistry()
 	general := NewGeneralTools(nil, nil, nil, time.Now)
 	general.WithHeartbeat(directory)
-	handler := NewHandler(newToolsFixture(t, todo.ConnectorCatalog{}).tools, NewMessageTools(relay.New()), newMemoryToolsOnly(), newScheduleFixture(nil).tools, nil, general, nil, runs)
+	handler := NewHandler(newToolsFixture(t, todo.ConnectorCatalog{}).tools, NewMessageTools(relay.New()), newMemoryToolsOnly(), newScheduleFixture(nil).tools, nil, general, nil, runs, nil)
 	briefing, end := runs.BeginBriefing()
 	defer end()
 	scheduledToken, endScheduled := runs.BeginScheduled()

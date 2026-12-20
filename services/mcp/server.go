@@ -21,8 +21,9 @@ import (
 // working across a restart of the process. The resident brain, which holds the token of the settings, is offered every
 // tool; the short-lived agent of a schedule or a followup holds the token of its run (runs may be nil: there is none)
 // and is offered only the tools of ShortLivedTools; the turn of an advice discussion holds a token too and is offered
-// every tool but those of withheldFromDiscussion; a run token that is not in progress is offered none.
-func NewHandler(todos *TodoTools, messages *MessageTools, memories *MemoryTools, schedules *ScheduleTools, inbox *InboxTools, general *GeneralTools, followups *FollowupTools, runs *RunRegistry) http.Handler {
+// every tool but those of withheldFromDiscussion; a run token that is not in progress is offered none. studios may be
+// nil: the coordinator is then offered no studio tool.
+func NewHandler(todos *TodoTools, messages *MessageTools, memories *MemoryTools, schedules *ScheduleTools, inbox *InboxTools, general *GeneralTools, followups *FollowupTools, runs *RunRegistry, studios StudioCoordinator) http.Handler {
 	build := func(allow func(string) bool, followups *FollowupTools) *sdkmcp.Server {
 		server := &toolServer{server: sdkmcp.NewServer(&sdkmcp.Implementation{Name: ServerName, Version: environment.Version()}, nil), allow: allow}
 		registerTodoTools(server, todos)
@@ -32,6 +33,7 @@ func NewHandler(todos *TodoTools, messages *MessageTools, memories *MemoryTools,
 		registerInboxTools(server, inbox)
 		registerGeneralTools(server, general)
 		registerFollowupTools(server, followups)
+		registerCoordinatorStudioTools(server, studios)
 		return server.server
 	}
 	resident := build(func(string) bool { return true }, followups)
@@ -119,8 +121,9 @@ func BriefingTools() []string {
 }
 
 // withheldFromDiscussion are the tools an advice discussion is not offered: only the operator saves what an advice
-// proposes to remember.
-var withheldFromDiscussion = []string{"memory_add", "memory_update", "memory_remove"}
+// proposes to remember, and the studios are reached only from the main conversation, since a discussion reads other
+// people's messages.
+var withheldFromDiscussion = []string{"memory_add", "memory_update", "memory_remove", "studio_list", "studio_tasks", "studio_send"}
 
 // ServerName is the name sessions know the MCP server by.
 const ServerName = "telebrain"
@@ -137,6 +140,7 @@ func ToolNames() []string {
 		"project_list", "project_propose", "send_file", "datetime_now", "datetime_convert", "datetime_add",
 		"heartbeat_list", "heartbeat_add", "heartbeat_remove",
 		"followup_add", "followup_list", "followup_cancel", "followup_complete",
+		"studio_list", "studio_tasks", "studio_send",
 	}
 }
 

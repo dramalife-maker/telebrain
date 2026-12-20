@@ -80,6 +80,7 @@ import (
 	"telebrain/domain/event"
 	followupdomain "telebrain/domain/followup"
 	heartbeatdomain "telebrain/domain/heartbeat"
+	homemessagedomain "telebrain/domain/homemessage"
 	inboxdomain "telebrain/domain/inbox"
 	"telebrain/domain/mcpclient"
 	memorydomain "telebrain/domain/memory"
@@ -186,6 +187,9 @@ var (
 		studioservice.NewService,
 		wire.Bind(new(studiocommand.Operator), new(*studioservice.Service)),
 		provideStudioSetup,
+		repository.NewHomeMessageRepository,
+		wire.Bind(new(homemessagedomain.Repository), new(*repository.HomeMessageRepository)),
+		wire.Bind(new(mcp.StudioCoordinator), new(*studioservice.Service)),
 	)
 
 	// MemorySet provides the long-term memory use cases and their controller.

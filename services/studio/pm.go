@@ -31,6 +31,18 @@ type item struct {
 	passive bool
 	// merged are the stored rows of the passive items that went in the same turn as this item.
 	merged []int64
+	// source is the message of the conversation the item carries, 0 for none; handover marks a coordinator handover.
+	source   int64
+	handover bool
+}
+
+// turnTrack is what the PM did in the turn of an item: the tasks it opened or sent a message to and what it said.
+type turnTrack struct {
+	source   int64
+	handover bool
+	opened   []studio.TaskRef
+	sent     []studio.TaskRef
+	said     []string
 }
 
 // awaitState is how far a task whose worker ended is from its report.
@@ -57,6 +69,8 @@ type studioRun struct {
 	// openFailing is set from a PM that could not open until one opens, so the owner is told once.
 	openFailedAt time.Time
 	openFailing  bool
+	// current is what the PM does in the turn that runs, nil between turns and in a renewal.
+	current *turnTrack
 }
 
 // runOf is the run of a studio; the caller holds the mutex.
@@ -95,7 +109,7 @@ func (manager *Manager) OwnerMessage(ctx context.Context, studioID int64, body s
 	if err != nil {
 		return studio.Message{}, err
 	}
-	manager.enqueue(studioID, item{text: studio.OwnerMessagePrompt(stored), owner: true})
+	manager.enqueue(studioID, item{text: studio.OwnerMessagePrompt(stored), owner: true, source: stored.ID})
 	return stored, nil
 }
 
@@ -105,7 +119,7 @@ func (manager *Manager) persist(studioID int64, next *item) {
 		return
 	}
 	stored, err := manager.deps.Repo.QueuePM(manager.store(), studio.PMItem{
-		StudioID: studioID, Body: next.text, DoneTask: next.doneTask, ReminderTask: next.reminderTask, CreatedAt: manager.now(),
+		StudioID: studioID, Body: next.text, DoneTask: next.doneTask, ReminderTask: next.reminderTask, SourceMessageID: next.source, Handover: next.handover, CreatedAt: manager.now(),
 	})
 	if err != nil {
 		slog.WarnContext(manager.work(), "could not keep a prompt for a studio PM", "studio", studioID, "error", err)
@@ -271,17 +285,26 @@ func (manager *Manager) pmTurn(run *studioRun, pm *live, next item) {
 	if next.reminderTask != 0 {
 		run.awaiting[next.reminderTask] = awaitReminded
 	}
+	track := &turnTrack{source: next.source, handover: next.handover}
+	if !next.renew {
+		run.current = track
+	}
 	manager.mutex.Unlock()
 	finished, err := manager.turn(pm, prompt)
+	manager.mutex.Lock()
+	run.current = nil
+	manager.mutex.Unlock()
 	if manager.isEnded(pm) {
 		if err != nil && !next.renew {
 			manager.requeue(run, next)
 		} else {
 			manager.handled(next)
+			manager.handedOver(run, pm, track, err)
 		}
 		return
 	}
 	manager.handled(next)
+	manager.handedOver(run, pm, track, err)
 	if err != nil {
 		manager.conclude(pm, studio.SessionFailed, &studio.Event{Kind: studio.EventFailed, Summary: oneLine("PM 失敗："+err.Error(), studio.MaxSummaryChars)}, false)
 		return
@@ -312,6 +335,42 @@ func inputTokens(usage *agent.Usage) int64 {
 		}
 	}
 	return total
+}
+
+// handedOver tells the coordinator what the PM did in the turn that handled a handover, and the error of a turn that
+// failed; other turns tell it nothing.
+func (manager *Manager) handedOver(run *studioRun, pm *live, track *turnTrack, failure error) {
+	if !track.handover {
+		return
+	}
+	detail := studio.HandoverDetail{MessageID: track.source, Opened: track.opened, Sent: track.sent, Said: track.said}
+	if failure != nil {
+		detail.Failed = failure.Error()
+	}
+	text := detail.JSON()
+	if _, err := manager.deps.Repo.AppendEvent(manager.store(), studio.Event{
+		StudioID: run.id, SessionID: pm.row.ID, Kind: studio.EventHandover, Summary: studio.HandoverSummary(detail), DetailJSON: &text, Notify: true, CreatedAt: manager.now(),
+	}); err != nil {
+		slog.WarnContext(manager.work(), "could not tell the coordinator what the PM did with a handover", "studio", run.id, "message", track.source, "error", err)
+		return
+	}
+	manager.notify()
+}
+
+// tracking adds what the PM did to the turn that runs in the studio of pm.
+func (manager *Manager) tracking(pm *live, add func(*turnTrack)) {
+	manager.mutex.Lock()
+	defer manager.mutex.Unlock()
+	if run := manager.studios[pm.row.StudioID]; run != nil && run.current != nil && run.pm == pm {
+		add(run.current)
+	}
+}
+
+// sourceOf is the message the turn that runs in the studio of pm carries, 0 for none.
+func (manager *Manager) sourceOf(pm *live) int64 {
+	source := int64(0)
+	manager.tracking(pm, func(track *turnTrack) { source = track.source })
+	return source
 }
 
 // afterPMTurn reminds the PM once of each task whose worker ended without a report, and fails a task that stays without
@@ -517,6 +576,14 @@ func (manager *Manager) say(ctx context.Context, pm *live, arguments mcp.StudioS
 	}); err != nil {
 		return "錯誤：訊息沒有存進去：" + err.Error()
 	}
+	handover := false
+	manager.tracking(pm, func(track *turnTrack) {
+		track.said = append(track.said, body)
+		handover = track.handover
+	})
+	if handover {
+		return "已顯示給擁有者，回合結束後也會送回協調者。"
+	}
 	return "已顯示給擁有者。"
 }
 
@@ -525,7 +592,10 @@ func (manager *Manager) taskNew(ctx context.Context, pm *live, arguments mcp.Stu
 	if refusal := manager.pmClosed(pm); refusal != "" {
 		return refusal
 	}
-	draft, err := studio.NewTask{StudioID: pm.row.StudioID, Title: trimmed(arguments.Title), TaskText: arguments.Task, Model: trimmed(arguments.Model), Effort: trimmed(arguments.Effort)}.Clean()
+	draft, err := studio.NewTask{
+		StudioID: pm.row.StudioID, Title: trimmed(arguments.Title), TaskText: arguments.Task, Model: trimmed(arguments.Model), Effort: trimmed(arguments.Effort),
+		SourceMessageID: manager.sourceOf(pm),
+	}.Clean()
 	if err != nil {
 		return "錯誤：" + err.Error() + "。"
 	}
@@ -540,6 +610,7 @@ func (manager *Manager) taskNew(ctx context.Context, pm *live, arguments mcp.Stu
 	if current, err := manager.deps.Repo.Task(context.WithoutCancel(ctx), task.ID); err == nil {
 		task = current
 	}
+	manager.tracking(pm, func(track *turnTrack) { track.opened = append(track.opened, studio.RefOf(task)) })
 	if task.Status == studio.TaskQueued {
 		return fmt.Sprintf("已開任務 #%d「%s」，名額滿了，排隊中；前面的任務結束就會開始。", task.ID, task.Title)
 	}
@@ -570,20 +641,51 @@ func (manager *Manager) taskSend(ctx context.Context, pm *live, arguments mcp.St
 	if len(quoted) != len(ids) {
 		return "錯誤：" + studio.ErrQuotedOwner.Error() + "。"
 	}
-	answers := false
-	for _, owner := range quoted {
-		if task.AskedAt != nil && owner.CreatedAt.After(*task.AskedAt) {
-			answers = true
-		}
+	answers, err := manager.answers(ctx, task, quoted)
+	if err != nil {
+		return "錯誤：" + err.Error()
 	}
 	sent, _, err := manager.sendWorker(context.WithoutCancel(ctx), task, studio.PMWordsPrompt(message, quoted), answers, "擁有者在對話裡回答（PM 附上原話）")
 	if err != nil {
 		return fmt.Sprintf("錯誤：任務 #%d：%s。", task.ID, err.Error())
 	}
+	manager.tracking(pm, func(track *turnTrack) { track.sent = append(track.sent, studio.RefOf(sent)) })
 	if sent.Status == studio.TaskNeedsYou {
-		return fmt.Sprintf("已轉給任務 #%d 的 worker。它的問題還在等擁有者回答：沒有附上擁有者在問題之後的原話，你的話不算回答。", task.ID)
+		return fmt.Sprintf("已轉給任務 #%d 的 worker。它的問題還在等擁有者回答：沒有附上擁有者在問題之後的原話（主場的話要在問題送到協調者之後才算），你的話不算回答。", task.ID)
 	}
 	return fmt.Sprintf("已轉給任務 #%d 的 worker。", task.ID)
+}
+
+// answers reports whether an owner message of quoted answers the question of the task: one said in the studio after
+// the question was asked, or one copied from the main conversation said after the coordinator was told of the
+// question.
+func (manager *Manager) answers(ctx context.Context, task studio.Task, quoted []studio.Message) (bool, error) {
+	if task.AskedAt == nil {
+		return false, nil
+	}
+	var told *time.Time
+	for _, owner := range quoted {
+		if owner.HomeMessageID == nil {
+			if owner.Said().After(*task.AskedAt) {
+				return true, nil
+			}
+			continue
+		}
+		if told == nil {
+			delivered, err := manager.deps.Repo.QuestionDelivered(ctx, task.ID, *task.AskedAt)
+			if err != nil {
+				return false, fmt.Errorf("讀不到問題送到協調者的時間：%w", err)
+			}
+			if delivered == nil {
+				continue
+			}
+			told = delivered
+		}
+		if owner.Said().After(*told) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // report is studio_report of a PM.

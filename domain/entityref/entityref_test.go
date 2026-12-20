@@ -33,7 +33,7 @@ func Test_Format_UsesTheLetterOfTheKind(t *testing.T) {
 //	  When 輸出表的文字
 //	  Then 與 views/js/shared/entity-ref.js 的 entityRefTableText 比對用的固定字串相同
 func Test_Table_IsTheFixedTextTheScriptIsComparedWith(t *testing.T) {
-	const want = "T:待辦;S:排程;A:建議;F:followup;M:記憶;P:專案;W:工作室"
+	const want = "T:待辦;S:排程;A:建議;F:followup;M:記憶;P:專案;W:工作室;H:主場訊息"
 	if got := entityref.Table(); got != want {
 		t.Fatalf("Table() = %q, want %q", got, want)
 	}

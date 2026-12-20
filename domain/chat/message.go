@@ -17,6 +17,8 @@ type IncomingMessage struct {
 	ReplyToMessageID *string
 	// Mentioned reports whether the message mentions the bot by username.
 	Mentioned bool
+	// Forwarded reports whether the message was forwarded from another chat or person; its text is then theirs.
+	Forwarded bool
 	// IsGroup reports whether the chat is anything but a private chat.
 	IsGroup bool
 	// SentAt is when the platform says the message was sent; zero when it did not say.

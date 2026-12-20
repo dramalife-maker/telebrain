@@ -21,7 +21,7 @@ import (
 func Test_Discussion_FollowupRemembersItsAdvice(t *testing.T) {
 	runs := NewRunRegistry()
 	followups := newFollowupFixture(nil)
-	handler := NewHandler(newToolsFixture(t, todo.ConnectorCatalog{}).tools, NewMessageTools(relay.New()), newMemoryToolsOnly(), newScheduleFixture(nil).tools, nil, nil, followups.tools, runs)
+	handler := NewHandler(newToolsFixture(t, todo.ConnectorCatalog{}).tools, NewMessageTools(relay.New()), newMemoryToolsOnly(), newScheduleFixture(nil).tools, nil, nil, followups.tools, runs, nil)
 	token, end := runs.BeginDiscussion(17)
 	defer end()
 	add := func(bearer, extra string) {

@@ -125,7 +125,7 @@ func (brain *Brain) runAdviceTurn(ctx context.Context, message chat.IncomingMess
 	tagged.ThreadID = &replyThread
 	text := Tag(tagged) + notice + inbox.DiscussionNote(advice) + message.Text
 
-	brain.runHeldTurn(ctx, active, message.ConversationID, message.ThreadID, text, images, turn)
+	brain.runHeldTurn(ctx, active, message.ConversationID, message.ThreadID, text, images, turn, 0)
 	brain.storeAdviceSession(ctx, advice.ID, agentName, active.session.ID())
 	return agentName, nil
 }
