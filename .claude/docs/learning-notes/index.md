@@ -25,6 +25,7 @@
 | 2026-12-03 | [powershell-backtick-escapes-in-docs](./2026-12-03/powershell-backtick-escapes-in-docs.md) | PowerShell 雙引號字串會把 Markdown 反引號當跳脫（`b `t `r 變控制字元）；用 Write/Edit 或單引號 here-string，驗收掃控制字元 |
 | 2026-12-14 | [knowledge-gap: new link table needs event topics](./2026-12-14/knowledge-gap.md) | 新增會同步寫入既有資料的表時，事件對應要涵蓋所有受影響畫面的主題；逐條拿掉主題跑測試 |
 | 2026-12-16 | [knowledge-gap: safety-check default must be pinned by test](./2026-12-16/knowledge-gap.md) | 安全檢查的預設值（如釘住的公鑰）要有測試直接斷言；變異要含清空設定、預設來源不帶設定、忽略錯誤 |
+| 2026-12-21 | [knowledge-gap: frontend first-load value and layered guards](./2026-12-21/knowledge-gap.md) | 假 API 畫面測試擋不到前後端參數不合（首次載入的 after=0）；多層條件每層都要有只靠它擋下的測試 |
 
 ## 架構缺陷 (Architecture Defect)
 
@@ -37,6 +38,7 @@
 | 2026-12-08 | [habit-learning-trust-boundaries](./2026-12-08/habit-learning-trust-boundaries.md) | 影響 prompt 的資料寫入路徑要收窄、不受信任來源一律拒絕；用 id 指舊資料要再比 created_at 防 SQLite 重用 id；實驗功能關閉時也不注入 prompt |
 | 2026-12-09 | [coworker-session-isolation](./2026-12-09/coworker-session-isolation.md) | 不受信任者觸發的 AI 回合走獨立路由與最小唯讀 session＋專用閘門；分批上線第一批先完全擋住；每層隔離都要有變異抓得到的測試 |
 | 2026-12-14 | [architecture-defect: untrusted candidate title](./2026-12-14/architecture-defect.md) | 不受信任來源的短標題只在 domain 單一函式清理一次，寫入與顯示都只信任它；上限要有測試綁定 |
+| 2026-12-21 | [architecture-defect: resolve by user-given name](./2026-12-21/architecture-defect.md) | 工作室以使用者自取的 agent 名稱解析，正式環境失效；改存 provider_id 依種類判斷；測試 agent 名稱不可與種類名稱相同 |
 
 ## 需求誤解 (Requirement Misunderstanding)
 
@@ -59,6 +61,7 @@
 | 2026-11-23 | [race-condition: reply before delivery is recorded](./2026-11-23/race-condition.md) | 先送後記的通知，回覆可能早於記錄；查回覆對象前要等送達記錄完成 |
 | 2026-11-25 | [race-condition: rename over an open file on Windows](./2026-11-25/race-condition.md) | Windows 上 rename 覆寫被他行程開著的檔案會 Access is denied；要重試並以開著檔案的決定性測試驗證 |
 | 2026-12-14 | [race-condition: AI rewrite vs owner edit](./2026-12-14/race-condition.md) | 動到 AI 會改寫、擁有者也可能編輯的欄位時，寫入要 compare-and-set 比對上次自動寫入值；競態測試注入點要在讀與寫之間 |
+| 2026-12-21 | [race-condition: stop before session exists](./2026-12-21/race-condition.md) | 狀態 running 不代表 session 已開；停止前等可觀察事件，用固定延遲重現，不以重跑次數當證據 |
 
 ## 遺留技術債 (Technical Debt)
 
