@@ -98,3 +98,19 @@ The menu behind the `更多` button in the head of a studio SHALL have an item `
 
 - **GIVEN** `W-1` has no unread task
 - **THEN** the item in the `更多` menu is disabled
+
+### Requirement: Studio actions show their result in the studios tool
+
+The studios tool SHALL show the result of an action started in it inside the tool, visible at every width and also while the task panel is open: pausing and resuming a studio, stopping, resuming and deleting a task, answering with an option, marking all tasks read, reopening the PM, and loading older messages or a task. A failure SHALL be shown as an alert with the reason and SHALL stay until the owner closes it, starts another action or selects another studio; a success message SHALL be announced as a status. It SHALL NOT use the banner of the settings page.
+
+#### Scenario: Failed action is visible
+
+- **GIVEN** the owner has the studios tool open
+- **WHEN** pausing the studio, or stopping, resuming or deleting a task, answers with an error
+- **THEN** the reason is visible in the studios tool
+
+#### Scenario: Next action clears the old failure
+
+- **GIVEN** a failure is shown
+- **WHEN** the owner starts another action that succeeds
+- **THEN** the old failure is gone

@@ -17,6 +17,11 @@
 - [x] 4.2 寫 `delivered_at` 失敗時保留送出時間，補寫用送出時間、不重送。驗證：注入一次 `Mark` 失敗，斷言訊息 1 則、補寫時間等於送出時間。
 - [x] 4.3 [after: 4.2] 更新 `docs/subsystems/studios.md` 與 `CHANGELOG.md` 的 Unreleased。驗證：`make test`、`make linter`、test-views、`Test_Studio` 契約測試通過。
 
+## 5. 工作室頁的操作訊息（2026-12-21）
+
+- [ ] 5.1 落實「Studio actions show their result in the studios tool」：工作室頁自己的訊息列取代 `studios.js` 的所有 `showBanner`，4.1 放在 `#studio-compose-error` 的錯誤也改到這裡；欄位驗證與送訊息的錯誤留在原處。驗證：test-views 對每個動作斷言失敗文字真的可見（1440 與 390、任務面板開著時），另含兩個 Scenario。
+- [ ] 5.2 [after: 5.1] 更新 `CHANGELOG.md` 的 Unreleased 與 `docs/subsystems/studios.md`。驗證：`make test`、`make linter`、test-views 通過。
+
 ## 3. 收尾
 
 - [x] 3.1 更新 `docs/subsystems/studios.md` 與 `CHANGELOG.md` 的 Unreleased。驗證：`make test`、`make linter`、`Test_Studio` 契約測試通過。
