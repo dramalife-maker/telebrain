@@ -12,8 +12,9 @@ import (
 // Feature: inbox capture via test feed
 //
 //	Scenario: Whitelisted group mention is captured
+//	Scenario: Group message without mention or reply is captured unmarked
 func Test_Inbox_Capture_WhitelistAndMention(t *testing.T) {
-	verifies(t, "inbox-capture", "Group messages require mention of or reply to the operator")
+	verifies(t, "inbox-capture", "Whitelisted group messages are all captured")
 	verifies(t, "inbox-capture", "Inbox listen lists are separate DM and group whitelists")
 	verifies(t, "contract-tests", "Whitelisted group mention is captured")
 
@@ -21,12 +22,15 @@ func Test_Inbox_Capture_WhitelistAndMention(t *testing.T) {
 	_ = ctx
 
 	mentioned := harness.ObservedText(1, inboxGroupID, true, "@alice 明天開會", true)
-	ignored := harness.ObservedText(2, inboxGroupID, true, "無關閒聊", false)
-	feed.Push(mentioned, ignored)
+	chatter := harness.ObservedText(2, inboxGroupID, true, "無關閒聊", false)
+	feed.Push(mentioned, chatter)
 
-	rows := inst.WaitChatJSONL(t, inboxGroupID, 1, eventTimeout)
-	if len(rows) != 1 {
-		t.Fatalf("rows = %d, want only the mentioning message: %+v", len(rows), rows)
+	rows := inst.WaitChatJSONL(t, inboxGroupID, 2, eventTimeout)
+	if len(rows) != 2 {
+		t.Fatalf("rows = %d, want both messages: %+v", len(rows), rows)
+	}
+	if rows[0]["group"] != true || rows[1]["group"] != true || rows[0]["to_owner"] == nil || rows[1]["to_owner"] != nil {
+		t.Fatalf("rows = %+v, want both marked group and only the mention addressed", rows)
 	}
 	if rows[0]["text"] != "@alice 明天開會" {
 		t.Fatalf("text = %v", rows[0]["text"])

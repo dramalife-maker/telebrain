@@ -285,9 +285,11 @@ func provideAdvicePhotos(options environment.Options) *inboxservice.PhotoStore {
 }
 
 // provideAdviceRunner assembles the proactive advice; the bot it delivers through is attached when the bot is connected.
+// The analyzer also screens the unaddressed group messages when it can.
 func provideAdviceRunner(advice *repository.InboxAdviceRepository, store *inboxservice.Store, analyzer inboxservice.AdviceAnalyzer, gate inboxservice.Gate, hub *userclientdomain.Hub, photos *inboxservice.PhotoStore, outbound inboxdomain.OutboundRepository, autoAsk *inboxservice.AutoAsker, todos *todocommand.CreateTodo, habits *inboxservice.OwnerHabits, reminders *reminderservice.Delivery, now func() time.Time) *inboxservice.AdviceRunner {
+	screener, _ := analyzer.(inboxservice.Screener)
 	return &inboxservice.AdviceRunner{Outbound: outbound, AutoAsk: autoAsk, Todos: todos, OwnerHabits: habits, Reminders: reminders,
-		Repo: advice, Store: store, Analyzer: analyzer, Gate: gate, Topics: userclientservice.TopicTitles{Hub: hub}, Chats: inboxservice.HubTitles{Hub: hub},
+		Repo: advice, Store: store, Analyzer: analyzer, Screener: screener, Screens: advice, Gate: gate, Topics: userclientservice.TopicTitles{Hub: hub}, Chats: inboxservice.HubTitles{Hub: hub},
 		Photos: photos, Account: userclientservice.PhotoDownloads{Hub: hub}, Now: now,
 	}
 }
@@ -376,9 +378,10 @@ func provideDigest(
 	reminders *reminderservice.Delivery,
 	now func() time.Time,
 ) *inboxservice.Digest {
+	summarizer, _ := classifier.(inboxservice.TopicSummarizer)
 	return &inboxservice.Digest{
 		Store: store, Root: root, Candidates: candidates, Processed: processed, State: state, Settings: settings,
-		Classifier: classifier, Surfaced: surfaced, Titles: titles, Gate: gate, Reminders: reminders, Now: now,
+		Classifier: classifier, Summarizer: summarizer, Surfaced: surfaced, Titles: titles, Gate: gate, Reminders: reminders, Now: now,
 	}
 }
 

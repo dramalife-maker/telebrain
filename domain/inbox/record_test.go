@@ -39,13 +39,13 @@ func Test_FromObserved_Table(t *testing.T) {
 			input: userclient.Observed{MessageID: 11, ChatID: -100777, IsGroup: true, Outgoing: true, ChatTitle: text("工作群"), ThreadID: thread(42),
 				ThreadTitle: text("議題"), Text: text("好"), ReplyTo: number(9), Date: "d"},
 			want: inbox.Record{MessageID: 11, ChatID: -100777, ThreadID: text("42"), Direction: inbox.Out, Date: "d", ChatTitle: text("工作群"),
-				ThreadTitle: text("議題"), Text: text("好"), ReplyTo: number(9)},
+				ThreadTitle: text("議題"), Text: text("好"), ReplyTo: number(9), Group: true},
 			ok: true,
 		},
 		{
 			name:  "forum General thread is not a thread",
 			input: userclient.Observed{MessageID: 12, ChatID: -100777, IsGroup: true, ThreadID: thread(1), Text: text("x"), Date: "d"},
-			want:  inbox.Record{MessageID: 12, ChatID: -100777, Direction: inbox.In, Date: "d", Text: text("x")},
+			want:  inbox.Record{MessageID: 12, ChatID: -100777, Direction: inbox.In, Date: "d", Text: text("x"), Group: true},
 			ok:    true,
 		},
 		{

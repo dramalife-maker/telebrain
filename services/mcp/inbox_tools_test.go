@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"telebrain/application/userclient/unit_test/fake"
+	"telebrain/domain/inbox"
 	settingsdomain "telebrain/domain/settings"
 )
 
@@ -15,8 +16,13 @@ type digestFake struct{ text string }
 func (runner digestFake) RunNow(context.Context) string { return runner.text }
 
 type summariesFake struct {
-	body string
-	err  error
+	body    string
+	err     error
+	entries []inbox.SummaryEntry
+	listed  struct {
+		chat  *int64
+		limit int
+	}
 	got  struct {
 		chat   int64
 		thread *string
@@ -27,6 +33,11 @@ type summariesFake struct {
 func (reader *summariesFake) Read(chatID int64, threadID *string, periodID string) (string, error) {
 	reader.got.chat, reader.got.thread, reader.got.period = chatID, threadID, periodID
 	return reader.body, reader.err
+}
+
+func (reader *summariesFake) List(chatID *int64, limit int) ([]inbox.SummaryEntry, error) {
+	reader.listed.chat, reader.listed.limit = chatID, limit
+	return reader.entries, reader.err
 }
 
 func loadedSettings() *fake.Settings {
@@ -100,5 +111,38 @@ func Test_InboxTools_SummaryGetAndDigestRun(t *testing.T) {
 	}
 	if NewInboxTools(nil, digestFake{text: "Ran period_id=x"}, nil).DigestRun(t.Context()) != "Ran period_id=x" || NewInboxTools(nil, nil, nil).DigestRun(t.Context()) != "錯誤：inbox digest 執行器未就緒。" {
 		t.Fatal("digest run")
+	}
+}
+
+// Feature: inbox MCP 工具
+//
+//	Scenario: inbox_summary_list 一行列一筆摘要，標題去掉角括號；沒給 limit 用 20、超過 50 用 50；沒有摘要時說沒有；讀取失敗回錯誤文字
+//	  Given 兩筆摘要，其中一筆的聊天標題帶角括號
+//	  When 呼叫 inbox_summary_list，分別不給參數、給 chat_id 與 limit 99、讀不到、沒有摘要
+//	  Then 兩行；limit 依序 20、50，chat_id 轉給讀取；錯誤文字；「沒有 inbox summary。」
+//
+// spectra-scenario: inbox-digest / Latest summaries of a group
+func Test_InboxTools_SummaryList(t *testing.T) {
+	thread := "42"
+	reader := &summariesFake{entries: []inbox.SummaryEntry{
+		{ChatID: -100, ThreadID: &thread, PeriodID: "20261221-1230-2000", ChatTitle: "<工作群>", ThreadTitle: "上線"},
+		{ChatID: -100, PeriodID: "20261221-0800-1230", ChatTitle: "工作群", ThreadTitle: "—"},
+	}}
+	tools := NewInboxTools(loadedSettings(), nil, reader)
+	chat := int64(-100)
+
+	listed := tools.SummaryList(t.Context(), InboxSummaryListArguments{})
+	defaultLimit := reader.listed.limit
+	_ = tools.SummaryList(t.Context(), InboxSummaryListArguments{ChatID: &chat, Limit: 99})
+	cappedLimit, askedChat := reader.listed.limit, reader.listed.chat
+	reader.err = errors.New("permission denied")
+	failed := tools.SummaryList(t.Context(), InboxSummaryListArguments{})
+	reader.err, reader.entries = nil, nil
+	empty := tools.SummaryList(t.Context(), InboxSummaryListArguments{})
+
+	want := "chat_id=-100 thread_id=42 period_id=20261221-1230-2000 chat_title=「工作群」 thread_title=「上線」\n" +
+		"chat_id=-100 thread_id=null period_id=20261221-0800-1230 chat_title=「工作群」 thread_title=「—」"
+	if listed != want || defaultLimit != 20 || cappedLimit != 50 || askedChat == nil || *askedChat != -100 || failed != "錯誤：permission denied" || empty != "沒有 inbox summary。" {
+		t.Fatalf("listed %q, limits %d %d, chat %v, failed %q, empty %q", listed, defaultLimit, cappedLimit, askedChat, failed, empty)
 	}
 }

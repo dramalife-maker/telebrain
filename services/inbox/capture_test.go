@@ -35,10 +35,10 @@ func observed(chatID, messageID int64, isGroup bool, mention bool) userclient.Ob
 
 // Feature: 收件匣擷取
 //
-//	Scenario: 觀測訊息依啟用條件、白名單與 mention 閘門寫入該聊天的 JSONL（go-inbox-capture: Inbox capture parity）
+//	Scenario: 觀測訊息依啟用條件與白名單寫入該聊天的 JSONL（go-inbox-capture: Inbox capture parity）
 //	  Given DM 白名單 [111]、群組白名單 [-100777]，與各種啟用狀態
 //	  When 觀測訊息交給 Capture
-//	  Then 有效 session 或 feed 覆寫且 user_client_configured 為真時，名單內的私訊與有 mention 的群組訊息被寫入；沒有 mention 的群組訊息、名單外的聊天、未啟用時都不寫入
+//	  Then 有效 session 或 feed 覆寫且 user_client_configured 為真時，名單內的私訊與群組訊息（有沒有 mention 都算）被寫入；名單外的聊天、未啟用時都不寫入
 func Test_Capture_Table(t *testing.T) {
 	tests := []struct {
 		name         string
@@ -53,7 +53,7 @@ func Test_Capture_Table(t *testing.T) {
 		{name: "dm without session or feed", message: observed(111, 1, false, false)},
 		{name: "dm with the flag off", feed: true, configure: func(inbox *settingsdomain.InboxConfig) { inbox.UserClientConfigured = false }, message: observed(111, 1, false, false)},
 		{name: "group mention", feed: true, message: observed(-100777, 1, true, true), wantRows: 1},
-		{name: "group chatter", feed: true, message: observed(-100777, 1, true, false)},
+		{name: "group chatter", feed: true, message: observed(-100777, 1, true, false), wantRows: 1},
 		{name: "chat off the whitelist", feed: true, message: observed(222, 1, false, false)},
 		{name: "empty whitelists", feed: true, configure: func(inbox *settingsdomain.InboxConfig) { inbox.DMWhitelist, inbox.GroupWhitelist = nil, nil }, message: observed(111, 1, false, false)},
 	}
@@ -76,7 +76,7 @@ func Test_Capture_Table(t *testing.T) {
 //	Scenario: Captures 回報收件匣會不會收這則訊息，和 Observe 的判斷相同（go-inbox-capture: Inbox capture parity）
 //	  Given 與 Test_Capture_Table 相同的設定
 //	  When 詢問白名單內的 mention、群組閒聊、名單外聊天與未啟用時的訊息
-//	  Then 只有 mention 回 true
+//	  Then 白名單群組的 mention 與閒聊回 true，名單外與未啟用回 false
 func Test_Capture_Captures(t *testing.T) {
 	capture, _ := newCaptureIn(t, inboxSettings(nil), false, true)
 	off, _ := newCaptureIn(t, inboxSettings(nil), false, false)
@@ -86,7 +86,7 @@ func Test_Capture_Captures(t *testing.T) {
 	unlisted := capture.Captures(t.Context(), observed(222, 3, false, false))
 	inactive := off.Captures(t.Context(), observed(-100777, 4, true, true))
 
-	if !mention || chatter || unlisted || inactive {
+	if !mention || !chatter || unlisted || inactive {
 		t.Fatalf("mention %v, chatter %v, unlisted %v, inactive %v", mention, chatter, unlisted, inactive)
 	}
 }

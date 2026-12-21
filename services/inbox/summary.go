@@ -1,14 +1,18 @@
 package inbox
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	domain "telebrain/domain/inbox"
 )
 
 // noThreadDirectory is the summary directory of a chat without topics.
@@ -94,6 +98,81 @@ func NewSummaries(root Root) *Summaries { return &Summaries{root: root} }
 // Read returns the Markdown of a summary.
 func (summaries *Summaries) Read(chatID int64, threadID *string, periodID string) (string, error) {
 	return ReadSummary(summaries.root, chatID, threadID, periodID)
+}
+
+// List returns at most limit stored summaries, of chatID only when it is not nil: the newest period first, then by
+// chat and thread. A file whose path is not chat/thread/period.md is left out.
+func (summaries *Summaries) List(chatID *int64, limit int) ([]domain.SummaryEntry, error) {
+	var entries []domain.SummaryEntry
+	base := filepath.Join(string(summaries.root), "summaries")
+	err := filepath.WalkDir(base, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			if errors.Is(walkErr, fs.ErrNotExist) {
+				return nil
+			}
+			return walkErr
+		}
+		if entry.IsDir() || filepath.Ext(path) != ".md" {
+			return nil
+		}
+		relative, err := filepath.Rel(base, path)
+		if err != nil {
+			return err
+		}
+		parts := strings.Split(filepath.ToSlash(relative), "/")
+		if len(parts) != 3 {
+			return nil
+		}
+		chat, err := strconv.ParseInt(parts[0], 10, 64)
+		if err != nil || chatID != nil && chat != *chatID {
+			return nil
+		}
+		found := domain.SummaryEntry{ChatID: chat, PeriodID: strings.TrimSuffix(parts[2], ".md")}
+		if parts[1] != noThreadDirectory {
+			thread := parts[1]
+			found.ThreadID = &thread
+		}
+		entries = append(entries, found)
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list summaries: %w", err)
+	}
+	slices.SortFunc(entries, func(left, right domain.SummaryEntry) int {
+		if byPeriod := cmp.Compare(right.PeriodID, left.PeriodID); byPeriod != 0 {
+			return byPeriod
+		}
+		if byChat := cmp.Compare(left.ChatID, right.ChatID); byChat != 0 {
+			return byChat
+		}
+		return cmp.Compare(threadText(left.ThreadID), threadText(right.ThreadID))
+	})
+	entries = entries[:min(len(entries), max(limit, 0))]
+	for index := range entries {
+		body, err := ReadSummary(summaries.root, entries[index].ChatID, entries[index].ThreadID, entries[index].PeriodID)
+		if err != nil {
+			continue
+		}
+		entries[index].ChatTitle, entries[index].ThreadTitle = metadataOf(body, "chat_title"), metadataOf(body, "thread_title")
+	}
+	return entries, nil
+}
+
+func threadText(thread *string) string {
+	if thread == nil {
+		return ""
+	}
+	return *thread
+}
+
+// metadataOf is the value of the metadata bullet "- name: value" of a summary; empty when it has none.
+func metadataOf(body, name string) string {
+	for _, line := range strings.Split(body, "\n") {
+		if value, found := strings.CutPrefix(line, "- "+name+": "); found {
+			return value
+		}
+	}
+	return ""
 }
 
 // PruneSummaries deletes the summary files last modified before cutoff and returns how many it deleted.

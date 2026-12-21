@@ -11,6 +11,8 @@ const (
 	RunAdviceReeval     RunKind = "advice_reeval"
 	RunAdviceDiscussion RunKind = "advice_discussion"
 	RunDigestClassify   RunKind = "digest_classify"
+	RunDigestSummary    RunKind = "digest_summary"
+	RunAdviceScreen     RunKind = "advice_screen"
 	RunHabitLearning    RunKind = "habit_learning"
 	RunHeartbeat        RunKind = "heartbeat"
 	RunMemoryNotice     RunKind = "memory_notice"
@@ -31,7 +33,7 @@ const (
 
 // RunKinds is every run kind, RunUnknown last.
 var RunKinds = []RunKind{
-	RunAdviceAnalysis, RunAdviceReeval, RunAdviceDiscussion, RunDigestClassify, RunHabitLearning, RunHeartbeat,
+	RunAdviceAnalysis, RunAdviceReeval, RunAdviceDiscussion, RunAdviceScreen, RunDigestClassify, RunDigestSummary, RunHabitLearning, RunHeartbeat,
 	RunMemoryNotice, RunFollowupResult, RunFollowupPoll, RunSchedule, RunSessionOpen, RunSessionSummary, RunChat,
 	RunCoworker, RunScheduleDraft, RunTodosyncSuggest, RunStudioWindow, RunStudioWorker, RunStudioResult, RunUnknown,
 }

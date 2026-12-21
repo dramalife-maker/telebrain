@@ -133,6 +133,27 @@ func (classifier *AgentClassifier) ask(ctx context.Context, resolved agent.Resol
 	return agentservice.IsolatedTurn{DirectoryPrefix: "telebrain-classifier-", Timeout: timeout, Analysis: true, Kind: agent.RunDigestClassify}.Run(ctx, resolved, classifyPrompt(records))
 }
 
+// SummarizeTopic implements TopicSummarizer: one turn of the analysis agent, with no MCP server and every permission
+// refused, over the prompt from domain.BuildTopicSummaryPrompt.
+func (classifier *AgentClassifier) SummarizeTopic(ctx context.Context, prompt string) (string, error) {
+	name, err := classifier.AgentName(ctx)
+	if err != nil {
+		return "", err
+	}
+	resolved, err := classifier.Resolver.Resolve(ctx, name)
+	if err != nil {
+		return "", err
+	}
+	if err := agent.RequireAnalysis(name, resolved); err != nil {
+		return "", err
+	}
+	timeout := classifier.Timeout
+	if timeout <= 0 {
+		timeout = DefaultClassifierTimeout
+	}
+	return agentservice.IsolatedTurn{DirectoryPrefix: "telebrain-summary-", Timeout: timeout, Analysis: true, Kind: agent.RunDigestSummary}.Run(ctx, resolved, prompt)
+}
+
 // parseClassifications reads the JSON array of an answer about count messages, by the number of each; a number outside
 // 1 to count, given twice or without a boolean task is left out.
 func parseClassifications(answer string, count int) map[int]Classification {

@@ -20,6 +20,8 @@ var kindLabels = map[agentdomain.RunKind]string{
 	agentdomain.RunFollowupPoll:     "跟進輪詢",
 	agentdomain.RunFollowupResult:   "跟進結果",
 	agentdomain.RunDigestClassify:   "收件匣摘要分類",
+	agentdomain.RunDigestSummary:    "收件匣內容摘要",
+	agentdomain.RunAdviceScreen:     "建議初篩",
 	agentdomain.RunAdviceAnalysis:   "建議分析",
 	agentdomain.RunAdviceReeval:     "建議重新評估",
 	agentdomain.RunAdviceDiscussion: "建議討論",
