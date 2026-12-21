@@ -8,7 +8,8 @@
 - 這些進度在 PM 佇列裡等著，下一個要 PM 處理的項目（擁有者的話、`blocked`、`done`、`failed`、問題、提醒等）來時，依先後放在那個項目前面，同一個回合一起送出。
 - 只有進度在等時，不開 PM、不給 PM 回合。
 - worker 呼叫 `studio_event` 推 `progress` 時，工具回覆改成說 PM 下一次有事要處理時會一起看到。
-- 重啟後從資料庫讀回的佇列項目不分進度與否，照舊依序送給 PM（不加欄位、不加 migration）。
+- 等待中的進度只留在記憶體：不存進 `studio_pm_queue`、不算進控制台的「PM 開不起來，N 則訊息排著」（`pm_waiting`）。重啟後這些進度不再送給 PM（進度仍在事件表，重啟本來就會打斷 worker）；`blocked` 等其他項目照舊存進資料庫，重啟後送給 PM。不加欄位、不加 migration。
+- PM 回合中途失敗或被重開而把項目放回佇列時，併進那個項目的進度文字跟著項目留下。
 
 ## Non-Goals
 
@@ -28,6 +29,6 @@
 
 ## Impact
 
-- `services/studio/pm.go`（佇列項目的 passive 標記、`takeNext` 合併、`handled` 一併刪掉合併進去的資料列）、`services/studio/worker.go`（`progress` 以 passive 排入）。
+- `services/studio/pm.go`（佇列項目的 passive 標記與 `takeNext` 合併；`persist` 跳過 passive 項目）、`services/studio/worker.go`（`progress` 以 passive 排入）。
 - 測試：`services/studio/tasks_test.go`。
 - 文件：`docs/subsystems/studios.md`。

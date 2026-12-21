@@ -275,6 +275,78 @@ func Test_Tasks_ProgressWaitsForTheNextPMTurn(t *testing.T) {
 	}
 }
 
+// Feature: worker 事件
+//
+//	Scenario: PM 沒開時 worker 的 progress 不開 PM、不存進資料庫、不算進等待則數；之後的 blocked 才開 PM，同一個 prompt 先後含 progress 與 blocked
+//	  Given 任務一的 worker 在跑，PM 已重開而關著
+//	  When worker 推 progress「讀完一半」，再推 blocked「缺權限」
+//	  Then 推 progress 後沒有新的 PM、PMWaiting 與 PMQueue 都是空的；推 blocked 後 PM 開起來，同一個 prompt 先含「讀完一半」再含「缺權限」
+//
+// spectra-scenario: studios / Waiting progress is not stored
+func Test_Tasks_ProgressWithoutAPMIsNotStored(t *testing.T) {
+	h := newHarness(t)
+	h.useScripts(h.openTask(), holdTurn, nil)
+	created := h.newStudio("整理")
+	h.say(created.ID, "開一件")
+	worker := h.waitWorker("任務一")
+	h.waitFor("the PM to be idle", func() bool { return h.sessionsOf(created.ID)[0].Status == studiodomain.SessionIdle })
+	if stopped, err := h.manager.RestartPM(h.ctx, created.ID); err != nil || !stopped {
+		t.Fatalf("restart the PM: %v, %v", stopped, err)
+	}
+
+	h.call(worker, "studio_event", `{"kind":"progress","summary":"讀完一半"}`)
+	waiting, waitingErr := h.repo.PMWaiting(h.ctx)
+	queued, queuedErr := h.repo.PMQueue(h.ctx)
+	pmsAfterProgress := len(h.withRole(rolePM))
+	h.call(worker, "studio_event", `{"kind":"blocked","summary":"缺權限"}`)
+	second := h.waitRole(rolePM, 2)
+	prompt := h.waitPrompt(second, "缺權限")
+
+	if waitingErr != nil || queuedErr != nil || waiting[created.ID] != 0 || len(queued) != 0 || pmsAfterProgress != 1 {
+		t.Errorf("waiting %v %v, stored %v %v, PMs %d", waiting, waitingErr, queued, queuedErr, pmsAfterProgress)
+	}
+	if half, blocked := strings.Index(prompt, "讀完一半"), strings.Index(prompt, "缺權限"); half < 0 || blocked < half || promptsWith(second, "讀完一半") != 1 {
+		t.Errorf("PM prompts %q", second.promptTexts())
+	}
+}
+
+// Feature: worker 事件
+//
+//	Scenario: PM 回合被重開打斷時，併進那個回合的 progress 跟著項目留下，送給新的 PM
+//	  Given 任務一的 worker 在跑，PM 開著；worker 推 progress「讀完一半」再推 blocked「缺權限」，第一個 PM 收到合併的 prompt 後不結束回合
+//	  When 擁有者重開 PM
+//	  Then 第二個 PM 收到的 prompt 先含「讀完一半」再含「缺權限」
+//
+// spectra-scenario: studios / Waiting progress is not stored
+func Test_Tasks_ProgressStaysWithAnItemThatIsPutBack(t *testing.T) {
+	h := newHarness(t)
+	open := h.openTask()
+	h.useScripts(func(session *fakeSession, ctx context.Context, prompt string) error {
+		if strings.Contains(prompt, "缺權限") && session == h.withRole(rolePM)[0] {
+			return session.hold(ctx, nil)
+		}
+		return open(session, ctx, prompt)
+	}, holdTurn, nil)
+	created := h.newStudio("整理")
+	h.say(created.ID, "開一件")
+	worker := h.waitWorker("任務一")
+	first := h.waitRole(rolePM, 1)
+	h.call(worker, "studio_event", `{"kind":"progress","summary":"讀完一半"}`)
+	h.call(worker, "studio_event", `{"kind":"blocked","summary":"缺權限"}`)
+	merged := h.waitPrompt(first, "缺權限")
+
+	stopped, err := h.manager.RestartPM(h.ctx, created.ID)
+	second := h.waitRole(rolePM, 2)
+	prompt := h.waitPrompt(second, "缺權限")
+
+	if err != nil || !stopped || !strings.Contains(merged, "讀完一半") || strings.Index(merged, "讀完一半") > strings.Index(merged, "缺權限") {
+		t.Fatalf("restart %v %v, first PM prompt %q", stopped, err, merged)
+	}
+	if half, blocked := strings.Index(prompt, "讀完一半"), strings.Index(prompt, "缺權限"); half < 0 || blocked < half {
+		t.Errorf("second PM prompts %q", second.promptTexts())
+	}
+}
+
 // Feature: 子 worker
 //
 //	Scenario: worker 用 studio_spawn 開子 worker：同一件任務、帶自己的模型；子 worker 的事件推給 worker 不推給 PM；子 worker 的回合記為 studio_worker；子 worker 結束時 worker 收到 done

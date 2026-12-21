@@ -27,10 +27,8 @@ type item struct {
 	// owner marks a message of the owner, which tries a PM that could not open again at once.
 	owner bool
 	// passive marks a prompt that starts no PM turn: it waits for the next item that does and goes in that turn, before
-	// its text. An item restored from the database after a restart is not passive.
+	// its text. A passive item is kept in memory only; it has no stored row.
 	passive bool
-	// merged are the stored rows of the passive items that went in the same turn as this item.
-	merged []int64
 	// source is the message of the conversation the item carries, 0 for none; handover marks a coordinator handover.
 	source   int64
 	handover bool
@@ -113,9 +111,9 @@ func (manager *Manager) OwnerMessage(ctx context.Context, studioID int64, body s
 	return stored, nil
 }
 
-// persist stores an item for the PM of a studio, so a restart keeps it; a renewal is not stored.
+// persist stores an item for the PM of a studio, so a restart keeps it; a renewal and a passive item are not stored.
 func (manager *Manager) persist(studioID int64, next *item) {
-	if next.renew || next.id != 0 {
+	if next.renew || next.passive || next.id != 0 {
 		return
 	}
 	stored, err := manager.deps.Repo.QueuePM(manager.store(), studio.PMItem{
@@ -128,20 +126,19 @@ func (manager *Manager) persist(studioID int64, next *item) {
 	next.id = stored.ID
 }
 
-// handled forgets the stored rows of an item the PM has handled and of the passive items that went with it.
+// handled forgets the stored row of an item the PM has handled.
 func (manager *Manager) handled(next item) {
-	for _, id := range append([]int64{next.id}, next.merged...) {
-		if id == 0 {
-			continue
-		}
-		if err := manager.deps.Repo.DropPM(manager.store(), id); err != nil {
-			slog.WarnContext(manager.work(), "could not forget a handled studio PM prompt", "item", id, "error", err)
-		}
+	if next.id == 0 {
+		return
+	}
+	if err := manager.deps.Repo.DropPM(manager.store(), next.id); err != nil {
+		slog.WarnContext(manager.work(), "could not forget a handled studio PM prompt", "item", next.id, "error", err)
 	}
 }
 
 // takeNext takes from queue the first item that starts a PM turn, with the text of the passive items before it put
-// first, oldest first; ok is false when only passive items wait, and queue is then returned as it is.
+// first, oldest first; ok is false when only passive items wait, and queue is then returned as it is. The text of the
+// item taken holds the passive text, so an item put back keeps it.
 func takeNext(queue []item) (next item, rest []item, ok bool) {
 	index := slices.IndexFunc(queue, func(waiting item) bool { return !waiting.passive })
 	if index < 0 {
@@ -150,16 +147,10 @@ func takeNext(queue []item) (next item, rest []item, ok bool) {
 	next = queue[index]
 	if index > 0 {
 		texts := make([]string, 0, index+1)
-		merged := slices.Clone(next.merged)
 		for _, waiting := range queue[:index] {
 			texts = append(texts, waiting.text)
-			if waiting.id != 0 {
-				merged = append(merged, waiting.id)
-			}
-			merged = append(merged, waiting.merged...)
 		}
 		next.text = strings.Join(append(texts, next.text), "\n\n")
-		next.merged = merged
 	}
 	return next, slices.Clone(queue[index+1:]), true
 }
