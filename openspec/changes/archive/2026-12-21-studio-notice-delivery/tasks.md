@@ -25,4 +25,4 @@
 ## 3. 收尾
 
 - [x] 3.1 更新 `docs/subsystems/studios.md` 與 `CHANGELOG.md` 的 Unreleased。驗證：`make test`、`make linter`、`Test_Studio` 契約測試通過。
-- [ ] 3.2 擁有者實測：任務完成後主場收到協調者訊息，控制台看到未讀圓點，打開後消失。
+- [x] 3.2 擁有者實測：任務完成後主場收到協調者訊息，控制台看到未讀圓點，打開後消失。

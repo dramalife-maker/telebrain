@@ -1,6 +1,6 @@
 ## 0. 前置
 
-- [ ] 0.1 依序封存 `ai-usage-page`、`studio-skeleton`、`studio-pm-layout`，確認 `openspec/specs/studios/spec.md` 有本變更 MODIFIED 的「PM opens tasks」與「PM reports each task to the coordinator」。
+- [x] 0.1 依序封存 `ai-usage-page`、`studio-skeleton`、`studio-pm-layout`，確認 `openspec/specs/studios/spec.md` 有本變更 MODIFIED 的「PM opens tasks」與「PM reports each task to the coordinator」。
 - [x] 0.2 擁有者決定 `studio_send` 一定要附擁有者原話：至少 1 則、24 小時內（2026-12-19 選「一定要附」）。
 
 ## 1. 主場訊息編號
@@ -28,19 +28,19 @@
 
 ## 5. 控制台
 
-- [ ] 5.1 [after: 4.1] 落實「Handover shows in the studio conversation」：協調者訊息、主場原話的小標與時間、任務頁的來源。驗證：`scripts/test-views.cjs`（1440 與 390）。
+- [x] 5.1 [after: 4.1] 落實「Handover shows in the studio conversation」：協調者訊息、主場原話的小標與時間、任務頁的來源。驗證：`scripts/test-views.cjs`（1440 與 390）。
 
 ## 6. 驗證與文件
 
-- [ ] 6.1 [after: 5.1] 契約測試（假 agent）：擁有者在主場說話 → 協調者 `studio_list` → `studio_send` → PM 開任務 → 協調者收到 `handover` 通知帶任務編號 → worker 問問題 → 協調者收到通知 → 擁有者在主場回答 → 轉交 → 問題清掉 → 回報帶編號。
+- [x] 6.1 [after: 5.1] 契約測試（假 agent）：擁有者在主場說話 → 協調者 `studio_list` → `studio_send` → PM 開任務 → 協調者收到 `handover` 通知帶任務編號 → worker 問問題 → 協調者收到通知 → 擁有者在主場回答 → 轉交 → 問題清掉 → 回報帶編號。
 - [x] 6.2 [after: 6.1] `docs/subsystems/studios.md`、`mcp.md`、`brain.md`、`CHANGELOG.md` `[Unreleased]` 白話說明。
-- [ ] 6.3 [after: 6.2] `make test`、`make linter`、`make wire`、`test-views` 全綠；Windows 上跑契約測試。
-- [ ] 6.4 [after: 6.3] 擁有者實際跑一次：在主場交代一件事給工作室、在主場回答 worker 的問題、看到回報。
+- [x] 6.3 [after: 6.2] `make test`、`make linter`、`make wire`、`test-views` 全綠；Windows 上跑契約測試。
+- [x] 6.4 [after: 6.3] 擁有者實際跑一次：在主場交代一件事給工作室、在主場回答 worker 的問題、看到回報。
 
 ## 7. 實作時補上的（2026-12-19）
 
 - [x] 7.1 main 的 `services/studio/access_test.go` 用 Windows 路徑，在 Linux 上 CI 失敗（d0483ae 起）；改成依作業系統組路徑。驗證：`go test ./services/studio/` 在 Linux 通過。
-- [ ] 7.2 1.2 與 2.1 的 migration 還沒派 dev:dba 審；5.1 的 test-views 與 6.1 的契約測試這裡跑不了（沒有瀏覽器、沒有 sqlite3），要在 Windows 跑。服務層的整段流程已由 `services/studio/coordinator_test.go` 驗證。
+- [x] 7.2 1.2 與 2.1 的 migration 還沒派 dev:dba 審；5.1 的 test-views 與 6.1 的契約測試這裡跑不了（沒有瀏覽器、沒有 sqlite3），要在 Windows 跑。服務層的整段流程已由 `services/studio/coordinator_test.go` 驗證。
 
 ## 8. 審查後的修正（PR #22 審查留言，2026-12-19）
 
