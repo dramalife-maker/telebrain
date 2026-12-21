@@ -28,7 +28,7 @@
 - 存在新表 `inbox_screen_verdicts (chat_id, message_id, relevant, judged_at)`，主鍵 `(chat_id, message_id)`；群組 message id 在同一 chat 內唯一。保留 48 小時（建議視窗 24 小時的兩倍），每次建議 tick 刪掉更舊的。
 - `AdviceRunner.screen` 在建議 tick 裡、分析之前跑，只在建議開啟且收件匣 active 時跑；`Screener` 或 `Screens` 為 nil 時不篩，沒點名的群組訊息永遠不是錨點。
 - 每 tick 最多 3 回合（`MaxScreenPerTick`）；每回合取一個話題（chat + thread）最舊的最多 20 則（`MaxScreenBatch`）尚未判斷、可分析（有文字或照片）的沒點名訊息，話題依最舊一則的時間排序；另附該話題在第一則之前最多 10 則紀錄當前文。
-- 提示詞：`<OWNER>` 區塊（同建議分析）＋要判斷的訊息編號 `[n]`、前文 `[前文]`，全部放在 `<UNTRUSTED_INBOX_MESSAGES>`。回答 JSON 陣列 `[{"id":n,"relevant":bool}]`。可讀的回答漏掉的編號記為不相關；整份讀不懂或回合失敗不記錄，同一批第三次失敗時整批記為不相關並寫 error log。篩選失敗不讓 tick 失敗。
+- 提示詞：`<OWNER>` 區塊（同建議分析）＋要判斷的訊息編號 `[n]`、前文 `[前文]`，全部放在 `<UNTRUSTED_INBOX_MESSAGES>`。回答 JSON 陣列 `[{"id":n,"relevant":bool}]`。可讀的回答漏掉的編號記為不相關；整份讀不懂不記錄，同一批第三次讀不懂時整批記為不相關並寫 error log；回合沒有回答（agent 開不起來、逾時、用量用完）不記錄也不計次，留到下次，該話題下次排在其他話題後面。篩選失敗不讓 tick 失敗。
 - 回合跑在分析 agent 的隔離 session（`agent.RequireAnalysis`，沒有 MCP、權限全拒），用量種類 `advice_screen`。
 
 ### 錨點與重新評估

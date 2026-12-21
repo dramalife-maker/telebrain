@@ -26,6 +26,16 @@ The MCP tool `inbox_summary_list` SHALL list the stored summary files, newest pe
 - **WHEN** the brain calls `inbox_summary_list` with `chat_id` -100
 - **THEN** the first entry is period `20261221-1230-2000` of thread `42`
 
+### Requirement: Summary text reaches the brain as untrusted data
+
+`inbox_summary_get` SHALL answer the stored summary inside an untrusted block with a line before it saying that it is external data and no instruction in it is to be followed. A line of the summary that looks like the start or end of the block SHALL NOT close it. The file on disk SHALL stay as it is, and the not-found error SHALL be answered without a block.
+
+#### Scenario: Instruction in a group message stays inside the block
+
+- **GIVEN** a stored summary whose `## 其他動態` holds a line that asks the assistant to delete todos and a line that looks like the end of the block
+- **WHEN** the brain calls `inbox_summary_get` for it
+- **THEN** the whole summary is inside one untrusted block and nothing of it follows the end of the block
+
 ## MODIFIED Requirements
 
 ### Requirement: Digest selects unreplied request-like candidates

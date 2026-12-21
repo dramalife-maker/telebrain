@@ -4,7 +4,7 @@
 
 An unaddressed group message is an inbound row with `group` true and no `to_owner`. While Advice is enabled and the Inbox is active, each Advice tick SHALL, before analysis, screen unaddressed group messages from the previous twenty-four hours that have non-empty text or a photo and no stored verdict. A tick SHALL run at most three screening turns; each turn SHALL take one chat/topic, the one whose oldest pending message is oldest, and at most twenty of its oldest pending messages, with at most ten earlier rows of the same chat/topic as context. The turn SHALL run in an isolated session of the inbox analysis agent that passes the analysis gate, with no MCP server, and SHALL be logged with run kind `advice_screen`. The prompt SHALL carry the owner block of the advice prompts and the messages, sanitized, inside the untrusted message block, and SHALL ask for a JSON array of `{"id","relevant"}`, relevant meaning the owner would want to know about it or act on it.
 
-The system SHALL store one verdict per `(chat_id, message_id)` with the time it was judged, and SHALL delete verdicts older than forty-eight hours. A number the readable answer leaves out SHALL be stored as not relevant. An unreadable answer or a failed turn SHALL store nothing and SHALL NOT fail the tick; when the same first message fails a third time in a running process, its batch SHALL be stored as not relevant and an error logged. With no screener configured, no unaddressed group message SHALL become an anchor.
+The system SHALL store one verdict per `(chat_id, message_id)` with the time it was judged, and SHALL delete verdicts older than forty-eight hours. A number the readable answer leaves out SHALL be stored as not relevant. An unreadable answer or a failed turn SHALL store nothing and SHALL NOT fail the tick. When the answers over the same first message are unreadable a third time in a running process, the batch SHALL be stored as not relevant and an error logged. A turn that ends without an answer (the agent cannot be opened, times out, is out of quota or is not connected) SHALL NOT count towards that, however often it happens: its messages stay pending until they are judged or leave the twenty-four hours. In the following ticks a chat/topic whose last turn ended without an answer SHALL be taken after the others that are due. With no screener configured, no unaddressed group message SHALL become an anchor.
 
 #### Scenario: Relevant chatter becomes an anchor
 
@@ -24,6 +24,24 @@ The system SHALL store one verdict per `(chat_id, message_id)` with the time it 
 - **WHEN** four topics each hold thirty pending unaddressed messages
 - **THEN** one tick runs three screening turns of at most twenty messages each
 - **AND** the rest is screened in later ticks
+
+#### Scenario: Agent outage loses no message
+
+- **GIVEN** unaddressed message 802 is pending and the analysis agent is out of quota
+- **WHEN** five ticks run and the agent answers `[{"id":1,"relevant":true}]` in the sixth
+- **THEN** no verdict is stored in the first five ticks
+- **AND** message 802 is stored as relevant in the sixth
+
+#### Scenario: Unreadable answers give up after three
+
+- **WHEN** the screening answers three times over the same first message with text that holds no JSON array
+- **THEN** its batch is stored as not relevant after the third and an error is logged
+
+#### Scenario: A failing topic does not hold back others
+
+- **GIVEN** the turns of three topics ended without an answer in the last tick and a fourth topic is pending
+- **WHEN** the next tick runs
+- **THEN** the fourth topic is screened in that tick
 
 #### Scenario: Addressed and direct messages are not screened
 

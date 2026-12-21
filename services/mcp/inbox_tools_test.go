@@ -23,7 +23,7 @@ type summariesFake struct {
 		chat  *int64
 		limit int
 	}
-	got  struct {
+	got struct {
 		chat   int64
 		thread *string
 		period string

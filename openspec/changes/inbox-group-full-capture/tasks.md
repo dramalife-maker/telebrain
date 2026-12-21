@@ -15,6 +15,13 @@
 - [x] 3.2 `AgentClassifier.SummarizeTopic`（`digest_summary`）與 `Digest.Summarizer`：群組話題寫「其他動態」、失敗寫（無）、同一 run 重跑不再問。驗證：兩個 Scenario 的測試。
 - [x] 3.3 `inbox_summary_list` 與兩個摘要工具的說明。驗證：MCP 工具測試（排序、chat 篩選、上限、標題 sanitize）。
 
+## 5. 審查後的修正（2026-12-21）
+
+- [ ] 5.1 自動詢問：建議擁有的訊息全是沒點名的群組訊息時不自動發問、不記嘗試。驗證：「Automatic asking needs a message addressed to the owner」兩個 Scenario、私訊不受影響、找不到紀錄時不送（假 sender）。
+- [ ] 5.2 初篩：只有讀不懂的回答計次；沒有回答的回合不計次，下次排在其他話題後面。驗證：三個新 Scenario，用注入錯誤的假 Screener。
+- [ ] 5.3 `inbox_summary_get` 用不可信區塊包住摘要。驗證：「Instruction in a group message stays inside the block」與找不到時的文字。
+- [ ] 5.4 更新 `docs/subsystems/{inbox,inbox-advice,mcp}.md` 與 `CHANGELOG.md`。驗證：`make test`、`make linter`、收件匣契約測試在 Windows 通過。
+
 ## 4. 收尾
 
 - [x] 4.1 用量標籤、`cmd/server/providers.go` 接線、`docs/subsystems/{inbox,inbox-advice,mcp}.md`、`CHANGELOG.md`。驗證：`make test`、`make linter`。
