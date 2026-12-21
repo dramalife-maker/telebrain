@@ -38,7 +38,7 @@ A notice SHALL count as delivered only after its message was sent. When sending 
 
 ### Requirement: Finished tasks are marked until read
 
-A task whose report the owner has not opened SHALL be unread. The studio list and the task lists of the API SHALL give the number of unread tasks of a studio and whether a task is unread. In the studios list a studio with unread tasks SHALL show a blue unread dot and the text `N 件完成未看` after its state, also when a count of tasks that need the owner is shown; the collapsed list SHALL show the dot, and the accessible name of the studio SHALL include the text. A task in the task panel and a task card in the conversation SHALL show the same blue dot while the task is unread, and the folded `已完成` group SHALL show it when it holds an unread task.
+A task whose report the owner has not opened SHALL be unread. The studio list and the task lists of the API SHALL give the number of unread tasks of a studio and whether a task is unread. In the studios list a studio with unread tasks SHALL show a blue unread dot and no text about them, also when a count of tasks that need the owner is shown; the collapsed list SHALL show the dot, and only the accessible name of the studio SHALL say `N 件完成未看`. A task in the task panel and a task card in the conversation SHALL show the same blue dot while the task is unread, and the folded `已完成` group SHALL show it when it holds an unread task.
 
 Showing the task page with its result in a visible browser tab SHALL mark the task read, also when the report arrives while the page is open. Reading a task through a GET request SHALL NOT mark it. Marking a task read SHALL send the `studios` live event only when something changed.
 
@@ -46,7 +46,7 @@ Showing the task page with its result in a visible browser tab SHALL mark the ta
 
 - **GIVEN** studio `W-1` is idle and task `#1` got its report
 - **WHEN** the owner opens the studios tool
-- **THEN** `W-1` shows the unread dot and `閒置 · 1 件完成未看`, and task `#1` shows the dot
+- **THEN** `W-1` shows the unread dot and the plain state `閒置`, and task `#1` shows the dot
 
 #### Scenario: Opening the task clears the mark
 
