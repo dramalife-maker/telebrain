@@ -88,11 +88,17 @@ func newAutoFixtureWithDraft(t *testing.T, draft string) *autoFixture {
 // newAutoFixtureAnalyzed lets the chat allow automatic asking already at the analysis, or only after it.
 func newAutoFixtureAnalyzed(t *testing.T, draft string, allowedAtAnalysis bool) *autoFixture {
 	t.Helper()
+	return newAutoFixtureSeeded(t, draft, allowedAtAnalysis, func(base *adviceFixture) { base.capture(t, domain.In, 1, 30, "請幫我報價") })
+}
+
+// newAutoFixtureSeeded is newAutoFixtureAnalyzed with the first message of the chat captured by seed.
+func newAutoFixtureSeeded(t *testing.T, draft string, allowedAtAnalysis bool, seed func(*adviceFixture)) *autoFixture {
+	t.Helper()
 	base := newAdviceFixture(t)
 	base.config.Features.AdviceAutoAsk = true
 	base.config.Inbox.GroupWhitelist = []settingsdomain.InboxWhitelistEntry{{ChatID: adviceChatID, AllowAutoAsk: allowedAtAnalysis}}
 	base.script.analyze = func(context.Context, string, []domain.OpenSuggestion) (string, error) { return draftResult(draft), nil }
-	base.capture(t, domain.In, 1, 30, "請幫我報價")
+	seed(base)
 	base.tick(t)
 	base.config.Inbox.GroupWhitelist[0].AllowAutoAsk = true
 	fixture := &autoFixture{
@@ -559,5 +565,77 @@ func Test_AutoAsker_SendsOnlyDraftsWrittenKnowingTheirOwnChatOnly(t *testing.T) 
 		if records := fixture.records(t); len(records) != want {
 			t.Fatalf("allowed at analysis %v: records %+v", allowedAtAnalysis, records)
 		}
+	}
+}
+
+// unaddressedFixture is an advice that owns only an unaddressed group message the screening judged relevant.
+func unaddressedFixture(t *testing.T) *autoFixture {
+	t.Helper()
+	return newAutoFixtureSeeded(t, goodDraft, true, func(base *adviceFixture) {
+		base.withScreening(relevantWhen("報價"))
+		base.captureGroup(t, 1, nil, 30, "請幫我報價", nil)
+	})
+}
+
+// attempted is whether an automatic attempt was marked for the advice.
+func (fixture *autoFixture) attempted(t *testing.T) bool {
+	t.Helper()
+	batch, err := fixture.repository.Get(t.Context(), fixture.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return batch.AutoAskFingerprint != nil
+}
+
+// Feature: 自動詢問只回應點名擁有者的訊息
+//
+//	Scenario: 建議擁有的訊息全是沒點名擁有者的群組訊息時，不用擁有者帳號發訊、不記嘗試，之後有點名的訊息併進來才可能自動問；時間到了也一樣
+//	  Given 群組允許自動詢問，建議 1 只擁有沒點名的訊息 1（初篩判斷相關），草稿有問句，內容已放超過等待時間
+//	  When 自動詢問 tick，之後一則點名擁有者的訊息 2 併進建議再 tick
+//	  Then 第一次沒送出、沒有送出紀錄、沒記嘗試；第二次送出
+//
+// spectra-scenario: advice-auto-ask / Talk between others is never answered automatically
+// spectra-scenario: advice-auto-ask / Naming the owner later allows it
+func Test_AutoAsker_NeverAnswersTalkBetweenOthers(t *testing.T) {
+	fixture := unaddressedFixture(t)
+
+	fixture.tickAsk(t)
+	quiet := len(fixture.sender.sent()) == 0 && len(fixture.records(t)) == 0 && !fixture.attempted(t)
+	fixture.captureGroup(t, 2, nil, 10, "Power 報價好了嗎", &domain.ToOwner{Kind: domain.AddressedByAlias, Alias: "Power"})
+	fixture.redraft(t, goodDraft)
+	fixture.now = fixture.now.Add(15 * time.Minute)
+	fixture.tickAsk(t)
+
+	if !quiet {
+		t.Fatalf("an advice of unaddressed talk was asked: sent %v, attempted %v", fixture.sender.sent(), fixture.attempted(t))
+	}
+	if sent := fixture.sender.sent(); len(sent) != 1 {
+		t.Fatalf("after the owner was named, sent %v", sent)
+	}
+}
+
+// Feature: 自動詢問只回應點名擁有者的訊息
+//
+//	Scenario: 找不到建議擁有的訊息時不送、不記嘗試；直接聊天的建議不受這條影響
+//	  Given 群組建議擁有沒點名的訊息；聊天紀錄讀不到那則訊息；另一次同一則建議在直接聊天的白名單
+//	  When 自動詢問 tick
+//	  Then 讀不到時沒送出、沒記嘗試；直接聊天照常送出
+//
+// spectra-scenario: advice-auto-ask / Talk between others is never answered automatically
+func Test_AutoAsker_NeedsAMessageItCanFindAndDirectChatsAreNotAffected(t *testing.T) {
+	missing := unaddressedFixture(t)
+	missing.asker.Store = inbox.NewStore(inbox.Root(t.TempDir()))
+	direct := unaddressedFixture(t)
+	direct.settings.Result.Config.Inbox.GroupWhitelist = nil
+	direct.settings.Result.Config.Inbox.DMWhitelist = []settingsdomain.InboxWhitelistEntry{{ChatID: adviceChatID, AllowAutoAsk: true}}
+
+	missing.tickAsk(t)
+	direct.tickAsk(t)
+
+	if len(missing.sender.sent()) != 0 || missing.attempted(t) {
+		t.Errorf("asked about messages that cannot be found: sent %v", missing.sender.sent())
+	}
+	if len(direct.sender.sent()) != 1 {
+		t.Errorf("a direct chat was held back: sent %v", direct.sender.sent())
 	}
 }

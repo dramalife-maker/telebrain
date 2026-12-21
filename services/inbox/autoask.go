@@ -77,7 +77,7 @@ func (asker *AutoAsker) Tick(ctx context.Context, config settingsdomain.Config, 
 		if domain.AutoAskVerdict(c) != "" {
 			continue
 		}
-		if c.OwnerSpokeAt, c.AssistantLoop, err = asker.chatSignals(fact); err != nil {
+		if c.OwnerSpokeAt, c.AssistantLoop, c.OnlyUnaddressed, err = asker.chatSignals(fact, inGroupWhitelist(config.Inbox, fact.Batch.SourceChatID)); err != nil {
 			return err
 		}
 		if domain.AutoAskVerdict(c) != "" {
@@ -109,17 +109,29 @@ func autoAskAllowed(inbox settingsdomain.InboxConfig, chatID int64) bool {
 	return false
 }
 
-// chatSignals reads the captured chat: when the owner last spoke in it as themselves, and whether an input of the advice
-// starts with the prefix of an automatic send.
-func (asker *AutoAsker) chatSignals(fact domain.AutoAskFacts) (spoke *time.Time, loop bool, err error) {
+// inGroupWhitelist is whether the chat is a group of the whitelist.
+func inGroupWhitelist(inbox settingsdomain.InboxConfig, chatID int64) bool {
+	for _, entry := range inbox.GroupWhitelist {
+		if entry.ChatID == chatID {
+			return true
+		}
+	}
+	return false
+}
+
+// chatSignals reads the captured chat: when the owner last spoke in it as themselves, whether an input of the advice
+// starts with the prefix of an automatic send, and, for the advice of a group, whether none of the inbound messages it
+// owns that the chat holds is addressed to the owner.
+func (asker *AutoAsker) chatSignals(fact domain.AutoAskFacts, group bool) (spoke *time.Time, loop, onlyUnaddressed bool, err error) {
 	records, err := asker.Store.Read(fact.Batch.SourceChatID)
 	if err != nil {
-		return nil, false, fmt.Errorf("read the chat of advice %d: %w", fact.Batch.ID, err)
+		return nil, false, false, fmt.Errorf("read the chat of advice %d: %w", fact.Batch.ID, err)
 	}
 	inputs := map[int64]bool{}
 	for _, id := range fact.InputIDs {
 		inputs[id] = true
 	}
+	addressed := false
 	for _, record := range records {
 		at, parsed := time.Parse(time.RFC3339, record.Date)
 		if record.Direction == domain.Out && parsed == nil && (spoke == nil || at.After(*spoke)) {
@@ -129,8 +141,11 @@ func (asker *AutoAsker) chatSignals(fact domain.AutoAskFacts) (spoke *time.Time,
 		if inputs[record.MessageID] && record.Text != nil && domain.FromAnAssistant(*record.Text) {
 			loop = true
 		}
+		if inputs[record.MessageID] && record.Direction == domain.In && !record.Unaddressed() {
+			addressed = true
+		}
 	}
-	return spoke, loop, nil
+	return spoke, loop, group && !addressed, nil
 }
 
 // limit names the limit that stops a send to the chat now; empty when none does.

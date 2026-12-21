@@ -89,8 +89,11 @@ type AdviceRunner struct {
 
 	// counterpartFailures counts the failed checks of counterpart messages by advice and messages; only Tick uses it.
 	counterpartFailures map[string]int
-	// screenFailures counts the failed screening turns by chat, topic and first message; only Tick uses it.
+	// screenFailures counts the unreadable screening answers by chat, topic and first message; only Tick uses it.
 	screenFailures map[string]int
+	// screenUnanswered holds the topics ("chat/thread") whose last screening turn ended without an answer; only Tick
+	// uses it.
+	screenUnanswered map[string]bool
 
 	mutex sync.Mutex
 	chat  AdviceChat

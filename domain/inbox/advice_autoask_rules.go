@@ -25,6 +25,7 @@ const (
 	AutoAskOwnerSpoke    = "owner_spoke"
 	AutoAskAwaitingOwner = "awaiting_owner"
 	AutoAskSawOtherChats = "saw_other_chats"
+	AutoAskUnaddressed   = "unaddressed"
 )
 
 // AutoAskCase is everything the decision to ask about an advice reads. Every field is data the caller has read; none of
@@ -40,6 +41,9 @@ type AutoAskCase struct {
 	OwnerSpokeAt *time.Time
 	// AssistantLoop is true when an input of the advice starts with AutoAskPrefix.
 	AssistantLoop bool
+	// OnlyUnaddressed is true when the advice is from a group and no inbound message it owns that the chat log holds is
+	// addressed to the owner: every one is an unaddressed group message, or none could be found.
+	OnlyUnaddressed bool
 }
 
 // AutoAskVerdict is the reason the advice is not asked about, or the empty string when it is eligible.
@@ -72,6 +76,8 @@ func AutoAskVerdict(c AutoAskCase) string {
 		return AutoAskEnough
 	case c.AssistantLoop:
 		return AutoAskBotLoop
+	case c.OnlyUnaddressed:
+		return AutoAskUnaddressed
 	case batch.AutoAskFingerprint != nil && *batch.AutoAskFingerprint == ContentFingerprint(batch.ResultJSON):
 		return AutoAskAttempted
 	case !c.Now.After(c.Facts.ContentAt.Add(AutoAskWait)):

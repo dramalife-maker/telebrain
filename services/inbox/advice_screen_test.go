@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -247,6 +248,110 @@ func Test_AdviceScreen_FailuresAreBounded(t *testing.T) {
 	analyzed, _, _ := fixture.script.counts()
 	if afterTwo || !afterThree || relevant || len(screen.turns()) != 3 || analyzed != 0 {
 		t.Fatalf("judged after two %v, after three %v (%v), turns %d, analyzed %d", afterTwo, afterThree, relevant, len(screen.turns()), analyzed)
+	}
+}
+
+// Feature: 沒點名擁有者的群組訊息先篩再分析
+//
+//	Scenario: 初篩回合沒有回答（開不起來、逾時、用量用完、沒有文字）不計入三次、不存判斷；之後有回答就照常存；讀不懂的回答仍從第三次起算
+//	  Given 一則沒判斷的訊息 802；初篩前四次出錯、第五次沒有文字、第六次起連兩次回答讀不懂、之後回答相關
+//	  When 連續 tick
+//	  Then 前六次都沒有判斷；第七次（第三個讀不懂的回答，不是第三個沒回答的回合）之前也沒有，第三個讀不懂的回答存成不相關
+//
+// spectra-scenario: inbox-proactive-advice / Agent outage loses no message
+// spectra-scenario: inbox-proactive-advice / Unreadable answers give up after three
+func Test_AdviceScreen_TurnsWithoutAnAnswerDoNotCount(t *testing.T) {
+	fixture := newAdviceFixture(t)
+	call := 0
+	screen := fixture.withScreening(func(string) (string, error) {
+		call++
+		switch {
+		case call <= 4:
+			return "", errors.New("out of quota")
+		case call == 5:
+			return "  ", nil
+		}
+		return "我不確定", nil
+	})
+	fixture.captureGroup(t, 802, nil, 30, "有人知道這個嗎", nil)
+	key := domain.ScreenKey{ChatID: adviceChatID, MessageID: 802}
+
+	for range 7 {
+		fixture.tick(t)
+	}
+	_, afterTwoUnreadable := fixture.verdicts(t)[key]
+	fixture.tick(t)
+	relevant, afterThree := fixture.verdicts(t)[key]
+
+	if afterTwoUnreadable || !afterThree || relevant || len(screen.turns()) != 8 {
+		t.Fatalf("judged after two unreadable answers %v, after three %v (%v), turns %d", afterTwoUnreadable, afterThree, relevant, len(screen.turns()))
+	}
+}
+
+// Feature: 沒點名擁有者的群組訊息先篩再分析
+//
+//	Scenario: 沒有回答的初篩回合不存判斷，之後有回答時存成相關並成為錨點
+//	  Given 一則相關的訊息 802，前五個 tick 的初篩都出錯
+//	  When 第六個 tick 回答相關
+//	  Then 前五次沒有判斷；第六次存下相關並送出建議
+//
+// spectra-scenario: inbox-proactive-advice / Agent outage loses no message
+func Test_AdviceScreen_AnOutageLosesNoMessage(t *testing.T) {
+	fixture := newAdviceFixture(t)
+	call := 0
+	fixture.withScreening(func(prompt string) (string, error) {
+		call++
+		if call <= 5 {
+			return "", errors.New("out of quota")
+		}
+		return relevantWhen("demo")(prompt)
+	})
+	fixture.captureGroup(t, 802, nil, 30, "明天 demo 改下午三點", nil)
+	key := domain.ScreenKey{ChatID: adviceChatID, MessageID: 802}
+
+	for range 5 {
+		fixture.tick(t)
+	}
+	_, early := fixture.verdicts(t)[key]
+	fixture.tick(t)
+	relevant, stored := fixture.verdicts(t)[key]
+
+	if early || !stored || !relevant || len(fixture.active(t)) != 1 {
+		t.Fatalf("judged during the outage %v, afterwards %v (%v), advice %d", early, stored, relevant, len(fixture.active(t)))
+	}
+}
+
+// Feature: 沒點名擁有者的群組訊息先篩再分析
+//
+//	Scenario: 上一輪沒有回答的話題排在其他到期的話題後面，不擋住它們
+//	  Given 四個話題各有一則沒判斷的訊息，前三個話題的初篩出錯、第四個正常
+//	  When 第一個 tick 跑完前三個話題，第二個 tick 開始
+//	  Then 第二個 tick 的第一輪就是第四個話題
+//
+// spectra-scenario: inbox-proactive-advice / A failing topic does not hold back others
+func Test_AdviceScreen_AFailingTopicWaitsBehindTheOthers(t *testing.T) {
+	fixture := newAdviceFixture(t)
+	healthy := relevantWhen("")
+	screen := fixture.withScreening(func(prompt string) (string, error) {
+		for _, name := range []string{"話題一", "話題二", "話題三"} {
+			if strings.Contains(prompt, name) {
+				return "", errors.New("timed out")
+			}
+		}
+		return healthy(prompt)
+	})
+	for index, name := range []string{"話題一", "話題二", "話題三", "話題四"} {
+		thread := strconv.Itoa(index + 1)
+		fixture.captureGroup(t, int64(800+index), &thread, 50-index*5, name+" 的閒聊", nil)
+	}
+
+	fixture.tick(t)
+	afterFirst := len(screen.turns())
+	fixture.tick(t)
+
+	turns := screen.turns()
+	if afterFirst != 3 || len(turns) <= 3 || !strings.Contains(turns[3], "話題四") {
+		t.Fatalf("turns after the first tick %d, turns %d, the first of the second tick: %q", afterFirst, len(turns), turns[min(3, len(turns)-1)])
 	}
 }
 

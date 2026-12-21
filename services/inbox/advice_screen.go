@@ -3,9 +3,11 @@ package inbox
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 
 	domain "telebrain/domain/inbox"
@@ -20,6 +22,7 @@ type Screener interface {
 
 // screenTopic is the rows of one chat/topic of the window, oldest first, and those of them waiting for screening.
 type screenTopic struct {
+	key     string
 	records []domain.Record
 	pending []domain.Record
 }
@@ -43,7 +46,8 @@ func (runner *AdviceRunner) eligibleRecords(ctx context.Context, records []domai
 
 // screen judges the unaddressed group messages of the whitelisted chats from the last 24 hours that have no verdict:
 // at most domain.MaxScreenPerTick turns, each over the oldest pending messages of one chat/topic, the topic whose oldest
-// pending message is oldest first. A turn that fails or answers unreadably stores nothing and does not fail the tick.
+// pending message is oldest first, after the topics whose last turn ended without an answer. A turn that fails or
+// answers unreadably stores nothing and does not fail the tick.
 func (runner *AdviceRunner) screen(ctx context.Context, whitelist []int64, now time.Time) error {
 	if runner.Screener == nil || runner.Screens == nil {
 		return nil
@@ -68,7 +72,7 @@ func (runner *AdviceRunner) screen(ctx context.Context, whitelist []int64, now t
 		key := fmt.Sprintf("%d/%s", record.ChatID, record.ThreadKey())
 		topic, found := topics[key]
 		if !found {
-			topic = &screenTopic{}
+			topic = &screenTopic{key: key}
 			topics[key] = topic
 			order = append(order, topic)
 		}
@@ -87,6 +91,12 @@ func (runner *AdviceRunner) screen(ctx context.Context, whitelist []int64, now t
 		}
 	}
 	slices.SortStableFunc(due, func(left, right *screenTopic) int {
+		if runner.screenUnanswered[left.key] != runner.screenUnanswered[right.key] {
+			if runner.screenUnanswered[left.key] {
+				return 1
+			}
+			return -1
+		}
 		return cmp.Compare(left.pending[0].Date, right.pending[0].Date)
 	})
 	for _, topic := range due[:min(len(due), domain.MaxScreenPerTick)] {
@@ -98,13 +108,26 @@ func (runner *AdviceRunner) screen(ctx context.Context, whitelist []int64, now t
 }
 
 // screenOne runs one screening turn over the oldest pending messages of a topic and stores the verdicts. A number the
-// readable answer leaves out is not relevant; the third failed turn over the same first message stores the batch as not
-// relevant.
+// readable answer leaves out is not relevant; the third unreadable answer over the same first message stores the batch
+// as not relevant. A turn that ends without an answer (an error, or no text) stores nothing, counts towards nothing and
+// puts the topic behind the others in the next ticks.
 func (runner *AdviceRunner) screenOne(ctx context.Context, topic *screenTopic) error {
 	targets := topic.pending[:min(len(topic.pending), domain.MaxScreenBatch)]
 	first := slices.IndexFunc(topic.records, func(record domain.Record) bool { return record.MessageID == targets[0].MessageID })
 	earlier := topic.records[max(first-domain.MaxScreenContext, 0):max(first, 0)]
 	raw, err := runner.Screener.Screen(ctx, domain.BuildScreenPrompt(targets, earlier))
+	if err != nil || strings.TrimSpace(raw) == "" {
+		if err == nil {
+			err = errors.New("the screening turn gave no answer")
+		}
+		if runner.screenUnanswered == nil {
+			runner.screenUnanswered = map[string]bool{}
+		}
+		runner.screenUnanswered[topic.key] = true
+		slog.WarnContext(ctx, "inbox screening ended without an answer", "chat_id", targets[0].ChatID, "messages", len(targets), "error", err)
+		return nil
+	}
+	delete(runner.screenUnanswered, topic.key)
 	var found map[int]bool
 	readable := false
 	if err == nil {
