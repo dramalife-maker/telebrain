@@ -30,7 +30,7 @@
 - [x] 5.1 [after: 2.4, 3.2, 3.3, 4.2, 4.3, 4.4, 4.5] `docs/subsystems/inbox-advice.md` 更新；`CHANGELOG.md` `[Unreleased]` 白話說明。
 - [x] 5.2 [after: 5.1] `make test`、`make linter` 全綠。
 - [x] 5.3 [after: 5.2] 在 Windows 上跑 `make test`、`make linter` 與契約測試（合併時由 pm2 執行，226 個契約測試通過）。
-- [ ] 5.4 [after: 5.3] 擁有者實際使用：對方說「晚點回你」會變成追蹤，每 2 天提醒，對方在別處回了會自動結案。
+- [x] 5.4 [after: 5.3] 擁有者實際使用：對方說「晚點回你」會變成追蹤，每 2 天提醒，對方在別處回了會自動結案。
 
 ## 6. 合併後修正（部署前必須完成）
 

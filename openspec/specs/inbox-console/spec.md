@@ -8,7 +8,7 @@ The control panel Inbox tool: listing pending candidates and advice, showing the
 
 ### Requirement: Inbox list
 
-The Inbox tool SHALL use the list-detail layout. The list column SHALL show the heading `收件匣`, then the digest times in `scheduler.timezone` on two lines, `上次摘要 <time>` on the first and `下一次 <time>` on the second, omitting a line whose time is null, and the groups `待確認 <n>` with the candidates and `建議 <n>` with the advice that are not expired and not added to todos, then `已轉待辦 <n>` with the open advice that were added to todos, each row showing `#<todo id>` and not counted as pending, then an `已過期` group built with a native `details` element that is closed by default and whose summary reads `已過期 <n> · 不計入待處理`. When the `已過期` group is open it SHALL show a `全部略過` button above its rows, outside the `summary` element. Each row SHALL be a button showing the title and the source on single lines, with `aria-current="true"` when selected. When there is no item at all the detail column SHALL show `都處理完了` and the next digest time. When `GET /api/inbox` returns `enabled: false` the detail column SHALL show `收件匣尚未啟用` with a link to Settings › Inbox Rules.
+The Inbox tool SHALL use the list-detail layout. The list column SHALL show the heading `收件匣`, then the digest times in `scheduler.timezone` on two lines, `上次摘要 <time>` on the first and `下一次 <time>` on the second, omitting a line whose time is null, and the groups `待確認 <n>` with the candidates and `建議 <n>` with the advice that are not expired, not added to todos and not of kind `track`, then `追蹤中 <n>` with the open advice of kind `track` that are not added to todos, each row's second line showing `等 <waiting_on> · 期限 <M/D>` when it has a due date or `等 <waiting_on> · 已等 <n> 天` otherwise, not counted as pending and never expired, then `已轉待辦 <n>` with the open advice that were added to todos, each row showing `#<todo id>` and not counted as pending, then an `已過期` group built with a native `details` element that is closed by default and whose summary reads `已過期 <n> · 不計入待處理`. When the `已過期` group is open it SHALL show a `全部略過` button above its rows, outside the `summary` element. Each row SHALL be a button showing the title and the source on single lines, with `aria-current="true"` when selected. When there is no item at all the detail column SHALL show `都處理完了` and the next digest time. When `GET /api/inbox` returns `enabled: false` the detail column SHALL show `收件匣尚未啟用` with a link to Settings › Inbox Rules.
 
 #### Scenario: Expired items are collapsed
 
@@ -41,49 +41,75 @@ The Inbox tool SHALL use the list-detail layout. The list column SHALL show the 
 - **WHEN** the Inbox tool opens
 - **THEN** only the `下一次 <time>` line is shown
 
-
-
-
-<!-- @trace
-source: advice-follows-todo
-updated: 2026-12-05
-code:
-  - AGENTS.md
-  - CHANGELOG.md
-  - application/inbox/query/list.go
-  - application/todo/command/create_todo.go
-  - cmd/rdbms/migrate/files/1796450000_update_advice_resolved_by.go
-  - cmd/rdbms/migrate/version.go
-  - database/models/inbox_advice.go
-  - database/repository/inbox_advice.go
-  - database/repository/inbox_advice_todo.go
-  - database/repository/todo.go
-  - docs/design/frontend.md
-  - docs/design/go-inbox-db.md
-  - domain/inbox/advice_discussion.go
-  - domain/inbox/advice_repository.go
-  - domain/todo/repository.go
-  - domain/todo/todo.go
-  - scripts/test-views.cjs
-  - views/css/pages.css
-  - views/js/inbox/detail.js
-  - views/js/inbox/list.js
-  - views/js/planning/overview.js
-tests:
-  - contract-tests/inbox_advice_thread_test.go
-  - contract-tests/inbox_advice_todo_test.go
-  - database/repository/advice_follows_todo_test.go
-  - domain/inbox/advice_discussion_test.go
-  - services/brain/advice_test.go
--->
-
----
-
 #### Scenario: Advice added to todos moves to its own group
 
 - **GIVEN** open advice 197 with `todo_ref` `58` and open advice 198 without a todo
 - **WHEN** the Inbox tool opens
 - **THEN** advice 198 is under `建議 1` and advice 197 is under `已轉待辦 1` showing `#58`
+
+#### Scenario: Tracked advice has its own group
+
+- **GIVEN** open advice 301 of kind `track` waiting on `王小明` with due date 2026-12-19, and open advice 302 of kind `action`
+- **WHEN** the Inbox tool opens
+- **THEN** advice 302 is under `建議 1` and advice 301 is under `追蹤中 1` showing `等 王小明 · 期限 12/19`
+
+
+<!-- @trace
+source: inbox-advice-tracking
+updated: 2026-12-21
+code:
+  - application/inbox/command/advice.go
+  - application/inbox/command/advice_outbound.go
+  - application/inbox/command/advice_thread.go
+  - cmd/server/providers.go
+  - cmd/server/wire_gen.go
+  - controllers/inbox/controller.go
+  - database/repository/inbox_advice.go
+  - database/repository/inbox_advice_state.go
+  - database/repository/inbox_advice_todo.go
+  - database/repository/inbox_advice_tracking.go
+  - docs/subsystems/inbox-advice.md
+  - domain/inbox/advice_group.go
+  - domain/inbox/advice_reeval.go
+  - domain/inbox/advice_repository.go
+  - domain/inbox/advice_state.go
+  - scripts/test-mini.cjs
+  - scripts/test-views.cjs
+  - services/inbox/advice.go
+  - services/inbox/advice_close.go
+  - services/inbox/advice_reeval.go
+  - services/inbox/advice_tracking.go
+  - services/inbox/telegram.go
+  - services/inbox/tracking_buttons.go
+tests:
+  - controllers/inbox/advice_tracking_send_test.go
+  - controllers/inbox/advice_tracking_todo_test.go
+  - controllers/inbox/controller_test.go
+  - database/repository/advice_follows_todo_test.go
+  - database/repository/advice_multi_todo_test.go
+  - database/repository/advice_propose_fields_test.go
+  - database/repository/inbox_advice_accept_test.go
+  - database/repository/inbox_advice_autoask_test.go
+  - database/repository/inbox_advice_memo_test.go
+  - database/repository/inbox_advice_test.go
+  - database/repository/inbox_advice_thread_test.go
+  - database/repository/inbox_advice_tracking_test.go
+  - database/repository/inbox_advice_tracking_todo_test.go
+  - database/repository/inbox_decision_test.go
+  - domain/inbox/advice_tracking_todo_test.go
+  - services/events/publish_test.go
+  - services/inbox/advice_await_test.go
+  - services/inbox/advice_own_chat_test.go
+  - services/inbox/advice_todo_follow_test.go
+  - services/inbox/advice_tracking_atomic_test.go
+  - services/inbox/advice_tracking_concurrent_test.go
+  - services/inbox/advice_tracking_retry_test.go
+  - services/inbox/advice_tracking_test.go
+  - services/inbox/advice_tracking_todo_test.go
+  - services/inbox/autoask_test.go
+  - services/inbox/discussion_test.go
+  - services/inbox/tracking_owner_test.go
+-->
 
 ---
 ### Requirement: Candidate detail and add to todos
@@ -381,7 +407,7 @@ code:
 ---
 ### Requirement: Informational Advice label
 
-The inbox list row and the Advice detail heading SHALL show a `知會` label for an Advice of kind `fyi`. In the detail heading of an open Advice the kind label (`知會` or `待辦`) SHALL be a button that switches the kind through `POST /api/inbox/advice/{id}/kind`, after which the label and the action row follow the new kind. The toast after saving a memo for a `fyi` Advice SHALL read `已記下 #<id> · 卡片已收進已處理` with undo.
+The inbox list row and the Advice detail heading SHALL show a `知會` label for an Advice of kind `fyi` and a `追蹤` label for an Advice of kind `track`. In the detail heading of an open Advice the kind label (`知會`, `待辦` or `追蹤`) SHALL be a button that opens a choice of the other two kinds and switches the kind through `POST /api/inbox/advice/{id}/kind`, after which the label and the action row follow the new kind. The detail of an open tracked Advice SHALL show 等誰, 等什麼 and 期限 with an edit action saved through `POST /api/inbox/advice/{id}/tracking`, and the actions `催` (fills the reply box with the nudge draft) and `結案` (dismisses with reason `handled`). The toast after saving a memo for a `fyi` Advice SHALL read `已記下 #<id> · 卡片已收進已處理` with undo.
 
 #### Scenario: Informational Advice shows its label
 
@@ -391,7 +417,7 @@ The inbox list row and the Advice detail heading SHALL show a `知會` label for
 #### Scenario: Owner turns an informational Advice into an action
 
 - **GIVEN** the detail of an open `fyi` Advice
-- **WHEN** the owner clicks the `知會` label
+- **WHEN** the owner clicks the `知會` label and chooses `待辦`
 - **THEN** the kind API is called with `action`
 - **AND** the label reads `待辦` and `加入待辦` becomes the primary button
 
@@ -401,70 +427,68 @@ The inbox list row and the Advice detail heading SHALL show a `知會` label for
 - **WHEN** the owner presses `加入待辦` and it succeeds
 - **THEN** the label reads `待辦` and pressing `記下來` later keeps the Advice in the list
 
+#### Scenario: Nudge fills the reply box
+
+- **GIVEN** the detail of an open `track` Advice
+- **WHEN** the owner presses `催`
+- **THEN** the reply box holds a draft starting with `（助理代問）` and nothing is sent until the owner presses send
+
 
 <!-- @trace
-source: inbox-advice-memo
-updated: 2026-12-06
+source: inbox-advice-tracking
+updated: 2026-12-21
 code:
-  - AGENTS.md
-  - CHANGELOG.md
   - application/inbox/command/advice.go
+  - application/inbox/command/advice_outbound.go
   - application/inbox/command/advice_thread.go
-  - application/inbox/command/save_advice_memo.go
-  - application/inbox/query/list.go
-  - application/inbox/query/related.go
   - cmd/server/providers.go
-  - cmd/server/wire.go
   - cmd/server/wire_gen.go
   - controllers/inbox/controller.go
   - database/repository/inbox_advice.go
-  - database/repository/inbox_advice_memo.go
+  - database/repository/inbox_advice_state.go
   - database/repository/inbox_advice_todo.go
-  - database/repository/memory.go
-  - docs/design/frontend.md
-  - domain/inbox/advice_analysis.go
-  - domain/inbox/advice_discussion.go
-  - domain/inbox/advice_format.go
-  - domain/inbox/advice_memo.go
-  - domain/inbox/advice_proposal.go
+  - database/repository/inbox_advice_tracking.go
+  - docs/subsystems/inbox-advice.md
+  - domain/inbox/advice_group.go
   - domain/inbox/advice_reeval.go
-  - domain/inbox/advice_related.go
   - domain/inbox/advice_repository.go
-  - domain/memory/details.go
-  - routers/console.go
+  - domain/inbox/advice_state.go
+  - scripts/test-mini.cjs
   - scripts/test-views.cjs
-  - services/brain/advice.go
-  - services/brain/brain.go
-  - services/conversation/discussion.go
-  - services/conversation/service.go
   - services/inbox/advice.go
+  - services/inbox/advice_close.go
   - services/inbox/advice_reeval.go
-  - services/mcp/advice_tools.go
-  - services/mcp/runs.go
-  - services/mcp/server.go
-  - views/css/pages.css
-  - views/css/tokens.css
-  - views/index.html
-  - views/js/data/memory.js
-  - views/js/data/nav.js
-  - views/js/inbox/detail.js
-  - views/js/inbox/list.js
-  - views/js/inbox/memo.js
+  - services/inbox/advice_tracking.go
+  - services/inbox/telegram.go
+  - services/inbox/tracking_buttons.go
 tests:
-  - application/inbox/query/list_test.go
-  - contract-tests/inbox_advice_memo_test.go
+  - controllers/inbox/advice_tracking_send_test.go
+  - controllers/inbox/advice_tracking_todo_test.go
   - controllers/inbox/controller_test.go
+  - database/repository/advice_follows_todo_test.go
+  - database/repository/advice_multi_todo_test.go
+  - database/repository/advice_propose_fields_test.go
+  - database/repository/inbox_advice_accept_test.go
+  - database/repository/inbox_advice_autoask_test.go
   - database/repository/inbox_advice_memo_test.go
-  - domain/inbox/advice_analysis_test.go
-  - domain/inbox/advice_discussion_test.go
-  - domain/inbox/advice_memo_test.go
-  - domain/inbox/advice_related_test.go
-  - services/brain/advice_test.go
+  - database/repository/inbox_advice_test.go
+  - database/repository/inbox_advice_thread_test.go
+  - database/repository/inbox_advice_tracking_test.go
+  - database/repository/inbox_advice_tracking_todo_test.go
+  - database/repository/inbox_decision_test.go
+  - domain/inbox/advice_tracking_todo_test.go
+  - services/events/publish_test.go
   - services/inbox/advice_await_test.go
-  - services/inbox/advice_memo_test.go
-  - services/inbox/advice_test.go
-  - services/mcp/advice_tools_test.go
-  - services/mcp/short_lived_test.go
+  - services/inbox/advice_own_chat_test.go
+  - services/inbox/advice_todo_follow_test.go
+  - services/inbox/advice_tracking_atomic_test.go
+  - services/inbox/advice_tracking_concurrent_test.go
+  - services/inbox/advice_tracking_retry_test.go
+  - services/inbox/advice_tracking_test.go
+  - services/inbox/advice_tracking_todo_test.go
+  - services/inbox/autoask_test.go
+  - services/inbox/discussion_test.go
+  - services/inbox/tracking_owner_test.go
 -->
 
 ---

@@ -437,7 +437,7 @@ tests:
 ---
 ### Requirement: Advice kind can be changed
 
-`POST /api/inbox/advice/{id}/kind` with `{kind}` equal to `action` or `fyi` SHALL change only the stored kind of an open Advice; for an Advice that is not open it SHALL answer 400 with `這則建議已處理`, and any other kind value SHALL answer 400. Linking an Advice to a todo (console or Telegram add to todos, or the assistant's `mytodo_add` with `advice_id`) SHALL set its kind to `action` in the same transaction as writing `todo_ref`. Saving a memo for an Advice whose kind is `action` SHALL NOT dismiss it.
+`POST /api/inbox/advice/{id}/kind` with `{kind}` equal to `action`, `fyi` or `track` SHALL change the stored kind of an open Advice; switching to `track` SHALL fill tracking as described in inbox-tracking and set the next reminder, and switching away from `track` SHALL clear the next reminder; switching an Advice linked to a todo to `track` SHALL answer 400 with `這則已轉待辦，請在待辦裡處理`; for an Advice that is not open it SHALL answer 400 with `這則建議已處理`, and any other kind value SHALL answer 400. Linking an Advice of any kind to a todo (console or Telegram add to todos, or the assistant's `mytodo_add` with `advice_id`) SHALL set its kind to `action` in the same transaction as writing `todo_ref`. Saving a memo for an Advice whose kind is `action` SHALL NOT dismiss it.
 
 #### Scenario: Adding an informational Advice to todos makes it an action
 
@@ -457,70 +457,80 @@ tests:
 - **WHEN** `POST /api/inbox/advice/212/kind` is sent with `{"kind": "todo"}`
 - **THEN** the API answers 400 and the kind is unchanged
 
+#### Scenario: Owner switches an action to tracking
+
+- **GIVEN** an open Advice 212 of kind `action` whose newest owned inbound record is from `王小明`
+- **WHEN** `POST /api/inbox/advice/212/kind` is sent with `{"kind": "track"}`
+- **THEN** Advice 212 has kind `track` with waiting_on `王小明`, waiting_for equal to its title, no due date, and a next reminder 48 hours later
+
+#### Scenario: Adding tracked Advice to todos ends tracking
+
+- **GIVEN** an open Advice 212 of kind `track`
+- **WHEN** it is added to todos
+- **THEN** its kind becomes `action` and it has no next reminder
+
+#### Scenario: Advice with a todo cannot be tracked
+
+- **GIVEN** open Advice 212 is linked to a todo
+- **WHEN** `POST /api/inbox/advice/212/kind` is sent with `{"kind": "track"}`
+- **THEN** the API answers 400 with `這則已轉待辦，請在待辦裡處理` and the kind is unchanged
+
 
 <!-- @trace
-source: inbox-advice-memo
-updated: 2026-12-06
+source: inbox-advice-tracking
+updated: 2026-12-21
 code:
-  - AGENTS.md
-  - CHANGELOG.md
   - application/inbox/command/advice.go
+  - application/inbox/command/advice_outbound.go
   - application/inbox/command/advice_thread.go
-  - application/inbox/command/save_advice_memo.go
-  - application/inbox/query/list.go
-  - application/inbox/query/related.go
   - cmd/server/providers.go
-  - cmd/server/wire.go
   - cmd/server/wire_gen.go
   - controllers/inbox/controller.go
   - database/repository/inbox_advice.go
-  - database/repository/inbox_advice_memo.go
+  - database/repository/inbox_advice_state.go
   - database/repository/inbox_advice_todo.go
-  - database/repository/memory.go
-  - docs/design/frontend.md
-  - domain/inbox/advice_analysis.go
-  - domain/inbox/advice_discussion.go
-  - domain/inbox/advice_format.go
-  - domain/inbox/advice_memo.go
-  - domain/inbox/advice_proposal.go
+  - database/repository/inbox_advice_tracking.go
+  - docs/subsystems/inbox-advice.md
+  - domain/inbox/advice_group.go
   - domain/inbox/advice_reeval.go
-  - domain/inbox/advice_related.go
   - domain/inbox/advice_repository.go
-  - domain/memory/details.go
-  - routers/console.go
+  - domain/inbox/advice_state.go
+  - scripts/test-mini.cjs
   - scripts/test-views.cjs
-  - services/brain/advice.go
-  - services/brain/brain.go
-  - services/conversation/discussion.go
-  - services/conversation/service.go
   - services/inbox/advice.go
+  - services/inbox/advice_close.go
   - services/inbox/advice_reeval.go
-  - services/mcp/advice_tools.go
-  - services/mcp/runs.go
-  - services/mcp/server.go
-  - views/css/pages.css
-  - views/css/tokens.css
-  - views/index.html
-  - views/js/data/memory.js
-  - views/js/data/nav.js
-  - views/js/inbox/detail.js
-  - views/js/inbox/list.js
-  - views/js/inbox/memo.js
+  - services/inbox/advice_tracking.go
+  - services/inbox/telegram.go
+  - services/inbox/tracking_buttons.go
 tests:
-  - application/inbox/query/list_test.go
-  - contract-tests/inbox_advice_memo_test.go
+  - controllers/inbox/advice_tracking_send_test.go
+  - controllers/inbox/advice_tracking_todo_test.go
   - controllers/inbox/controller_test.go
+  - database/repository/advice_follows_todo_test.go
+  - database/repository/advice_multi_todo_test.go
+  - database/repository/advice_propose_fields_test.go
+  - database/repository/inbox_advice_accept_test.go
+  - database/repository/inbox_advice_autoask_test.go
   - database/repository/inbox_advice_memo_test.go
-  - domain/inbox/advice_analysis_test.go
-  - domain/inbox/advice_discussion_test.go
-  - domain/inbox/advice_memo_test.go
-  - domain/inbox/advice_related_test.go
-  - services/brain/advice_test.go
+  - database/repository/inbox_advice_test.go
+  - database/repository/inbox_advice_thread_test.go
+  - database/repository/inbox_advice_tracking_test.go
+  - database/repository/inbox_advice_tracking_todo_test.go
+  - database/repository/inbox_decision_test.go
+  - domain/inbox/advice_tracking_todo_test.go
+  - services/events/publish_test.go
   - services/inbox/advice_await_test.go
-  - services/inbox/advice_memo_test.go
-  - services/inbox/advice_test.go
-  - services/mcp/advice_tools_test.go
-  - services/mcp/short_lived_test.go
+  - services/inbox/advice_own_chat_test.go
+  - services/inbox/advice_todo_follow_test.go
+  - services/inbox/advice_tracking_atomic_test.go
+  - services/inbox/advice_tracking_concurrent_test.go
+  - services/inbox/advice_tracking_retry_test.go
+  - services/inbox/advice_tracking_test.go
+  - services/inbox/advice_tracking_todo_test.go
+  - services/inbox/autoask_test.go
+  - services/inbox/discussion_test.go
+  - services/inbox/tracking_owner_test.go
 -->
 
 ---

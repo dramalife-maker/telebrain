@@ -39,7 +39,7 @@
 - [x] 5.3 [after: 3.2] 契約測試：第四個 session 被上限擋下。
 - [x] 5.4 [after: 4.2] 新檔 `docs/subsystems/studios.md` 與 `AGENTS.md` 表格一列；`CHANGELOG.md` `[Unreleased]` 白話說明。
 - [x] 5.5 [after: 5.4] `make test`、`make linter` 全綠；Windows 上跑契約測試。
-- [ ] 5.6 [after: 5.5] 擁有者實際跑一次：讓工作室整理某個專案的 TODO 清單，看回報在 500 字內、控制台狀態跟著變。
+- [x] 5.6 [after: 5.5] 擁有者實際跑一次：讓工作室整理某個專案的 TODO 清單，看回報在 500 字內、控制台狀態跟著變。
 
 ## 6. 部署後修正：選 AI Provider 與專案（2026-12-18）
 

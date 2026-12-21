@@ -414,7 +414,7 @@ tests:
 ---
 ### Requirement: Brain proposes a kind change
 
-`inbox_advice_propose` SHALL accept an optional `kind` equal to `action` or `fyi`; the proposal fingerprint SHALL include it. The console proposal box SHALL show a `卡片類型` field with the current and proposed kind, and adopting the proposal SHALL change the Advice kind.
+`inbox_advice_propose` SHALL accept an optional `kind` equal to `action`, `fyi` or `track`; the proposal fingerprint SHALL include it. The console proposal box SHALL show a `卡片類型` field with the current and proposed kind, and adopting the proposal SHALL change the Advice kind, its tracking and its next reminder in the same transaction as the rest of the proposal; adopting a kind other than `track` SHALL clear the next reminder. Adopting kind `track` for an Advice linked to a todo SHALL be refused with `這則已轉待辦，請在待辦裡處理`, leaving the Advice and the proposal as they were.
 
 #### Scenario: Discussion proposes turning an informational Advice into an action
 
@@ -422,70 +422,74 @@ tests:
 - **WHEN** the brain calls `inbox_advice_propose` with advice_id 212 and kind `action`, and the owner adopts it
 - **THEN** Advice 212 has kind `action`
 
+#### Scenario: Discussion proposes tracking
+
+- **GIVEN** an open Advice 212 of kind `action`
+- **WHEN** the brain calls `inbox_advice_propose` with advice_id 212 and kind `track`, and the owner adopts it
+- **THEN** Advice 212 has kind `track` with tracking filled as for a manual switch
+
+#### Scenario: Adopting tracking for an Advice with a todo is refused
+
+- **GIVEN** open Advice 212 is linked to a todo and has a proposal with kind `track`
+- **WHEN** the owner adopts it
+- **THEN** the answer is `這則已轉待辦，請在待辦裡處理` and nothing of the proposal is applied
+
 
 <!-- @trace
-source: inbox-advice-memo
-updated: 2026-12-06
+source: inbox-advice-tracking
+updated: 2026-12-21
 code:
-  - AGENTS.md
-  - CHANGELOG.md
   - application/inbox/command/advice.go
+  - application/inbox/command/advice_outbound.go
   - application/inbox/command/advice_thread.go
-  - application/inbox/command/save_advice_memo.go
-  - application/inbox/query/list.go
-  - application/inbox/query/related.go
   - cmd/server/providers.go
-  - cmd/server/wire.go
   - cmd/server/wire_gen.go
   - controllers/inbox/controller.go
   - database/repository/inbox_advice.go
-  - database/repository/inbox_advice_memo.go
+  - database/repository/inbox_advice_state.go
   - database/repository/inbox_advice_todo.go
-  - database/repository/memory.go
-  - docs/design/frontend.md
-  - domain/inbox/advice_analysis.go
-  - domain/inbox/advice_discussion.go
-  - domain/inbox/advice_format.go
-  - domain/inbox/advice_memo.go
-  - domain/inbox/advice_proposal.go
+  - database/repository/inbox_advice_tracking.go
+  - docs/subsystems/inbox-advice.md
+  - domain/inbox/advice_group.go
   - domain/inbox/advice_reeval.go
-  - domain/inbox/advice_related.go
   - domain/inbox/advice_repository.go
-  - domain/memory/details.go
-  - routers/console.go
+  - domain/inbox/advice_state.go
+  - scripts/test-mini.cjs
   - scripts/test-views.cjs
-  - services/brain/advice.go
-  - services/brain/brain.go
-  - services/conversation/discussion.go
-  - services/conversation/service.go
   - services/inbox/advice.go
+  - services/inbox/advice_close.go
   - services/inbox/advice_reeval.go
-  - services/mcp/advice_tools.go
-  - services/mcp/runs.go
-  - services/mcp/server.go
-  - views/css/pages.css
-  - views/css/tokens.css
-  - views/index.html
-  - views/js/data/memory.js
-  - views/js/data/nav.js
-  - views/js/inbox/detail.js
-  - views/js/inbox/list.js
-  - views/js/inbox/memo.js
+  - services/inbox/advice_tracking.go
+  - services/inbox/telegram.go
+  - services/inbox/tracking_buttons.go
 tests:
-  - application/inbox/query/list_test.go
-  - contract-tests/inbox_advice_memo_test.go
+  - controllers/inbox/advice_tracking_send_test.go
+  - controllers/inbox/advice_tracking_todo_test.go
   - controllers/inbox/controller_test.go
+  - database/repository/advice_follows_todo_test.go
+  - database/repository/advice_multi_todo_test.go
+  - database/repository/advice_propose_fields_test.go
+  - database/repository/inbox_advice_accept_test.go
+  - database/repository/inbox_advice_autoask_test.go
   - database/repository/inbox_advice_memo_test.go
-  - domain/inbox/advice_analysis_test.go
-  - domain/inbox/advice_discussion_test.go
-  - domain/inbox/advice_memo_test.go
-  - domain/inbox/advice_related_test.go
-  - services/brain/advice_test.go
+  - database/repository/inbox_advice_test.go
+  - database/repository/inbox_advice_thread_test.go
+  - database/repository/inbox_advice_tracking_test.go
+  - database/repository/inbox_advice_tracking_todo_test.go
+  - database/repository/inbox_decision_test.go
+  - domain/inbox/advice_tracking_todo_test.go
+  - services/events/publish_test.go
   - services/inbox/advice_await_test.go
-  - services/inbox/advice_memo_test.go
-  - services/inbox/advice_test.go
-  - services/mcp/advice_tools_test.go
-  - services/mcp/short_lived_test.go
+  - services/inbox/advice_own_chat_test.go
+  - services/inbox/advice_todo_follow_test.go
+  - services/inbox/advice_tracking_atomic_test.go
+  - services/inbox/advice_tracking_concurrent_test.go
+  - services/inbox/advice_tracking_retry_test.go
+  - services/inbox/advice_tracking_test.go
+  - services/inbox/advice_tracking_todo_test.go
+  - services/inbox/autoask_test.go
+  - services/inbox/discussion_test.go
+  - services/inbox/tracking_owner_test.go
 -->
 
 ---

@@ -7,7 +7,7 @@
 - [x] 2.1 [after: 1.1] `CHANGELOG.md` `[Unreleased]` 一句白話。
 - [x] 2.2 [after: 2.1] `go test ./domain/inbox/ ./services/inbox/` 全綠。
 - [x] 2.3 [after: 2.2] 擁有者在 Windows 上跑 `make test`、`make linter` 與契約測試。
-- [ ] 2.4 [after: 2.3] 擁有者實際使用：fyi 與 action 的判斷比較一致，格式錯誤的分析變少。
+- [x] 2.4 [after: 2.3] 擁有者實際使用：fyi 與 action 的判斷比較一致，格式錯誤的分析變少。
 
 ## 3. 合併後修正
 

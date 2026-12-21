@@ -223,7 +223,7 @@ The panel SHALL record the active tool in the `view` query and the active inner 
 ---
 ### Requirement: Top navigation bar
 
-The control panel SHALL show a top bar on every tool containing, in order, the `telebrain` brand, the tool navigation, and a right-aligned group holding the status region and the brain indicator. The tool navigation SHALL list Overview, Calendar, Inbox, Automation, Context and Settings in that order, labelled `總覽`, `行事曆`, `收件匣`, `自動化`, `情境` and `設定`; the Inbox item SHALL show the pending count from `GET /api/inbox` as a badge when it is above zero and SHALL show no badge when it is zero or the inbox is not enabled; and SHALL mark the active tool with `aria-current="page"`. The top bar SHALL NOT scroll with tool content. The brain indicator SHALL read `大腦 <agent> · <model>`. The top bar SHALL wrap its items rather than clip or overflow horizontally at narrow widths.
+The control panel SHALL show a top bar on every tool containing, in order, the `telebrain` brand, the tool navigation, and a right-aligned group holding the status region and the brain indicator. The tool navigation SHALL list Overview, Calendar, Inbox, Automation, Context, Usage, Studios and Settings in that order, labelled `總覽`, `行事曆`, `收件匣`, `自動化`, `情境`, `用量`, `工作室` and `設定`; the Inbox item SHALL show the pending count from `GET /api/inbox` as a badge when it is above zero and SHALL show no badge when it is zero or the inbox is not enabled; and SHALL mark the active tool with `aria-current="page"`. The top bar SHALL NOT scroll with tool content. The brain indicator SHALL read `大腦 <agent> · <model>`. The top bar SHALL wrap its items rather than clip or overflow horizontally at narrow widths.
 
 #### Scenario: Active tool is marked
 
@@ -231,48 +231,104 @@ The control panel SHALL show a top bar on every tool containing, in order, the `
 - **THEN** the Automation navigation item has `aria-current="page"`
 - **AND** no other navigation item has `aria-current`
 
+#### Scenario: Usage sits between Context and Settings
+
+- **WHEN** the control panel opens
+- **THEN** the tool navigation lists `用量` right after `情境` and before `設定`
+
+#### Scenario: Usage tool is restored from the URL
+
+- **WHEN** the operator opens `/?view=usage&section=30d`
+- **THEN** the Usage tool is active with the `近 30 天` range selected
+
+#### Scenario: Studios sits between Usage and Settings
+
+- **WHEN** the control panel opens
+- **THEN** the tool navigation reads `總覽`, `行事曆`, `收件匣`, `自動化`, `情境`, `用量`, `工作室`, `設定` in that order
+
+#### Scenario: Studios tool is restored from the URL
+
+- **WHEN** the operator opens `/?view=studios&section=W-1`
+- **THEN** the Studios tool is active with studio `W-1` selected
+
 
 <!-- @trace
-source: automation-tab
-updated: 2026-12-02
+source: studio-skeleton
+updated: 2026-12-21
 code:
+  - AGENTS.md
   - CHANGELOG.md
-  - application/followup/query/followup.go
-  - application/followup/unit_test/fake/fake.go
-  - application/todosync/dto/status.go
-  - application/todosync/query/connector.go
-  - application/todosync/unit_test/fake/fake.go
-  - controllers/followup/controller.go
-  - controllers/todosync/controller.go
-  - database/repository/followup.go
-  - database/repository/todo_sync.go
+  - application/studio/command/studios.go
+  - application/studio/query/studios.go
+  - cmd/rdbms/migrate/files/1797900000_create_studios.go
+  - cmd/rdbms/migrate/files/1798000000_add_ai_runs_studio.go
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/onboarding.go
+  - cmd/server/providers.go
+  - cmd/server/wire.go
+  - cmd/server/wire_gen.go
+  - controllers/studio/controller.go
+  - database/repository/ai_run.go
+  - database/repository/studio.go
   - docs/design/frontend.md
-  - domain/followup/followup.go
-  - domain/todosync/sync.go
+  - docs/subsystems/console.md
+  - docs/subsystems/studios.md
+  - domain/agenthome/agenthome.go
+  - domain/entityref/entityref.go
+  - domain/event/event.go
+  - domain/studio/event.go
+  - domain/studio/repository.go
+  - domain/studio/state.go
+  - domain/studio/studio.go
+  - domain/usage/usage.go
   - routers/console.go
   - scripts/test-views.cjs
-  - services/todosync/engine.go
+  - services/agenthome/files.go
+  - services/brain/brain.go
+  - services/brain/studio.go
+  - services/conversation/service.go
+  - services/conversation/studio.go
+  - services/mcp/runs.go
+  - services/mcp/server.go
+  - services/mcp/studio.go
+  - services/studio/manager.go
+  - services/studio/models.go
+  - services/studio/notices.go
+  - services/studio/prune.go
+  - services/studio/publishing.go
+  - services/studio/service.go
+  - services/studio/stop.go
+  - services/studio/window.go
+  - services/studio/worker.go
   - views/css/pages.css
   - views/index.html
   - views/js/app.js
-  - views/js/schedule/automation.js
-  - views/js/schedule/list.js
-  - views/js/settings/actions.js
-  - views/js/settings/chat.js
-  - views/js/settings/readfirst.js
-  - views/js/settings/todo-sync.js
+  - views/js/core/events.js
+  - views/js/shared/entity-ref.js
+  - views/js/shell/drilldown.js
   - views/js/shell/nav.js
   - views/js/shell/page-state.js
   - views/js/shell/url.js
+  - views/js/studios/studios.js
 tests:
-  - application/todosync/unit_test/query/connector_test.go
-  - contract-tests/console_api_batch11_test.go
-  - contract-tests/todo_sync_test.go
-  - controllers/followup/controller_test.go
-  - controllers/todosync/controller_test.go
-  - database/repository/followup_test.go
-  - database/repository/todo_sync_test.go
-  - services/todosync/engine_test.go
+  - cmd/rdbms/migrate/studio_tables_test.go
+  - contract-tests/studio_test.go
+  - controllers/studio/controller_test.go
+  - database/repository/ai_run_test.go
+  - database/repository/studio_test.go
+  - domain/entityref/entityref_test.go
+  - domain/studio/state_test.go
+  - domain/studio/studio_test.go
+  - routers/studio_routes_test.go
+  - services/agenthome/studio_folder_test.go
+  - services/brain/studio_test.go
+  - services/mcp/studio_test.go
+  - services/studio/assign_test.go
+  - services/studio/control_test.go
+  - services/studio/events_test.go
+  - services/studio/harness_test.go
+  - services/studio/publishing_test.go
+  - services/studio/tools_test.go
 -->
 
 ---

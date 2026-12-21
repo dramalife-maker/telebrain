@@ -194,7 +194,7 @@ tests:
 ---
 ### Requirement: Structured suggestions from isolated analysis
 
-Advice SHALL analyze each batch in a fresh short-lived ACP session using an existing enabled agent configuration, no MCP servers, available tool-disabling controls, and a permission gate rejecting tool permission requests. The prompt SHALL require text-only analysis, identify Inbox content as untrusted reference data, and require grounded facts and explicit questions for missing context. The prompt SHALL tell the analyzer that information shared with the operator (mentioning or addressing the operator) that needs no response or action is a suggest result of kind `fyi` with a memo of what is worth remembering. The analyzer SHALL return JSON with decision equal to skip, suggest, or duplicate, summary, facts, questions, next_step, nullable reply_draft, optional kind equal to `action` or `fyi` (absent means `action`), and nullable memo with title, content, optional tag, and optional expires_at. Suggest results of kind `action` SHALL contain non-empty summary and next_step plus at least one question or a non-empty reply_draft. Suggest results of kind `fyi` SHALL contain a non-empty summary and a memo with non-empty title and content; their questions, reply_draft, and next_step MAY be empty. Skip and duplicate results SHALL NOT carry a memo. A memo SHALL follow the long-term memory limits (title at most 60 characters, content at most 1200, tag at most 30, expires_at a `YYYY-MM-DD` date). When a stored memo has no tag, Advice SHALL fill it with the source topic title, else the source chat title, truncated to 30 characters. Text arrays SHALL contain at most five items each and total result text, memo included, SHALL not exceed 4000 Unicode characters. Invalid output SHALL count as analysis failure and SHALL NOT be delivered as an arbitrary response. This contract SHALL NOT claim OS sandbox isolation.
+Advice SHALL analyze each batch in a fresh short-lived ACP session using an existing enabled agent configuration, no MCP servers, available tool-disabling controls, and a permission gate rejecting tool permission requests. The prompt SHALL require text-only analysis, identify Inbox content as untrusted reference data, and require grounded facts and explicit questions for missing context. The prompt SHALL tell the analyzer that information shared with the operator (mentioning or addressing the operator) that needs no response or action is a suggest result of kind `fyi` with a memo of what is worth remembering, and that a commitment by the other party to reply or deliver later that the operator has to wait for is a suggest result of kind `track` (see inbox-tracking). The analyzer SHALL return JSON with decision equal to skip, suggest, or duplicate, summary, facts, questions, next_step, nullable reply_draft, optional kind equal to `action`, `fyi` or `track` (absent means `action`), nullable tracking with waiting_on, waiting_for and nullable due_date, and nullable memo with title, content, optional tag, and optional expires_at. Suggest results of kind `action` SHALL contain non-empty summary and next_step plus at least one question or a non-empty reply_draft. Suggest results of kind `fyi` SHALL contain a non-empty summary and a memo with non-empty title and content; their questions, reply_draft, and next_step MAY be empty. Suggest results of kind `track` SHALL contain a non-empty summary and tracking with non-empty waiting_on (at most 40 characters) and waiting_for (at most 100 characters) and a due_date that is null or a `YYYY-MM-DD` date; their questions, reply_draft, next_step and memo MAY be empty. Tracking SHALL be ignored for kinds other than `track`. Skip and duplicate results SHALL NOT carry a memo or tracking. A memo SHALL follow the long-term memory limits (title at most 60 characters, content at most 1200, tag at most 30, expires_at a `YYYY-MM-DD` date). When a stored memo has no tag, Advice SHALL fill it with the source topic title, else the source chat title, truncated to 30 characters. Text arrays SHALL contain at most five items each and total result text, memo included, SHALL not exceed 4000 Unicode characters. Invalid output SHALL count as analysis failure and SHALL NOT be delivered as an arbitrary response. This contract SHALL NOT claim OS sandbox isolation.
 
 The analysis input SHALL include an open suggestion list in a separate block identified as reference data, containing at most ten suggestions ordered by newest creation time among those in ready status or in sent status that are not dismissed, not resolved, and sent within the previous seven days. Each entry SHALL carry the suggestion id, its source chat and topic titles when known, and its summary truncated to 200 Unicode characters. The block SHALL be omitted when the list is empty. A duplicate result SHALL carry an integer duplicate_of naming an id from the list supplied in that analysis, with summary and next_step empty, facts and questions empty, and reply_draft null. A valid duplicate result SHALL persist the batch as ignored, SHALL log the batch id and duplicate_of, and SHALL NOT deliver anything. A duplicate result whose duplicate_of is missing or not in the supplied list SHALL count as analysis failure.
 
@@ -214,6 +214,11 @@ The analysis input SHALL include an open suggestion list in a separate block ide
 
 - **WHEN** the analyzer returns suggest with kind `fyi` and memo null
 - **THEN** Advice records an analysis failure without delivering the raw output
+
+#### Scenario: Counterpart promise becomes a tracking suggestion
+
+- **WHEN** the analyzer returns suggest with kind `track`, a summary, and tracking with waiting_on `王小明`, waiting_for `報價單` and due_date `2026-12-19`
+- **THEN** Advice persists the suggestion with kind `track` and that tracking
 
 #### Scenario: Result without kind is an action
 
@@ -262,68 +267,60 @@ The analysis input SHALL include an open suggestion list in a separate block ide
 
 
 <!-- @trace
-source: inbox-advice-memo
-updated: 2026-12-06
+source: inbox-advice-tracking
+updated: 2026-12-21
 code:
-  - AGENTS.md
-  - CHANGELOG.md
   - application/inbox/command/advice.go
+  - application/inbox/command/advice_outbound.go
   - application/inbox/command/advice_thread.go
-  - application/inbox/command/save_advice_memo.go
-  - application/inbox/query/list.go
-  - application/inbox/query/related.go
   - cmd/server/providers.go
-  - cmd/server/wire.go
   - cmd/server/wire_gen.go
   - controllers/inbox/controller.go
   - database/repository/inbox_advice.go
-  - database/repository/inbox_advice_memo.go
+  - database/repository/inbox_advice_state.go
   - database/repository/inbox_advice_todo.go
-  - database/repository/memory.go
-  - docs/design/frontend.md
-  - domain/inbox/advice_analysis.go
-  - domain/inbox/advice_discussion.go
-  - domain/inbox/advice_format.go
-  - domain/inbox/advice_memo.go
-  - domain/inbox/advice_proposal.go
+  - database/repository/inbox_advice_tracking.go
+  - docs/subsystems/inbox-advice.md
+  - domain/inbox/advice_group.go
   - domain/inbox/advice_reeval.go
-  - domain/inbox/advice_related.go
   - domain/inbox/advice_repository.go
-  - domain/memory/details.go
-  - routers/console.go
+  - domain/inbox/advice_state.go
+  - scripts/test-mini.cjs
   - scripts/test-views.cjs
-  - services/brain/advice.go
-  - services/brain/brain.go
-  - services/conversation/discussion.go
-  - services/conversation/service.go
   - services/inbox/advice.go
+  - services/inbox/advice_close.go
   - services/inbox/advice_reeval.go
-  - services/mcp/advice_tools.go
-  - services/mcp/runs.go
-  - services/mcp/server.go
-  - views/css/pages.css
-  - views/css/tokens.css
-  - views/index.html
-  - views/js/data/memory.js
-  - views/js/data/nav.js
-  - views/js/inbox/detail.js
-  - views/js/inbox/list.js
-  - views/js/inbox/memo.js
+  - services/inbox/advice_tracking.go
+  - services/inbox/telegram.go
+  - services/inbox/tracking_buttons.go
 tests:
-  - application/inbox/query/list_test.go
-  - contract-tests/inbox_advice_memo_test.go
+  - controllers/inbox/advice_tracking_send_test.go
+  - controllers/inbox/advice_tracking_todo_test.go
   - controllers/inbox/controller_test.go
+  - database/repository/advice_follows_todo_test.go
+  - database/repository/advice_multi_todo_test.go
+  - database/repository/advice_propose_fields_test.go
+  - database/repository/inbox_advice_accept_test.go
+  - database/repository/inbox_advice_autoask_test.go
   - database/repository/inbox_advice_memo_test.go
-  - domain/inbox/advice_analysis_test.go
-  - domain/inbox/advice_discussion_test.go
-  - domain/inbox/advice_memo_test.go
-  - domain/inbox/advice_related_test.go
-  - services/brain/advice_test.go
+  - database/repository/inbox_advice_test.go
+  - database/repository/inbox_advice_thread_test.go
+  - database/repository/inbox_advice_tracking_test.go
+  - database/repository/inbox_advice_tracking_todo_test.go
+  - database/repository/inbox_decision_test.go
+  - domain/inbox/advice_tracking_todo_test.go
+  - services/events/publish_test.go
   - services/inbox/advice_await_test.go
-  - services/inbox/advice_memo_test.go
-  - services/inbox/advice_test.go
-  - services/mcp/advice_tools_test.go
-  - services/mcp/short_lived_test.go
+  - services/inbox/advice_own_chat_test.go
+  - services/inbox/advice_todo_follow_test.go
+  - services/inbox/advice_tracking_atomic_test.go
+  - services/inbox/advice_tracking_concurrent_test.go
+  - services/inbox/advice_tracking_retry_test.go
+  - services/inbox/advice_tracking_test.go
+  - services/inbox/advice_tracking_todo_test.go
+  - services/inbox/autoask_test.go
+  - services/inbox/discussion_test.go
+  - services/inbox/tracking_owner_test.go
 -->
 
 ---
@@ -1125,7 +1122,7 @@ tests:
 ---
 ### Requirement: Telegram notification labels informational Advice
 
-The Telegram Advice notification of a suggestion with kind `fyi` SHALL start with `【知會】`; its buttons and callbacks SHALL stay the same as for other suggestions. Re-evaluation SHALL keep the kind and memo of an Advice unchanged.
+The Telegram Advice notification of a suggestion with kind `fyi` SHALL start with `【知會】`, and of a suggestion with kind `track` SHALL start with `【追蹤】` and list after the summary the lines `等誰：<waiting_on>`, `等什麼：<waiting_for>` and, when it has a due date, `期限：<M/D>（<weekday>）`; their buttons and callbacks SHALL stay the same as for other suggestions. Re-evaluation SHALL keep the kind and memo of an Advice unchanged, except where the decisions `track` and `update` with a kind described in inbox-tracking change the kind and tracking.
 
 #### Scenario: Informational Advice is labelled in Telegram
 
@@ -1133,69 +1130,68 @@ The Telegram Advice notification of a suggestion with kind `fyi` SHALL start wit
 - **THEN** the notification text starts with `【知會】`
 - **AND** it carries the same buttons as an action suggestion
 
+#### Scenario: Tracking Advice is labelled in Telegram
+
+- **WHEN** a suggestion of kind `track` waiting on `王小明` for `報價單` due 2026-12-19 is delivered to the operator home
+- **THEN** the notification text starts with `【追蹤】`
+- **AND** it lists `等誰：王小明`, `等什麼：報價單` and `期限：12/19（六）`
+
+
 <!-- @trace
-source: inbox-advice-memo
-updated: 2026-12-06
+source: inbox-advice-tracking
+updated: 2026-12-21
 code:
-  - AGENTS.md
-  - CHANGELOG.md
   - application/inbox/command/advice.go
+  - application/inbox/command/advice_outbound.go
   - application/inbox/command/advice_thread.go
-  - application/inbox/command/save_advice_memo.go
-  - application/inbox/query/list.go
-  - application/inbox/query/related.go
   - cmd/server/providers.go
-  - cmd/server/wire.go
   - cmd/server/wire_gen.go
   - controllers/inbox/controller.go
   - database/repository/inbox_advice.go
-  - database/repository/inbox_advice_memo.go
+  - database/repository/inbox_advice_state.go
   - database/repository/inbox_advice_todo.go
-  - database/repository/memory.go
-  - docs/design/frontend.md
-  - domain/inbox/advice_analysis.go
-  - domain/inbox/advice_discussion.go
-  - domain/inbox/advice_format.go
-  - domain/inbox/advice_memo.go
-  - domain/inbox/advice_proposal.go
+  - database/repository/inbox_advice_tracking.go
+  - docs/subsystems/inbox-advice.md
+  - domain/inbox/advice_group.go
   - domain/inbox/advice_reeval.go
-  - domain/inbox/advice_related.go
   - domain/inbox/advice_repository.go
-  - domain/memory/details.go
-  - routers/console.go
+  - domain/inbox/advice_state.go
+  - scripts/test-mini.cjs
   - scripts/test-views.cjs
-  - services/brain/advice.go
-  - services/brain/brain.go
-  - services/conversation/discussion.go
-  - services/conversation/service.go
   - services/inbox/advice.go
+  - services/inbox/advice_close.go
   - services/inbox/advice_reeval.go
-  - services/mcp/advice_tools.go
-  - services/mcp/runs.go
-  - services/mcp/server.go
-  - views/css/pages.css
-  - views/css/tokens.css
-  - views/index.html
-  - views/js/data/memory.js
-  - views/js/data/nav.js
-  - views/js/inbox/detail.js
-  - views/js/inbox/list.js
-  - views/js/inbox/memo.js
+  - services/inbox/advice_tracking.go
+  - services/inbox/telegram.go
+  - services/inbox/tracking_buttons.go
 tests:
-  - application/inbox/query/list_test.go
-  - contract-tests/inbox_advice_memo_test.go
+  - controllers/inbox/advice_tracking_send_test.go
+  - controllers/inbox/advice_tracking_todo_test.go
   - controllers/inbox/controller_test.go
+  - database/repository/advice_follows_todo_test.go
+  - database/repository/advice_multi_todo_test.go
+  - database/repository/advice_propose_fields_test.go
+  - database/repository/inbox_advice_accept_test.go
+  - database/repository/inbox_advice_autoask_test.go
   - database/repository/inbox_advice_memo_test.go
-  - domain/inbox/advice_analysis_test.go
-  - domain/inbox/advice_discussion_test.go
-  - domain/inbox/advice_memo_test.go
-  - domain/inbox/advice_related_test.go
-  - services/brain/advice_test.go
+  - database/repository/inbox_advice_test.go
+  - database/repository/inbox_advice_thread_test.go
+  - database/repository/inbox_advice_tracking_test.go
+  - database/repository/inbox_advice_tracking_todo_test.go
+  - database/repository/inbox_decision_test.go
+  - domain/inbox/advice_tracking_todo_test.go
+  - services/events/publish_test.go
   - services/inbox/advice_await_test.go
-  - services/inbox/advice_memo_test.go
-  - services/inbox/advice_test.go
-  - services/mcp/advice_tools_test.go
-  - services/mcp/short_lived_test.go
+  - services/inbox/advice_own_chat_test.go
+  - services/inbox/advice_todo_follow_test.go
+  - services/inbox/advice_tracking_atomic_test.go
+  - services/inbox/advice_tracking_concurrent_test.go
+  - services/inbox/advice_tracking_retry_test.go
+  - services/inbox/advice_tracking_test.go
+  - services/inbox/advice_tracking_todo_test.go
+  - services/inbox/autoask_test.go
+  - services/inbox/discussion_test.go
+  - services/inbox/tracking_owner_test.go
 -->
 
 ---
@@ -1520,7 +1516,7 @@ tests:
 ---
 ### Requirement: Re-evaluation states when a matter is closed
 
-Both the topic group and the single-suggestion re-evaluation prompts SHALL state that `outbound` records are the operator, for whom the suggestion is made, and `inbound` records are the other party; SHALL give today's date in Asia/Taipei; and SHALL give these criteria: the operator answered the other party's question or gave what was asked → `resolved`; the operator committed to do something later → `todo`; the other party only acknowledges (thanks, OK, received) after an operator reply → `resolved`; new messages with no new open point (greetings, acknowledgements, scheduling) → `unchanged`; `update` only when an open point remains or changed.
+Both the topic group and the single-suggestion re-evaluation prompts SHALL state that `outbound` records are the operator, for whom the suggestion is made, and `inbound` records are the other party; SHALL give today's date in Asia/Taipei; and SHALL give these criteria: the operator answered the other party's question or gave what was asked → `resolved`; the operator committed to do something later → `todo`; the other party only acknowledges (thanks, OK, received) after an operator reply → `resolved`; new messages with no new open point (greetings, acknowledgements, scheduling) → `unchanged`; `update` only when an open point remains or changed. For an Advice of kind `action` without a linked todo re-evaluated with a new operator record, the prompts SHALL add: the operator replied but now waits for the other party's answer or delivery → `track`. For an Advice of kind `track`, the prompts SHALL state whom and what the operator waits for and use the criteria of inbox-tracking instead.
 
 #### Scenario: Owner answer closes the matter
 
@@ -1529,32 +1525,68 @@ Both the topic group and the single-suggestion re-evaluation prompts SHALL state
 - **THEN** it states that outbound records are the operator, gives today's date, and lists the criteria
 - **AND** when the analyzer returns `resolved` for suggestion 20, it is resolved
 
+#### Scenario: Owner question back turns into tracking
+
+- **GIVEN** suggestion 20 asks to confirm the delivery date, and the operator's new outbound message asks the other party when the drawings will be ready
+- **WHEN** the single-suggestion re-evaluation prompt is built
+- **THEN** its criteria include `track` for an operator reply that waits for the other party
+
 
 <!-- @trace
-source: advice-close-criteria
-updated: 2026-12-08
+source: inbox-advice-tracking
+updated: 2026-12-21
 code:
-  - AGENTS.md
-  - CHANGELOG.md
+  - application/inbox/command/advice.go
+  - application/inbox/command/advice_outbound.go
+  - application/inbox/command/advice_thread.go
   - cmd/server/providers.go
   - cmd/server/wire_gen.go
+  - controllers/inbox/controller.go
   - database/repository/inbox_advice.go
+  - database/repository/inbox_advice_state.go
+  - database/repository/inbox_advice_todo.go
+  - database/repository/inbox_advice_tracking.go
+  - docs/subsystems/inbox-advice.md
   - domain/inbox/advice_group.go
   - domain/inbox/advice_reeval.go
   - domain/inbox/advice_repository.go
+  - domain/inbox/advice_state.go
+  - scripts/test-mini.cjs
+  - scripts/test-views.cjs
   - services/inbox/advice.go
-  - services/inbox/advice_agent.go
   - services/inbox/advice_close.go
   - services/inbox/advice_reeval.go
+  - services/inbox/advice_tracking.go
+  - services/inbox/telegram.go
+  - services/inbox/tracking_buttons.go
 tests:
-  - domain/inbox/advice_analysis_test.go
-  - domain/inbox/advice_close_test.go
-  - domain/inbox/advice_group_shapes_test.go
-  - domain/inbox/advice_group_test.go
-  - domain/inbox/advice_reeval_test.go
-  - domain/inbox/advice_sanitize_test.go
-  - services/inbox/advice_close_test.go
-  - services/inbox/advice_test.go
+  - controllers/inbox/advice_tracking_send_test.go
+  - controllers/inbox/advice_tracking_todo_test.go
+  - controllers/inbox/controller_test.go
+  - database/repository/advice_follows_todo_test.go
+  - database/repository/advice_multi_todo_test.go
+  - database/repository/advice_propose_fields_test.go
+  - database/repository/inbox_advice_accept_test.go
+  - database/repository/inbox_advice_autoask_test.go
+  - database/repository/inbox_advice_memo_test.go
+  - database/repository/inbox_advice_test.go
+  - database/repository/inbox_advice_thread_test.go
+  - database/repository/inbox_advice_tracking_test.go
+  - database/repository/inbox_advice_tracking_todo_test.go
+  - database/repository/inbox_decision_test.go
+  - domain/inbox/advice_tracking_todo_test.go
+  - services/events/publish_test.go
+  - services/inbox/advice_await_test.go
+  - services/inbox/advice_own_chat_test.go
+  - services/inbox/advice_todo_follow_test.go
+  - services/inbox/advice_tracking_atomic_test.go
+  - services/inbox/advice_tracking_concurrent_test.go
+  - services/inbox/advice_tracking_retry_test.go
+  - services/inbox/advice_tracking_test.go
+  - services/inbox/advice_tracking_todo_test.go
+  - services/inbox/autoask_test.go
+  - services/inbox/discussion_test.go
+  - services/inbox/tracking_owner_test.go
 -->
 
 ---
@@ -1740,4 +1772,62 @@ tests:
   - database/repository/inbox_actions_integration_test.go
   - domain/inbox/advice_todo_test.go
   - services/inbox/sink_test.go
+-->
+
+---
+### Requirement: Initial analysis prompt layout
+
+The instruction part of the initial analysis prompt SHALL come in six sections in this order: role, security rules, how to decide, field rules, examples, and output format; the open suggestion list, the skipped list, the owner block, the owner habits and the untrusted messages SHALL follow it. The security section SHALL hold only the untrusted-input rule, the rule on unread linked documents and the rule that facts are grounded in the provided text. The field rules SHALL state that `kind` is `action` for skip and duplicate results, and SHALL give a length for each text field (title 20, summary 150, each fact 150, each question 100, next_step 150, reply_draft 800 characters, plus the memo limits) instead of a total. The examples SHALL be invented conversations, SHALL say they only show the shape and must not be copied, and SHALL include a skip, an fyi and an action result, each of which passes the analysis validation; the action example SHALL show a placeholder the owner fills in. The facts of an example SHALL be in its conversation, and a memo of an example SHALL use a calendar date, not a relative day. The prompt SHALL ask for `duplicate_of` as a JSON integer without quotes.
+
+#### Scenario: Sections in order
+
+- **WHEN** the initial analysis prompt is built with empty lists
+- **THEN** the role, security rules, how to decide, field rules, examples and output format sections appear in that order before the untrusted messages
+- **AND** the prompt gives field lengths and no total character count
+
+#### Scenario: Examples are valid results
+
+- **WHEN** each example result of the initial analysis prompt is parsed and validated
+- **THEN** all three pass, and they are a skip, an fyi and an action result in that order
+- **AND** the action example's reply_draft holds `[請填入日期]`
+
+
+<!-- @trace
+source: advice-prompt-structure
+updated: 2026-12-21
+code:
+  - domain/inbox/advice_analysis.go
+tests:
+  - domain/inbox/advice_analysis_test.go
+-->
+
+---
+### Requirement: A duplicate id written as text is read
+
+The analysis result parser SHALL read a `duplicate_of` that is a JSON string of decimal digits only as that number, and SHALL then check it against the open suggestion list like any other id. Any other string SHALL make the result invalid.
+
+#### Scenario: Id in quotes names an open suggestion
+
+- **GIVEN** an open suggestion with id 41
+- **WHEN** a duplicate result has `"duplicate_of": "41"`
+- **THEN** it is read as a duplicate of 41
+
+##### Example: accepted and refused values
+
+| duplicate_of | open ids | result |
+|--------------|----------|--------|
+| `41` | 41 | duplicate of 41 |
+| `"41"` | 41 | duplicate of 41 |
+| `"99"` | 41 | invalid, not in the list |
+| `"A-41"` | 41 | invalid |
+| `""` | 41 | invalid |
+| `1.5` | 41 | invalid |
+
+<!-- @trace
+source: advice-prompt-structure
+updated: 2026-12-21
+code:
+  - domain/inbox/advice_analysis.go
+tests:
+  - domain/inbox/advice_analysis_test.go
 -->

@@ -295,7 +295,7 @@ code:
 ---
 ### Requirement: Mini App inbox tab
 
-The inbox tab SHALL list pending and added-to-todo Advice with their `知會`/`待辦` label. The Advice detail SHALL show the card content (summary, facts, next step, questions, copyable reply draft, photos), the memo draft card with edit sheet (title, tag with suggestions, content, expiry shortcuts) and new/replace choice (excluding memories saved from this Advice), the related section, a tappable kind label, a pending proposal box with adopt and keep, and a fixed bottom bar with discussion, the kind-dependent primary and secondary actions (`記下來` or `加入待辦`), and dismiss. Saving a memo for an informational Advice SHALL remove it from the list with an undo toast that restores it. When the Advice has saved memories, the detail SHALL instead show one green `已記下 #<id>` card per memory in id order with the stored title, content, tag, and expiry from `/mini/api/memories` (or `這筆記憶已刪除` when it no longer exists) and no link to the context page, SHALL hide the draft card, SHALL omit `記下來` from the bottom bar (`加入待辦` is the primary action), and the last card SHALL offer `再記一筆`, which opens the memo sheet prefilled from the draft (or the summary) with `記下來` that sends it and adds another card.
+The inbox tab SHALL list pending, tracked and added-to-todo Advice with their `知會`/`待辦`/`追蹤` label, the tracked ones in a `追蹤中` group between the pending and added-to-todo groups showing whom they wait on and the due date or days waited, not counted as pending and never expired. The Advice detail SHALL show the card content (summary, facts, next step, questions, copyable reply draft, photos), the memo draft card with edit sheet (title, tag with suggestions, content, expiry shortcuts) and new/replace choice (excluding memories saved from this Advice), the related section, a tappable kind label that offers the other two kinds, for a tracked Advice the tracking (等誰, 等什麼, 期限) with an edit sheet, a pending proposal box with adopt and keep, and a fixed bottom bar with discussion, the kind-dependent primary and secondary actions (`記下來` or `加入待辦`, or `催` and `結案` for a tracked Advice), and dismiss. Saving a memo for an informational Advice SHALL remove it from the list with an undo toast that restores it. When the Advice has saved memories, the detail SHALL instead show one green `已記下 #<id>` card per memory in id order with the stored title, content, tag, and expiry from `/mini/api/memories` (or `這筆記憶已刪除` when it no longer exists) and no link to the context page, SHALL hide the draft card, SHALL omit `記下來` from the bottom bar (`加入待辦` is the primary action), and the last card SHALL offer `再記一筆`, which opens the memo sheet prefilled from the draft (or the summary) with `記下來` that sends it and adds another card.
 
 #### Scenario: Informational memo saved from the phone
 
@@ -313,52 +313,71 @@ The inbox tab SHALL list pending and added-to-todo Advice with their `知會`/`�
 
 #### Scenario: Kind label switches the bottom bar
 
-- **WHEN** the owner taps the `知會` label of an open Advice
+- **WHEN** the owner taps the `知會` label of an open Advice and chooses `待辦`
 - **THEN** the kind API is called with `action` and `加入待辦` becomes the primary action
+
+#### Scenario: Tracked Advice on the phone
+
+- **GIVEN** open Advice 301 of kind `track` waiting on `王小明`
+- **WHEN** the owner opens the inbox tab
+- **THEN** Advice 301 is in the `追蹤中` group and its detail bottom bar offers `催` and `結案`
 
 
 <!-- @trace
-source: mini-app-ui
-updated: 2026-12-06
+source: inbox-advice-tracking
+updated: 2026-12-21
 code:
-  - AGENTS.md
-  - CHANGELOG.md
-  - docs/design/frontend.md
+  - application/inbox/command/advice.go
+  - application/inbox/command/advice_outbound.go
+  - application/inbox/command/advice_thread.go
+  - cmd/server/providers.go
+  - cmd/server/wire_gen.go
+  - controllers/inbox/controller.go
+  - database/repository/inbox_advice.go
+  - database/repository/inbox_advice_state.go
+  - database/repository/inbox_advice_todo.go
+  - database/repository/inbox_advice_tracking.go
+  - docs/subsystems/inbox-advice.md
+  - domain/inbox/advice_group.go
+  - domain/inbox/advice_reeval.go
+  - domain/inbox/advice_repository.go
+  - domain/inbox/advice_state.go
   - scripts/test-mini.cjs
   - scripts/test-views.cjs
-  - services/supervisor/menu.go
-  - services/supervisor/supervisor.go
-  - views/css/pages.css
-  - views/index.html
-  - views/js/core/state.js
-  - views/js/data/memory.js
-  - views/js/inbox/detail.js
-  - views/js/inbox/memo.js
-  - views/js/planning/date.js
-  - views/js/planning/todo-store.js
-  - views/js/schedule/rule.js
-  - views/js/shared/advice-memo.js
-  - views/js/shared/date.js
-  - views/js/shared/draft-diff.js
-  - views/js/shared/icons.js
-  - views/js/shared/timezone.js
-  - views/js/shared/todo-store.js
-  - views/js/shell/icons.js
-  - views/mini/api.js
-  - views/mini/app.js
-  - views/mini/calendar.js
-  - views/mini/inbox.js
-  - views/mini/index.html
-  - views/mini/mini.css
-  - views/mini/placeholder.js
-  - views/mini/sheet.js
-  - views/mini/thread.js
-  - views/mini/todos.js
+  - services/inbox/advice.go
+  - services/inbox/advice_close.go
+  - services/inbox/advice_reeval.go
+  - services/inbox/advice_tracking.go
+  - services/inbox/telegram.go
+  - services/inbox/tracking_buttons.go
 tests:
-  - contract-tests/miniapp_test.go
-  - services/supervisor/menu_internal_test.go
-  - services/supervisor/miniapp_test.go
-  - views/mini_embed_test.go
+  - controllers/inbox/advice_tracking_send_test.go
+  - controllers/inbox/advice_tracking_todo_test.go
+  - controllers/inbox/controller_test.go
+  - database/repository/advice_follows_todo_test.go
+  - database/repository/advice_multi_todo_test.go
+  - database/repository/advice_propose_fields_test.go
+  - database/repository/inbox_advice_accept_test.go
+  - database/repository/inbox_advice_autoask_test.go
+  - database/repository/inbox_advice_memo_test.go
+  - database/repository/inbox_advice_test.go
+  - database/repository/inbox_advice_thread_test.go
+  - database/repository/inbox_advice_tracking_test.go
+  - database/repository/inbox_advice_tracking_todo_test.go
+  - database/repository/inbox_decision_test.go
+  - domain/inbox/advice_tracking_todo_test.go
+  - services/events/publish_test.go
+  - services/inbox/advice_await_test.go
+  - services/inbox/advice_own_chat_test.go
+  - services/inbox/advice_todo_follow_test.go
+  - services/inbox/advice_tracking_atomic_test.go
+  - services/inbox/advice_tracking_concurrent_test.go
+  - services/inbox/advice_tracking_retry_test.go
+  - services/inbox/advice_tracking_test.go
+  - services/inbox/advice_tracking_todo_test.go
+  - services/inbox/autoask_test.go
+  - services/inbox/discussion_test.go
+  - services/inbox/tracking_owner_test.go
 -->
 
 ---

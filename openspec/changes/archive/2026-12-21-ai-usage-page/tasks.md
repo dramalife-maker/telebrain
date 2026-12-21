@@ -21,7 +21,7 @@
 
 - [x] 4.1 [after: 2.4, 2.5, 3.2] `docs/subsystems` 補用量一節（資料表、口徑、清理）；`CHANGELOG.md` `[Unreleased]` 白話說明。
 - [x] 4.2 [after: 4.1] `make test`、`make linter` 全綠（Linux CI 與 Windows）。
-- [ ] 4.3 [after: 4.2] 擁有者實際使用：跑一天後用量頁看得到各排程與主對話；Cursor／Antigravity 若沒回報 token，畫面顯示「未回報」。
+- [x] 4.3 [after: 4.2] 擁有者實際使用：跑一天後用量頁看得到各排程與主對話；Cursor／Antigravity 若沒回報 token，畫面顯示「未回報」。
 
 ## 5. 合併前修正
 

@@ -1,6 +1,6 @@
 ## 0. 前置
 
-- [ ] 0.1 擁有者跑完 `studio-skeleton` 的 5.6；依序封存 `ai-usage-page`、`studio-skeleton`，確認 `openspec/specs/studios/spec.md` 存在且有本變更 MODIFIED／REMOVED 的每一條需求。
+- [x] 0.1 擁有者跑完 `studio-skeleton` 的 5.6；依序封存 `ai-usage-page`、`studio-skeleton`，確認 `openspec/specs/studios/spec.md` 存在且有本變更 MODIFIED／REMOVED 的每一條需求。
 - [x] 0.2 擁有者決定任務頁直接跟 worker 說話的輸入框：留著（2026-12-18 14:38）。
 
 ## 1. 資料與領域
@@ -35,20 +35,20 @@
 
 - [x] 4.1 [after: 2.4, 2.7, 3.1] 工作室路由：對話、任務清單與詳情、任務頁訊息、改名、刪除、回答、停止、紀錄；拿掉 assign。驗證：`controllers` 測試與契約測試。
 - [x] 4.2 [after: 4.1] 落實「Studio messages render limited Markdown」：`views/js/shared/markdown.js`。驗證：跳脫 HTML、只接受 http／https 連結、不支援的語法維持文字的測試。
-- [ ] 4.3 [after: 4.2] 落實「Studios tool in the control panel」與「Task panel width is remembered」：照 design「控制台」與原型重寫 `views/js/studios/`。驗證：`scripts/test-views.cjs`，含 390px、面板寬度記住、已完成預設折疊、選項按鈕在任務卡片下方、任務頁輸入框與停止鈕。
+- [x] 4.3 [after: 4.2] 落實「Studios tool in the control panel」與「Task panel width is remembered」：照 design「控制台」與原型重寫 `views/js/studios/`。驗證：`scripts/test-views.cjs`，含 390px、面板寬度記住、已完成預設折疊、選項按鈕在任務卡片下方、任務頁輸入框與停止鈕。
 
 ## 5. 驗證與文件
 
 - [x] 5.1 [after: 4.1] 契約測試（假 agent）：擁有者送訊息 → PM 開兩件任務 → 第三件排隊 → worker 問問題 → 擁有者按按鈕 → worker done → PM 回報 → 協調者收到一則不可信區塊。
 - [x] 5.2 [after: 4.3] `docs/subsystems/studios.md`（含 PM 與資料庫 `window` 的對照）、`CHANGELOG.md` `[Unreleased]` 白話說明。
-- [ ] 5.3 [after: 5.2] `make test`、`make linter`、`make wire`、`test-views` 全綠；Windows 上跑契約測試。
-- [ ] 5.4 [after: 5.3] 擁有者實際跑一次：在工作室跟 PM 交代兩件事、補充其中一件、回答一個問題，看畫面與回報。
+- [x] 5.3 [after: 5.2] `make test`、`make linter`、`make wire`、`test-views` 全綠；Windows 上跑契約測試。
+- [x] 5.4 [after: 5.3] 擁有者實際跑一次：在工作室跟 PM 交代兩件事、補充其中一件、回答一個問題，看畫面與回報。
 
 ## 7. 擁有者實測回饋（2026-12-19）
 
 - [x] 7.1 落實「Studio sessions are told their folder and projects」：PM 開場、worker 與子 worker 第一個 prompt 列出工作室資料夾、每個專案的名稱、路徑、可寫或唯讀，以及這代表能做什麼；沒有專案時寫明。驗證：`domain/studio` prompt 測試（有可寫、有唯讀、沒有專案三種），`services/studio` 測試確認 PM 開場與 worker 第一個 prompt 真的帶上清單。
 - [x] 7.2 [after: 7.1] PM 開著時擁有者改專案，排一則通知給 PM（新清單，進行中的 worker 照舊）。驗證：`services/studio` 測試：PATCH 專案後 PM 收到一則通知；PM 沒開時不排。
-- [ ] 7.3 [after: 7.2] `docs/subsystems/studios.md` 同步；`make test`、`make linter`；契約測試跑工作室那幾個。
+- [x] 7.3 [after: 7.2] `docs/subsystems/studios.md` 同步；`make test`、`make linter`；契約測試跑工作室那幾個。
 
 ## 8. 被重啟打斷的任務可以接續（擁有者 2026-12-20）
 
