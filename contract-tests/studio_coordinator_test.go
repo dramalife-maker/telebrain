@@ -1,0 +1,173 @@
+package contracttests
+
+import (
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"telebrain/contract-tests/harness"
+)
+
+const (
+	handoverMark = "HM-ONE"
+	answerMark   = "ANSWER-MARK"
+	// the replies of the coordinator to the notices; the first is never to reach the owner
+	handoverNoticeReply = "NOTICE-HANDOVER 開了任務"
+	questionNoticeReply = "QUESTION-TOLD 要用哪種格式？請回答"
+	reportNoticeReply   = "REPORT-TOLD 整理好了"
+)
+
+// coordinatorScript runs the whole way of a handover with one fake agent. The first owner message of the main
+// conversation is H-1 and the second H-2; in the studio the copy of an owner message gets the number before the
+// message of the handover that carries it, so the handovers are #2 and #4 and the second copy is message 3.
+func coordinatorScript() harness.Script {
+	return harness.Script{Rules: []harness.Rule{
+		{Match: "[系統通知｜工作室轉交]", Actions: []harness.Action{{Reply: handoverNoticeReply}}},
+		{Match: "[系統通知｜工作室問題]", Actions: []harness.Action{{Reply: questionNoticeReply}}},
+		{Match: "[系統通知｜工作室回報]", Actions: []harness.Action{{Reply: reportNoticeReply}}},
+		{Match: "worker 已結束", Actions: []harness.Action{
+			{Call: &harness.Call{Tool: "studio_report", Args: map[string]any{
+				"task_id": 1, "conclusion": "用表格整理好了", "summary": "照擁有者選的格式", "blocker": "", "needs_decision": false, "evidence": []string{},
+			}}},
+			{Reply: "已交回報"},
+		}},
+		{Match: "[協調者轉交 #2]", Actions: []harness.Action{
+			{Call: &harness.Call{Tool: "studio_task_new", Args: map[string]any{"task": workerTaskMark + " 整理待辦", "title": "整理格式"}}},
+		}},
+		{Match: "[協調者轉交 #4]", Actions: []harness.Action{
+			{Call: &harness.Call{Tool: "studio_task_send", Args: map[string]any{"task_id": 1, "message": "照擁有者說的做", "owner_message_ids": []int{3}}}},
+		}},
+		{Match: "[擁有者原話", Actions: []harness.Action{
+			{Call: &harness.Call{Tool: "studio_event", Args: map[string]any{"kind": "done", "summary": "用表格整理好了"}}},
+			{Reply: "做完了"},
+		}},
+		{Match: workerTaskMark, Actions: []harness.Action{
+			{Call: &harness.Call{Tool: "studio_ask", Args: map[string]any{"question": "要用哪種格式？", "options": []map[string]any{{"label": "表格"}, {"label": "清單"}}}}},
+			{Reply: "等擁有者回答"},
+		}},
+		{Match: "msg=H-2]", Actions: []harness.Action{
+			{Call: &harness.Call{Tool: "studio_send", Args: map[string]any{"studio_id": "W-1", "owner_message_ids": []string{"H-2"}, "text": "擁有者選了表格"}}},
+			{Reply: "已轉給工作室"},
+		}},
+		{Match: "msg=H-1]", Actions: []harness.Action{
+			{Call: &harness.Call{Tool: "studio_list", Args: map[string]any{}}},
+			{Call: &harness.Call{Tool: "studio_send", Args: map[string]any{"studio_id": "W-1", "owner_message_ids": []string{"H-1"}, "text": "請開一件任務整理待辦"}}},
+			{Reply: "已交給工作室"},
+		}},
+	}}
+}
+
+// promptWith is the first prompt the agent got that holds every text, "" for none.
+func promptWith(inst *harness.Instance, texts ...string) string {
+	for _, prompt := range inst.Agent.ListPrompts() {
+		found := true
+		for _, text := range texts {
+			found = found && strings.Contains(prompt, text)
+		}
+		if found {
+			return prompt
+		}
+	}
+	return ""
+}
+
+// deliveredTo counts the messages the fake Telegram got for the main chat that hold text.
+func deliveredTo(inst *harness.Instance, text string) int {
+	count := 0
+	for _, request := range inst.Bot.ListDelivered(inst.ChatID) {
+		if strings.Contains(request.Text(), text) {
+			count++
+		}
+	}
+	return count
+}
+
+// Feature: coordinator-studio-tools — the owner hands work over in the main conversation, answers a worker there and
+// reads the report there
+func Test_Studios_HandoverAnswerAndReportThroughTheMainConversation(t *testing.T) {
+	verifies(t, "coordinator-studio-tools", "Coordinator passes on the owner's words")
+	verifies(t, "coordinator-studio-tools", "Coordinator learns the new task id")
+	verifies(t, "coordinator-studio-tools", "Question on a handed-over task reaches the coordinator")
+	verifies(t, "coordinator-studio-tools", "Owner's answer in the main conversation clears the question")
+	verifies(t, "studios", "Report finishes a task")
+	ctx, inst := startWith(t, harness.Options{AgentNames: []string{studioTestAgent}})
+	inst.Agent.SetScript(t, coordinatorScript())
+	id := createStudio(ctx, t, inst, "整理")
+
+	// 1. the owner speaks in the main conversation: the coordinator looks the studios up and hands the words over
+	inst.Bot.SendText(inst.ChatID, inst.UserID, handoverMark+" 請交給工作室整理待辦")
+	harness.Eventually(t, 3*eventTimeout, "the coordinator looks at the studios and hands the owner's words over", func() bool {
+		return len(inst.Agent.ListToolResults("studio_list")) == 1 && len(inst.Agent.ListToolResults("studio_send")) >= 1
+	})
+	for _, tool := range []string{"studio_list", "studio_send"} {
+		if results := inst.Agent.ListToolResults(tool); len(results) == 0 || results[0].IsError {
+			t.Fatalf("%s results %+v", tool, results)
+		}
+	}
+
+	// 2. the PM opens the task; the coordinator is told with its number and the owner is told nothing
+	harness.Eventually(t, 3*eventTimeout, "the PM opens the task for the handover", func() bool {
+		tasks := studioTasks(ctx, t, inst, id)
+		return len(tasks) == 1 && tasks[0]["status"] == "needs_you"
+	})
+	if handover := promptWith(inst, "[協調者轉交 #2]", handoverMark); handover == "" {
+		t.Fatalf("the PM was not given the handover #2 with the owner's words: %q", inst.Agent.ListPrompts())
+	}
+	var handoverNotice string
+	harness.Eventually(t, 3*eventTimeout, "the coordinator is told what the PM opened", func() bool {
+		handoverNotice = promptWith(inst, "[系統通知｜工作室轉交]", "開了任務 #1「整理格式」")
+		return handoverNotice != ""
+	})
+
+	// 3. the worker's question reaches the coordinator, and the owner gets one message about it
+	inst.Bot.WaitDelivered(t, inst.ChatID, "QUESTION-TOLD", 3*eventTimeout)
+	told := time.Now()
+	if notice := promptWith(inst, "[系統通知｜工作室問題]", "任務 #1", "要用哪種格式？"); notice == "" {
+		t.Fatalf("the coordinator was not told of the question with the task number: %q", inst.Agent.ListPrompts())
+	}
+	if count := deliveredTo(inst, "QUESTION-TOLD"); count != 1 {
+		t.Fatalf("the question reached the main conversation %d times, want once", count)
+	}
+	if studio := studioDetail(ctx, t, inst, id); readNumber(t, studio, "needs_you") != 1 {
+		t.Fatalf("the studio while it waits for the owner = %v", studio)
+	}
+
+	// 4. the owner answers in the main conversation; the coordinator hands the answer over and the question is gone
+	// a message of Telegram is dated to the second, and only words said after the coordinator was told count as the answer
+	harness.Eventually(t, eventTimeout, "a full second has passed since the coordinator was told", func() bool { return time.Since(told) > 1500*time.Millisecond })
+	inst.Bot.SendText(inst.ChatID, inst.UserID, answerMark+" 用表格")
+	harness.Eventually(t, 3*eventTimeout, "the task is done after the owner's answer", func() bool {
+		tasks := studioTasks(ctx, t, inst, id)
+		return len(tasks) == 1 && tasks[0]["status"] == "done"
+	})
+	if results := inst.Agent.ListToolResults("studio_task_send"); len(results) != 1 || results[0].IsError {
+		t.Fatalf("studio_task_send results %+v", results)
+	}
+	if worker := promptWith(inst, "[擁有者原話", answerMark); worker == "" {
+		t.Fatalf("the worker was not given the owner's words: %q", inst.Agent.ListPrompts())
+	}
+	task := readObject(t, inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet, "/api/studio-tasks/1", nil).DecodeObject(t), "task")
+	if readString(t, task, "question") != "" || len(readList(t, task, "options")) != 0 {
+		t.Fatalf("the question after the answer = %v", task)
+	}
+
+	// 5. the PM's report reaches the main conversation once, with the task number
+	inst.Bot.WaitDelivered(t, inst.ChatID, "REPORT-TOLD", 3*eventTimeout)
+	if notice := promptWith(inst, "[系統通知｜工作室回報]", "任務 #1「整理格式」", "用表格整理好了"); notice == "" {
+		t.Fatalf("the coordinator was not given the report with the task number: %q", inst.Agent.ListPrompts())
+	}
+	if count := deliveredTo(inst, "REPORT-TOLD"); count != 1 {
+		t.Fatalf("the report reached the main conversation %d times, want once", count)
+	}
+
+	// the notices are given in order, so by now the one about the opened task has been handled too: it said
+	// something, and the owner was not told
+	if count := deliveredTo(inst, "NOTICE-HANDOVER"); count != 0 {
+		t.Fatalf("the owner was told that the PM only opened a task, %d times", count)
+	}
+	if promptWith(inst, "[系統通知｜工作室轉交]") == "" {
+		t.Fatalf("the coordinator was never told of a handover: %s", fmt.Sprint(inst.Agent.ListPrompts()))
+	}
+}
