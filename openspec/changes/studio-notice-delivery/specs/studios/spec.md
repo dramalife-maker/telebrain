@@ -6,7 +6,7 @@ After the main session has handled a studio notice (a report, a task that ended 
 
 A notice of a handled handover SHALL be quiet when the owner has nothing to answer. When the PM only opened tasks or sent messages to tasks, said nothing and did not fail, the notice SHALL be given to the session and nothing SHALL be sent, whatever the coordinator says. When the PM said something and did not fail, the prompt SHALL tell the coordinator to speak only when the PM asks the owner something or needs something from the owner, and otherwise to answer exactly `NOTHING_TO_TELL`; for such a notice that answer or no text at all SHALL send nothing. A notice for which nothing is sent SHALL count as delivered when its turn ends without an error. When the PM failed, or neither opened a task, sent a message nor said anything, the owner SHALL be told as for any other notice. For every other kind of notice `NOTHING_TO_TELL` SHALL count as saying nothing, so the fixed line is sent.
 
-A notice SHALL count as delivered only after its message was sent. When sending fails, the message SHALL be kept in memory and sent again as plain text at the next delivery without another turn of the coordinator, and later notices SHALL wait behind it. After a restart a notice that was not delivered SHALL be given to the session again. A notice whose turn failed SHALL stay pending and send nothing.
+A notice SHALL count as delivered only after its message was sent. When recording the delivery fails, the message SHALL NOT be sent again while the program runs, and the time recorded later SHALL be the time it was sent. When sending fails, the message SHALL be kept in memory and sent again as plain text at the next delivery without another turn of the coordinator, and later notices SHALL wait behind it. After a restart a notice that was not delivered SHALL be given to the session again. A notice whose turn failed SHALL stay pending and send nothing.
 
 #### Scenario: Owner is told of a finished task
 
@@ -82,3 +82,19 @@ Showing the task page with its result in a visible browser tab SHALL mark the ta
 
 - **WHEN** an already read task is marked read again
 - **THEN** the call succeeds, the time it was read stays, and no live event is sent
+
+### Requirement: Owner marks all finished tasks of a studio read
+
+The task list of the task panel SHALL have an icon button named `全部標為已讀` in its header, shown only while the selected studio has an unread task. Pressing it SHALL mark every unread task of that studio read, folded and unlisted ones included, without asking for confirmation, and SHALL NOT change the tasks of another studio or what a task that needs the owner waits for. It SHALL send at most one `studios` live event, and none when nothing changed. A studio that does not exist SHALL answer 404. When the call fails, the dots SHALL stay and the owner SHALL see the error.
+
+#### Scenario: All tasks of one studio are marked read
+
+- **GIVEN** `W-1` has three unread tasks and `W-2` has one
+- **WHEN** the owner presses `全部標為已讀` in the task list of `W-1`
+- **THEN** no task of `W-1` shows the unread dot, also after a reload, and the button is gone
+- **AND** the task of `W-2` is still unread
+
+#### Scenario: Nothing to mark
+
+- **GIVEN** `W-1` has no unread task
+- **THEN** the button is not shown

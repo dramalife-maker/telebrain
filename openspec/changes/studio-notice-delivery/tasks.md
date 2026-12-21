@@ -11,6 +11,12 @@
 - [x] 2.2 API：工作室加 `unread`（數字）、任務與卡片加 `unread`（布林）；`POST /api/studio-tasks/{id}/read` 標已讀，有改才發 `studios` 事件；不存在的任務 404。驗證：controller 測試，含 GET 不改已讀狀態。
 - [x] 2.3 控制台：清單、任務面板、收合的「已完成」群組、對話卡片的藍色圓點；清單不顯示件數文字，只放進 aria-label；任務頁顯示結果且分頁可見時標已讀，分頁由隱藏變可見時也要標。驗證：test-views 涵蓋三個 Scenario、開著任務頁時回報才到、清單收合。
 
+## 4. 上版後追加（2026-12-21）
+
+- [ ] 4.1 落實「Owner marks all finished tasks of a studio read」：`POST /api/studios/{id}/read` 一次更新該工作室所有未讀的 report 事件（不加 migration），有改才發一次 `studios` 事件；任務列表標題列的圖示按鈕，沒有未讀時隱藏。驗證：repository 與 controller 測試（其他工作室不受影響、404、重按不發事件）、test-views 兩個 Scenario 與失敗時圓點保留。
+- [ ] 4.2 寫 `delivered_at` 失敗時保留送出時間，補寫用送出時間、不重送。驗證：注入一次 `Mark` 失敗，斷言訊息 1 則、補寫時間等於送出時間。
+- [ ] 4.3 [after: 4.2] 更新 `docs/subsystems/studios.md` 與 `CHANGELOG.md` 的 Unreleased。驗證：`make test`、`make linter`、test-views、`Test_Studio` 契約測試通過。
+
 ## 3. 收尾
 
 - [x] 3.1 更新 `docs/subsystems/studios.md` 與 `CHANGELOG.md` 的 Unreleased。驗證：`make test`、`make linter`、`Test_Studio` 契約測試通過。
