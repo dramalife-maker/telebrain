@@ -85,16 +85,16 @@ Showing the task page with its result in a visible browser tab SHALL mark the ta
 
 ### Requirement: Owner marks all finished tasks of a studio read
 
-The task list of the task panel SHALL have an icon button named `全部標為已讀` in its header, shown only while the selected studio has an unread task. Pressing it SHALL mark every unread task of that studio read, folded and unlisted ones included, without asking for confirmation, and SHALL NOT change the tasks of another studio or what a task that needs the owner waits for. It SHALL send at most one `studios` live event, and none when nothing changed. A studio that does not exist SHALL answer 404. When the call fails, the dots SHALL stay and the owner SHALL see the error.
+The menu behind the `更多` button in the head of a studio SHALL have an item `全部標為已讀` with an icon, disabled while the selected studio has no unread task. Pressing it SHALL mark every unread task of that studio read, folded and unlisted ones included, without asking for confirmation, and SHALL NOT change the tasks of another studio or what a task that needs the owner waits for. It SHALL send at most one `studios` live event, and none when nothing changed. A studio that does not exist SHALL answer 404. When the call fails, the dots SHALL stay and the owner SHALL see the error.
 
 #### Scenario: All tasks of one studio are marked read
 
 - **GIVEN** `W-1` has three unread tasks and `W-2` has one
-- **WHEN** the owner presses `全部標為已讀` in the task list of `W-1`
-- **THEN** no task of `W-1` shows the unread dot, also after a reload, and the button is gone
+- **WHEN** the owner chooses `全部標為已讀` in the `更多` menu of `W-1`
+- **THEN** no task of `W-1` shows the unread dot, also after a reload, the menu closes and the item is disabled
 - **AND** the task of `W-2` is still unread
 
 #### Scenario: Nothing to mark
 
 - **GIVEN** `W-1` has no unread task
-- **THEN** the button is not shown
+- **THEN** the item in the `更多` menu is disabled

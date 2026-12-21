@@ -13,7 +13,7 @@
 
 ## 4. 上版後追加（2026-12-21）
 
-- [ ] 4.1 落實「Owner marks all finished tasks of a studio read」：`POST /api/studios/{id}/read` 一次更新該工作室所有未讀的 report 事件（不加 migration），有改才發一次 `studios` 事件；任務列表標題列的圖示按鈕，沒有未讀時隱藏。驗證：repository 與 controller 測試（其他工作室不受影響、404、重按不發事件）、test-views 兩個 Scenario 與失敗時圓點保留。
+- [ ] 4.1 落實「Owner marks all finished tasks of a studio read」：`POST /api/studios/{id}/read` 一次更新該工作室所有未讀的 report 事件（不加 migration），有改才發一次 `studios` 事件；工作室標題列「更多」選單（`#studio-menu`）加一項，帶圖示，沒有未讀時停用，選了就關選單。驗證：repository 與 controller 測試（其他工作室不受影響、404、重按不發事件）、test-views 兩個 Scenario 與失敗時圓點保留。
 - [ ] 4.2 寫 `delivered_at` 失敗時保留送出時間，補寫用送出時間、不重送。驗證：注入一次 `Mark` 失敗，斷言訊息 1 則、補寫時間等於送出時間。
 - [ ] 4.3 [after: 4.2] 更新 `docs/subsystems/studios.md` 與 `CHANGELOG.md` 的 Unreleased。驗證：`make test`、`make linter`、test-views、`Test_Studio` 契約測試通過。
 
