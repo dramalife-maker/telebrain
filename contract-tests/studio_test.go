@@ -290,12 +290,27 @@ func Test_Studios_ResumeAfterARestart(t *testing.T) {
 
 	inst.Restart(ctx, t)
 
+	// running mode is reported before the studios have marked the interrupted tasks and take work again
+	harness.Eventually(t, eventTimeout, "the restart marks the task as failed", func() bool {
+		return studioTasks(ctx, t, inst, id)[0]["status"] == "failed"
+	})
 	before := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet, "/api/studio-tasks/1", nil).DecodeObject(t)
 	if readString(t, readObject(t, before, "task"), "status") != "failed" || before["resumable"] != true {
 		t.Fatalf("task after the restart = %v", before)
 	}
 
-	resumed := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, "/api/studio-tasks/1/resume", nil).DecodeObject(t)
+	var resumed map[string]any
+	harness.Eventually(t, eventTimeout, "the studios take work again and resume the task", func() bool {
+		response, err := inst.Console.Do(ctx, http.MethodPost, "/api/studio-tasks/1/resume", nil)
+		if err != nil || response.Status == http.StatusServiceUnavailable {
+			return false
+		}
+		if response.Status != http.StatusOK {
+			t.Fatalf("resume = HTTP %d: %s", response.Status, response.Body)
+		}
+		resumed = response.DecodeObject(t)
+		return true
+	})
 
 	if readString(t, readObject(t, resumed, "task"), "status") != "running" {
 		t.Fatalf("resumed = %v", resumed)
