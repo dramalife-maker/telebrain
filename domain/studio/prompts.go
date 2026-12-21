@@ -1,6 +1,7 @@
 package studio
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -187,6 +188,64 @@ type Notice struct {
 // or tasks a restart interrupted. The text of the event comes from an agent, so it is data in an untrusted block.
 // The id of the event is in the text, so a notice given twice can be told from two notices.
 func NoticePrompt(notice Notice) string {
+	header, rest, _ := strings.Cut(noticeText(notice), "\n")
+	delivery := noticeDelivery
+	switch QuietOf(notice) {
+	case QuietAlways:
+		delivery = "這個回合你寫的文字不會送給擁有者：這件事沒有要告訴他的。"
+	case QuietUnlessAsked:
+		delivery = "這個回合你寫的文字會直接以一則訊息送到主場給擁有者；回 " + NothingToTell + " 就什麼都不送。"
+	}
+	return header + "\n" + delivery + "\n" + rest
+}
+
+// noticeDelivery tells the coordinator that what it writes in the turn of a notice reaches the owner.
+const noticeDelivery = "這個回合你寫的文字會直接以一則訊息送到主場給擁有者，請直接寫給擁有者看的內容；什麼都沒寫時，擁有者只會收到一行「有新動態」。"
+
+// NothingToTell is what the coordinator answers a notice of a handover that has nothing for the owner.
+const NothingToTell = "NOTHING_TO_TELL"
+
+// Quiet is whether the owner is told of a notice at all.
+type Quiet int
+
+// The ways a notice is told: always, never, or only when the coordinator has something to say.
+const (
+	QuietNever Quiet = iota
+	QuietAlways
+	QuietUnlessAsked
+)
+
+// QuietOf tells how the owner is told of a notice. A handover the PM only opened tasks for or sent messages to, without
+// saying anything or failing, is never told; one the PM said something about is told only when the coordinator has
+// something to say; a failed or empty handover and every other notice are told.
+func QuietOf(notice Notice) Quiet {
+	if notice.Event.Kind != EventHandover {
+		return QuietNever
+	}
+	var detail HandoverDetail
+	_ = json.Unmarshal([]byte(pointerText(notice.Event.DetailJSON)), &detail)
+	switch {
+	case detail.Failed != "":
+		return QuietNever
+	case len(detail.Said) > 0:
+		return QuietUnlessAsked
+	case len(detail.Opened) > 0 || len(detail.Sent) > 0:
+		return QuietAlways
+	}
+	return QuietNever
+}
+
+// NoticeFallback is the line the owner gets of a notice when the coordinator said nothing in its turn: the studio and,
+// when the notice has a task, the task, and that there is news in the control panel.
+func NoticeFallback(notice Notice) string {
+	where := fmt.Sprintf("工作室 %s「%s」", studioRef(notice.Event.StudioID), untrusted.Sanitize(notice.StudioName))
+	if id := taskIDOf(notice.Event); id != 0 {
+		where += fmt.Sprintf("的任務 #%d「%s」", id, untrusted.Sanitize(notice.TaskTitle))
+	}
+	return where + "有新動態，到控制台的工作室看看。"
+}
+
+func noticeText(notice Notice) string {
 	event := notice.Event
 	notice.StudioName, notice.TaskTitle = untrusted.Sanitize(notice.StudioName), untrusted.Sanitize(notice.TaskTitle)
 	switch event.Kind {

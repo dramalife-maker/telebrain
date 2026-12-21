@@ -98,6 +98,8 @@ func (emptyStudios) OpenTasks(context.Context) ([]studio.Task, error) { return n
 
 func (emptyStudios) PMWaiting(context.Context) (map[int64]int, error) { return nil, nil }
 
+func (emptyStudios) Unread(context.Context) ([]studio.Unread, error) { return nil, nil }
+
 // Feature: 工作室的路由
 //
 //	Scenario: 工作室與任務的寫入都在 /api 下且只收同源請求；舊的指派、回報已讀、session 停止路由已拿掉

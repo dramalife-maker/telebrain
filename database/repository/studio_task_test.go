@@ -314,6 +314,55 @@ func Test_StudioRepository_ReportTask(t *testing.T) {
 	}
 }
 
+// Feature: 完成未看
+//
+//	Scenario: 交了回報的任務未讀，列出時帶工作室；標為已讀只改沒讀過的那一筆，再標一次不變也回 false；沒有回報的任務不算未讀
+//	  Given 兩個工作室各一件交了回報的任務，一件還在跑的任務
+//	  When 列出未讀，標第一件已讀，再標一次，標在跑的那件與不存在的任務
+//	  Then 先是兩筆（各帶自己的工作室與任務）；標讀後只剩第二件，read_at 是第一次標的時間，再標回 false 且時間不變；在跑的與不存在的回 false
+//
+// spectra-scenario: studios / Finished task is marked in the list
+// spectra-scenario: studios / Marking twice changes nothing
+func Test_StudioRepository_UnreadReports(t *testing.T) {
+	ctx, repository := newStudioRepository(t)
+	var finished []studio.Started
+	for _, name := range []string{"一", "二"} {
+		opened, started := repository.mustRunningTask(ctx, t, name, "整理 TODO")
+		report := `{"conclusion":"好了"}`
+		if _, err := repository.ReportTask(ctx, started.Task.ID, studio.Event{StudioID: started.Task.StudioID, SessionID: opened.ID, Kind: studio.EventReport, Summary: "好了", ReportJSON: &report, Notify: true, CreatedAt: studioNow}, studioNow); err != nil {
+			t.Fatal(err)
+		}
+		finished = append(finished, started)
+	}
+	_, running := repository.mustRunningTask(ctx, t, "三", "還在跑")
+
+	unread, err := repository.Unread(ctx)
+	first := studioNow.Add(time.Minute)
+	changed, changedErr := repository.MarkRead(ctx, finished[0].Task.ID, first)
+	again, againErr := repository.MarkRead(ctx, finished[0].Task.ID, first.Add(time.Hour))
+	notDone, notDoneErr := repository.MarkRead(ctx, running.Task.ID, first)
+	missing, missingErr := repository.MarkRead(ctx, 999, first)
+	left, _ := repository.Unread(ctx)
+	events, _ := repository.TaskEvents(ctx, finished[0].Task.ID)
+
+	want := []studio.Unread{{StudioID: finished[0].Task.StudioID, TaskID: finished[0].Task.ID}, {StudioID: finished[1].Task.StudioID, TaskID: finished[1].Task.ID}}
+	if err != nil || !slices.Equal(unread, want) {
+		t.Fatalf("unread %+v %v, want %+v", unread, err, want)
+	}
+	if !changed || changedErr != nil || again || againErr != nil || notDone || notDoneErr != nil || missing || missingErr != nil {
+		t.Errorf("marked %v %v, again %v %v, running %v %v, missing %v %v", changed, changedErr, again, againErr, notDone, notDoneErr, missing, missingErr)
+	}
+	var read *time.Time
+	for _, event := range events {
+		if event.Kind == studio.EventReport {
+			read = event.ReadAt
+		}
+	}
+	if len(left) != 1 || left[0] != want[1] || read == nil || !read.Equal(first) {
+		t.Errorf("left %+v, read at %v", left, read)
+	}
+}
+
 // Feature: 刪除任務
 //
 //	Scenario: 刪除任務連同 worker、子 worker、事件與輸出；session 還在跑就拒絕；排隊中的任務直接刪

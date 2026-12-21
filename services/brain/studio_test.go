@@ -3,12 +3,14 @@ package brain_test
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"telebrain/domain/agent"
+	"telebrain/domain/chat"
 	"telebrain/domain/studio"
 	"telebrain/services/brain"
 )
@@ -46,6 +48,23 @@ func (notices *studioNotices) add(id int64, studioID int64, name, conclusion str
 	notices.pending = append(notices.pending, studio.Notice{StudioName: name, Event: studio.Event{ID: id, StudioID: studioID, Kind: studio.EventReport, Summary: conclusion, ReportJSON: &report, Notify: true}})
 }
 
+// addForTask adds the report notice of task taskID, titled title, of studio studioID.
+func (notices *studioNotices) addForTask(id, studioID int64, name string, taskID int64, title string) {
+	notices.add(id, studioID, name, "結論")
+	notices.mutex.Lock()
+	defer notices.mutex.Unlock()
+	last := &notices.pending[len(notices.pending)-1]
+	last.TaskTitle, last.Event.TaskID = title, &taskID
+}
+
+// addHandover adds the notice of a handover the PM handled as detail says.
+func (notices *studioNotices) addHandover(id, studioID int64, name string, detail studio.HandoverDetail) {
+	text := detail.JSON()
+	notices.mutex.Lock()
+	defer notices.mutex.Unlock()
+	notices.pending = append(notices.pending, studio.Notice{StudioName: name, Event: studio.Event{ID: id, StudioID: studioID, Kind: studio.EventHandover, Summary: studio.HandoverSummary(detail), DetailJSON: &text, Notify: true}})
+}
+
 func studioFixture(t *testing.T) (*fixture, *studioNotices) {
 	t.Helper()
 	notices := &studioNotices{}
@@ -66,20 +85,24 @@ func (fixture *fixture) studioPrompts() []string {
 
 // Feature: 工作室通知
 //
-//	Scenario: 主對話的 session 閒置時立即依序收到未送達的通知（靜默，聊天沒有訊息），每則都記為已送達；回合記為 studio_result 並帶工作室；再通知一次不重複
+//	Scenario: 主對話的 session 閒置時立即依序收到未送達的通知（沒有佔位訊息，不是擁有者的回合），每則的回覆送成自己的一則訊息後記為已送達；回合記為 studio_result 並帶工作室；再通知一次不重複
 //	  Given 主對話已有 live session；兩則未送達的工作室通知
 //	  When 通知大腦兩次
-//	  Then agent 依序收到兩則通知 prompt；兩則都標為已送達；沒有送出任何訊息；用途是 studio_result 且帶工作室 W-3「整理」；第二次通知沒有重複
+//	  Then agent 依序收到兩則通知 prompt；兩則都標為已送達；送出兩則訊息、沒有編輯或刪除；回合不是擁有者的；用途是 studio_result 且帶工作室 W-3「整理」；第二次通知沒有重複
 //
 // spectra-scenario: studios / Report finishes a task
 func Test_DeliverStudio_IdleSessionGetsTheNoticesSilently(t *testing.T) {
 	fixture, notices := studioFixture(t)
 	var refs []agent.StudioRef
 	var mutex sync.Mutex
+	ownerTurns := 0
 	fixture.backend.script = func(ctx context.Context, _ *fakeSession, prompt string) error {
 		if ref, ok := agent.StudioRefOf(ctx); ok && strings.HasPrefix(prompt, "[系統通知｜工作室") {
 			mutex.Lock()
 			refs = append(refs, ref)
+			if fixture.brain.OwnerTurn() != 0 {
+				ownerTurns++
+			}
 			mutex.Unlock()
 		}
 		return nil
@@ -98,8 +121,8 @@ func Test_DeliverStudio_IdleSessionGetsTheNoticesSilently(t *testing.T) {
 	if len(prompts) != 2 || !strings.Contains(prompts[0], "事件 #41") || !strings.Contains(prompts[0], "第一份") || !strings.Contains(prompts[1], "事件 #42") || len(notices.marked) != 2 {
 		t.Fatalf("prompts %q, marked %v", prompts, notices.marked)
 	}
-	if len(fixture.messenger.operations()) != operations {
-		t.Error("a notice turn sent a message")
+	if sent := fixture.messenger.operations()[operations:]; len(sent) != 2 || sent[0].kind != "send" || sent[1].kind != "send" || ownerTurns != 0 {
+		t.Errorf("operations %+v, owner turns %d", sent, ownerTurns)
 	}
 	kinds := fixture.backend.snapshotKinds()
 	studioTurns := 0
@@ -183,16 +206,154 @@ func Test_DeliverStudio_FailedNoticeIsGivenAgainOnTheNextTurn(t *testing.T) {
 		return nil
 	}
 	notices.add(41, 3, "整理", "回報")
+	operations := len(fixture.messenger.operations())
 
 	fixture.brain.DeliverStudio(t.Context())
-	keptAfterFailure := len(notices.pending)
+	keptAfterFailure, sentAfterFailure := len(notices.pending), len(fixture.messenger.operations())-operations
 	failing = false
 	if err := fixture.brain.Handle(t.Context(), message("next")); err != nil {
 		t.Fatal(err)
 	}
 
-	if keptAfterFailure != 1 || len(notices.marked) != 1 {
-		t.Fatalf("kept %d, marked %v", keptAfterFailure, notices.marked)
+	if keptAfterFailure != 1 || sentAfterFailure != 0 || len(notices.marked) != 1 {
+		t.Fatalf("kept %d, sent %d, marked %v", keptAfterFailure, sentAfterFailure, notices.marked)
+	}
+}
+
+// noticeReplies makes the fake agent answer a notice the way way says: "stream" streams text, "tool" queues it with
+// send_message and streams another, "none" says nothing. It counts the turns of notices.
+func noticeReplies(fixture *fixture, way string, turns *int) {
+	fixture.backend.script = func(_ context.Context, session *fakeSession, prompt string) error {
+		if !strings.HasPrefix(prompt, "[系統通知｜工作室") {
+			return nil
+		}
+		*turns++
+		switch way {
+		case "stream":
+			session.options.OnEvent(agent.Event{Kind: agent.EventText, Text: "整理好了，共 3 項重複"})
+		case "tool":
+			fixture.relay.Put("1001", nil, "已完成", "plain")
+			session.options.OnEvent(agent.Event{Kind: agent.EventText, Text: "已回覆"})
+		}
+		return nil
+	}
+}
+
+// Feature: 工作室通知送到主場
+//
+//	Scenario: 協調者在通知回合說的話以自己的一則訊息送到主場：send_message 的文字優先、只送一次，沒有 send_message 就送串流文字，什麼都沒說就送一行寫明工作室與任務的固定文字；沒有佔位訊息
+//	  Given 主對話已有 live session；一則 W-3「整理」任務 #7「整理 TODO」的回報通知
+//	  When 協調者分別用串流文字、send_message 加串流文字、什麼都沒說回答
+//	  Then 主場各收到一則：「整理好了，共 3 項重複」、「已完成」、含 W-3、#7 與「整理 TODO」的一行；沒有編輯或刪除；都標為已送達
+//
+// spectra-scenario: studios / Owner is told of a finished task
+// spectra-scenario: studios / Reply through send_message is sent once
+// spectra-scenario: studios / Coordinator says nothing
+func Test_DeliverStudio_WhatTheCoordinatorSaidIsSentToTheOwner(t *testing.T) {
+	for _, testCase := range []struct {
+		way  string
+		want []string
+	}{
+		{"stream", []string{"整理好了，共 3 項重複"}},
+		{"tool", []string{"已完成"}},
+		{"none", []string{"W-3", "#7", "整理 TODO"}},
+	} {
+		t.Run(testCase.way, func(t *testing.T) {
+			fixture, notices := studioFixture(t)
+			if err := fixture.brain.Handle(t.Context(), message("hi")); err != nil {
+				t.Fatal(err)
+			}
+			turns := 0
+			noticeReplies(fixture, testCase.way, &turns)
+			notices.addForTask(41, 3, "整理", 7, "整理 TODO")
+			before := len(fixture.messenger.operations())
+
+			fixture.brain.DeliverStudio(t.Context())
+
+			sent := fixture.messenger.operations()[before:]
+			if len(sent) != 1 || sent[0].kind != "send" || sent[0].chatID != "1001" || sent[0].threadID != nil || turns != 1 || len(notices.marked) != 1 {
+				t.Fatalf("operations %+v, turns %d, marked %v", sent, turns, notices.marked)
+			}
+			for _, want := range testCase.want {
+				if !strings.Contains(sent[0].text, want) {
+					t.Errorf("message %q lacks %q", sent[0].text, want)
+				}
+			}
+			if testCase.way != "none" && sent[0].text != testCase.want[0] {
+				t.Errorf("message %q, want exactly %q", sent[0].text, testCase.want[0])
+			}
+		})
+	}
+}
+
+// Feature: 工作室通知送到主場
+//
+//	Scenario: 送不出去的訊息留在記憶體，下次交付以純文字重送，不再跑協調者的回合；它後面的通知等它送出後才處理
+//	  Given 主對話已有 live session；通知 41、42；下一次 Send 會失敗
+//	  When 通知大腦兩次
+//	  Then 第一次協調者只有 1 個回合、沒送出任何訊息、兩則都沒標送達；第二次先送 41 的同一段文字（純文字）才跑 42 的回合並送出，兩則依序標為送達，協調者共 2 個回合
+//
+// spectra-scenario: studios / Sending fails
+func Test_DeliverStudio_AMessageThatCouldNotBeSentIsSentAgainWithoutAnotherTurn(t *testing.T) {
+	fixture, notices := studioFixture(t)
+	if err := fixture.brain.Handle(t.Context(), message("hi")); err != nil {
+		t.Fatal(err)
+	}
+	turns := 0
+	var said []string
+	fixture.backend.script = func(_ context.Context, session *fakeSession, prompt string) error {
+		if strings.HasPrefix(prompt, "[系統通知｜工作室") {
+			turns++
+			text := "回覆第 " + strconv.Itoa(turns) + " 則"
+			said = append(said, text)
+			session.options.OnEvent(agent.Event{Kind: agent.EventText, Text: text})
+		}
+		return nil
+	}
+	notices.add(41, 3, "整理", "第一份")
+	notices.add(42, 3, "整理", "第二份")
+	before := len(fixture.messenger.operations())
+	fixture.messenger.failSends = 1
+
+	fixture.brain.DeliverStudio(t.Context())
+	firstTurns, firstSent, firstMarked := turns, len(fixture.messenger.operations())-before, len(notices.marked)
+	fixture.brain.DeliverStudio(t.Context())
+
+	sent := fixture.messenger.operations()[before:]
+	if firstTurns != 1 || firstSent != 0 || firstMarked != 0 {
+		t.Fatalf("after the failure: turns %d, sent %d, marked %d", firstTurns, firstSent, firstMarked)
+	}
+	if len(sent) != 2 || len(said) != 2 || sent[0].text != said[0] || sent[1].text != said[1] || sent[0].format != chat.FormatPlain ||
+		turns != 2 || len(notices.marked) != 2 || notices.marked[0] != 41 || notices.marked[1] != 42 {
+		t.Errorf("sent %+v, turns %d, marked %v", sent, turns, notices.marked)
+	}
+}
+
+// Feature: 工作室通知送到主場
+//
+//	Scenario: 擁有者在通知送達前傳訊息時，通知的訊息先送出、是自己的一則，再回答擁有者
+//	  Given 主對話已有 live session；一則未送達的通知，協調者會串流「整理好了」
+//	  When 擁有者傳「next」
+//	  Then 第一個送出的是「整理好了」，之後才是這則訊息的佔位訊息；通知標為已送達
+//
+// spectra-scenario: studios / Notice waiting at the owner's message
+func Test_DeliverStudio_TheNoticeMessageComesBeforeTheAnswerToTheOwner(t *testing.T) {
+	fixture, notices := studioFixture(t)
+	if err := fixture.brain.Handle(t.Context(), message("hi")); err != nil {
+		t.Fatal(err)
+	}
+	turns := 0
+	noticeReplies(fixture, "stream", &turns)
+	notices.addForTask(41, 3, "整理", 7, "整理 TODO")
+	before := len(fixture.messenger.operations())
+
+	if err := fixture.brain.Handle(t.Context(), message("next")); err != nil {
+		t.Fatal(err)
+	}
+
+	sent := fixture.messenger.operations()[before:]
+	if len(sent) < 2 || sent[0].kind != "send" || sent[0].text != "整理好了，共 3 項重複" || sent[1].kind != "send" || sent[1].text == sent[0].text || len(notices.marked) != 1 {
+		t.Fatalf("operations %+v, marked %v", sent, notices.marked)
 	}
 }
 
@@ -228,5 +389,82 @@ func Test_DeliverStudio_NothingPendingOpensNothing(t *testing.T) {
 
 	if fixture.backend.opened != 0 {
 		t.Fatalf("opened %d sessions", fixture.backend.opened)
+	}
+}
+
+// Feature: 工作室通知送到主場
+//
+//	Scenario: 轉交通知的安靜規則：PM 只開任務或轉話時不送、不管協調者說什麼；PM 有說話時協調者回 NOTHING_TO_TELL 或沒說話就不送，有要問擁有者的才送；PM 出錯照常送固定一行；其他種類的通知回 NOTHING_TO_TELL 也算沒說話。不送的通知回合成功就標為已送達
+//	  Given 主對話已有 live session；各種轉交通知與一則回報通知
+//	  When 協調者分別以串流文字回答
+//	  Then 如各案所列：送出的訊息數、內容，而且通知都標為已送達、協調者各 1 個回合
+//
+// spectra-scenario: studios / Opened task is not announced
+// spectra-scenario: studios / PM only confirms
+// spectra-scenario: studios / PM asks the owner something
+// spectra-scenario: studios / Failed handover is told
+func Test_DeliverStudio_QuietHandoverNotices(t *testing.T) {
+	opened := []studio.TaskRef{{ID: 12, Title: "整理 TODO", Status: studio.TaskRunning}}
+	for _, testCase := range []struct {
+		name   string
+		add    func(*studioNotices)
+		answer string
+		want   []string
+	}{
+		{"opened a task and the coordinator speaks", func(n *studioNotices) {
+			n.addHandover(41, 3, "整理", studio.HandoverDetail{MessageID: 1, Opened: opened})
+		}, "PM 開了任務", nil},
+		{"only sent a message and the coordinator speaks", func(n *studioNotices) {
+			n.addHandover(41, 3, "整理", studio.HandoverDetail{MessageID: 1, Sent: opened})
+		}, "轉過去了", nil},
+		{"the PM said something and the coordinator says the marker", func(n *studioNotices) {
+			n.addHandover(41, 3, "整理", studio.HandoverDetail{MessageID: 1, Opened: opened, Said: []string{"開了，排第一個"}})
+		}, studio.NothingToTell, nil},
+		{"the PM said something and the coordinator says nothing", func(n *studioNotices) {
+			n.addHandover(41, 3, "整理", studio.HandoverDetail{MessageID: 1, Opened: opened, Said: []string{"開了，排第一個"}})
+		}, "", nil},
+		{"the PM asks the owner something", func(n *studioNotices) {
+			n.addHandover(41, 3, "整理", studio.HandoverDetail{MessageID: 1, Said: []string{"要合併重複的項目嗎？"}})
+		}, "PM 想問：重複的要合併嗎？", []string{"PM 想問：重複的要合併嗎？"}},
+		{"the PM failed", func(n *studioNotices) {
+			n.addHandover(41, 3, "整理", studio.HandoverDetail{MessageID: 1, Opened: opened, Failed: "boom"})
+		}, studio.NothingToTell, []string{"W-3", "整理"}},
+		{"the PM neither opened nor said anything", func(n *studioNotices) { n.addHandover(41, 3, "整理", studio.HandoverDetail{MessageID: 1}) }, studio.NothingToTell, []string{"W-3", "整理"}},
+		{"a report answered with the marker", func(n *studioNotices) { n.addForTask(41, 3, "整理", 7, "整理 TODO") }, studio.NothingToTell, []string{"W-3", "#7", "整理 TODO"}},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			fixture, notices := studioFixture(t)
+			if err := fixture.brain.Handle(t.Context(), message("hi")); err != nil {
+				t.Fatal(err)
+			}
+			turns := 0
+			fixture.backend.script = func(_ context.Context, session *fakeSession, prompt string) error {
+				if strings.HasPrefix(prompt, "[系統通知｜工作室") {
+					turns++
+					if testCase.answer != "" {
+						session.options.OnEvent(agent.Event{Kind: agent.EventText, Text: testCase.answer})
+					}
+				}
+				return nil
+			}
+			testCase.add(notices)
+			before := len(fixture.messenger.operations())
+
+			fixture.brain.DeliverStudio(t.Context())
+
+			sent := fixture.messenger.operations()[before:]
+			expected := 0
+			if len(testCase.want) > 0 {
+				expected = 1
+			}
+			if turns != 1 || len(notices.marked) != 1 || len(sent) != expected {
+				t.Fatalf("turns %d, marked %v, sent %+v", turns, notices.marked, sent)
+			}
+			for _, want := range testCase.want {
+				if len(sent) == 1 && !strings.Contains(sent[0].text, want) {
+					t.Errorf("message %q lacks %q", sent[0].text, want)
+				}
+			}
+		})
 	}
 }

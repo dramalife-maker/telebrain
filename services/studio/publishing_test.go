@@ -84,3 +84,51 @@ func Test_PublishingRepository_AnnouncesOnlyWhatChanged(t *testing.T) {
 		}
 	}
 }
+
+// Feature: 完成未看
+//
+//	Scenario: 標已讀有改到才通知控制台，再標一次或標沒有回報的任務不通知
+//	  Given 一個包著真資料表的 repository 與記錄通知的 publisher，一件交了回報的任務
+//	  When 標已讀、再標一次、標一件沒有回報的任務
+//	  Then 只有第一次通知 studios
+//
+// spectra-scenario: studios / Marking twice changes nothing
+func Test_PublishingRepository_MarkReadAnnouncesOnlyAChange(t *testing.T) {
+	h := newHarness(t, func(options *harnessOptions) { options.unstarted = true })
+	recorder := &topicRecorder{}
+	repo := studioservice.NewPublishingRepository(h.repo, recorder)
+	now := h.clock.Now()
+	created, err := repo.CreateStudio(h.ctx, studiodomain.Draft{Name: "整理"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pm, err := repo.OpenSession(h.ctx, studiodomain.NewSession{StudioID: created.ID, Role: studiodomain.RolePM, TaskText: "工作室 PM"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tasks []studiodomain.Task
+	for _, text := range []string{"整理 TODO", "盤點"} {
+		task, err := repo.CreateTask(h.ctx, studiodomain.NewTask{StudioID: created.ID, TaskText: text}, pm.ID, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tasks = append(tasks, task)
+		if _, found, err := repo.StartNext(h.ctx, created.ID, studiodomain.DefaultLimits, now); err != nil || !found {
+			t.Fatal(found, err)
+		}
+	}
+	report := `{"conclusion":"好了"}`
+	if _, err := repo.ReportTask(h.ctx, tasks[0].ID, studiodomain.Event{StudioID: created.ID, SessionID: pm.ID, Kind: studiodomain.EventReport, Summary: "好了", ReportJSON: &report, CreatedAt: now}, now); err != nil {
+		t.Fatal(err)
+	}
+	before := recorder.count()
+
+	first, _ := repo.MarkRead(h.ctx, tasks[0].ID, now)
+	afterFirst := recorder.count()
+	second, _ := repo.MarkRead(h.ctx, tasks[0].ID, now)
+	noReport, _ := repo.MarkRead(h.ctx, tasks[1].ID, now)
+
+	if !first || second || noReport || afterFirst != before+1 || recorder.count() != afterFirst {
+		t.Fatalf("marked %v %v %v; announcements before %d, after the first %d, in the end %d", first, second, noReport, before, afterFirst, recorder.count())
+	}
+}

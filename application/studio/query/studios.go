@@ -16,6 +16,8 @@ type Summary struct {
 	PMStatus     studio.SessionStatus
 	RunningTasks int
 	NeedsYou     int
+	// Unread is how many finished tasks have a report the owner has not opened.
+	Unread int
 	// PMWaiting is how many prompts wait for the PM; with no running PM and an active studio, the PM could not open.
 	PMWaiting int
 }
@@ -46,10 +48,15 @@ func (query *ListStudios) Handle(ctx context.Context) ([]Summary, error) {
 	if err != nil {
 		return nil, err
 	}
+	unread, err := query.repo.Unread(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list unread studio reports: %w", err)
+	}
 	summaries := make([]Summary, 0, len(studios))
 	for _, row := range studios {
 		summary := summarize(row, running, open)
 		summary.PMWaiting = waiting[row.ID]
+		summary.Unread = unreadOf(unread, row.ID)
 		summaries = append(summaries, summary)
 	}
 	return summaries, nil
@@ -75,6 +82,16 @@ func summarize(row studio.Studio, running []studio.Session, open []studio.Task) 
 	summary.State = studio.StateOf(row.Status, own)
 	summary.RunningTasks = studio.RunningTasks(own)
 	return summary
+}
+
+func unreadOf(unread []studio.Unread, studioID int64) int {
+	count := 0
+	for _, report := range unread {
+		if report.StudioID == studioID {
+			count++
+		}
+	}
+	return count
 }
 
 // GetStudio reads one studio.
@@ -109,7 +126,12 @@ func (query *GetStudio) Handle(ctx context.Context, id int64) (Summary, error) {
 	if err != nil {
 		return Summary{}, err
 	}
+	unread, err := query.repo.Unread(ctx)
+	if err != nil {
+		return Summary{}, fmt.Errorf("list unread studio reports: %w", err)
+	}
 	summary := summarize(row, running, tasks)
 	summary.PMWaiting = waiting[id]
+	summary.Unread = unreadOf(unread, id)
 	return summary, nil
 }

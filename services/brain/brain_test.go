@@ -160,6 +160,8 @@ type fakeMessenger struct {
 	mutex sync.Mutex
 	log   []operation
 	next  int
+	// failSends makes the next that many Sends fail.
+	failSends int
 }
 
 func (messenger *fakeMessenger) MaxMessageLength() int { return 4096 }
@@ -167,6 +169,10 @@ func (messenger *fakeMessenger) MaxMessageLength() int { return 4096 }
 func (messenger *fakeMessenger) Send(_ context.Context, request chat.SendRequest) (string, error) {
 	messenger.mutex.Lock()
 	defer messenger.mutex.Unlock()
+	if messenger.failSends > 0 {
+		messenger.failSends--
+		return "", errors.New("send failed")
+	}
 	messenger.next++
 	id := string(rune('0' + messenger.next))
 	messenger.log = append(messenger.log, operation{kind: "send", chatID: request.ChatID, messageID: id, text: request.Text, format: request.Format, threadID: request.ThreadID, replyTo: request.ReplyToMessageID})

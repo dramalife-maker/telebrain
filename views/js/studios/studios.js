@@ -228,9 +228,11 @@ function renderStudiosList() {
     const meta = document.createElement('span');
     meta.className = 'studio-item-meta';
     const state = STUDIO_STATE_LABELS[row.state] || row.state;
+    const unreadText = row.unread > 0 ? `${row.unread} 件完成未看` : '';
     meta.textContent = row.running_tasks > 0 ? `${state} · ${row.running_tasks} 件在跑` : state;
     text.append(name, meta);
     button.append(dot, initial, text);
+    if (row.unread > 0) button.appendChild(studioUnreadDot(unreadText));
     if (row.needs_you > 0) {
       const badge = document.createElement('span');
       badge.className = 'studio-badge';
@@ -238,11 +240,20 @@ function renderStudiosList() {
       badge.title = `${row.needs_you} 件需要你`;
       button.appendChild(badge);
     }
-    button.setAttribute('aria-label', `${row.name}，${state}${row.needs_you > 0 ? `，${row.needs_you} 件需要你` : ''}`);
+    button.setAttribute('aria-label', `${row.name}，${state}${unreadText ? `，${unreadText}` : ''}${row.needs_you > 0 ? `，${row.needs_you} 件需要你` : ''}`);
     button.addEventListener('click', () => selectStudio(row.id));
     item.appendChild(button);
     list.appendChild(item);
   }
+}
+
+// studioUnreadDot 是「完成未看」的藍色圓點；label 是它的無障礙名稱。
+function studioUnreadDot(label) {
+  const dot = document.createElement('span');
+  dot.className = 'studio-unread';
+  dot.setAttribute('role', 'img');
+  dot.setAttribute('aria-label', label);
+  return dot;
 }
 
 function selectStudio(id) {
@@ -470,7 +481,9 @@ function studioCard(card) {
   const title = document.createElement('span');
   title.className = 'studio-card-title';
   title.textContent = card.title;
-  head.append(title, studioPill(card.status));
+  head.append(title);
+  if (card.unread) head.appendChild(studioUnreadDot('完成未看'));
+  head.append(studioPill(card.status));
   button.appendChild(head);
   const line = card.status === 'needs_you' && card.question ? `等你：${card.question}` : card.summary;
   if (line) {
@@ -601,6 +614,7 @@ function renderStudioTaskGroups() {
     const label = document.createElement('span');
     label.textContent = `${group.label}（${tasks.length}）`;
     toggle.appendChild(label);
+    if (tasks.some(task => task.unread)) toggle.appendChild(studioUnreadDot('完成未看'));
     toggle.addEventListener('click', () => {
       if (studioFoldedGroups.has(group.key)) studioFoldedGroups.delete(group.key);
       else studioFoldedGroups.add(group.key);
@@ -633,7 +647,9 @@ function studioTaskItem(task) {
   const title = document.createElement('span');
   title.className = 'studio-task-item-title';
   title.textContent = task.title;
-  head.append(title, studioPill(task.status));
+  head.append(title);
+  if (task.unread) head.appendChild(studioUnreadDot('完成未看'));
+  head.append(studioPill(task.status));
   button.appendChild(head);
   let next = task.summary;
   if (task.status === 'needs_you' && task.question) next = `等你：${task.question}`;
@@ -795,6 +811,21 @@ async function refreshStudioTaskPage() {
   await loadStudioTaskLog(id);
 }
 
+const studioReadRequested = new Set();
+
+// markStudioTaskRead 在看得到任務頁的結果時把回報標為已讀（分頁看不到、換到別的工具時不標）。
+function markStudioTaskRead() {
+  const data = studioTaskDetail;
+  if (!data || !data.task.unread || !data.result) return;
+  const id = data.task.id;
+  if (activeTool !== 'studios' || !studioPanelOpen || studioTaskPageId !== id || document.visibilityState !== 'visible') return;
+  if (studioReadRequested.has(id)) return;
+  studioReadRequested.add(id);
+  studioRequestJSON(`/api/studio-tasks/${id}/read`, { method: 'POST' })
+    .then(() => refreshStudios())
+    .catch(() => studioReadRequested.delete(id));
+}
+
 async function loadStudioTaskLog(id) {
   if (studioTaskLogLoading) return;
   studioTaskLogLoading = true;
@@ -902,6 +933,7 @@ function renderStudioTaskPage() {
   resume.disabled = false;
   input.placeholder = task.status === 'needs_you' ? '回答 worker 的問題，或補充說明' : '跟這件任務說';
   el('studio-task-stop').hidden = !(open || data.worker_running);
+  markStudioTaskRead();
 }
 
 function renderStudioTaskResult(result) {
@@ -1237,6 +1269,7 @@ function confirmRestartStudioPm() {
 }
 
 el('studios-collapse').addEventListener('click', toggleStudioListCollapsed);
+document.addEventListener('visibilitychange', markStudioTaskRead);
 el('studio-new-open').addEventListener('click', () => openStudioForm(null));
 el('studio-edit').addEventListener('click', () => { const row = selectedStudioRow(); if (row) openStudioForm(row); });
 el('studio-need-pill').addEventListener('click', openFirstNeedsYouTask);

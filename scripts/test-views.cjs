@@ -103,7 +103,7 @@ function studiosServer({ studios = [], messages = {}, tasks = [], details = {}, 
   const cardOf = id => {
     const task = state.tasks.find(entry => entry.id === id);
     if (!task) return { task_id: id, deleted: true, title: '', status: '', summary: '', question: '', options: [] };
-    return { task_id: id, deleted: false, title: task.title, status: task.status, summary: task.summary, question: task.question, options: task.options };
+    return { task_id: id, deleted: false, title: task.title, status: task.status, summary: task.summary, question: task.question, options: task.options, unread: !!task.unread };
   };
   const shown = message => ({ ...message, cards: (message.task_ids || []).map(cardOf) });
   const addMessage = (studioId, role, body) => {
@@ -170,6 +170,12 @@ function studiosServer({ studios = [], messages = {}, tasks = [], details = {}, 
         state.details[id] = { ...detail, resumable: false, worker_running: !detail.waiting };
         return answer({ ok: true, task: state.tasks.find(entry => entry.id === id) });
       }
+      if (action === 'read' && method === 'POST') {
+        const changed = !!task.unread;
+        updateTask(id, { unread: false });
+        if (changed) state.studios = state.studios.map(row => row.id === task.studio_id ? { ...row, unread: Math.max(0, (row.unread || 0) - 1) } : row);
+        return answer({ ok: true, changed });
+      }
       if (!action && method === 'PATCH') {
         updateTask(id, { title: body.title });
         return answer({ ok: true, task: state.tasks.find(entry => entry.id === id) });
@@ -212,9 +218,9 @@ const studioProjectsFixture = [
   { id: 1, name: 'telebrain', path: 'C:\\\\telebrain', aliases: [], writable: true, enabled: true, description: '' },
   { id: 2, name: 'docs', path: 'C:\\\\docs', aliases: [], writable: false, enabled: true, description: '' },
 ];
-const studioRow = (id, name, extra = {}) => ({ id, name, purpose: '整理專案 TODO', provider_id: 1, project_ids: [], pm_model: 'opus', pm_effort: 'high', state: 'idle', pm_status: 'idle', running_tasks: 0, needs_you: 0, status: 'active', created_at: '2026-12-18T09:00:00+08:00', ...extra });
+const studioRow = (id, name, extra = {}) => ({ id, name, purpose: '整理專案 TODO', provider_id: 1, project_ids: [], pm_model: 'opus', pm_effort: 'high', state: 'idle', pm_status: 'idle', running_tasks: 0, needs_you: 0, unread: 0, status: 'active', created_at: '2026-12-18T09:00:00+08:00', ...extra });
 const studioTask = (id, title, status, extra = {}) => ({
-  id, studio_id: 1, title, task: `請${title}，完成後回報`, model: 'opus', effort: 'high', status, summary: '', steps: [], question: '', options: [], answer: '',
+  id, studio_id: 1, title, task: `請${title}，完成後回報`, model: 'opus', effort: 'high', status, summary: '', steps: [], question: '', options: [], answer: '', unread: false,
   created_at: '2026-12-18T09:30:00+08:00', started_at: status === 'queued' ? null : '2026-12-18T09:31:00+08:00', ended_at: ['done', 'failed', 'stopped'].includes(status) ? '2026-12-18T09:55:00+08:00' : null, ...extra,
 });
 const studioMessage = (id, role, body, taskIds = [], extra = {}) => ({ id, role, body, task_ids: taskIds, created_at: '2026-12-18T09:20:00+08:00', ...extra });
@@ -8505,6 +8511,107 @@ async function check(name, body) {
         assert.deepEqual(errors, []);
         await context.close();
       }
+    });
+
+    // spectra-scenario: studios / Finished task is marked in the list
+    // spectra-scenario: studios / Opening the task clears the mark
+    await check('studios tool: finished tasks show a blue unread dot in the list, the panel and the cards until the task page shows the result in a visible tab', async () => {
+      const blue = 'rgb(59, 130, 246)';
+      const result = { event_id: 9, conclusion: '整理完了', at: '2026-12-18T10:00:00+08:00', report: { conclusion: '整理完了', summary: '共 3 項', blocker: '', needs_decision: false, evidence: [] } };
+      const server = studiosServer({
+        studios: [studioRow(1, '整理', { unread: 2, needs_you: 1 }), studioRow(2, '研究', { state: 'working', running_tasks: 1, unread: 1 })],
+        messages: { 1: [studioMessage(1, 'pm', '交回報了。', [1])] },
+        tasks: [
+          studioTask(1, '整理 TODO', 'done', { unread: true }), studioTask(2, '盤點設定頁', 'done', { unread: true }),
+          studioTask(3, '寫 CHANGELOG', 'running'), studioTask(4, '研究任務', 'done', { studio_id: 2, unread: true }),
+        ],
+        details: { 1: { result }, 2: { result }, 3: {}, 4: { result } },
+      });
+      const { context, page, errors } = await fixture(browser);
+      await server.routes(context);
+      await page.goto('http://telebrain.test/?view=studios&section=W-1');
+      await page.locator('#studios-items .studio-item').nth(1).waitFor();
+      await page.evaluate(() => {
+        window.__reads = [];
+        const original = window.fetch;
+        window.fetch = (url, options) => { if (String(url).endsWith('/read')) window.__reads.push(String(url)); return original(url, options); };
+      });
+      const reads = () => page.evaluate(() => window.__reads.slice());
+      const dots = selector => page.locator(`${selector} .studio-unread`).evaluateAll(nodes => nodes.map(node => {
+        const style = getComputedStyle(node);
+        return [node.getAttribute('aria-label'), style.backgroundColor, node.getBoundingClientRect().width > 0, style.animationName];
+      }));
+      const listMeta = () => page.locator('#studios-items .studio-item-meta').allTextContents();
+
+      assert.deepEqual(await listMeta(), ['閒置', '工作中 · 1 件在跑'], 'the list says nothing about unread in text');
+      assert.deepEqual(await dots('#studios-items'), [['2 件完成未看', blue, true, 'none'], ['1 件完成未看', blue, true, 'none']]);
+      assert.equal(await page.locator('#studios-items .studio-item').first().getAttribute('aria-label'), '整理，閒置，2 件完成未看，1 件需要你');
+      assert.equal(await page.locator('#studios-items .studio-item').first().locator('.studio-badge').textContent(), '1', 'the needs-you badge stays');
+      assert.deepEqual(await dots('#studio-messages'), [['完成未看', blue, true, 'none']]);
+      await page.locator('#studio-panel-toggle').click();
+      await page.locator('#studio-task-groups [data-group="done"]').waitFor();
+      assert.equal(await page.locator('#studio-task-groups [data-group="done"] .studio-task-items').isHidden(), true, 'the done group starts folded');
+      assert.deepEqual(await dots('#studio-task-groups [data-group="done"] h3'), [['完成未看', blue, true, 'none']], 'the folded group shows the dot');
+      await page.locator('#studio-task-groups [data-group="done"] button.studio-fold').click();
+      assert.deepEqual(await page.locator('#studio-task-groups .studio-task-item').evaluateAll(items => items.map(item => [item.dataset.task, !!item.querySelector('.studio-unread')])), [['3', false], ['1', true], ['2', true]]);
+      await page.screenshot({ path: path.join(output, 'studios-unread-1440.png') });
+      await page.locator('#studios-collapse').click();
+      await settleLayout(page);
+      assert.deepEqual(await dots('#studios-items'), [['2 件完成未看', blue, true, 'none'], ['1 件完成未看', blue, true, 'none']], 'the collapsed list shows the dots');
+      assert.deepEqual(await page.locator('#studios-items .studio-item').evaluateAll(items => items.map(item => item.getAttribute('aria-label'))), ['整理，閒置，2 件完成未看，1 件需要你', '研究，工作中，1 件完成未看']);
+      await page.screenshot({ path: path.join(output, 'studios-unread-collapsed-1440.png') });
+      await page.locator('#studios-collapse').click();
+      await page.setViewportSize({ width: 390, height: 844 });
+      await settleLayout(page);
+      await page.screenshot({ path: path.join(output, 'studios-unread-panel-390.png') });
+      await page.locator('#studio-panel-close').click();
+      await settleLayout(page);
+      assert.deepEqual(await dots('#studios-items'), [['2 件完成未看', blue, true, 'none'], ['1 件完成未看', blue, true, 'none']], 'the dots show at 390');
+      await page.screenshot({ path: path.join(output, 'studios-unread-390.png') });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.locator('#studio-panel-toggle').click();
+      assert.deepEqual(await reads(), [], 'listing and reading the lists marks nothing');
+
+      // 任務頁在看得到的分頁顯示結果才標已讀；看不到時不標，變成看得到時才標。
+      await page.evaluate(() => Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }));
+      await page.locator('#studio-task-groups [data-task="2"]').click();
+      await page.locator('#studio-task-result').waitFor();
+      assert.deepEqual(await reads(), [], 'a hidden tab marks nothing');
+      await page.evaluate(() => { delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange')); });
+      await expectCall(() => server.calls.some(call => call[1] === '/api/studio-tasks/2/read'));
+      await page.locator('#studios-items .studio-item').first().filter({ has: page.locator('.studio-unread[aria-label="1 件完成未看"]') }).waitFor();
+      assert.deepEqual(await reads(), ['/api/studio-tasks/2/read']);
+
+      await page.locator('#studio-task-back').click();
+      await page.locator('#studio-task-groups [data-task="1"]').click();
+      await page.locator('#studio-task-title').filter({ hasText: '整理 TODO' }).waitFor();
+      await expectCall(() => server.calls.some(call => call[1] === '/api/studio-tasks/1/read'));
+      await page.locator('#studios-items .studio-item').first().filter({ hasNot: page.locator('.studio-unread') }).waitFor();
+      assert.deepEqual(await dots('#studios-items'), [['1 件完成未看', blue, true, 'none']]);
+      assert.deepEqual(await dots('#studio-messages'), []);
+      assert.deepEqual(await dots('#studio-task-groups'), []);
+      await page.reload();
+      await page.locator('#studios-items .studio-item').nth(1).waitFor();
+      assert.deepEqual(await dots('#studios-items'), [['1 件完成未看', blue, true, 'none']], 'the read marks survive a reload');
+
+      // 開著任務頁時回報才到：到的時候就標已讀。
+      await page.evaluate(() => {
+        window.__reads = [];
+        const original = window.fetch;
+        window.fetch = (url, options) => { if (String(url).endsWith('/read')) window.__reads.push(String(url)); return original(url, options); };
+      });
+      await page.locator('#studio-panel-toggle').click();
+      await page.locator('#studio-task-groups [data-task="3"]').click();
+      await page.locator('#studio-task-title').filter({ hasText: '寫 CHANGELOG' }).waitFor();
+      server.tasks = server.tasks.map(task => task.id === 3 ? { ...task, status: 'done', unread: true } : task);
+      server.details[3] = { result };
+      server.studios = server.studios.map(row => row.id === 1 ? { ...row, unread: 1 } : row);
+      await page.evaluate(() => window.__tbEventSource._emit('studios', '{}'));
+      await expectCall(() => server.calls.some(call => call[1] === '/api/studio-tasks/3/read'));
+      await page.locator('#studios-items .studio-item').first().filter({ hasNot: page.locator('.studio-unread') }).waitFor();
+      assert.deepEqual(await reads(), ['/api/studio-tasks/3/read']);
+      assert.deepEqual(errors, []);
+      await context.close();
     });
 
     await check('studios tool: takes no space while another tool is active, and fits 1440, 1024 and 390 wide with the task page open', async () => {

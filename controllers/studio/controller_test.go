@@ -165,6 +165,7 @@ func newFixture(t *testing.T) *fixture {
 	api.Post("/studio-tasks/:id/messages", handler.BodyHandler(controller.Tell))
 	api.Post("/studio-tasks/:id/stop", handler.ResponseHandler(controller.Stop))
 	api.Post("/studio-tasks/:id/resume", handler.ResponseHandler(controller.ResumeTask))
+	api.Post("/studio-tasks/:id/read", handler.ResponseHandler(controller.MarkRead))
 	api.Get("/studio-tasks/:id/log", handler.ResponseHandler(controller.Log))
 	return &fixture{t: t, ctx: ctx, repo: repo, operator: operator, app: app, now: time.Date(2026, 12, 18, 10, 0, 0, 0, taipei.Location)}
 }
@@ -716,5 +717,63 @@ func Test_Controller_Task_TellsWhetherItCanResume(t *testing.T) {
 
 	if interrupted["resumable"] != true || interrupted["worker_running"] != false || resumed["resumable"] != false || resumed["worker_running"] != true {
 		t.Fatalf("interrupted %v %v, resumed %v %v", interrupted["resumable"], interrupted["worker_running"], resumed["resumable"], resumed["worker_running"])
+	}
+}
+
+// Feature: 完成未看
+//
+//	Scenario: 清單、任務清單、任務頁與對話卡片都帶未讀；GET 不會標已讀；POST read 標已讀並回有沒有改，再標一次回沒改；不存在的任務 404
+//	  Given 工作室 W-1 有一件交了回報的任務與一則帶它的卡片的 PM 訊息，另一件還在跑的任務
+//	  When 讀清單、任務清單、任務頁、訊息兩次，標已讀兩次，標不存在的任務，再讀
+//	  Then 標之前 unread 是 1、該任務與卡片是 true、另一件 false，讀兩次都一樣；第一次標 changed 為真、第二次為假；之後都沒有未讀；不存在的 404
+//
+// spectra-scenario: studios / Finished task is marked in the list
+// spectra-scenario: studios / Opening the task clears the mark
+// spectra-scenario: studios / Marking twice changes nothing
+func Test_Controller_UnreadReports(t *testing.T) {
+	f := newFixture(t)
+	room := f.studio("整理")
+	pm := f.pm(room.ID)
+	finished := f.started(room.ID, pm.ID, "整理 TODO")
+	f.started(room.ID, pm.ID, "盤點")
+	report := `{"conclusion":"好了","summary":"整理完"}`
+	if _, err := f.repo.ReportTask(f.ctx, finished.Task.ID, studio.Event{StudioID: room.ID, SessionID: pm.ID, Kind: studio.EventReport, Summary: "好了", ReportJSON: &report, Notify: true, CreatedAt: f.now}, f.now); err != nil {
+		t.Fatal(err)
+	}
+	f.message(studio.Message{StudioID: room.ID, Role: studio.MessagePM, Body: "交回報了", TaskIDs: []int64{finished.Task.ID}})
+	path := fmt.Sprintf("/api/studio-tasks/%d", finished.Task.ID)
+	read := func() (listed float64, tasks, card, detail bool) {
+		_, studios := f.request(http.MethodGet, "/api/studios", "")
+		_, taskList := f.request(http.MethodGet, fmt.Sprintf("/api/studios/%d/tasks", room.ID), "")
+		_, messages := f.request(http.MethodGet, fmt.Sprintf("/api/studios/%d/messages", room.ID), "")
+		_, one := f.request(http.MethodGet, path, "")
+		listed, _ = objects(studios["studios"])[0]["unread"].(float64)
+		for _, task := range objects(taskList["tasks"]) {
+			if task["id"] == float64(finished.Task.ID) {
+				tasks, _ = task["unread"].(bool)
+			} else if task["unread"] != false {
+				t.Errorf("another task is unread: %v", task)
+			}
+		}
+		card, _ = objects(objects(messages["messages"])[0]["cards"])[0]["unread"].(bool)
+		detail, _ = one["task"].(map[string]any)["unread"].(bool)
+		return listed, tasks, card, detail
+	}
+
+	listedBefore, tasksBefore, cardBefore, detailBefore := read()
+	listedTwice, _, _, _ := read()
+	firstStatus, first := f.request(http.MethodPost, path+"/read", "")
+	_, second := f.request(http.MethodPost, path+"/read", "")
+	missingStatus, _ := f.request(http.MethodPost, "/api/studio-tasks/999/read", "")
+	listedAfter, tasksAfter, cardAfter, detailAfter := read()
+
+	if listedBefore != 1 || listedTwice != 1 || !tasksBefore || !cardBefore || !detailBefore {
+		t.Errorf("before: list %v (again %v), tasks %v, card %v, task %v", listedBefore, listedTwice, tasksBefore, cardBefore, detailBefore)
+	}
+	if firstStatus != http.StatusOK || first["changed"] != true || second["changed"] != false || second["ok"] != true || missingStatus != http.StatusNotFound {
+		t.Errorf("marking: %d %v, again %v, missing %d", firstStatus, first, second, missingStatus)
+	}
+	if listedAfter != 0 || tasksAfter || cardAfter || detailAfter {
+		t.Errorf("after: list %v, tasks %v, card %v, task %v", listedAfter, tasksAfter, cardAfter, detailAfter)
 	}
 }

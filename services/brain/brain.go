@@ -153,6 +153,9 @@ type Brain struct {
 	reminders      []string
 	// owner is the running turn of the main conversation that an owner message with an id started.
 	owner ownerTurn
+	// studioUnsent holds the studio notices the coordinator answered whose message was not sent or recorded, by event id.
+	studioUnsentMutex sync.Mutex
+	studioUnsent      map[int64]*unsentNotice
 }
 
 type slotKey struct {
@@ -606,6 +609,13 @@ func (brain *Brain) summarize(ctx context.Context, active *slot, chatID string, 
 // silentTurn prompts the session with text for a turn nobody sees: the caller must hold the turn lock of active.
 // The streamed text is returned, not delivered, and a reply the turn queued with send_message is discarded.
 func (brain *Brain) silentTurn(ctx context.Context, active *slot, chatID string, threadID *string, text string) (string, error) {
+	streamed, _, _, err := brain.quietTurn(ctx, active, chatID, threadID, text)
+	return streamed, err
+}
+
+// quietTurn runs a turn as silentTurn does and also returns the reply the turn queued with send_message for the
+// conversation; the bool is false when it queued none.
+func (brain *Brain) quietTurn(ctx context.Context, active *slot, chatID string, threadID *string, text string) (string, relay.Reply, bool, error) {
 	active.mutex.Lock()
 	active.streamed, active.isStreaming = nil, true
 	active.mutex.Unlock()
@@ -616,8 +626,8 @@ func (brain *Brain) silentTurn(ctx context.Context, active *slot, chatID string,
 	streamed := strings.TrimSpace(strings.Join(active.streamed, ""))
 	active.streamed, active.isStreaming = nil, false
 	active.mutex.Unlock()
-	brain.options.Replies.Pop(chatID, threadID)
-	return streamed, err
+	reply, queued := brain.options.Replies.Pop(chatID, threadID)
+	return streamed, reply, queued, err
 }
 
 // resolvedReply is what a turn delivers.

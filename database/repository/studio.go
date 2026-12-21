@@ -571,6 +571,31 @@ func (repository *StudioRepository) QuestionDelivered(ctx context.Context, taskI
 	return events[0].DeliveredAt, nil
 }
 
+// Unread implements studio.Repository.
+func (repository *StudioRepository) Unread(ctx context.Context) ([]studio.Unread, error) {
+	var rows []struct {
+		StudioID int64
+		TaskID   int64
+	}
+	if err := repository.db.WithContext(ctx).Raw(`SELECT studio_id, task_id FROM studio_events WHERE kind = 'report' AND read_at IS NULL AND task_id IS NOT NULL ORDER BY id`).Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("list the unread studio reports: %w", err)
+	}
+	unread := make([]studio.Unread, 0, len(rows))
+	for _, row := range rows {
+		unread = append(unread, studio.Unread{StudioID: row.StudioID, TaskID: row.TaskID})
+	}
+	return unread, nil
+}
+
+// MarkRead implements studio.Repository.
+func (repository *StudioRepository) MarkRead(ctx context.Context, taskID int64, now time.Time) (bool, error) {
+	result := repository.db.WithContext(ctx).Exec(`UPDATE studio_events SET read_at = ? WHERE task_id = ? AND kind = 'report' AND read_at IS NULL`, stamp(now), taskID)
+	if result.Error != nil {
+		return false, fmt.Errorf("mark the report of studio task %d read: %w", taskID, result.Error)
+	}
+	return result.RowsAffected > 0, nil
+}
+
 // MarkDelivered implements studio.Repository.
 func (repository *StudioRepository) MarkDelivered(ctx context.Context, eventID int64, now time.Time) (bool, error) {
 	result := repository.db.WithContext(ctx).Exec(`UPDATE studio_events SET delivered_at = ? WHERE id = ? AND notify = 1 AND delivered_at IS NULL`, stamp(now), eventID)

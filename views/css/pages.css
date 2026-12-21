@@ -3878,6 +3878,9 @@ button[data-tip-align="start"]:hover::after, button[data-tip-align="start"]:focu
 .studio-item-name { font-weight: 500; overflow-wrap: anywhere; }
 .studio-item-meta { font-size: var(--font-small); color: var(--muted); }
 .studio-item-initial { display: none; }
+.studio-unread { flex: none; width: 8px; height: 8px; border-radius: 999px; background: var(--unread); }
+.studios-list[data-collapsed="true"] .studio-unread { position: absolute; top: 4px; left: 4px; width: 10px; height: 10px; border: 2px solid var(--surface); }
+button.studio-fold .studio-unread { margin-left: 2px; }
 .studio-badge { flex: none; min-width: 20px; height: 20px; padding: 0 6px; box-sizing: border-box; border-radius: var(--radius-pill); background: var(--accent); color: #FFFFFF; font-size: var(--font-small); font-weight: 600; display: inline-flex; align-items: center; justify-content: center; }
 .studios-list[data-collapsed="true"] .studio-item { width: 44px; height: 44px; padding: 0; justify-content: center; background: var(--divider); }
 .studios-list[data-collapsed="true"] .studio-item[aria-current="true"] { background: var(--selected); box-shadow: inset 0 0 0 1px var(--accent); }

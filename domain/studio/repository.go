@@ -167,6 +167,10 @@ type Repository interface {
 	// Prune deletes log lines written before logsBefore, and events, PM lines, ended tasks and ended sessions older than
 	// before, in one write.
 	Prune(ctx context.Context, logsBefore, before time.Time) (Pruned, error)
+	// Unread lists the reports the owner has not opened, oldest first, with the task and studio of each.
+	Unread(ctx context.Context) ([]Unread, error)
+	// MarkRead marks the report of a task as opened at now; false when it was opened already or the task has none.
+	MarkRead(ctx context.Context, taskID int64, now time.Time) (bool, error)
 	// Undelivered are the events to tell the coordinator of that were not delivered, oldest first.
 	Undelivered(ctx context.Context) ([]Event, error)
 	// MarkDelivered sets the delivery time of a notice that has none; false when there is nothing to change.
@@ -174,4 +178,10 @@ type Repository interface {
 	// QuestionDelivered is when the coordinator was told of the question of the task asked at askedAt; nil when it
 	// was not told of it.
 	QuestionDelivered(ctx context.Context, taskID int64, askedAt time.Time) (*time.Time, error)
+}
+
+// Unread is a report the owner has not opened: the task it finished and the studio of the task.
+type Unread struct {
+	StudioID int64
+	TaskID   int64
 }

@@ -3,6 +3,7 @@ package command
 
 import (
 	"context"
+	"time"
 
 	"telebrain/domain/studio"
 )
@@ -115,6 +116,15 @@ func (manage *ManageStudios) Rename(ctx context.Context, taskID int64, title str
 // ResumeTask resumes a task a restart interrupted and returns it as it is now.
 func (manage *ManageStudios) ResumeTask(ctx context.Context, taskID int64) (studio.Task, error) {
 	return manage.operator.ResumeTask(ctx, taskID)
+}
+
+// MarkRead marks the report of a task as opened and reports whether that changed anything; studio.ErrNotFound for no
+// task.
+func (manage *ManageStudios) MarkRead(ctx context.Context, taskID int64) (bool, error) {
+	if _, err := manage.repo.Task(ctx, taskID); err != nil {
+		return false, err
+	}
+	return manage.repo.MarkRead(ctx, taskID, time.Now())
 }
 
 // Stop stops a task; false when it had ended.

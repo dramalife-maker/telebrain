@@ -1,17 +1,17 @@
 ## 1. 通知送到主場
 
-- [ ] 1.1 `drainStudios` 取通知回合的回覆（`send_message` 優先，其次串流文字）並用 `Messenger.Send` 送到主場，成功後才 `Mark`；沒說話時送固定一行。`silentTurn` 的其他呼叫者行為不變。驗證：brain 測試用假 Messenger，涵蓋 Requirement「Studio notices reach the owner」的五個 Scenario，另驗證回合失敗時不送也不 Mark、通知回合仍不能 `studio_send`。
-- [ ] 1.2 送失敗的文字留在記憶體，下次交付以純文字重送，不重跑回合，後面的通知排在它後面。驗證：假 Messenger 注入一次錯誤，斷言模型回合數 1、訊息 1 則、Mark 在成功之後。
-- [ ] 1.4 轉交通知的安靜規則：PM 只開任務或轉話且沒說話、沒出錯時一律不送；PM 有說話時提示詞要求沒有要問擁有者就回 `NOTHING_TO_TELL`，回它或空白就不送；出錯照常送。不送的通知回合成功後就 `Mark`。驗證：四個對應 Scenario 的 brain 測試與 `NoticePrompt` 測試。
-- [ ] 1.3 通知提示詞說明：這個回合寫的文字會直接送到主場給擁有者。驗證：`NoticePrompt` 各種類的測試。
+- [x] 1.1 `drainStudios` 取通知回合的回覆（`send_message` 優先，其次串流文字）並用 `Messenger.Send` 送到主場，成功後才 `Mark`；沒說話時送固定一行。`silentTurn` 的其他呼叫者行為不變。驗證：brain 測試用假 Messenger，涵蓋 Requirement「Studio notices reach the owner」的五個 Scenario，另驗證回合失敗時不送也不 Mark、通知回合仍不能 `studio_send`。
+- [x] 1.2 送失敗的文字留在記憶體，下次交付以純文字重送，不重跑回合，後面的通知排在它後面。驗證：假 Messenger 注入一次錯誤，斷言模型回合數 1、訊息 1 則、Mark 在成功之後。
+- [x] 1.4 轉交通知的安靜規則：PM 只開任務或轉話且沒說話、沒出錯時一律不送；PM 有說話時提示詞要求沒有要問擁有者就回 `NOTHING_TO_TELL`，回它或空白就不送；出錯照常送。不送的通知回合成功後就 `Mark`。驗證：四個對應 Scenario 的 brain 測試與 `NoticePrompt` 測試。
+- [x] 1.3 通知提示詞說明：這個回合寫的文字會直接送到主場給擁有者。驗證：`NoticePrompt` 各種類的測試。
 
 ## 2. 完成未看
 
-- [ ] 2.1 repository：查未讀（report 事件 `read_at IS NULL`）的任務與工作室計數，和標為已讀（只改 `read_at IS NULL` 的列，回傳是否有改）。不加 migration；計數以一次查詢取回所有工作室。驗證：暫存資料庫測試，含重複標記時間不變。
-- [ ] 2.2 API：工作室加 `unread`（數字）、任務與卡片加 `unread`（布林）；`POST /api/studio-tasks/{id}/read` 標已讀，有改才發 `studios` 事件；不存在的任務 404。驗證：controller 測試，含 GET 不改已讀狀態。
-- [ ] 2.3 控制台：清單、任務面板、收合的「已完成」群組、對話卡片的藍色圓點；清單不顯示件數文字，只放進 aria-label；任務頁顯示結果且分頁可見時標已讀，分頁由隱藏變可見時也要標。驗證：test-views 涵蓋三個 Scenario、開著任務頁時回報才到、清單收合。
+- [x] 2.1 repository：查未讀（report 事件 `read_at IS NULL`）的任務與工作室計數，和標為已讀（只改 `read_at IS NULL` 的列，回傳是否有改）。不加 migration；計數以一次查詢取回所有工作室。驗證：暫存資料庫測試，含重複標記時間不變。
+- [x] 2.2 API：工作室加 `unread`（數字）、任務與卡片加 `unread`（布林）；`POST /api/studio-tasks/{id}/read` 標已讀，有改才發 `studios` 事件；不存在的任務 404。驗證：controller 測試，含 GET 不改已讀狀態。
+- [x] 2.3 控制台：清單、任務面板、收合的「已完成」群組、對話卡片的藍色圓點；清單不顯示件數文字，只放進 aria-label；任務頁顯示結果且分頁可見時標已讀，分頁由隱藏變可見時也要標。驗證：test-views 涵蓋三個 Scenario、開著任務頁時回報才到、清單收合。
 
 ## 3. 收尾
 
-- [ ] 3.1 更新 `docs/subsystems/studios.md` 與 `CHANGELOG.md` 的 Unreleased。驗證：`make test`、`make linter`、`Test_Studio` 契約測試通過。
+- [x] 3.1 更新 `docs/subsystems/studios.md` 與 `CHANGELOG.md` 的 Unreleased。驗證：`make test`、`make linter`、`Test_Studio` 契約測試通過。
 - [ ] 3.2 擁有者實測：任務完成後主場收到協調者訊息，控制台看到未讀圓點，打開後消失。

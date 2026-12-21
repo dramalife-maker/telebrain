@@ -56,6 +56,7 @@ type Studio struct {
 	PMWaiting    int     `json:"pm_waiting"`
 	RunningTasks int     `json:"running_tasks"`
 	NeedsYou     int     `json:"needs_you"`
+	Unread       int     `json:"unread"`
 	CreatedAt    string  `json:"created_at"`
 }
 
@@ -79,6 +80,8 @@ type Card struct {
 	Summary  string          `json:"summary"`
 	Question string          `json:"question"`
 	Options  []studio.Option `json:"options"`
+	// Unread is true while the report of the task has not been opened.
+	Unread bool `json:"unread"`
 }
 
 // Message is a line of the PM conversation; Role is owner, pm, system or coordinator. HomeMessage is the id (H-<n>) of
@@ -126,6 +129,8 @@ type Task struct {
 	Question string          `json:"question"`
 	Options  []studio.Option `json:"options"`
 	Answer   *int            `json:"answer"`
+	// Unread is true while the report of the task has not been opened.
+	Unread bool `json:"unread"`
 	// Source is the coordinator handover (#<n>) the task was opened for, null for a task of the studio's own conversation.
 	Source    *int64  `json:"handover"`
 	CreatedAt string  `json:"created_at"`
@@ -475,6 +480,25 @@ func (controller *Controller) ResumeTask(req *handler.EmptyRequest) (TaskWriteRe
 	return TaskWriteResponse{OK: true, Task: newTask(query.TaskView{Task: task})}, nil
 }
 
+// ReadResponse answers POST /api/studio-tasks/{id}/read; Changed is false when the report was read already.
+type ReadResponse struct {
+	OK      bool `json:"ok"`
+	Changed bool `json:"changed"`
+}
+
+// MarkRead marks the report of a task as opened.
+func (controller *Controller) MarkRead(req *handler.EmptyRequest) (ReadResponse, error) {
+	id, err := idParameter(req.Ctx, "id")
+	if err != nil {
+		return ReadResponse{}, err
+	}
+	changed, err := controller.manage.MarkRead(req.Ctx.Context(), id)
+	if err != nil {
+		return ReadResponse{}, describe(err, "標為已讀失敗")
+	}
+	return ReadResponse{OK: true, Changed: changed}, nil
+}
+
 // Stop stops a task with its worker and sub-workers.
 func (controller *Controller) Stop(req *handler.EmptyRequest) (StopResponse, error) {
 	id, err := idParameter(req.Ctx, "id")
@@ -569,7 +593,7 @@ func newStudio(summary query.Summary) Studio {
 	return Studio{
 		ID: summary.ID, Name: summary.Name, Purpose: summary.Purpose, ProviderID: summary.ProviderID, ProjectIDs: nonNilIDs(summary.ProjectIDs),
 		PMModel: summary.WindowModel, PMEffort: summary.WindowEffort, Status: string(summary.Status), State: string(summary.State), PMStatus: string(summary.PMStatus), PMWaiting: summary.PMWaiting,
-		RunningTasks: summary.RunningTasks, NeedsYou: summary.NeedsYou, CreatedAt: rfc3339(summary.CreatedAt),
+		RunningTasks: summary.RunningTasks, NeedsYou: summary.NeedsYou, Unread: summary.Unread, CreatedAt: rfc3339(summary.CreatedAt),
 	}
 }
 
@@ -585,7 +609,7 @@ func newMessage(view query.MessageView) Message {
 	for _, card := range view.Cards {
 		message.Cards = append(message.Cards, Card{
 			TaskID: card.TaskID, Deleted: card.Deleted, Title: card.Title, Status: string(card.Status), Summary: card.Summary,
-			Question: card.Question, Options: nonNil(card.Options),
+			Question: card.Question, Options: nonNil(card.Options), Unread: card.Unread,
 		})
 	}
 	return message
@@ -596,7 +620,7 @@ func newTask(view query.TaskView) Task {
 		ID: view.ID, StudioID: view.StudioID, Title: view.Title, Task: view.TaskText, Model: view.Model, Effort: view.Effort,
 		Status: string(view.Status), Summary: view.Summary, Steps: nonNil(view.Steps), Question: view.Question,
 		Options: nonNil(view.Options), CreatedAt: rfc3339(view.CreatedAt), StartedAt: optionalTime(view.StartedAt),
-		EndedAt: optionalTime(view.EndedAt),
+		EndedAt: optionalTime(view.EndedAt), Unread: view.Unread,
 	}
 	if view.FromCoordinator() {
 		task.Source = view.SourceMessageID

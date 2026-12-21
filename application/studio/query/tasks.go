@@ -8,10 +8,12 @@ import (
 	"telebrain/domain/studio"
 )
 
-// TaskView is a task with the summary of its newest event, "" when it has none.
+// TaskView is a task with the summary of its newest event, "" when it has none, and whether its report is unread.
 type TaskView struct {
 	studio.Task
 	Summary string
+	// Unread is true while the report of the task has not been opened.
+	Unread bool
 }
 
 // ListTasks lists the tasks of a studio.
@@ -47,11 +49,16 @@ func viewOf(ctx context.Context, repo studio.Repository, task studio.Task) (Task
 	if err != nil {
 		return TaskView{}, fmt.Errorf("list the events of studio task %d: %w", task.ID, err)
 	}
-	view := TaskView{Task: task}
+	view := TaskView{Task: task, Unread: unreadReport(events)}
 	if len(events) > 0 {
 		view.Summary = events[len(events)-1].Summary
 	}
 	return view, nil
+}
+
+// unreadReport tells whether events hold a report that has not been opened.
+func unreadReport(events []studio.Event) bool {
+	return slices.ContainsFunc(events, func(event studio.Event) bool { return event.Kind == studio.EventReport && event.ReadAt == nil })
 }
 
 // Result is the report of a task; Report is nil when the stored text cannot be read.
@@ -88,7 +95,7 @@ func (query *GetTask) Handle(ctx context.Context, id int64) (TaskDetail, error) 
 	if err != nil {
 		return TaskDetail{}, fmt.Errorf("list the events of studio task %d: %w", id, err)
 	}
-	detail := TaskDetail{TaskView: TaskView{Task: task}, Events: events}
+	detail := TaskDetail{TaskView: TaskView{Task: task, Unread: unreadReport(events)}, Events: events}
 	if len(events) > 0 {
 		detail.Summary = events[len(events)-1].Summary
 	}
@@ -140,6 +147,7 @@ type Card struct {
 	Summary  string
 	Question string
 	Options  []studio.Option
+	Unread   bool
 }
 
 // MessageView is a line of the PM conversation with the cards of its tasks.
@@ -174,7 +182,7 @@ func (query *ListMessages) Handle(ctx context.Context, studioID, beforeID int64)
 	for _, task := range tasks {
 		byID[task.ID] = task
 	}
-	summaries := map[int64]string{}
+	summaries, unread := map[int64]string{}, map[int64]bool{}
 	views := make([]MessageView, 0, len(messages))
 	for _, message := range messages {
 		view := MessageView{Message: message}
@@ -191,11 +199,11 @@ func (query *ListMessages) Handle(ctx context.Context, studioID, beforeID int64)
 					return nil, err
 				}
 				summary = taskView.Summary
-				summaries[id] = summary
+				summaries[id], unread[id] = summary, taskView.Unread
 			}
 			view.Cards = append(view.Cards, Card{
 				TaskID: id, Title: task.Title, Status: task.Status, Summary: summary,
-				Question: task.Question, Options: task.Options,
+				Question: task.Question, Options: task.Options, Unread: unread[id],
 			})
 		}
 		views = append(views, view)
