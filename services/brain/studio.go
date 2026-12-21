@@ -65,10 +65,12 @@ func (brain *Brain) DeliverStudio(ctx context.Context) {
 }
 
 // unsentNotice is the message of a studio notice the coordinator answered. It is kept until the message is sent and the
-// notice recorded, so a notice is never given to the coordinator twice; sent is true once only the record is missing.
+// notice recorded, so a notice is never given to the coordinator twice; sent is true once only the record is missing,
+// and then sentAt is the time the message was sent, which is the time to record.
 type unsentNotice struct {
-	text string
-	sent bool
+	text   string
+	sent   bool
+	sentAt time.Time
 }
 
 func (brain *Brain) unsent(eventID int64) (*unsentNotice, bool) {
@@ -157,20 +159,20 @@ func (brain *Brain) drainStudios(ctx context.Context, active *slot, chatID strin
 			text, format, tell := noticeMessage(notice, streamed, reply, queued)
 			switch {
 			case !tell:
-				kept = &unsentNotice{sent: true}
+				kept = &unsentNotice{sent: true, sentAt: brain.options.Now()}
 			case !brain.sendNotice(ctx, chatID, threadID, text, format):
 				brain.keepUnsent(notice.Event.ID, &unsentNotice{text: text})
 				return
 			default:
-				kept = &unsentNotice{text: text, sent: true}
+				kept = &unsentNotice{text: text, sent: true, sentAt: brain.options.Now()}
 			}
 		} else if !kept.sent {
 			if !brain.sendNotice(ctx, chatID, threadID, kept.text, chat.FormatPlain) {
 				return
 			}
-			kept.sent = true
+			kept.sent, kept.sentAt = true, brain.options.Now()
 		}
-		if _, err := notices.Marker.Mark(ctx, notice.Event.ID, time.Now()); err != nil {
+		if _, err := notices.Marker.Mark(ctx, notice.Event.ID, kept.sentAt); err != nil {
 			slog.WarnContext(ctx, "could not record a studio notice as delivered", "event", notice.Event.ID, "error", err)
 			brain.keepUnsent(notice.Event.ID, kept)
 			return

@@ -71,6 +71,13 @@ func (repo *PublishingRepository) MarkRead(ctx context.Context, taskID int64, no
 	return changed, err
 }
 
+// MarkStudioRead implements studio.Repository.
+func (repo *PublishingRepository) MarkStudioRead(ctx context.Context, studioID int64, now time.Time) (bool, error) {
+	changed, err := repo.Repository.MarkStudioRead(ctx, studioID, now)
+	repo.after(err, changed)
+	return changed, err
+}
+
 // OpenSession implements studio.Repository.
 func (repo *PublishingRepository) OpenSession(ctx context.Context, session studio.NewSession, now time.Time) (studio.Session, error) {
 	result, err := repo.Repository.OpenSession(ctx, session, now)

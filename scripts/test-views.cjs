@@ -151,6 +151,12 @@ function studiosServer({ studios = [], messages = {}, tasks = [], details = {}, 
           return answer({ messages: all.filter(message => message.id < before).slice(-50).map(shown) });
         }
         if (action === 'messages' && method === 'POST') return answer({ ok: true, message: shown(addMessage(id, 'owner', body.body)) });
+        if (action === 'read' && method === 'POST') {
+          const changed = state.tasks.some(task => task.studio_id === id && task.unread);
+          state.tasks = state.tasks.map(task => task.studio_id === id ? { ...task, unread: false } : task);
+          state.studios = state.studios.map(entry => entry.id === id ? { ...entry, unread: 0 } : entry);
+          return answer({ ok: true, changed });
+        }
         if (action === 'restart-pm') return answer({ ok: true, stopped: true });
         if (action === 'pause' || action === 'resume') {
           const changed = { ...row, status: action === 'pause' ? 'paused' : 'active' };
@@ -8610,6 +8616,71 @@ async function check(name, body) {
       await expectCall(() => server.calls.some(call => call[1] === '/api/studio-tasks/3/read'));
       await page.locator('#studios-items .studio-item').first().filter({ hasNot: page.locator('.studio-unread') }).waitFor();
       assert.deepEqual(await reads(), ['/api/studio-tasks/3/read']);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: studios / All tasks of one studio are marked read
+    // spectra-scenario: studios / Nothing to mark
+    await check('studios tool: 全部標為已讀 in the 更多 menu marks every unread task of the studio, closes the menu, keeps the dots when it fails, and is disabled without unread tasks', async () => {
+      const server = studiosServer({
+        studios: [studioRow(1, '整理', { unread: 3 }), studioRow(2, '研究', { unread: 1 })],
+        tasks: [
+          studioTask(1, '整理 TODO', 'done', { unread: true }), studioTask(2, '盤點設定頁', 'done', { unread: true }), studioTask(3, '寫 CHANGELOG', 'failed', { unread: true }),
+          studioTask(4, '研究任務', 'done', { studio_id: 2, unread: true }),
+        ],
+      });
+      const { context, page, errors } = await fixture(browser);
+      await server.routes(context);
+      await page.goto('http://telebrain.test/?view=studios&section=W-1');
+      await page.locator('#studios-items .studio-item').nth(1).waitFor();
+      const item = page.locator('#studio-mark-read');
+      const unreadDots = () => page.locator('#studios-items .studio-unread').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')));
+      const reads = () => server.calls.filter(call => call[1].endsWith('/read')).map(call => call[1]);
+      const openMenu = async () => { await page.locator('#studio-menu-open').click(); await page.locator('#studio-menu').waitFor(); };
+      assert.deepEqual(await unreadDots(), ['3 件完成未看', '1 件完成未看']);
+
+      await openMenu();
+      assert.equal(await item.isDisabled(), false);
+      assert.equal(await item.locator('svg use').getAttribute('href'), '#i-check-all', 'the item has an icon');
+      assert.deepEqual(await page.locator('#studio-menu [role="menuitem"]').allInnerTexts(), ['暫停工作室', '全部標為已讀']);
+      await page.screenshot({ path: path.join(output, 'studios-markread-menu-1440.png') });
+
+      server.refuse['POST /api/studios/:id/read'] = '伺服器忙';
+      await item.click();
+      assert.equal(await page.locator('#studio-menu').isHidden(), true, 'the menu closes');
+      await page.locator('#studio-compose-error').filter({ hasText: '全部標為已讀失敗：伺服器忙' }).waitFor();
+      assert.deepEqual(await unreadDots(), ['3 件完成未看', '1 件完成未看'], 'a failure keeps the dots');
+
+      delete server.refuse['POST /api/studios/:id/read'];
+      await openMenu();
+      await item.click();
+      assert.equal(await page.locator('#studio-menu').isHidden(), true);
+      await page.locator('#studios-items .studio-unread').first().waitFor({ state: 'attached' });
+      await page.waitForFunction(() => document.querySelectorAll('#studios-items .studio-unread').length === 1);
+      assert.deepEqual(await unreadDots(), ['1 件完成未看'], 'only the other studio keeps its dot');
+      assert.equal(await page.locator('#studio-compose-error').isHidden(), true, 'the error goes away once it works');
+      assert.deepEqual(server.tasks.map(task => [task.id, task.unread]), [[1, false], [2, false], [3, false], [4, true]]);
+      assert.deepEqual(reads(), ['/api/studios/1/read', '/api/studios/1/read']);
+      await page.reload();
+      await page.locator('#studios-items .studio-item').nth(1).waitFor();
+      assert.deepEqual(await unreadDots(), ['1 件完成未看'], 'the marks survive a reload');
+
+      await openMenu();
+      assert.equal(await item.isDisabled(), true, 'disabled with nothing unread');
+      await page.screenshot({ path: path.join(output, 'studios-markread-menu-disabled-1440.png') });
+      await page.keyboard.press('Escape');
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      await settleLayout(page);
+      await openMenu();
+      assert.equal(await item.isDisabled(), true);
+      await page.screenshot({ path: path.join(output, 'studios-markread-menu-disabled-390.png') });
+      await page.keyboard.press('Escape');
+      await page.locator('#studios-items .studio-item', { hasText: '研究' }).click();
+      await openMenu();
+      assert.equal(await item.isDisabled(), false);
+      await page.screenshot({ path: path.join(output, 'studios-markread-menu-390.png') });
       assert.deepEqual(errors, []);
       await context.close();
     });

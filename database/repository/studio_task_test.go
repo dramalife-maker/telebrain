@@ -363,6 +363,54 @@ func Test_StudioRepository_UnreadReports(t *testing.T) {
 	}
 }
 
+// Feature: 全部標為已讀
+//
+//	Scenario: 一次標掉一個工作室所有沒讀過的回報，不動別的工作室；沒有可標的時回 false，時間不變
+//	  Given 工作室一有兩件、工作室二有一件交了回報的任務
+//	  When 標工作室一，再標一次，標沒有未讀的工作室與不存在的編號
+//	  Then 第一次回 true、工作室一沒有未讀、工作室二仍有一件；再標與其餘回 false；read_at 是第一次標的時間
+//
+// spectra-scenario: studios / All tasks of one studio are marked read
+func Test_StudioRepository_MarkStudioRead(t *testing.T) {
+	ctx, repository := newStudioRepository(t)
+	var finished []studio.Started
+	row := repository.mustStudio(ctx, t, "一")
+	opened := repository.mustOpen(ctx, t, pm(row.ID))
+	report := `{"conclusion":"好了"}`
+	for _, text := range []string{"甲", "乙"} {
+		repository.mustTask(ctx, t, row.ID, opened.ID, text)
+		started := repository.mustStart(ctx, t, row.ID)
+		if _, err := repository.ReportTask(ctx, started.Task.ID, studio.Event{StudioID: row.ID, SessionID: opened.ID, Kind: studio.EventReport, Summary: "好了", ReportJSON: &report, CreatedAt: studioNow}, studioNow); err != nil {
+			t.Fatal(err)
+		}
+		finished = append(finished, started)
+	}
+	otherOpened, other := repository.mustRunningTask(ctx, t, "二", "丙")
+	if _, err := repository.ReportTask(ctx, other.Task.ID, studio.Event{StudioID: other.Task.StudioID, SessionID: otherOpened.ID, Kind: studio.EventReport, Summary: "好了", ReportJSON: &report, CreatedAt: studioNow}, studioNow); err != nil {
+		t.Fatal(err)
+	}
+	first := studioNow.Add(time.Minute)
+
+	changed, err := repository.MarkStudioRead(ctx, row.ID, first)
+	again, againErr := repository.MarkStudioRead(ctx, row.ID, first.Add(time.Hour))
+	empty, emptyErr := repository.MarkStudioRead(ctx, 999, first)
+	left, _ := repository.Unread(ctx)
+	events, _ := repository.TaskEvents(ctx, finished[1].Task.ID)
+
+	if !changed || err != nil || again || againErr != nil || empty || emptyErr != nil {
+		t.Errorf("marked %v %v, again %v %v, missing %v %v", changed, err, again, againErr, empty, emptyErr)
+	}
+	var read *time.Time
+	for _, event := range events {
+		if event.Kind == studio.EventReport {
+			read = event.ReadAt
+		}
+	}
+	if len(left) != 1 || left[0].TaskID != other.Task.ID || read == nil || !read.Equal(first) {
+		t.Errorf("left %+v, read at %v", left, read)
+	}
+}
+
 // Feature: 刪除任務
 //
 //	Scenario: 刪除任務連同 worker、子 worker、事件與輸出；session 還在跑就拒絕；排隊中的任務直接刪

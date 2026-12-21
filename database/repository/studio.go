@@ -596,6 +596,15 @@ func (repository *StudioRepository) MarkRead(ctx context.Context, taskID int64, 
 	return result.RowsAffected > 0, nil
 }
 
+// MarkStudioRead implements studio.Repository.
+func (repository *StudioRepository) MarkStudioRead(ctx context.Context, studioID int64, now time.Time) (bool, error) {
+	result := repository.db.WithContext(ctx).Exec(`UPDATE studio_events SET read_at = ? WHERE studio_id = ? AND kind = 'report' AND read_at IS NULL`, stamp(now), studioID)
+	if result.Error != nil {
+		return false, fmt.Errorf("mark the reports of studio %d read: %w", studioID, result.Error)
+	}
+	return result.RowsAffected > 0, nil
+}
+
 // MarkDelivered implements studio.Repository.
 func (repository *StudioRepository) MarkDelivered(ctx context.Context, eventID int64, now time.Time) (bool, error) {
 	result := repository.db.WithContext(ctx).Exec(`UPDATE studio_events SET delivered_at = ? WHERE id = ? AND notify = 1 AND delivered_at IS NULL`, stamp(now), eventID)

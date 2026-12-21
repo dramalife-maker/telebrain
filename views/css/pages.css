@@ -3985,6 +3985,8 @@ button.studio-fold[aria-expanded="true"] .icon { transform: rotate(90deg); }
 .studio-head-menu { position: relative; }
 .studio-head-menu .studio-task-menu { top: 40px; }
 .studio-task-menu button { display: flex; align-items: center; gap: 8px; }
+.studio-task-menu button:disabled { cursor: default; color: var(--subtle); }
+.studio-task-menu button:disabled:hover { background: transparent; }
 .studio-pill[data-status="paused"] { background: var(--dirty-bg); color: var(--dirty-text); }
 .studio-paused-note { margin-top: 4px; }
 .studio-task-heading { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; }

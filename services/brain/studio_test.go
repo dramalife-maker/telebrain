@@ -20,6 +20,10 @@ type studioNotices struct {
 	mutex   sync.Mutex
 	pending []studio.Notice
 	marked  []int64
+	// markedAt are the times given with the successful Marks, in the same order as marked.
+	markedAt []time.Time
+	// failMarks makes the next that many Marks fail.
+	failMarks int
 }
 
 func (notices *studioNotices) Pending(context.Context) ([]studio.Notice, error) {
@@ -28,13 +32,18 @@ func (notices *studioNotices) Pending(context.Context) ([]studio.Notice, error) 
 	return append([]studio.Notice(nil), notices.pending...), nil
 }
 
-func (notices *studioNotices) Mark(_ context.Context, id int64, _ time.Time) (bool, error) {
+func (notices *studioNotices) Mark(_ context.Context, id int64, at time.Time) (bool, error) {
 	notices.mutex.Lock()
 	defer notices.mutex.Unlock()
+	if notices.failMarks > 0 {
+		notices.failMarks--
+		return false, errors.New("mark failed")
+	}
 	for index, notice := range notices.pending {
 		if notice.Event.ID == id {
 			notices.pending = append(notices.pending[:index], notices.pending[index+1:]...)
 			notices.marked = append(notices.marked, id)
+			notices.markedAt = append(notices.markedAt, at)
 			return true, nil
 		}
 	}
@@ -466,5 +475,39 @@ func Test_DeliverStudio_QuietHandoverNotices(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Feature: 工作室通知送到主場
+//
+//	Scenario: 訊息送出後記錄送達失敗：不再重送訊息、不再跑協調者的回合，之後補記用的是送出的時間
+//	  Given 主對話已有 live session；一則通知，第一次記錄送達會失敗
+//	  When 通知大腦、時間往後走一段、再通知大腦
+//	  Then 主場只有 1 則訊息、協調者只有 1 個回合；第一次沒有標為已送達、第二次標了，時間是第一次送出的時間
+//
+// spectra-scenario: studios / Recording the delivery fails
+func Test_DeliverStudio_RecordingTheDeliveryIsRetriedWithTheTimeItWasSent(t *testing.T) {
+	fixture, notices := studioFixture(t)
+	if err := fixture.brain.Handle(t.Context(), message("hi")); err != nil {
+		t.Fatal(err)
+	}
+	turns := 0
+	noticeReplies(fixture, "stream", &turns)
+	notices.addForTask(41, 3, "整理", 7, "整理 TODO")
+	notices.failMarks = 1
+	before := len(fixture.messenger.operations())
+	sentAt := fixture.now
+
+	fixture.brain.DeliverStudio(t.Context())
+	firstMarked := len(notices.marked)
+	fixture.now = fixture.now.Add(3 * time.Hour)
+	fixture.brain.DeliverStudio(t.Context())
+
+	sent := fixture.messenger.operations()[before:]
+	if firstMarked != 0 || len(notices.marked) != 1 || len(notices.markedAt) != 1 || !notices.markedAt[0].Equal(sentAt) {
+		t.Errorf("marked %d then %v at %v, sent at %v", firstMarked, notices.marked, notices.markedAt, sentAt)
+	}
+	if len(sent) != 1 || turns != 1 {
+		t.Errorf("operations %+v, turns %d", sent, turns)
 	}
 }

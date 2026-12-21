@@ -480,10 +480,23 @@ func (controller *Controller) ResumeTask(req *handler.EmptyRequest) (TaskWriteRe
 	return TaskWriteResponse{OK: true, Task: newTask(query.TaskView{Task: task})}, nil
 }
 
-// ReadResponse answers POST /api/studio-tasks/{id}/read; Changed is false when the report was read already.
+// ReadResponse answers POST /api/studio-tasks/{id}/read and /api/studios/{id}/read; Changed is false when the report was read already.
 type ReadResponse struct {
 	OK      bool `json:"ok"`
 	Changed bool `json:"changed"`
+}
+
+// MarkAllRead marks every unread report of a studio as opened.
+func (controller *Controller) MarkAllRead(req *handler.EmptyRequest) (ReadResponse, error) {
+	id, err := idParameter(req.Ctx, "id")
+	if err != nil {
+		return ReadResponse{}, err
+	}
+	changed, err := controller.manage.MarkAllRead(req.Ctx.Context(), id)
+	if err != nil {
+		return ReadResponse{}, describe(err, "全部標為已讀失敗")
+	}
+	return ReadResponse{OK: true, Changed: changed}, nil
 }
 
 // MarkRead marks the report of a task as opened.

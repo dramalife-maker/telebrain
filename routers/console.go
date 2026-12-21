@@ -282,6 +282,7 @@ func (console *Console) Register(app *fiber.App) {
 			studios.Post("/:id/pause", handler.ResponseHandler(console.extras.Studios.Pause))
 			studios.Post("/:id/resume", handler.ResponseHandler(console.extras.Studios.Resume))
 			studios.Get("/:id/tasks", handler.ResponseHandler(console.extras.Studios.Tasks))
+			studios.Post("/:id/read", handler.ResponseHandler(console.extras.Studios.MarkAllRead))
 		}
 		studioTasks := api.Group("/studio-tasks", middleware.RequireRunning(console.runtime, studiosUnavailableMessage))
 		{

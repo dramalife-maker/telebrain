@@ -127,6 +127,15 @@ func (manage *ManageStudios) MarkRead(ctx context.Context, taskID int64) (bool, 
 	return manage.repo.MarkRead(ctx, taskID, time.Now())
 }
 
+// MarkAllRead marks every unread report of a studio as opened and reports whether that changed anything;
+// studio.ErrNotFound for no studio.
+func (manage *ManageStudios) MarkAllRead(ctx context.Context, studioID int64) (bool, error) {
+	if _, err := manage.repo.Studio(ctx, studioID); err != nil {
+		return false, err
+	}
+	return manage.repo.MarkStudioRead(ctx, studioID, time.Now())
+}
+
 // Stop stops a task; false when it had ended.
 func (manage *ManageStudios) Stop(ctx context.Context, taskID int64) (bool, error) {
 	return manage.operator.StopTask(ctx, taskID)

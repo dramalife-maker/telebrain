@@ -171,6 +171,8 @@ type Repository interface {
 	Unread(ctx context.Context) ([]Unread, error)
 	// MarkRead marks the report of a task as opened at now; false when it was opened already or the task has none.
 	MarkRead(ctx context.Context, taskID int64, now time.Time) (bool, error)
+	// MarkStudioRead marks every unread report of the studio as opened at now; false when there was none.
+	MarkStudioRead(ctx context.Context, studioID int64, now time.Time) (bool, error)
 	// Undelivered are the events to tell the coordinator of that were not delivered, oldest first.
 	Undelivered(ctx context.Context) ([]Event, error)
 	// MarkDelivered sets the delivery time of a notice that has none; false when there is nothing to change.

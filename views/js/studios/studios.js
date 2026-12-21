@@ -318,6 +318,7 @@ function renderStudioHead() {
   el('studio-paused-note').hidden = !paused;
   el('studio-pause-label').textContent = paused ? '繼續' : '暫停工作室';
   el('studio-pause').querySelector('use').setAttribute('href', paused ? '#i-play' : '#i-pause');
+  el('studio-mark-read').disabled = !(row.unread > 0);
 }
 
 // ── 暫停 ──
@@ -351,6 +352,22 @@ async function toggleStudioPause() {
   } catch (err) {
     showBanner('error', `${paused ? '繼續' : '暫停'}失敗：${err.message}`);
   }
+  el('studio-menu-open').focus();
+  await refreshStudios().catch(err => toolLoadFailure('studios', err));
+}
+
+// markAllStudioTasksRead 把目前工作室所有沒看過的完成回報標為已讀；失敗時圓點留著並顯示錯誤。
+async function markAllStudioTasksRead() {
+  const row = selectedStudioRow();
+  closeStudioMenu();
+  if (!row) return;
+  try {
+    await studioRequestJSON(`/api/studios/${row.id}/read`, { method: 'POST' });
+  } catch (err) {
+    setStudioFieldError('studio-compose-error', `全部標為已讀失敗：${err.message}`);
+    return;
+  }
+  setStudioFieldError('studio-compose-error', '');
   el('studio-menu-open').focus();
   await refreshStudios().catch(err => toolLoadFailure('studios', err));
 }
@@ -1275,6 +1292,7 @@ el('studio-edit').addEventListener('click', () => { const row = selectedStudioRo
 el('studio-need-pill').addEventListener('click', openFirstNeedsYouTask);
 el('studio-menu-open').addEventListener('click', toggleStudioMenu);
 el('studio-pause').addEventListener('click', toggleStudioPause);
+el('studio-mark-read').addEventListener('click', markAllStudioTasksRead);
 el('studio-menu').addEventListener('keydown', event => {
   if (event.key !== 'Escape') return;
   closeStudioMenu();

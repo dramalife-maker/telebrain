@@ -166,6 +166,7 @@ func newFixture(t *testing.T) *fixture {
 	api.Post("/studio-tasks/:id/stop", handler.ResponseHandler(controller.Stop))
 	api.Post("/studio-tasks/:id/resume", handler.ResponseHandler(controller.ResumeTask))
 	api.Post("/studio-tasks/:id/read", handler.ResponseHandler(controller.MarkRead))
+	api.Post("/studios/:id/read", handler.ResponseHandler(controller.MarkAllRead))
 	api.Get("/studio-tasks/:id/log", handler.ResponseHandler(controller.Log))
 	return &fixture{t: t, ctx: ctx, repo: repo, operator: operator, app: app, now: time.Date(2026, 12, 18, 10, 0, 0, 0, taipei.Location)}
 }
@@ -775,5 +776,54 @@ func Test_Controller_UnreadReports(t *testing.T) {
 	}
 	if listedAfter != 0 || tasksAfter || cardAfter || detailAfter {
 		t.Errorf("after: list %v, tasks %v, card %v, task %v", listedAfter, tasksAfter, cardAfter, detailAfter)
+	}
+}
+
+// Feature: 全部標為已讀
+//
+//	Scenario: 一次標掉一個工作室的未讀，不動別的工作室；重按回沒改；不存在的工作室 404
+//	  Given 工作室一有兩件、工作室二有一件交了回報的任務
+//	  When 標工作室一兩次，標不存在的工作室
+//	  Then 第一次 changed 為真、工作室一 unread 為 0、它的任務都已讀；第二次為假；工作室二仍是 1；不存在的 404
+//
+// spectra-scenario: studios / All tasks of one studio are marked read
+func Test_Controller_MarkAllRead(t *testing.T) {
+	f := newFixture(t)
+	report := `{"conclusion":"好了"}`
+	var rooms []studio.Studio
+	for index, name := range []string{"一", "二"} {
+		room := f.studio(name)
+		rooms = append(rooms, room)
+		pm := f.pm(room.ID)
+		for range 2 - index {
+			started := f.started(room.ID, pm.ID, "整理")
+			if _, err := f.repo.ReportTask(f.ctx, started.Task.ID, studio.Event{StudioID: room.ID, SessionID: pm.ID, Kind: studio.EventReport, Summary: "好了", ReportJSON: &report, CreatedAt: f.now}, f.now); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	counts := func() (float64, float64) {
+		_, studios := f.request(http.MethodGet, "/api/studios", "")
+		rows := objects(studios["studios"])
+		return rows[0]["unread"].(float64), rows[1]["unread"].(float64)
+	}
+	firstBefore, secondBefore := counts()
+
+	status, first := f.request(http.MethodPost, fmt.Sprintf("/api/studios/%d/read", rooms[0].ID), "")
+	_, again := f.request(http.MethodPost, fmt.Sprintf("/api/studios/%d/read", rooms[0].ID), "")
+	missing, _ := f.request(http.MethodPost, "/api/studios/999/read", "")
+	firstAfter, secondAfter := counts()
+	_, tasks := f.request(http.MethodGet, fmt.Sprintf("/api/studios/%d/tasks", rooms[0].ID), "")
+
+	if firstBefore != 2 || secondBefore != 1 || firstAfter != 0 || secondAfter != 1 {
+		t.Errorf("unread before %v/%v, after %v/%v", firstBefore, secondBefore, firstAfter, secondAfter)
+	}
+	if status != http.StatusOK || first["changed"] != true || again["changed"] != false || again["ok"] != true || missing != http.StatusNotFound {
+		t.Errorf("marking: %d %v, again %v, missing %d", status, first, again, missing)
+	}
+	for _, task := range objects(tasks["tasks"]) {
+		if task["unread"] != false {
+			t.Errorf("a task of the studio is still unread: %v", task)
+		}
 	}
 }
