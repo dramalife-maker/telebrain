@@ -45,6 +45,23 @@ const STUDIO_TASK_GROUPS = [
 const STUDIO_STEP_MARKS = { done: '✓', doing: '✱', todo: '○' };
 const STUDIO_STEP_NAMES = { done: '完成', doing: '進行中', todo: '還沒做' };
 
+// showStudioResult 在工作室頁自己的訊息列顯示動作的結果：失敗是 alert，成功是 status；訊息留到關掉、做下一個動作或換工作室。
+function showStudioResult(kind, text) {
+  const box = el('studio-result');
+  const line = el('studio-result-text');
+  box.dataset.kind = kind;
+  line.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+  line.textContent = text;
+  box.hidden = false;
+}
+
+function clearStudioResult() {
+  const box = el('studio-result');
+  if (!box || box.hidden) return;
+  box.hidden = true;
+  el('studio-result-text').textContent = '';
+}
+
 function studioRef(id) {
   return formatEntityRef('studio', id);
 }
@@ -123,6 +140,7 @@ function refreshVisibleStudios() {
 }
 
 function resetStudioView() {
+  clearStudioResult();
   studioMessages = [];
   studioMessagesStudio = null;
   studioHasOlder = false;
@@ -170,6 +188,7 @@ async function loadOlderStudioMessages() {
   if (id == null || !studioMessages.length) return;
   const button = el('studio-older');
   button.disabled = true;
+  clearStudioResult();
   try {
     const body = await studioRequestJSON(`/api/studios/${id}/messages?before=${studioMessages[0].id}`);
     if (id !== selectedStudioId) return;
@@ -181,7 +200,7 @@ async function loadOlderStudioMessages() {
     renderStudioMessages();
     box.scrollTop += box.scrollHeight - before;
   } catch (err) {
-    showBanner('error', `讀取較早的訊息失敗：${err.message}`);
+    showStudioResult('error', `讀取較早的訊息失敗：${err.message}`);
   } finally {
     button.disabled = false;
   }
@@ -343,14 +362,15 @@ async function toggleStudioPause() {
   const row = selectedStudioRow();
   closeStudioMenu();
   if (!row) return;
+  clearStudioResult();
   const paused = row.status === 'paused';
   try {
     const body = await studioRequestJSON(`/api/studios/${row.id}/${paused ? 'resume' : 'pause'}`, { method: 'POST' });
     if (body.studio) Object.assign(row, body.studio);
     renderStudioHead();
-    showBanner('info', paused ? '工作室繼續了，排著的訊息和任務會接著做。' : '工作室已暫停，正在跑的 worker 會做完手上這一輪。');
+    showStudioResult('info', paused ? '工作室繼續了，排著的訊息和任務會接著做。' : '工作室已暫停，正在跑的 worker 會做完手上這一輪。');
   } catch (err) {
-    showBanner('error', `${paused ? '繼續' : '暫停'}失敗：${err.message}`);
+    showStudioResult('error', `${paused ? '繼續' : '暫停'}失敗：${err.message}`);
   }
   el('studio-menu-open').focus();
   await refreshStudios().catch(err => toolLoadFailure('studios', err));
@@ -361,13 +381,14 @@ async function markAllStudioTasksRead() {
   const row = selectedStudioRow();
   closeStudioMenu();
   if (!row) return;
+  clearStudioResult();
   try {
     await studioRequestJSON(`/api/studios/${row.id}/read`, { method: 'POST' });
   } catch (err) {
-    setStudioFieldError('studio-compose-error', `全部標為已讀失敗：${err.message}`);
+    showStudioResult('error', `全部標為已讀失敗：${err.message}`);
     return;
   }
-  setStudioFieldError('studio-compose-error', '');
+  showStudioResult('info', '已全部標為已讀。');
   el('studio-menu-open').focus();
   await refreshStudios().catch(err => toolLoadFailure('studios', err));
 }
@@ -543,11 +564,12 @@ function studioChoices(taskId, options, label) {
 }
 
 async function answerStudioTask(taskId, option, group) {
+  clearStudioResult();
   for (const button of group.querySelectorAll('button')) button.disabled = true;
   try {
     await studioRequestJSON(`/api/studio-tasks/${taskId}/answer`, studioJSONBody('POST', { option }));
   } catch (err) {
-    showBanner('error', `回答失敗：${err.message}`);
+    showStudioResult('error', `回答失敗：${err.message}`);
     for (const button of group.querySelectorAll('button')) button.disabled = false;
   }
   await refreshStudios().catch(err => toolLoadFailure('studios', err));
@@ -773,6 +795,7 @@ function resetStudioPanelWidth() {
 // ── 任務頁 ──
 
 function openStudioTaskPage(taskId) {
+  clearStudioResult();
   if (studioTaskPageId !== taskId) {
     closeStudioTaskPage();
     studioTaskPageId = taskId;
@@ -780,7 +803,7 @@ function openStudioTaskPage(taskId) {
   studioPanelOpen = true;
   renderStudioPanel();
   renderStudioMessages();
-  refreshStudioTaskPage().catch(err => showBanner('error', `讀取任務失敗：${err.message}`));
+  refreshStudioTaskPage().catch(err => showStudioResult('error', `讀取任務失敗：${err.message}`));
 }
 
 function closeStudioTaskPage() {
@@ -1054,10 +1077,11 @@ function confirmStopStudioTask() {
     cancelLabel: '先不要',
     danger: true,
     onConfirm: async () => {
+      clearStudioResult();
       try {
         await studioRequestJSON(`/api/studio-tasks/${id}/stop`, { method: 'POST' });
       } catch (err) {
-        showBanner('error', `停止失敗：${err.message}`);
+        showStudioResult('error', `停止失敗：${err.message}`);
       }
       await refreshStudios().catch(err => toolLoadFailure('studios', err));
     },
@@ -1069,10 +1093,11 @@ async function resumeStudioTask() {
   const data = studioTaskDetail;
   if (!data) return;
   el('studio-task-resume').disabled = true;
+  clearStudioResult();
   try {
     await studioRequestJSON(`/api/studio-tasks/${data.task.id}/resume`, { method: 'POST' });
   } catch (err) {
-    showBanner('error', `接續失敗：${err.message}`);
+    showStudioResult('error', `接續失敗：${err.message}`);
   }
   await refreshStudios().catch(err => toolLoadFailure('studios', err));
 }
@@ -1140,11 +1165,12 @@ function confirmDeleteStudioTask() {
     cancelLabel: '先不要',
     danger: true,
     onConfirm: async () => {
+      clearStudioResult();
       try {
         await studioRequestJSON(`/api/studio-tasks/${task.id}`, { method: 'DELETE' });
         if (studioTaskPageId === task.id) backToStudioTaskList();
       } catch (err) {
-        showBanner('error', `刪除失敗：${err.message}`);
+        showStudioResult('error', `刪除失敗：${err.message}`);
       }
       await refreshStudios().catch(err => toolLoadFailure('studios', err));
     },
@@ -1273,12 +1299,13 @@ function confirmRestartStudioPm() {
     confirmLabel: '重開 PM',
     cancelLabel: '先不要',
     onConfirm: async () => {
+      clearStudioResult();
       try {
         await studioRequestJSON(`/api/studios/${row.id}/restart-pm`, { method: 'POST' });
         closeStudioForm();
-        showBanner('info', 'PM 已重開，下次傳訊息時會從筆記接著做。');
+        showStudioResult('info', 'PM 已重開，下次傳訊息時會從筆記接著做。');
       } catch (err) {
-        showBanner('error', `重開 PM 失敗：${err.message}`);
+        showStudioResult('error', `重開 PM 失敗：${err.message}`);
       }
       await refreshStudios().catch(err => toolLoadFailure('studios', err));
     },
@@ -1293,6 +1320,7 @@ el('studio-need-pill').addEventListener('click', openFirstNeedsYouTask);
 el('studio-menu-open').addEventListener('click', toggleStudioMenu);
 el('studio-pause').addEventListener('click', toggleStudioPause);
 el('studio-mark-read').addEventListener('click', markAllStudioTasksRead);
+el('studio-result-close').addEventListener('click', clearStudioResult);
 el('studio-menu').addEventListener('keydown', event => {
   if (event.key !== 'Escape') return;
   closeStudioMenu();

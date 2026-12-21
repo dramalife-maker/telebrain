@@ -8649,7 +8649,7 @@ async function check(name, body) {
       server.refuse['POST /api/studios/:id/read'] = '伺服器忙';
       await item.click();
       assert.equal(await page.locator('#studio-menu').isHidden(), true, 'the menu closes');
-      await page.locator('#studio-compose-error').filter({ hasText: '全部標為已讀失敗：伺服器忙' }).waitFor();
+      await page.locator('#studio-result-text').filter({ hasText: '全部標為已讀失敗：伺服器忙' }).waitFor();
       assert.deepEqual(await unreadDots(), ['3 件完成未看', '1 件完成未看'], 'a failure keeps the dots');
 
       delete server.refuse['POST /api/studios/:id/read'];
@@ -8659,7 +8659,7 @@ async function check(name, body) {
       await page.locator('#studios-items .studio-unread').first().waitFor({ state: 'attached' });
       await page.waitForFunction(() => document.querySelectorAll('#studios-items .studio-unread').length === 1);
       assert.deepEqual(await unreadDots(), ['1 件完成未看'], 'only the other studio keeps its dot');
-      assert.equal(await page.locator('#studio-compose-error').isHidden(), true, 'the error goes away once it works');
+      assert.equal(await page.locator('#studio-result-text').textContent(), '已全部標為已讀。', 'the failure is replaced once it works');
       assert.deepEqual(server.tasks.map(task => [task.id, task.unread]), [[1, false], [2, false], [3, false], [4, true]]);
       assert.deepEqual(reads(), ['/api/studios/1/read', '/api/studios/1/read']);
       await page.reload();
@@ -8681,6 +8681,106 @@ async function check(name, body) {
       await openMenu();
       assert.equal(await item.isDisabled(), false);
       await page.screenshot({ path: path.join(output, 'studios-markread-menu-390.png') });
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: studios / Failed action is visible
+    // spectra-scenario: studios / Next action clears the old failure
+    await check('studios tool: the result of every action shows in the tool itself, an alert for a failure that stays until closed, at 1440 and 390 and with the task panel open', async () => {
+      const result = { event_id: 9, conclusion: '整理完了', at: '2026-12-18T10:00:00+08:00', report: { conclusion: '整理完了', summary: '共 3 項', blocker: '', needs_decision: false, evidence: [] } };
+      const server = studiosServer({
+        studios: [studioRow(1, '整理', { unread: 1 }), studioRow(2, '研究')],
+        messages: { 1: Array.from({ length: 51 }, (_, index) => studioMessage(index + 1, 'owner', `第 ${index + 1} 句`)) },
+        tasks: [
+          studioTask(1, '整理 TODO', 'running'), studioTask(2, '盤點設定頁', 'needs_you', studioQuestion),
+          studioTask(3, '寫 CHANGELOG', 'failed'), studioTask(4, '收尾', 'done', { unread: true }),
+        ],
+        details: { 1: { worker_running: true }, 3: { resumable: true }, 4: { result } },
+      });
+      const { context, page, errors } = await fixture(browser, { projects: studioProjectsFixture });
+      await server.routes(context);
+      const confirm = async () => { await page.locator('#settings-apply-dialog').waitFor(); await page.locator('#confirm-settings-apply').click(); };
+      const openTask = async id => {
+        await page.locator('#studio-panel-toggle').click();
+        const item = page.locator(`#studio-task-groups [data-task="${id}"]`);
+        if (!(await item.isVisible())) await page.locator('#studio-task-groups [data-group="done"] button.studio-fold').click();
+        await item.click();
+        await page.locator('#studio-task-title').filter({ hasText: /\S/ }).waitFor();
+      };
+      const actions = [
+        ['pause', 'POST /api/studios/:id/pause', '暫停失敗：', async () => { await page.locator('#studio-menu-open').click(); await page.locator('#studio-pause').click(); }],
+        ['mark all read', 'POST /api/studios/:id/read', '全部標為已讀失敗：', async () => { await page.locator('#studio-menu-open').click(); await page.locator('#studio-mark-read').click(); }],
+        ['older messages', 'GET /api/studios/:id/messages', '讀取較早的訊息失敗：', async () => { await page.locator('#studio-older').click(); }],
+        ['reopen the PM', 'POST /api/studios/:id/restart-pm', '重開 PM 失敗：', async () => { await page.locator('#studio-edit').click(); await page.locator('#studio-restart-pm').click(); await confirm(); }],
+        ['stop a task', 'POST /api/studio-tasks/:id/stop', '停止失敗：', async () => { await openTask(1); await page.locator('#studio-task-stop').click(); await confirm(); }],
+        ['resume a task', 'POST /api/studio-tasks/:id/resume', '接續失敗：', async () => { await openTask(3); await page.locator('#studio-task-resume').click(); }],
+        ['delete a task', 'DELETE /api/studio-tasks/:id', '刪除失敗：', async () => { await openTask(1); await page.locator('#studio-task-menu-open').click(); await page.locator('#studio-task-delete').click(); await confirm(); }],
+        ['answer with an option', 'POST /api/studio-tasks/:id/answer', '回答失敗：', async () => { await openTask(2); await page.locator('#studio-task-options button').first().click(); }],
+        ['load a task', 'GET /api/studio-tasks/:id', '讀取任務失敗：', async () => { await page.locator('#studio-panel-toggle').click(); await page.locator('#studio-task-groups [data-task="1"]').click(); }],
+      ];
+      const shown = async (width, what, prefix) => {
+        const bar = page.locator('#studio-result');
+        await bar.waitFor();
+        const text = await page.locator('#studio-result-text').textContent();
+        assert(text.startsWith(prefix) && text.includes('伺服器忙'), `${what} at ${width}: ${text}`);
+        assert.equal(await page.locator('#studio-result-text').getAttribute('role'), 'alert');
+        assert.equal(await bar.getAttribute('data-kind'), 'error');
+        const seen = await bar.evaluate(node => {
+          const box = node.getBoundingClientRect();
+          const text = node.querySelector('#studio-result-text').getBoundingClientRect();
+          const top = document.elementFromPoint(text.x + text.width / 2, text.y + text.height / 2);
+          return { left: box.left, right: box.right, top: box.top, bottom: box.bottom, width: innerWidth, height: innerHeight, covered: !node.contains(top), textHeight: text.height };
+        });
+        assert(seen.left >= 0 && seen.right <= seen.width && seen.top >= 0 && seen.bottom <= seen.height && seen.textHeight > 0 && !seen.covered, `${what} at ${width} is not visible: ${JSON.stringify(seen)}`);
+      };
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+        for (const [what, key, prefix, run] of actions) {
+          await page.goto('http://telebrain.test/?view=studios&section=W-1');
+          await page.locator('#studio-body').waitFor();
+          await page.locator('#studio-messages .studio-msg').first().waitFor();
+          server.refuse[key] = '伺服器忙';
+          await run();
+          await shown(width, what, prefix);
+          if (what === 'stop a task' || what === 'answer with an option') await page.screenshot({ path: path.join(output, `studios-failure-${width}.png`) });
+          await page.locator('#studio-result-close').click();
+          assert.equal(await page.locator('#studio-result').isHidden(), true, `${what}: the close button closes it`);
+          delete server.refuse[key];
+        }
+      }
+
+      // 失敗留著，直到做下一個動作（成功的動作換成成功訊息）或換工作室。
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto('http://telebrain.test/?view=studios&section=W-1');
+      await page.locator('#studio-body').waitFor();
+      server.refuse['POST /api/studios/:id/pause'] = '伺服器忙';
+      await page.locator('#studio-menu-open').click();
+      await page.locator('#studio-pause').click();
+      await shown(1440, 'pause', '暫停失敗：');
+      delete server.refuse['POST /api/studios/:id/pause'];
+      await page.locator('#studio-menu-open').click();
+      await page.locator('#studio-pause').click();
+      await page.locator('#studio-result[data-kind="info"]').waitFor();
+      assert.equal(await page.locator('#studio-result-text').getAttribute('role'), 'status');
+      assert.match(await page.locator('#studio-result-text').textContent(), /工作室已暫停/);
+      assert.doesNotMatch(await page.locator('#studio-result-text').textContent(), /失敗/, 'the old failure is gone');
+      await page.locator('#studio-menu-open').click();
+      await page.locator('#studio-pause').click();
+      await page.locator('#studio-result[data-kind="info"]').filter({ hasText: '工作室繼續了' }).waitFor();
+      server.refuse['POST /api/studios/:id/pause'] = '伺服器忙';
+      await page.locator('#studio-menu-open').click();
+      await page.locator('#studio-pause').click();
+      await shown(1440, 'pause', '暫停失敗：');
+      await page.locator('#studio-panel-toggle').click();
+      await page.locator('#studio-task-groups [data-task="1"]').click();
+      await page.locator('#studio-result').waitFor({ state: 'hidden' });
+      await page.locator('#studio-menu-open').click();
+      await page.locator('#studio-pause').click();
+      await shown(1440, 'pause', '暫停失敗：');
+      await page.locator('#studios-items .studio-item', { hasText: '研究' }).click();
+      await page.locator('#studio-result').waitFor({ state: 'hidden' });
+      assert.equal(await page.locator('#banner').isVisible(), false, 'the banner of the settings page is not used');
       assert.deepEqual(errors, []);
       await context.close();
     });
