@@ -311,8 +311,8 @@ func Test_PM_OpenFailureKeepsTheQueue(t *testing.T) {
 //
 //	Scenario: 暫停中擁有者的話與 worker 的事件存進資料庫；telebrain 重啟後再繼續，PM 依序收到它們
 //	  Given 任務一的 worker 在跑，擁有者暫停工作室
-//	  When 擁有者說一句、worker 推一個進度，然後 telebrain 重啟，擁有者按繼續
-//	  Then 重啟後繼續前沒開新的 session；繼續後新的 PM 依序收到擁有者那句與 worker 的進度
+//	  When 擁有者說一句、worker 回報 blocked，然後 telebrain 重啟，擁有者按繼續
+//	  Then 重啟後繼續前沒開新的 session；繼續後新的 PM 依序收到擁有者那句與 worker 的 blocked
 //
 // spectra-scenario: studios / Pausing a studio keeps what waits
 // spectra-scenario: studios / Resuming a studio continues in order
@@ -324,7 +324,7 @@ func Test_Studio_PausedQueueSurvivesARestart(t *testing.T) {
 			if err := session.hold(ctx, release); err != nil {
 				return err
 			}
-			h.call(session, "studio_event", `{"kind":"progress","summary":"讀完一半"}`)
+			h.call(session, "studio_event", `{"kind":"blocked","summary":"缺權限"}`)
 			return session.hold(ctx, nil)
 		}
 		return nil
@@ -337,9 +337,9 @@ func Test_Studio_PausedQueueSurvivesARestart(t *testing.T) {
 	}
 	h.say(created.ID, "暫停時說的")
 	close(release)
-	h.waitFor("the progress event", func() bool {
+	h.waitFor("the blocked event", func() bool {
 		for _, event := range h.taskEvents(1) {
-			if event.Summary == "讀完一半" {
+			if event.Summary == "缺權限" {
 				return true
 			}
 		}
@@ -353,10 +353,10 @@ func Test_Studio_PausedQueueSurvivesARestart(t *testing.T) {
 	}
 	h.waitFor("a new PM", func() bool { return len(h.withRole(rolePM)) == 2 })
 	pm := h.withRole(rolePM)[1]
-	h.waitPrompt(pm, "讀完一半")
+	h.waitPrompt(pm, "缺權限")
 
 	prompts := strings.Join(pm.promptTexts(), "\n")
-	if h.backend.count() <= opened || !strings.Contains(prompts, "暫停時說的") || strings.Index(prompts, "暫停時說的") > strings.Index(prompts, "讀完一半") {
+	if h.backend.count() <= opened || !strings.Contains(prompts, "暫停時說的") || strings.Index(prompts, "暫停時說的") > strings.Index(prompts, "缺權限") {
 		t.Errorf("opened before resuming %d, prompts %q", opened, pm.promptTexts())
 	}
 }

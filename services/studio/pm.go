@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"telebrain/domain/agent"
@@ -25,6 +26,9 @@ type item struct {
 	renew        bool
 	// owner marks a message of the owner, which tries a PM that could not open again at once.
 	owner bool
+	// passive marks a prompt that starts no PM turn: it waits for the next item that does and goes in that turn, before
+	// its text. A passive item is kept in memory only; it has no stored row.
+	passive bool
 	// source is the message of the conversation the item carries, 0 for none; handover marks a coordinator handover.
 	source   int64
 	handover bool
@@ -107,9 +111,9 @@ func (manager *Manager) OwnerMessage(ctx context.Context, studioID int64, body s
 	return stored, nil
 }
 
-// persist stores an item for the PM of a studio, so a restart keeps it; a renewal is not stored.
+// persist stores an item for the PM of a studio, so a restart keeps it; a renewal and a passive item are not stored.
 func (manager *Manager) persist(studioID int64, next *item) {
-	if next.renew || next.id != 0 {
+	if next.renew || next.passive || next.id != 0 {
 		return
 	}
 	stored, err := manager.deps.Repo.QueuePM(manager.store(), studio.PMItem{
@@ -130,6 +134,25 @@ func (manager *Manager) handled(next item) {
 	if err := manager.deps.Repo.DropPM(manager.store(), next.id); err != nil {
 		slog.WarnContext(manager.work(), "could not forget a handled studio PM prompt", "item", next.id, "error", err)
 	}
+}
+
+// takeNext takes from queue the first item that starts a PM turn, with the text of the passive items before it put
+// first, oldest first; ok is false when only passive items wait, and queue is then returned as it is. The text of the
+// item taken holds the passive text, so an item put back keeps it.
+func takeNext(queue []item) (next item, rest []item, ok bool) {
+	index := slices.IndexFunc(queue, func(waiting item) bool { return !waiting.passive })
+	if index < 0 {
+		return item{}, queue, false
+	}
+	next = queue[index]
+	if index > 0 {
+		texts := make([]string, 0, index+1)
+		for _, waiting := range queue[:index] {
+			texts = append(texts, waiting.text)
+		}
+		next.text = strings.Join(append(texts, next.text), "\n\n")
+	}
+	return next, slices.Clone(queue[index+1:]), true
 }
 
 // enqueue stores a prompt for the PM of a studio, queues it and runs the queue when it is not running. A message of the
@@ -170,20 +193,20 @@ func (manager *Manager) renewDue(run *studioRun) bool {
 }
 
 // pumpPM gives the PM of a studio its prompts one turn at a time, opening a PM when there is none, and renews an idle
-// PM that is due.
+// PM that is due. Passive items alone neither open a PM nor give it a turn.
 func (manager *Manager) pumpPM(run *studioRun) {
 	defer manager.group.Done()
 	for {
 		manager.mutex.Lock()
 		var next item
+		taken, rest, hasTurn := takeNext(run.queue)
 		switch {
 		case !manager.accepting, run.paused:
 			run.pumping = false
 			manager.mutex.Unlock()
 			return
-		case len(run.queue) > 0:
-			next = run.queue[0]
-			run.queue = run.queue[1:]
+		case hasTurn:
+			next, run.queue = taken, rest
 		case manager.renewDue(run):
 			next = item{renew: true}
 		default:

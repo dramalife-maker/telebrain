@@ -200,10 +200,10 @@ func Test_Tasks_WorkerListsSteps(t *testing.T) {
 
 // Feature: worker 事件
 //
-//	Scenario: worker 的 blocked 與 progress 事件推給 PM 並改 worker 的狀態
+//	Scenario: worker 的 blocked 事件推給 PM；blocked 與 progress 都改 worker 的狀態，progress 不叫醒 PM
 //	  Given 一件任務的 worker
 //	  When 它推 blocked「缺權限」，再推 progress「繼續」
-//	  Then PM 收到含任務、blocked 與「缺權限」的事件 prompt；blocked 後 worker 是 blocked，progress 後回到 running
+//	  Then PM 收到含任務、blocked 與「缺權限」的事件 prompt；blocked 後 worker 是 blocked，progress 後回到 running；PM 沒收到「繼續」
 //
 // spectra-scenario: studios / Blocked worker reaches the PM
 // spectra-scenario: studios / Status follows events
@@ -230,13 +230,120 @@ func Test_Tasks_BlockedWorkerReachesThePM(t *testing.T) {
 	whileBlocked := h.session(worker.ID).Status
 	close(resume)
 	<-done
-	h.waitPrompt(pm, "繼續")
+	h.waitFor("the progress event", func() bool {
+		return slices.ContainsFunc(h.taskEvents(1), func(event studiodomain.Event) bool { return event.Summary == "繼續" })
+	})
 
+	if promptsWith(pm, "繼續") != 0 {
+		t.Errorf("PM prompts %q", pm.promptTexts())
+	}
 	if !strings.Contains(prompt, "[工作室事件]") || !strings.Contains(prompt, "#1「TODO」") || !strings.Contains(prompt, "blocked") {
 		t.Fatalf("PM prompt %q", prompt)
 	}
 	if whileBlocked != studiodomain.SessionBlocked || h.session(worker.ID).Status != studiodomain.SessionRunning {
 		t.Errorf("worker while blocked %q, after progress %q", whileBlocked, h.session(worker.ID).Status)
+	}
+}
+
+// Feature: worker 事件
+//
+//	Scenario: progress 不叫醒 PM，等下一個要 PM 處理的事件一起送出
+//	  Given 一件任務的 worker
+//	  When 它推 progress「讀完一半」、progress「快好了」，再交 done「整理完了」並結束回合
+//	  Then PM 只有一個 prompt 含「讀完一半」，同一個 prompt 依序含「讀完一半」「快好了」「整理完了」
+//
+// spectra-scenario: studios / Progress waits for the next PM turn
+func Test_Tasks_ProgressWaitsForTheNextPMTurn(t *testing.T) {
+	h := newHarness(t)
+	h.useScripts(openTask(h, "開任務", `{"task":"整理 TODO","title":"TODO"}`, &answers{}), func(session *fakeSession, _ context.Context, prompt string) error {
+		if strings.HasPrefix(prompt, "整理 TODO") {
+			h.call(session, "studio_event", `{"kind":"progress","summary":"讀完一半"}`)
+			h.call(session, "studio_event", `{"kind":"progress","summary":"快好了"}`)
+			h.call(session, "studio_event", `{"kind":"done","summary":"整理完了"}`)
+		}
+		return nil
+	}, nil)
+	created := h.newStudio("整理")
+
+	h.say(created.ID, "開任務")
+	pm := h.waitRole(rolePM, 1)
+	prompt := h.waitPrompt(pm, "整理完了")
+
+	half, almost, finished := strings.Index(prompt, "讀完一半"), strings.Index(prompt, "快好了"), strings.Index(prompt, "整理完了")
+	if promptsWith(pm, "讀完一半") != 1 || promptsWith(pm, "快好了") != 1 || half < 0 || almost < half || finished < almost {
+		t.Errorf("PM prompts %q", pm.promptTexts())
+	}
+}
+
+// Feature: worker 事件
+//
+//	Scenario: PM 沒開時 worker 的 progress 不開 PM、不存進資料庫、不算進等待則數；之後的 blocked 才開 PM，同一個 prompt 先後含 progress 與 blocked
+//	  Given 任務一的 worker 在跑，PM 已重開而關著
+//	  When worker 推 progress「讀完一半」，再推 blocked「缺權限」
+//	  Then 推 progress 後沒有新的 PM、PMWaiting 與 PMQueue 都是空的；推 blocked 後 PM 開起來，同一個 prompt 先含「讀完一半」再含「缺權限」
+//
+// spectra-scenario: studios / Waiting progress is not stored
+func Test_Tasks_ProgressWithoutAPMIsNotStored(t *testing.T) {
+	h := newHarness(t)
+	h.useScripts(h.openTask(), holdTurn, nil)
+	created := h.newStudio("整理")
+	h.say(created.ID, "開一件")
+	worker := h.waitWorker("任務一")
+	h.waitFor("the PM to be idle", func() bool { return h.sessionsOf(created.ID)[0].Status == studiodomain.SessionIdle })
+	if stopped, err := h.manager.RestartPM(h.ctx, created.ID); err != nil || !stopped {
+		t.Fatalf("restart the PM: %v, %v", stopped, err)
+	}
+
+	h.call(worker, "studio_event", `{"kind":"progress","summary":"讀完一半"}`)
+	waiting, waitingErr := h.repo.PMWaiting(h.ctx)
+	queued, queuedErr := h.repo.PMQueue(h.ctx)
+	pmsAfterProgress := len(h.withRole(rolePM))
+	h.call(worker, "studio_event", `{"kind":"blocked","summary":"缺權限"}`)
+	second := h.waitRole(rolePM, 2)
+	prompt := h.waitPrompt(second, "缺權限")
+
+	if waitingErr != nil || queuedErr != nil || waiting[created.ID] != 0 || len(queued) != 0 || pmsAfterProgress != 1 {
+		t.Errorf("waiting %v %v, stored %v %v, PMs %d", waiting, waitingErr, queued, queuedErr, pmsAfterProgress)
+	}
+	if half, blocked := strings.Index(prompt, "讀完一半"), strings.Index(prompt, "缺權限"); half < 0 || blocked < half || promptsWith(second, "讀完一半") != 1 {
+		t.Errorf("PM prompts %q", second.promptTexts())
+	}
+}
+
+// Feature: worker 事件
+//
+//	Scenario: PM 回合被重開打斷時，併進那個回合的 progress 跟著項目留下，送給新的 PM
+//	  Given 任務一的 worker 在跑，PM 開著；worker 推 progress「讀完一半」再推 blocked「缺權限」，第一個 PM 收到合併的 prompt 後不結束回合
+//	  When 擁有者重開 PM
+//	  Then 第二個 PM 收到的 prompt 先含「讀完一半」再含「缺權限」
+//
+// spectra-scenario: studios / Waiting progress is not stored
+func Test_Tasks_ProgressStaysWithAnItemThatIsPutBack(t *testing.T) {
+	h := newHarness(t)
+	open := h.openTask()
+	h.useScripts(func(session *fakeSession, ctx context.Context, prompt string) error {
+		if strings.Contains(prompt, "缺權限") && session == h.withRole(rolePM)[0] {
+			return session.hold(ctx, nil)
+		}
+		return open(session, ctx, prompt)
+	}, holdTurn, nil)
+	created := h.newStudio("整理")
+	h.say(created.ID, "開一件")
+	worker := h.waitWorker("任務一")
+	first := h.waitRole(rolePM, 1)
+	h.call(worker, "studio_event", `{"kind":"progress","summary":"讀完一半"}`)
+	h.call(worker, "studio_event", `{"kind":"blocked","summary":"缺權限"}`)
+	merged := h.waitPrompt(first, "缺權限")
+
+	stopped, err := h.manager.RestartPM(h.ctx, created.ID)
+	second := h.waitRole(rolePM, 2)
+	prompt := h.waitPrompt(second, "缺權限")
+
+	if err != nil || !stopped || !strings.Contains(merged, "讀完一半") || strings.Index(merged, "讀完一半") > strings.Index(merged, "缺權限") {
+		t.Fatalf("restart %v %v, first PM prompt %q", stopped, err, merged)
+	}
+	if half, blocked := strings.Index(prompt, "讀完一半"), strings.Index(prompt, "缺權限"); half < 0 || blocked < half {
+		t.Errorf("second PM prompts %q", second.promptTexts())
 	}
 }
 
@@ -269,8 +376,9 @@ func Test_Tasks_WorkerOpensASubWorker(t *testing.T) {
 	pm := h.waitRole(rolePM, 1)
 	h.waitFor("the sub-worker to end", func() bool { return len(h.running()) == 2 })
 	worker := h.waitRole(roleWorker, 1)
+	h.waitFor("the answer of studio_spawn", func() bool { return len(got.all()) == 1 })
 
-	if len(got.all()) != 1 || !strings.Contains(got.all()[0], "已開子 worker") {
+	if !strings.Contains(got.all()[0], "已開子 worker") {
 		t.Fatalf("spawn %q", got.all())
 	}
 	rows := h.sessionsOf(created.ID)

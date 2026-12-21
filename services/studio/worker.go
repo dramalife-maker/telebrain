@@ -448,6 +448,10 @@ func (manager *Manager) event(ctx context.Context, session *live, arguments mcp.
 	if err != nil {
 		return "錯誤：讀不到任務：" + err.Error()
 	}
+	if kind == studio.EventProgress {
+		manager.enqueue(task.StudioID, item{text: studio.TaskEventPrompt(task, kind, summary), passive: true})
+		return "事件已記錄；PM 下一次有事要處理時會一起看到。"
+	}
 	manager.enqueue(task.StudioID, item{text: studio.TaskEventPrompt(task, kind, summary)})
 	return "事件已記錄，已推給 PM。"
 }
