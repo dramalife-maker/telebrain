@@ -14,6 +14,7 @@ import (
 	domain "telebrain/domain/inbox"
 	"telebrain/domain/reminder"
 	settingsdomain "telebrain/domain/settings"
+	"telebrain/domain/untrusted"
 	reminders "telebrain/services/reminder"
 
 	"pkg/taipei"
@@ -81,6 +82,8 @@ type Digest struct {
 	State      domain.DigestStateRepository
 	Settings   settingsdomain.Repository
 	Classifier Classifier
+	// Summarizer writes the content summary of the group topics into the summaries; nil writes none.
+	Summarizer TopicSummarizer
 	// Surfaced lists the sources a suggestion owns; the digest does not make them candidates. Nil means none.
 	Surfaced SurfacedSources
 	Titles   Titles
@@ -99,6 +102,20 @@ type Digest struct {
 	names nameCache
 	// classified is what the classifier said about messages since the last recorded run, by source.
 	classified map[domain.SourceRef]Classification
+	// contents are the content summaries written since the last recorded run, by period and topic.
+	contents map[contentKey][]string
+}
+
+// TopicSummarizer runs the content summary turn of a group topic and returns the raw answer of the agent.
+type TopicSummarizer interface {
+	// SummarizeTopic answers the prompt from domain.BuildTopicSummaryPrompt.
+	SummarizeTopic(ctx context.Context, prompt string) (string, error)
+}
+
+// contentKey names the content summary of one topic in one period.
+type contentKey struct {
+	period string
+	topic  threadKey
 }
 
 // Gate decides whether the inbox is active for a configuration: the user client is configured, and its session can be
@@ -259,7 +276,7 @@ func (digest *Digest) run(ctx context.Context, window domain.DigestWindow, confi
 		return AnalysisFailed, nil
 	}
 
-	digest.writeSummaries(window, records, candidates, labels)
+	digest.writeSummaries(window, records, candidates, labels, digest.summarizeTopics(ctx, window, records))
 
 	list := buildConfirmList(window, candidates, labels)
 	run := domain.DigestRun{End: window.End, At: digest.Now()}
@@ -269,7 +286,7 @@ func (digest *Digest) run(ctx context.Context, window domain.DigestWindow, confi
 	if err := digest.Candidates.SaveDigest(ctx, run); err != nil {
 		return Ran, err
 	}
-	digest.classified = nil
+	digest.classified, digest.contents = nil, nil
 	slog.InfoContext(ctx, "inbox digest recorded", "period_id", window.PeriodID, "candidates", len(candidates))
 	// The candidates are committed: a list that cannot be sent is not sent again, the panel lists them.
 	if len(list.Entries) > 0 && digest.Confirm != nil {
@@ -304,13 +321,14 @@ type selectedRecord struct {
 	title string
 }
 
-// selectCandidates picks the incoming messages of the window that were not processed, were not answered later in the
-// same chat and topic, that no suggestion owns, and that the classifier calls a request or a task. The messages are
+// selectCandidates picks the incoming messages of the window that are not unaddressed group messages, were not
+// processed, were not answered later in the same chat and topic, that no suggestion owns, and that the classifier calls
+// a request or a task. The messages are
 // asked in batches; the answers stay in digest.classified, so a run that fails part way asks the rest only.
 func (digest *Digest) selectCandidates(ctx context.Context, records []domain.Record, processed domain.ProcessedSet, surfaced map[domain.SourceRef]struct{}) ([]selectedRecord, error) {
 	var eligible, pending []domain.Record
 	for _, record := range records {
-		if record.Direction != domain.In || processed.Has(record) || answeredLater(records, record) {
+		if record.Direction != domain.In || record.Unaddressed() || processed.Has(record) || answeredLater(records, record) {
 			continue
 		}
 		if _, owned := surfaced[record.SourceRef()]; owned {
@@ -424,7 +442,58 @@ func compareKeys(left, right threadKey) int {
 	return cmp.Compare(left.thread, right.thread)
 }
 
-func (digest *Digest) writeSummaries(window domain.DigestWindow, records []domain.Record, candidates []selectedRecord, labels map[threadKey]resolvedLabels) {
+// summarizeTopics has the content summary written of every topic of the window that has a group row; a topic whose
+// turn fails or answers unreadably gets none, and the digest goes on. Answers are kept until the run is recorded.
+func (digest *Digest) summarizeTopics(ctx context.Context, window domain.DigestWindow, records []domain.Record) map[threadKey][]string {
+	if digest.Summarizer == nil {
+		return nil
+	}
+	topics := map[threadKey][]domain.Record{}
+	grouped := map[threadKey]bool{}
+	for _, record := range records {
+		key := keyOf(record)
+		topics[key] = append(topics[key], record)
+		grouped[key] = grouped[key] || record.Group
+	}
+	keys := make([]threadKey, 0, len(topics))
+	for key := range topics {
+		if grouped[key] {
+			keys = append(keys, key)
+		}
+	}
+	slices.SortFunc(keys, compareKeys)
+	contents := map[threadKey][]string{}
+	for _, key := range keys {
+		cached := contentKey{period: window.PeriodID, topic: key}
+		if lines, done := digest.contents[cached]; done {
+			contents[key] = lines
+			continue
+		}
+		topic := topics[key]
+		slices.SortStableFunc(topic, compareRecordOrder)
+		raw, err := digest.Summarizer.SummarizeTopic(ctx, domain.BuildTopicSummaryPrompt(topic))
+		var lines []string
+		readable := false
+		if err == nil {
+			lines, readable = domain.ParseTopicSummary(raw)
+			if !readable {
+				err = fmt.Errorf("content summary answer is unreadable: %q", truncateRunes(untrusted.Sanitize(raw), answerLimit))
+			}
+		}
+		if err != nil {
+			slog.WarnContext(ctx, "could not summarize an inbox topic", "chat_id", key.chatID, "period_id", window.PeriodID, "error", err)
+			continue
+		}
+		if digest.contents == nil {
+			digest.contents = map[contentKey][]string{}
+		}
+		digest.contents[cached] = lines
+		contents[key] = lines
+	}
+	return contents
+}
+
+func (digest *Digest) writeSummaries(window domain.DigestWindow, records []domain.Record, candidates []selectedRecord, labels map[threadKey]resolvedLabels, contents map[threadKey][]string) {
 	counts := map[threadKey]int{}
 	for _, record := range records {
 		counts[keyOf(record)]++
@@ -454,7 +523,7 @@ func (digest *Digest) writeSummaries(window domain.DigestWindow, records []domai
 		input := SummaryInput{
 			ChatID: key.chatID, ChatTitle: resolved.chatTitle, ThreadID: key.threadID(), ThreadTitle: threadTitle,
 			PeriodStart: taipei.In(window.Start).Format(time.RFC3339), PeriodEnd: taipei.In(window.End).Format(time.RFC3339),
-			Timezone: taipei.Name, GeneratedAt: generated, PeriodID: window.PeriodID, Overview: overview, PendingLines: pending,
+			Timezone: taipei.Name, GeneratedAt: generated, PeriodID: window.PeriodID, Overview: overview, PendingLines: pending, OtherLines: contents[key],
 		}
 		if err := WriteSummary(digest.Root, input); err != nil {
 			slog.Warn("could not write an inbox summary", "chat_id", key.chatID, "error", err)

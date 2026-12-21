@@ -18,9 +18,9 @@ func listed(entries []settingsdomain.InboxWhitelistEntry, chatID int64) bool {
 }
 
 // ShouldCapture maps an observed message to the record to store, or reports that it is not captured: the chat must be on
-// the whitelist of its kind (direct chats and groups have separate lists, an empty list listens to nothing), and an
-// incoming group message must mention or reply to the operator, or hold one of the owner aliases. The display label of
-// a whitelist entry does not matter. The record of an incoming message says how it is addressed to the operator.
+// the whitelist of its kind (direct chats and groups have separate lists, an empty list listens to nothing). Every
+// message of a whitelisted chat is captured. The display label of a whitelist entry does not matter. The record of an
+// incoming message says how it is addressed to the operator: a mention, a reply or one of the owner aliases.
 func ShouldCapture(config settingsdomain.InboxConfig, message userclient.Observed) (Record, bool) {
 	record, ok := FromObserved(message)
 	if !ok {
@@ -35,9 +35,6 @@ func ShouldCapture(config settingsdomain.InboxConfig, message userclient.Observe
 	}
 	if !message.Outgoing {
 		record.ToOwner = addressed(config.OwnerAliases, message, record.Text)
-	}
-	if message.IsGroup && !message.Outgoing && record.ToOwner == nil {
-		return Record{}, false
 	}
 	return record, true
 }

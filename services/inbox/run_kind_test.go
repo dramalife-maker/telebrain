@@ -54,8 +54,11 @@ func Test_Inbox_StatesTheRunKindOfEveryTurn(t *testing.T) {
 	_, _ = analyzer.ReevaluateGroup(ctx, "新訊息", map[int64]domain.ReevalLevel{}, "2026-12-10", nil)
 	_, _ = analyzer.ProposeHabits(ctx, domain.HabitInput{})
 	_, _, _ = classifier.IsRequestOrTask(ctx, domain.Record{Text: str("請安排")})
+	_, _ = analyzer.Screen(ctx, domain.BuildScreenPrompt(nil, nil))
+	_, _ = classifier.SummarizeTopic(ctx, domain.BuildTopicSummaryPrompt(nil))
 
-	want := []agent.RunKind{agent.RunAdviceAnalysis, agent.RunAdviceReeval, agent.RunAdviceReeval, agent.RunHabitLearning, agent.RunDigestClassify}
+	want := []agent.RunKind{agent.RunAdviceAnalysis, agent.RunAdviceReeval, agent.RunAdviceReeval, agent.RunHabitLearning, agent.RunDigestClassify,
+		agent.RunAdviceScreen, agent.RunDigestSummary}
 	if !slices.Equal(backend.kinds, want) {
 		t.Fatalf("run kinds = %v, want %v", backend.kinds, want)
 	}

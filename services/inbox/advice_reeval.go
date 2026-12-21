@@ -22,9 +22,14 @@ type dueReeval struct {
 }
 
 // reevaluate re-evaluates the delivered advice that new messages of their topic may change, then the tracked advice
-// whose counterpart wrote elsewhere, at most 3 in all per tick.
+// whose counterpart wrote elsewhere, at most 3 in all per tick. Unaddressed group messages the screening did not judge
+// relevant take no part in the re-evaluation of a topic; the counterpart check sees every message.
 func (runner *AdviceRunner) reevaluate(ctx context.Context, whitelist []int64, now time.Time) error {
-	records, err := runner.Store.Window(now.Add(-adviceWindow), now)
+	window, err := runner.Store.Window(now.Add(-adviceWindow), now)
+	if err != nil {
+		return err
+	}
+	records, err := runner.eligibleRecords(ctx, window, now)
 	if err != nil {
 		return err
 	}
@@ -73,7 +78,7 @@ func (runner *AdviceRunner) reevaluate(ctx context.Context, whitelist []int64, n
 			return err
 		}
 	}
-	return runner.checkCounterparts(ctx, open, whitelist, records, domain.MaxReevalPerTick-len(ran), now)
+	return runner.checkCounterparts(ctx, open, whitelist, window, domain.MaxReevalPerTick-len(ran), now)
 }
 
 func highestOf(records []domain.Record) int64 {

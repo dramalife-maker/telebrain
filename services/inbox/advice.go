@@ -58,6 +58,10 @@ type AdviceRunner struct {
 	Repo     domain.AdviceRepository
 	Store    *Store
 	Analyzer AdviceAnalyzer
+	// Screener judges the unaddressed group messages; nil judges none, and then none of them becomes an anchor.
+	Screener Screener
+	// Screens keeps the verdicts of the screening; nil keeps none, and then no unaddressed group message is eligible.
+	Screens domain.ScreenRepository
 	// Gate says whether the inbox is active.
 	Gate Gate
 	// Topics names the topic of a batch that has no topic title when it is delivered; nil leaves the label as it is.
@@ -85,6 +89,11 @@ type AdviceRunner struct {
 
 	// counterpartFailures counts the failed checks of counterpart messages by advice and messages; only Tick uses it.
 	counterpartFailures map[string]int
+	// screenFailures counts the unreadable screening answers by chat, topic and first message; only Tick uses it.
+	screenFailures map[string]int
+	// screenUnanswered holds the topics ("chat/thread") whose last screening turn ended without an answer; only Tick
+	// uses it.
+	screenUnanswered map[string]bool
 
 	mutex sync.Mutex
 	chat  AdviceChat
@@ -166,8 +175,8 @@ func setupOf(config settingsdomain.Config) adviceSetup {
 	return setup
 }
 
-// Tick does the stages once for config: it expires and prunes batches, analyzes at most 3 batches, delivers at most 3
-// ready batches, and re-evaluates at most 3 delivered suggestions. It returns how many suggestions it delivered; it does
+// Tick does the stages once for config: it expires and prunes batches, screens unaddressed group messages in at most 3
+// turns, analyzes at most 3 batches, delivers at most 3 ready batches, and re-evaluates at most 3 delivered suggestions. It returns how many suggestions it delivered; it does
 // nothing unless advice is enabled and the inbox is active.
 func (runner *AdviceRunner) Tick(ctx context.Context, config settingsdomain.Config) (int, error) {
 	runner.mutex.Lock()
@@ -187,6 +196,9 @@ func (runner *AdviceRunner) Tick(ctx context.Context, config settingsdomain.Conf
 		return 0, err
 	}
 	runner.prunePhotos(ctx)
+	if err := runner.screen(ctx, setup.whitelist, now); err != nil {
+		return 0, err
+	}
 	if err := runner.analyze(ctx, setup, now); err != nil {
 		return 0, err
 	}
@@ -537,6 +549,10 @@ func (runner *AdviceRunner) selectBatches(ctx context.Context, whitelist []int64
 	if err != nil {
 		return nil, err
 	}
+	verdicts, err := runner.verdicts(ctx, now)
+	if err != nil {
+		return nil, err
+	}
 	type topic struct {
 		chatID    int64
 		threadKey string
@@ -557,7 +573,7 @@ func (runner *AdviceRunner) selectBatches(ctx context.Context, whitelist []int64
 	for _, key := range topics {
 		records := grouped[key]
 		slices.SortStableFunc(records, compareRecordOrder)
-		anchors, err := runner.unassigned(ctx, key.chatID, key.threadKey, records, now)
+		anchors, err := runner.unassigned(ctx, key.chatID, key.threadKey, records, verdicts, now)
 		if err != nil {
 			return nil, err
 		}
@@ -582,9 +598,10 @@ func compareRecordOrder(left, right domain.Record) int {
 	return cmp.Compare(left.MessageID, right.MessageID)
 }
 
-// unassigned returns the first 20 inbound messages of a topic that no batch owns; none while the topic has an unsent
-// batch or a group of delivered suggestions, which hold new messages themselves.
-func (runner *AdviceRunner) unassigned(ctx context.Context, chatID int64, threadKey string, records []domain.Record, now time.Time) ([]domain.Record, error) {
+// unassigned returns the first 20 inbound messages of a topic that no batch owns and that the screening lets through
+// (domain.Eligible under verdicts); none while the topic has an unsent batch or a group of delivered suggestions, which
+// hold new messages themselves.
+func (runner *AdviceRunner) unassigned(ctx context.Context, chatID int64, threadKey string, records []domain.Record, verdicts map[domain.ScreenKey]bool, now time.Time) ([]domain.Record, error) {
 	if unsent, err := runner.Repo.TopicHasUnsent(ctx, chatID, threadKey); err != nil || unsent {
 		return nil, err
 	}
@@ -598,7 +615,7 @@ func (runner *AdviceRunner) unassigned(ctx context.Context, chatID int64, thread
 	}
 	var anchors []domain.Record
 	for _, record := range records {
-		if _, owned := assigned[record.MessageID]; record.Direction == domain.In && !owned && record.Analyzable() {
+		if _, owned := assigned[record.MessageID]; record.Direction == domain.In && !owned && record.Analyzable() && domain.Eligible(record, verdicts) {
 			anchors = append(anchors, record)
 		}
 	}

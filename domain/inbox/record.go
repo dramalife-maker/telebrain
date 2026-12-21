@@ -40,6 +40,14 @@ type Record struct {
 	ReplyTo     *int64  `json:"reply_to,omitempty"`
 	// ToOwner is how a message of someone else is addressed to the owner; nil when it is not.
 	ToOwner *ToOwner `json:"to_owner,omitempty"`
+	// Group is true for a message of a group chat; absent on direct messages and on records captured without it.
+	Group bool `json:"group,omitempty"`
+}
+
+// Unaddressed reports whether the record is a group message of someone else that is not addressed to the owner.
+// Records captured without Group are never unaddressed.
+func (r Record) Unaddressed() bool {
+	return r.Direction == In && r.Group && r.ToOwner == nil
 }
 
 // Addressed is the way a message is addressed to the owner.
@@ -96,6 +104,6 @@ func FromObserved(message userclient.Observed) (Record, bool) {
 	return Record{
 		MessageID: message.MessageID, ChatID: message.ChatID, ThreadID: NormalizeThreadID(message.ThreadID), Direction: direction,
 		From: message.From, FromID: message.FromID, Date: message.Date, ChatTitle: message.ChatTitle, ThreadTitle: message.ThreadTitle, Text: text, Media: media,
-		ReplyTo: message.ReplyTo,
+		ReplyTo: message.ReplyTo, Group: message.IsGroup,
 	}, true
 }

@@ -61,6 +61,7 @@ func (analyzer *AgentAdviceAnalyzer) today() string {
 var (
 	_ AdviceAnalyzer = (*AgentAdviceAnalyzer)(nil)
 	_ HabitAnalyzer  = (*AgentAdviceAnalyzer)(nil)
+	_ Screener       = (*AgentAdviceAnalyzer)(nil)
 )
 
 // Analyze implements AdviceAnalyzer.
@@ -81,6 +82,11 @@ func (analyzer *AgentAdviceAnalyzer) ReevaluateGroup(ctx context.Context, input 
 // DraftNudge implements AdviceAnalyzer.
 func (analyzer *AgentAdviceAnalyzer) DraftNudge(ctx context.Context, input string) (string, error) {
 	return analyzer.run(ctx, agent.RunAdviceReeval, analyzer.withOwner(ctx, domain.BuildNudgePrompt(input), "", false), nil)
+}
+
+// Screen implements Screener: the prompt gets the owner block, with the date and who outbound and inbound are.
+func (analyzer *AgentAdviceAnalyzer) Screen(ctx context.Context, prompt string) (string, error) {
+	return analyzer.run(ctx, agent.RunAdviceScreen, analyzer.withOwner(ctx, prompt, analyzer.today(), true), nil)
 }
 
 // ProposeHabits implements HabitAnalyzer.
