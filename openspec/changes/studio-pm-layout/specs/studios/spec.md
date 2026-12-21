@@ -551,3 +551,69 @@ The opening prompt of a PM, the first prompt of a worker and the first prompt of
 - **GIVEN** the PM of `W-1` is open
 - **WHEN** the owner adds the project `docs` to `W-1`
 - **THEN** the PM receives one notice listing the new projects and saying running workers keep theirs
+
+### Requirement: Resuming a task a restart interrupted
+
+A task whose worker a restart interrupted (its last worker session ended with an `interrupted` event) SHALL offer `接續` on its task page, and `POST /api/studio-tasks/{id}/resume` SHALL resume it; any other task SHALL be refused with 409 naming its status. Resuming SHALL put the task back in the queue under the same limits and pause as a new task (it starts at once when the studio has room and is not paused), keep its text, steps, title, events and source, and start a new worker session of the task. The new worker SHALL first try to resume the interrupted worker's agent session with the prompt `你剛才被程式重啟中斷。請先看你的步驟與工作室資料夾、專案裡已經改過的東西，再接著做；做完一樣用 studio_event 回報 done。`, given the current run token and the studio's current folder and projects; when that session cannot be resumed it SHALL open a new session whose first prompt is the worker prompt of the task followed by its steps and the summary of its last event, stating it continues an interrupted task. Sub-workers SHALL NOT be resumed. The system SHALL write a `started` event with summary `接續`, or `接續（等擁有者回答）` when the task goes back to waiting for the owner, and queue one notice for the PM that the owner resumed the task. Resuming SHALL NOT need a database migration.
+
+#### Scenario: Resume after a restart
+
+- **GIVEN** task #3 of `W-1` failed because a restart interrupted its worker, and `W-1` has room and is not paused
+- **WHEN** the owner presses `接續` on the task page
+- **THEN** task #3 is running with a new worker session that resumed the interrupted agent session with the continue prompt
+- **AND** the PM receives one notice that the owner resumed task #3
+
+#### Scenario: Agent session cannot be resumed
+
+- **GIVEN** task #3 was interrupted and its agent session cannot be resumed
+- **WHEN** the owner resumes it
+- **THEN** a new agent session opens with the task, its steps and its last progress, stating it continues an interrupted task
+
+#### Scenario: Resume waits for room
+
+- **GIVEN** `W-1` already runs 2 tasks
+- **WHEN** the owner resumes interrupted task #3
+- **THEN** task #3 is queued and starts when a running task ends
+
+#### Scenario: Only interrupted tasks resume
+
+- **WHEN** the owner resumes a task that is done, stopped, or failed for another reason
+- **THEN** the request fails with 409 naming its status and nothing changes
+
+### Requirement: Resuming a task that was waiting for the owner
+
+A task a restart interrupted while it waited for the owner (`needs_you`) is one whose latest `asked` event has no later `answered` event; its question and options SHALL be recovered from that `asked` event, which a restart does not change; every `asked` event SHALL store the question and options. When they cannot be recovered (an event written before this rule), resuming SHALL start the worker as for any resumed task, with a continue prompt that tells it it was waiting for the owner and asks it to ask the same question again with `studio_ask`. Resuming such a task SHALL put it back to `needs_you` with the same question and options, so the option buttons show again, and SHALL NOT start a worker until the owner answers. When the owner answers (a button or the task page), the system SHALL start the worker of the task as for a resumed task, under the same limits and pause, and give it the continue prompt followed by the owner's answer.
+
+#### Scenario: Buttons come back after a restart
+
+- **GIVEN** task #3 of `W-1` waited for the owner with options `合併重複的` and `全部保留` when a restart interrupted it
+- **WHEN** the owner presses `接續`
+- **THEN** task #3 is `needs_you` with the same question and the two option buttons, and no worker runs
+
+#### Scenario: Answer starts the resumed worker
+
+- **GIVEN** resumed task #3 waits for the owner again
+- **WHEN** the owner presses `合併重複的`
+- **THEN** a worker of task #3 starts with the continue prompt and the answer `合併重複的`
+
+### Requirement: Studio list shows what each studio is doing
+
+A studio's state SHALL be `paused` when the studio is paused, otherwise `working` when a worker or sub-worker of it is in a turn (running or blocked), otherwise `idle`; an open PM SHALL NOT make a studio `working`. The count after the state SHALL be the number of tasks with such a worker. In the studios list a studio SHALL show no dot when `idle`, a green dot that slowly pulses when `working`, and a yellow dot that does not pulse when `paused`, with the state text `閒置`, `工作中` or `已暫停`. The pulse SHALL stop when the user asks for reduced motion. The badge with the number of tasks that need the owner SHALL stay as it is.
+
+#### Scenario: Open PM alone is idle
+
+- **GIVEN** the PM of `W-1` is open and waits for the owner, and no worker runs
+- **WHEN** the studios list is shown
+- **THEN** `W-1` reads `閒置` and shows no dot
+
+#### Scenario: Running worker pulses
+
+- **GIVEN** one worker of `W-1` runs
+- **WHEN** the studios list is shown
+- **THEN** `W-1` reads `工作中 · 1 件在跑` with a pulsing green dot
+
+#### Scenario: Paused studio is yellow
+
+- **GIVEN** `W-1` is paused
+- **WHEN** the studios list is shown
+- **THEN** `W-1` reads `已暫停` with a yellow dot that does not pulse

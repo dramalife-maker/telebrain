@@ -91,6 +91,12 @@ type Repository interface {
 	// StartNext starts the oldest queued task of a studio when fewer than limits.TasksPerStudio tasks hold a slot and
 	// the studio is not paused, opening its worker under the newest PM, in one write; false when nothing started.
 	StartNext(ctx context.Context, studioID int64, limits Limits, now time.Time) (Started, bool, error)
+	// ResumeTask puts a task whose last worker session a restart interrupted back in the queue: status queued, no start,
+	// no end, no wait, keeping its text, steps, title, events and source. ErrNotFound for a task that does not exist and
+	// *NotResumableError for any other one.
+	ResumeTask(ctx context.Context, taskID int64, now time.Time) (Task, error)
+	// Resumable tells whether ResumeTask would resume the task.
+	Resumable(ctx context.Context, taskID int64) (bool, error)
 	// Task is the task with the id; ErrNotFound when there is none.
 	Task(ctx context.Context, id int64) (Task, error)
 	// Tasks are the tasks of a studio, oldest first.

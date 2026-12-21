@@ -68,6 +68,11 @@ func (counter *callCounter) RenameTask(context.Context, int64, string) (studio.T
 	return studio.Task{}, studio.ErrNotRunning
 }
 
+func (counter *callCounter) ResumeTask(context.Context, int64) (studio.Task, error) {
+	counter.calls++
+	return studio.Task{}, studio.ErrNotRunning
+}
+
 func (counter *callCounter) StopTask(context.Context, int64) (bool, error) {
 	counter.calls++
 	return false, studio.ErrNotRunning
@@ -138,6 +143,7 @@ func Test_Console_Studios_WritesAreSameOriginOnly(t *testing.T) {
 		{http.MethodPost, "/api/studio-tasks/1/answer", `{"option":1}`},
 		{http.MethodPost, "/api/studio-tasks/1/messages", `{"body":"補一句"}`},
 		{http.MethodPost, "/api/studio-tasks/1/stop", ``},
+		{http.MethodPost, "/api/studio-tasks/1/resume", ``},
 		{http.MethodDelete, "/api/studio-tasks/1", ``},
 	}
 	removed := []struct{ method, path, body string }{

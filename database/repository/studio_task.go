@@ -220,13 +220,21 @@ func (repository *StudioRepository) StartNext(ctx context.Context, studioID int6
 		if err != nil {
 			return err
 		}
+		earlier, err := count(tx, `SELECT count(*) FROM studio_sessions WHERE task_id = ? AND role = 'worker'`, task.ID)
+		if err != nil {
+			return err
+		}
 		worker, err := insertSession(tx, studio.NewSession{
 			StudioID: studioID, Role: studio.RoleWorker, ParentID: &pms[0], TaskID: &task.ID, TaskText: task.TaskText, Model: task.Model, Effort: task.Effort,
 		}, now)
 		if err != nil {
 			return err
 		}
-		if _, err := insertEvent(tx, studio.Event{StudioID: studioID, SessionID: worker.ID, TaskID: &task.ID, Kind: studio.EventStarted, Summary: "worker 開始", CreatedAt: now}); err != nil {
+		summary := "worker 開始"
+		if earlier > 0 {
+			summary = "接續"
+		}
+		if _, err := insertEvent(tx, studio.Event{StudioID: studioID, SessionID: worker.ID, TaskID: &task.ID, Kind: studio.EventStarted, Summary: summary, CreatedAt: now}); err != nil {
 			return err
 		}
 		started, found = studio.Started{Task: task, Worker: worker}, true
@@ -236,6 +244,90 @@ func (repository *StudioRepository) StartNext(ctx context.Context, studioID int6
 		return studio.Started{}, false, err
 	}
 	return started, found, nil
+}
+
+// resumable is the task of id when a restart interrupted its last worker session; *studio.NotResumableError for any
+// other task.
+func resumable(tx *gorm.DB, taskID int64) (studio.Task, error) {
+	task, err := readTask(tx, taskID)
+	if err != nil {
+		return studio.Task{}, err
+	}
+	if task.Status != studio.TaskFailed {
+		return task, &studio.NotResumableError{Status: task.Status}
+	}
+	// a sub-worker is a session whose parent is a session of the same task
+	interrupted, err := count(tx, `SELECT count(*) FROM studio_events WHERE kind = 'interrupted' AND session_id =
+		(SELECT max(id) FROM studio_sessions WHERE task_id = ? AND role = 'worker'
+			AND parent_id NOT IN (SELECT id FROM studio_sessions WHERE task_id = ?))`, taskID, taskID)
+	if err != nil {
+		return task, err
+	}
+	if interrupted == 0 {
+		return task, &studio.NotResumableError{Status: task.Status}
+	}
+	return task, nil
+}
+
+// openQuestion is the question a task waited on when it was interrupted, and when it was asked: that of its last asked
+// event when no answered event follows it.
+func openQuestion(tx *gorm.DB, taskID int64) (studio.AskedDetail, time.Time, bool, error) {
+	var rows []studioEventRow
+	if err := tx.Raw(`SELECT `+eventColumns+` FROM studio_events WHERE task_id = ? AND kind IN ('asked','answered') ORDER BY id DESC LIMIT 1`, taskID).Scan(&rows).Error; err != nil {
+		return studio.AskedDetail{}, time.Time{}, false, fmt.Errorf("read the question of studio task %d: %w", taskID, err)
+	}
+	if len(rows) == 0 || rows[0].Kind != string(studio.EventAsked) || rows[0].DetailJSON == nil {
+		return studio.AskedDetail{}, time.Time{}, false, nil
+	}
+	var asked studio.AskedDetail
+	if err := json.Unmarshal([]byte(*rows[0].DetailJSON), &asked); err != nil || asked.Question == "" || len(asked.Options) == 0 {
+		return studio.AskedDetail{}, time.Time{}, false, nil
+	}
+	return asked, rows[0].CreatedAt.Time, true, nil
+}
+
+// Resumable implements studio.Repository.
+func (repository *StudioRepository) Resumable(ctx context.Context, taskID int64) (bool, error) {
+	_, err := resumable(repository.db.WithContext(ctx), taskID)
+	var refused *studio.NotResumableError
+	if errors.As(err, &refused) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// ResumeTask implements studio.Repository.
+func (repository *StudioRepository) ResumeTask(ctx context.Context, taskID int64, now time.Time) (studio.Task, error) {
+	var resumed studio.Task
+	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		task, err := resumable(tx, taskID)
+		if err != nil {
+			return err
+		}
+		asked, askedAt, waiting, err := openQuestion(tx, taskID)
+		if err != nil {
+			return err
+		}
+		if waiting {
+			err = tx.Exec(`UPDATE studio_tasks SET status = 'needs_you', question = ?, options_json = ?, asked_at = ?, started_at = ?, ended_at = NULL, waited_seconds = 0, answer = NULL WHERE id = ?`,
+				asked.Question, mustJSON(asked.Options), stamp(askedAt), stamp(now), taskID).Error
+			if err == nil {
+				// no worker opens, so the resume is recorded here
+				_, err = insertEvent(tx, studio.Event{StudioID: task.StudioID, TaskID: &taskID, Kind: studio.EventStarted, Summary: "接續（等擁有者回答）", CreatedAt: now})
+			}
+		} else {
+			err = tx.Exec(`UPDATE studio_tasks SET status = 'queued', started_at = NULL, ended_at = NULL, waited_seconds = 0, answer = NULL WHERE id = ?`, taskID).Error
+		}
+		if err != nil {
+			return fmt.Errorf("resume studio task %d: %w", taskID, err)
+		}
+		resumed, err = readTask(tx, taskID)
+		return err
+	})
+	if err != nil {
+		return studio.Task{}, err
+	}
+	return resumed, nil
 }
 
 // Task implements studio.Repository.
@@ -331,10 +423,9 @@ func (repository *StudioRepository) Ask(ctx context.Context, taskID, sessionID i
 			return err
 		}
 		asked := studio.Event{StudioID: updated.StudioID, SessionID: sessionID, TaskID: &taskID, Kind: studio.EventAsked, Summary: cutSummary(question, "問題"), CreatedAt: now}
-		if updated.FromCoordinator() {
-			detail := studio.AskedDetail{Question: question, Options: cleaned}.JSON()
-			asked.DetailJSON, asked.Notify = &detail, true
-		}
+		// the detail keeps the question and options for ResumeTask; only a coordinator task is told to the coordinator
+		detail := studio.AskedDetail{Question: question, Options: cleaned}.JSON()
+		asked.DetailJSON, asked.Notify = &detail, updated.FromCoordinator()
 		_, err = insertEvent(tx, asked)
 		return err
 	})
@@ -363,8 +454,19 @@ func (repository *StudioRepository) Answer(ctx context.Context, taskID int64, ch
 		if choice != nil {
 			answer = choice
 		}
-		result := tx.Exec(`UPDATE studio_tasks SET status = 'running', question = '', options_json = NULL, asked_at = NULL, answer = ?, waited_seconds = waited_seconds + ?
-			WHERE id = ? AND status = 'needs_you'`, answer, waited, taskID)
+		workers, err := count(tx, `SELECT count(*) FROM studio_sessions WHERE task_id = ? AND ended_at IS NULL`, taskID)
+		if err != nil {
+			return err
+		}
+		var result *gorm.DB
+		if workers > 0 {
+			result = tx.Exec(`UPDATE studio_tasks SET status = 'running', question = '', options_json = NULL, asked_at = NULL, answer = ?, waited_seconds = waited_seconds + ?
+				WHERE id = ? AND status = 'needs_you'`, answer, waited, taskID)
+		} else {
+			// a resumed task that waited: its worker is started from the queue
+			result = tx.Exec(`UPDATE studio_tasks SET status = 'queued', started_at = NULL, question = '', options_json = NULL, asked_at = NULL, answer = ?
+				WHERE id = ? AND status = 'needs_you'`, answer, taskID)
+		}
 		if result.Error != nil {
 			return fmt.Errorf("answer studio task %d: %w", taskID, result.Error)
 		}
@@ -415,8 +517,8 @@ func endTask(tx *gorm.DB, taskID int64, status studio.TaskStatus, now time.Time)
 	if !status.Ended() {
 		return false, fmt.Errorf("end studio task %d: status %q is not an ended one", taskID, status)
 	}
-	result := tx.Exec(`UPDATE studio_tasks SET status = ?, ended_at = ?, question = '', options_json = NULL, asked_at = NULL WHERE id = ? AND ended_at IS NULL`,
-		string(status), stamp(now), taskID)
+	result := tx.Exec(`UPDATE studio_tasks SET status = ?, ended_at = ?, started_at = COALESCE(started_at, ?), question = '', options_json = NULL, asked_at = NULL WHERE id = ? AND ended_at IS NULL`,
+		string(status), stamp(now), stamp(now), taskID)
 	if result.Error != nil {
 		return false, fmt.Errorf("end studio task %d: %w", taskID, result.Error)
 	}
@@ -794,8 +896,18 @@ func (repository *StudioRepository) InterruptRunning(ctx context.Context, now ti
 		}
 		byStudio := map[int64][]studio.Task{}
 		var studios []int64
+		hadSession := map[int64]bool{}
+		for _, row := range running {
+			if row.TaskID != nil {
+				hadSession[*row.TaskID] = true
+			}
+		}
 		for _, row := range open {
 			task := row.task()
+			// a resumed task that waits for the owner has no worker to interrupt
+			if task.Status == studio.TaskNeedsYou && !hadSession[task.ID] {
+				continue
+			}
 			if _, err := endTask(tx, task.ID, studio.TaskFailed, now); err != nil {
 				return err
 			}

@@ -77,6 +77,11 @@ Non-Goals：見 proposal。
 
 - 啟動時把所有沒結束的 session 標 `failed`（事件 `interrupted`，「程式重啟」）；`running` 與 `needs_you` 的任務標 `failed`（「程式重啟」），每個有這種任務的工作室在對話加一則 `system` 訊息，並送一則通知給協調者。排隊中的任務保留，啟動後照順序開始。PM 在下一次需要時從筆記開新的。
 
+### 接續被重啟打斷的任務
+
+實測（2026-12-20，`claude-agent-acp`，模型 haiku，暫存資料夾與本機 MCP handler）：用子 worker 的 run token（只有 `studio_event`）開 session，關掉程序、撤銷 token，再以 `session/resume` 接回同一個 session id，帶 worker 的新 token。接回後用新 token 呼叫 `studio_event` 成功，也呼叫得到原本清單沒有的 `studio_steps`：`mcpServers` 的新 token 生效，工具清單照接回時的 server 取得。不存在的 session id 回錯誤 `-32002 Resource not found`。所以接續先試 `session/resume`，任何錯誤都改開新 session。
+
+停在「等擁有者選擇」的任務：問題與選項取自任務最後一筆 `asked` 事件（之後沒有 `answered`），所以 `asked` 事件一律寫 `detail_json`；不加 migration。這版之前提出、且非協調者轉交的問題沒有存下選項，接續時照一般接續開 worker，提示改成請它用 `studio_ask` 把同一個問題再問一次。
 ### 保留期限
 
 - worker 紀錄（`studio_logs`）7 天。事件、回報、對話訊息與已結束的任務 90 天。清理沿用現有節奏（啟動 1 分鐘後、每 24 小時），先刪紀錄、事件，再刪已結束 90 天的任務與 session（子 worker、worker、PM 的順序）。

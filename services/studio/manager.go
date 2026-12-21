@@ -503,10 +503,18 @@ func (manager *Manager) abandon(row studio.Session, cause error) {
 	}
 }
 
+// resumption is the agent session a new studio session goes on with, and the first prompt of a new one when it cannot be
+// resumed.
+type resumption struct {
+	agentSessionID string
+	otherwise      func(studio.Access) string
+}
+
 // open resolves the provider of the studio, makes its folder and opens the agent of a stored session; prompt, when not
-// nil, makes its first prompt from what the session may reach. A failure ends the stored session as failed.
+// nil, makes its first prompt from what the session may reach. With again, the agent session it names is resumed, and
+// again.otherwise makes the first prompt of a new one when that fails. A failure ends the stored session as failed.
 // errStoppedWhileOpening is a session stopped meanwhile, which has ended already.
-func (manager *Manager) open(row studio.Session, kind sessionKind, prompt func(studio.Access) string) (*live, studio.Studio, string, error) {
+func (manager *Manager) open(row studio.Session, kind sessionKind, prompt func(studio.Access) string, again *resumption) (*live, studio.Studio, string, error) {
 	ctx := manager.store()
 	config, err := manager.deps.Repo.Studio(ctx, row.StudioID)
 	if err == nil {
@@ -514,12 +522,16 @@ func (manager *Manager) open(row studio.Session, kind sessionKind, prompt func(s
 		if resolved, err = manager.resolve(ctx, config); err == nil {
 			var folder string
 			if folder, err = manager.folder(row.StudioID); err == nil {
-				first := ""
+				first, otherwise, resumeID := "", "", ""
 				if prompt != nil {
-					first = prompt(manager.access(ctx, config, folder))
+					access := manager.access(ctx, config, folder)
+					first = prompt(access)
+					if again != nil {
+						resumeID, otherwise = again.agentSessionID, again.otherwise(access)
+					}
 				}
 				var session *live
-				if session, err = manager.launch(row, kind, config, folder, resolved, first); err == nil {
+				if session, err = manager.launch(row, kind, config, folder, resolved, first, resumeID, otherwise); err == nil {
 					return session, config, folder, nil
 				}
 			}
@@ -535,8 +547,9 @@ func (manager *Manager) open(row studio.Session, kind sessionKind, prompt func(s
 // launch registers a stored session, then opens its agent with the token and the gate of its role. While the agent
 // opens the session can already be found, stopped and given prompts, which wait behind first; a session stopped
 // meanwhile closes the agent as soon as it is open and is errStoppedWhileOpening. A sub-worker whose parent has ended is
-// errParentGone.
-func (manager *Manager) launch(row studio.Session, kind sessionKind, config studio.Studio, folder string, resolved agent.Resolved, first string) (*live, error) {
+// errParentGone. A non-empty resumeID resumes that agent session; when it cannot be, a new one is opened with otherwise
+// as its first prompt in place of first.
+func (manager *Manager) launch(row studio.Session, kind sessionKind, config studio.Studio, folder string, resolved agent.Resolved, first, resumeID, otherwise string) (*live, error) {
 	work := manager.work()
 	ctx, cancel := context.WithCancel(work)
 	session := &live{row: row, kind: kind, studio: agent.StudioRef{ID: row.StudioID, Name: config.Name}, ctx: ctx, cancel: cancel}
@@ -598,10 +611,26 @@ func (manager *Manager) launch(row studio.Session, kind sessionKind, config stud
 	}
 	server := manager.options.MCPServer
 	server.Token = token
-	opened, err := resolved.Backend.Open(ctx, agent.OpenOptions{
+	options := agent.OpenOptions{
 		Cwd: folder, Mode: agent.ModeAuto, Gate: manager.gate(tools, folder, config.ProjectIDs), AskBeforeEveryTool: agent.AsksBeforeEveryTool(resolved),
 		Model: optional(row.Model), Effort: optional(row.Effort), MCPServers: []agent.MCPServer{server}, OnEvent: onEvent,
-	})
+	}
+	var opened agent.Session
+	var err error
+	if resumeID != "" {
+		if opened, err = resolved.Backend.Resume(ctx, resumeID, options); err != nil && ctx.Err() == nil {
+			slog.WarnContext(work, "could not resume the agent session of a studio task; opening a new one", "session", row.ID, "error", err)
+			resumeID = ""
+			manager.mutex.Lock()
+			if len(session.queue) > 0 {
+				session.queue[0] = otherwise
+			}
+			manager.mutex.Unlock()
+		}
+	}
+	if resumeID == "" {
+		opened, err = resolved.Backend.Open(ctx, options)
+	}
 	manager.mutex.Lock()
 	stopped := session.ended
 	if err != nil && !stopped {

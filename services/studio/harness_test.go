@@ -202,6 +202,9 @@ type fakeBackend struct {
 	// beforeOpen, when set, runs before the n-th Open, 1-based, outside the lock; it may block.
 	beforeOpen func(n int)
 	opens      atomic.Int64
+	// resumable lets Resume open a session with the id asked for; resumed are the ids asked for.
+	resumable bool
+	resumed   []string
 }
 
 func (backend *fakeBackend) Open(_ context.Context, options agent.OpenOptions) (agent.Session, error) {
@@ -225,8 +228,23 @@ func (backend *fakeBackend) Open(_ context.Context, options agent.OpenOptions) (
 	return session, nil
 }
 
-func (backend *fakeBackend) Resume(context.Context, string, agent.OpenOptions) (agent.Session, error) {
-	return nil, errors.New("studio sessions never resume")
+func (backend *fakeBackend) Resume(_ context.Context, id string, options agent.OpenOptions) (agent.Session, error) {
+	backend.mutex.Lock()
+	defer backend.mutex.Unlock()
+	backend.resumed = append(backend.resumed, id)
+	if !backend.resumable {
+		return nil, errors.New("agent 回報錯誤 -32002：Resource not found")
+	}
+	session := &fakeSession{id: id, options: options, backend: backend, cancelled: make(chan struct{})}
+	backend.sessions = append(backend.sessions, session)
+	return session, nil
+}
+
+// resumedIDs are the agent session ids Resume was asked for.
+func (backend *fakeBackend) resumedIDs() []string {
+	backend.mutex.Lock()
+	defer backend.mutex.Unlock()
+	return append([]string(nil), backend.resumed...)
 }
 
 // session is the n-th opened session, 1-based.

@@ -3,6 +3,7 @@ package query
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"telebrain/domain/studio"
 )
@@ -59,12 +60,14 @@ type Result struct {
 	Report *studio.Report
 }
 
-// TaskDetail is a task with its events, oldest first, its result and whether its worker runs.
+// TaskDetail is a task with its events, oldest first, its result, whether its worker runs, and whether it can be
+// resumed.
 type TaskDetail struct {
 	TaskView
 	Events        []studio.Event
 	Result        *Result
 	WorkerRunning bool
+	Resumable     bool
 }
 
 // GetTask reads one task.
@@ -105,7 +108,10 @@ func (query *GetTask) Handle(ctx context.Context, id int64) (TaskDetail, error) 
 	if err != nil {
 		return TaskDetail{}, fmt.Errorf("list the sessions of studio task %d: %w", id, err)
 	}
-	detail.WorkerRunning = len(sessions) > 0 && sessions[0].Running()
+	detail.WorkerRunning = slices.ContainsFunc(sessions, studio.Session.Running)
+	if detail.Resumable, err = query.repo.Resumable(ctx, id); err != nil {
+		return TaskDetail{}, fmt.Errorf("tell whether studio task %d can be resumed: %w", id, err)
+	}
 	return detail, nil
 }
 

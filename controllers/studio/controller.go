@@ -39,24 +39,24 @@ func NewController(list *query.ListStudios, get *query.GetStudio, messages *quer
 	return &Controller{list: list, get: get, messages: messages, tasks: tasks, task: task, log: log, manage: manage}
 }
 
-// Studio is a studio of the list. State is idle, working or stuck; PMStatus is the status of its running PM, "" for
-// none; NeedsYou counts the tasks that wait for the owner. ProviderID is null for a studio that was made before the
-// provider was kept.
+// Studio is a studio of the list. State is idle, working or paused; PMStatus is the status of its running PM, ""
+// for none; RunningTasks counts the tasks with a running worker and NeedsYou those that wait for the owner. ProviderID
+// is null for a studio that was made before the provider was kept.
 type Studio struct {
-	ID         int64   `json:"id"`
-	Name       string  `json:"name"`
-	Purpose    string  `json:"purpose"`
-	ProviderID *int64  `json:"provider_id"`
-	ProjectIDs []int64 `json:"project_ids"`
-	PMModel    string  `json:"pm_model"`
-	PMEffort   string  `json:"pm_effort"`
-	Status     string  `json:"status"`
-	State      string  `json:"state"`
-	PMStatus   string  `json:"pm_status"`
-	PMWaiting  int     `json:"pm_waiting"`
-	Running    int     `json:"running_sessions"`
-	NeedsYou   int     `json:"needs_you"`
-	CreatedAt  string  `json:"created_at"`
+	ID           int64   `json:"id"`
+	Name         string  `json:"name"`
+	Purpose      string  `json:"purpose"`
+	ProviderID   *int64  `json:"provider_id"`
+	ProjectIDs   []int64 `json:"project_ids"`
+	PMModel      string  `json:"pm_model"`
+	PMEffort     string  `json:"pm_effort"`
+	Status       string  `json:"status"`
+	State        string  `json:"state"`
+	PMStatus     string  `json:"pm_status"`
+	PMWaiting    int     `json:"pm_waiting"`
+	RunningTasks int     `json:"running_tasks"`
+	NeedsYou     int     `json:"needs_you"`
+	CreatedAt    string  `json:"created_at"`
 }
 
 // ListResponse is the body of GET /api/studios.
@@ -170,6 +170,7 @@ type TaskResponse struct {
 	Events        []Event `json:"events"`
 	Result        *Result `json:"result"`
 	WorkerRunning bool    `json:"worker_running"`
+	Resumable     bool    `json:"resumable"`
 }
 
 // LogEntry is a line of a task's worker output; Kind is text, tool or owner and Sub marks a sub-worker's line.
@@ -391,7 +392,7 @@ func (controller *Controller) Task(req *handler.EmptyRequest) (TaskResponse, err
 	if err != nil {
 		return TaskResponse{}, describe(err, "讀取任務失敗")
 	}
-	response := TaskResponse{Task: newTask(detail.TaskView), Events: make([]Event, 0, len(detail.Events)), WorkerRunning: detail.WorkerRunning}
+	response := TaskResponse{Task: newTask(detail.TaskView), Events: make([]Event, 0, len(detail.Events)), WorkerRunning: detail.WorkerRunning, Resumable: detail.Resumable}
 	for _, event := range detail.Events {
 		response.Events = append(response.Events, Event{ID: event.ID, Kind: string(event.Kind), Summary: event.Summary, At: rfc3339(event.CreatedAt)})
 	}
@@ -461,6 +462,19 @@ func (controller *Controller) Tell(req *handler.BodyRequest[MessageRequest]) err
 	return req.Ctx.JSON(TaskWriteResponse{OK: true, Task: newTask(query.TaskView{Task: task})})
 }
 
+// ResumeTask resumes a task a restart interrupted.
+func (controller *Controller) ResumeTask(req *handler.EmptyRequest) (TaskWriteResponse, error) {
+	id, err := idParameter(req.Ctx, "id")
+	if err != nil {
+		return TaskWriteResponse{}, err
+	}
+	task, err := controller.manage.ResumeTask(req.Ctx.Context(), id)
+	if err != nil {
+		return TaskWriteResponse{}, describe(err, "接續任務失敗")
+	}
+	return TaskWriteResponse{OK: true, Task: newTask(query.TaskView{Task: task})}, nil
+}
+
 // Stop stops a task with its worker and sub-workers.
 func (controller *Controller) Stop(req *handler.EmptyRequest) (StopResponse, error) {
 	id, err := idParameter(req.Ctx, "id")
@@ -486,15 +500,15 @@ func (controller *Controller) Delete(req *handler.EmptyRequest) (OKResponse, err
 	return OKResponse{OK: true}, nil
 }
 
-// cursorQuery is the positive id in the query parameter, 0 when it is left out.
+// cursorQuery is the id in the query parameter; 0, or a parameter left out, means no cursor.
 func cursorQuery(ctx fiber.Ctx, name string) (int64, error) {
 	raw := ctx.Query(name)
 	if raw == "" {
 		return 0, nil
 	}
 	id, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || id < 1 {
-		return 0, errorpkg.ErrInvalidParameter.Err().WithMessage("%s 須為正整數", name)
+	if err != nil || id < 0 {
+		return 0, errorpkg.ErrInvalidParameter.Err().WithMessage("%s 須為 0 或正整數", name)
 	}
 	return id, nil
 }
@@ -517,6 +531,7 @@ func describe(err error, failedMessage string) error {
 	var providerRefused *studio.ProviderRefused
 	var reportError *studio.ReportError
 	var statusError *studio.TaskStatusError
+	var notResumable *studio.NotResumableError
 	switch {
 	case errors.Is(err, studio.ErrName), errors.Is(err, studio.ErrPurpose), errors.Is(err, studio.ErrTask),
 		errors.Is(err, studio.ErrTitle), errors.Is(err, studio.ErrMessage), errors.Is(err, studio.ErrOwnerToTask),
@@ -536,6 +551,8 @@ func describe(err error, failedMessage string) error {
 		return conflict("已經有同名的工作室")
 	case errors.As(err, &statusError):
 		return conflict("%s", statusError.Error())
+	case errors.As(err, &notResumable):
+		return conflict("%s", notResumable.Error())
 	case errors.Is(err, studio.ErrNoQuestion), errors.Is(err, studio.ErrWorkerEnded):
 		return conflict("%s", err.Error())
 	case errors.Is(err, studio.ErrNotFound):
@@ -552,7 +569,7 @@ func newStudio(summary query.Summary) Studio {
 	return Studio{
 		ID: summary.ID, Name: summary.Name, Purpose: summary.Purpose, ProviderID: summary.ProviderID, ProjectIDs: nonNilIDs(summary.ProjectIDs),
 		PMModel: summary.WindowModel, PMEffort: summary.WindowEffort, Status: string(summary.Status), State: string(summary.State), PMStatus: string(summary.PMStatus), PMWaiting: summary.PMWaiting,
-		Running: summary.Running, NeedsYou: summary.NeedsYou, CreatedAt: rfc3339(summary.CreatedAt),
+		RunningTasks: summary.RunningTasks, NeedsYou: summary.NeedsYou, CreatedAt: rfc3339(summary.CreatedAt),
 	}
 }
 

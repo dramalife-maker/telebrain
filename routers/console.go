@@ -291,6 +291,7 @@ func (console *Console) Register(app *fiber.App) {
 			studioTasks.Post("/:id/answer", handler.BodyHandler(console.extras.Studios.Answer, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 			studioTasks.Post("/:id/messages", handler.BodyHandler(console.extras.Studios.Tell, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 			studioTasks.Post("/:id/stop", handler.ResponseHandler(console.extras.Studios.Stop))
+			studioTasks.Post("/:id/resume", handler.ResponseHandler(console.extras.Studios.ResumeTask))
 			studioTasks.Get("/:id/log", handler.ResponseHandler(console.extras.Studios.Log))
 		}
 		api.Get("/changelog", handler.ResponseHandler(console.extras.Changelog.Get))

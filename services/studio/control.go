@@ -26,13 +26,16 @@ func (manager *Manager) Answer(ctx context.Context, taskID int64, choice int) (s
 		return studio.Task{}, studio.ErrChoice
 	}
 	label := task.Options[choice].Label
-	worker := manager.workerOf(taskID)
-	if worker == nil {
-		return studio.Task{}, studio.ErrWorkerEnded
+	summary := oneLine("擁有者選了「"+label+"」", studio.MaxSummaryChars)
+	var answered studio.Task
+	switch worker := manager.workerOf(taskID); {
+	case worker != nil:
+		answered, err = manager.answerThenPush(worker, studio.AnswerPrompt(label), func() (studio.Task, error) {
+			return manager.deps.Repo.Answer(ctx, taskID, &choice, summary, manager.now())
+		})
+	default:
+		answered, err = manager.answerResumed(ctx, task, &choice, summary, studio.AnswerPrompt(label))
 	}
-	answered, err := manager.answerThenPush(worker, studio.AnswerPrompt(label), func() (studio.Task, error) {
-		return manager.deps.Repo.Answer(ctx, taskID, &choice, oneLine("擁有者選了「"+label+"」", studio.MaxSummaryChars), manager.now())
-	})
 	if err != nil {
 		return studio.Task{}, err
 	}
@@ -65,11 +68,36 @@ func (manager *Manager) OwnerToTask(ctx context.Context, taskID int64, text stri
 	if err != nil {
 		return studio.Task{}, err
 	}
-	if _, err := manager.deps.Repo.AppendLog(manager.store(), studio.LogEntry{SessionID: worker.row.ID, Kind: studio.LogOwner, Body: studio.CutLog(message), CreatedAt: manager.now()}); err != nil {
-		slog.WarnContext(ctx, "could not keep an owner message in the worker output", "task", taskID, "error", err)
+	// with no worker the answer is already in the output of the interrupted one
+	if worker != nil {
+		if _, err := manager.deps.Repo.AppendLog(manager.store(), studio.LogEntry{SessionID: worker.row.ID, Kind: studio.LogOwner, Body: studio.CutLog(message), CreatedAt: manager.now()}); err != nil {
+			slog.WarnContext(ctx, "could not keep an owner message in the worker output", "task", taskID, "error", err)
+		}
 	}
 	manager.enqueue(task.StudioID, item{text: studio.OwnerSpokeNotice(updated, message)})
 	return updated, nil
+}
+
+// answerResumed answers a resumed task that waits for the owner and has no worker yet: given, what the worker is to be
+// told, is kept in the output of the interrupted worker, the task goes to the queue and starts when the studio has room
+// and is not paused. studio.ErrWorkerEnded for a task that was not resumed.
+func (manager *Manager) answerResumed(ctx context.Context, task studio.Task, choice *int, summary, given string) (studio.Task, error) {
+	sessions, err := manager.deps.Repo.TaskSessions(ctx, task.ID)
+	if err != nil {
+		return studio.Task{}, err
+	}
+	interrupted := mainWorker(sessions, 0)
+	if interrupted == nil || interrupted.Running() {
+		return studio.Task{}, studio.ErrWorkerEnded
+	}
+	if _, err := manager.deps.Repo.AppendLog(manager.store(), studio.LogEntry{SessionID: interrupted.ID, Kind: studio.LogOwner, Body: studio.CutLog(given), CreatedAt: manager.now()}); err != nil {
+		slog.WarnContext(ctx, "could not keep the answer for a resumed studio task", "task", task.ID, "error", err)
+	}
+	if _, err := manager.deps.Repo.Answer(ctx, task.ID, choice, summary, manager.now()); err != nil {
+		return studio.Task{}, err
+	}
+	manager.startQueued(task.StudioID)
+	return manager.deps.Repo.Task(ctx, task.ID)
 }
 
 // RenameTask replaces the title of a task; studio.ErrTitle for a blank or long one.

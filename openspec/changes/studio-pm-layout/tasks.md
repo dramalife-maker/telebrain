@@ -49,3 +49,20 @@
 - [x] 7.1 落實「Studio sessions are told their folder and projects」：PM 開場、worker 與子 worker 第一個 prompt 列出工作室資料夾、每個專案的名稱、路徑、可寫或唯讀，以及這代表能做什麼；沒有專案時寫明。驗證：`domain/studio` prompt 測試（有可寫、有唯讀、沒有專案三種），`services/studio` 測試確認 PM 開場與 worker 第一個 prompt 真的帶上清單。
 - [x] 7.2 [after: 7.1] PM 開著時擁有者改專案，排一則通知給 PM（新清單，進行中的 worker 照舊）。驗證：`services/studio` 測試：PATCH 專案後 PM 收到一則通知；PM 沒開時不排。
 - [ ] 7.3 [after: 7.2] `docs/subsystems/studios.md` 同步；`make test`、`make linter`；契約測試跑工作室那幾個。
+
+## 8. 被重啟打斷的任務可以接續（擁有者 2026-12-20）
+
+- [x] 8.1 實測（約 30 分鐘為限，在暫存目錄、假的工作室資料夾，不接正式資料）：claude-code 的 ACP `session/resume` 接回舊 session 時，新的 `mcpServers`（新的 run token）是否生效、舊的工具清單是否沿用。結果寫進 design；接回後拿不到工具就一律走「開新 session」的路。
+- [x] 8.2 [after: 8.1] 落實「Resuming a task a restart interrupted」：`POST /api/studio-tasks/{id}/resume`、只接受被重啟打斷的任務、排隊與暫停規則、先接回舊 agent session 失敗再開新的、`started` 事件「接續」、通知 PM；不加 migration。驗證：`services/studio` 決定性測試（接回成功、接回失敗改開新、滿 2 件時排隊、暫停時不開、非 interrupted 回 409），`controllers/studio` 與路由同源測試。
+- [x] 8.3 [after: 8.2] 任務頁對被重啟打斷的任務顯示「接續」鈕（圖示優先，`btn-icon-text`），按下後即時更新。驗證：`scripts/test-views.cjs`，含 390px。
+- [x] 8.4 [after: 8.3] `docs/subsystems/studios.md` 同步；`make test`、`make linter`、`test-views`；契約測試加一個「重啟後接續」的情境。
+
+- [x] 8.5 [after: 8.2] 落實「Resuming a task that was waiting for the owner」：接續時從任務最後一筆 `asked` 事件（之後沒有 `answered`）取回問題與選項，不靠被清空的任務欄位、不加 migration；接續後回到 `needs_you`、按鈕回來、不開 worker；擁有者回答後才開 worker（接回或開新），帶接續提示與答案。驗證：repository 測試（打斷後仍能從 `asked` 事件取回問題與選項）、`services/studio` 決定性測試（接續後不開 worker、回答後才開並帶答案）、test-views（接續後選項按鈕出現）。
+- [x] 8.6 [after: 8.5] 接續「等擁有者回答」的任務（不開 worker）也在同一交易寫一筆不帶 session 的 `started` 事件，摘要「接續（等擁有者回答）」；PM 照樣收到一則接續通知。驗證：`database/repository` 測試（接續後 `TaskEvents` 最後一筆是它）、`services/studio` 測試（PM 通知）。
+
+## 9. 工作室清單的狀態圓點（擁有者 2026-12-20）
+
+- [x] 9.1 落實「Studio list shows what each studio is doing」後端：`domain/studio.StateOf` 不把 PM 算成工作中，暫停的工作室狀態是 `paused`，件數只算 worker 在跑的任務。驗證：`domain/studio` 表格測試（只有 PM 開著是 idle、worker 在跑是 working、worker blocked 是 stuck、暫停時是 paused）、`application/studio` 或 controller 測試。
+- [x] 9.2 [after: 9.1] 清單圓點：閒置不顯示、工作中綠色慢速呼吸閃爍（`prefers-reduced-motion` 時不動）、卡住紅色不閃、已暫停黃色（`--warn`）不閃；收合時同樣規則。驗證：`scripts/test-views.cjs`（四種狀態的圓點是否存在、顏色、是否有動畫，以及 reduced motion 時沒有動畫），含 390px 與收合清單截圖。
+- [x] 9.3 [after: 9.2] `docs/subsystems/studios.md` 同步；`make test`、`make linter`、`test-views`。
+- [x] 9.4 [after: 9.3] 清單拿掉「卡住」狀態（擁有者 2026-12-20）：`StateOf` 把 blocked 的 worker 算成 `working`，清單沒有紅點與「卡住」文字；標題列的「PM 卡住了」不變。驗證：`domain/studio`、controller 測試與 `scripts/test-views.cjs`。
