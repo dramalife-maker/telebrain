@@ -2,6 +2,7 @@
 
 - [ ] 1.1 `drainStudios` 取通知回合的回覆（`send_message` 優先，其次串流文字）並用 `Messenger.Send` 送到主場，成功後才 `Mark`；沒說話時送固定一行。`silentTurn` 的其他呼叫者行為不變。驗證：brain 測試用假 Messenger，涵蓋 Requirement「Studio notices reach the owner」的五個 Scenario，另驗證回合失敗時不送也不 Mark、通知回合仍不能 `studio_send`。
 - [ ] 1.2 送失敗的文字留在記憶體，下次交付以純文字重送，不重跑回合，後面的通知排在它後面。驗證：假 Messenger 注入一次錯誤，斷言模型回合數 1、訊息 1 則、Mark 在成功之後。
+- [ ] 1.4 轉交通知的安靜規則：PM 只開任務或轉話且沒說話、沒出錯時一律不送；PM 有說話時提示詞要求沒有要問擁有者就回 `NOTHING_TO_TELL`，回它或空白就不送；出錯照常送。不送的通知回合成功後就 `Mark`。驗證：四個對應 Scenario 的 brain 測試與 `NoticePrompt` 測試。
 - [ ] 1.3 通知提示詞說明：這個回合寫的文字會直接送到主場給擁有者。驗證：`NoticePrompt` 各種類的測試。
 
 ## 2. 完成未看

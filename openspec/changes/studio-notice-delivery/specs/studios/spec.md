@@ -2,7 +2,9 @@
 
 ### Requirement: Studio notices reach the owner
 
-After the main session has handled a studio notice (a report, a task that ended without a report, an interruption, a handled handover or a question), the system SHALL send what the coordinator said in that turn to the main conversation as one message of its own: the reply it queued with `send_message` for that conversation, else its streamed text. Only the text SHALL be sent; files SHALL NOT. When the coordinator said nothing, the system SHALL send one fixed line naming the studio's `W-` id and name and, when the notice has a task, the task's id and title, that says there is news to see in the control panel. The turn SHALL show no placeholder and SHALL NOT be a turn of the owner, so it still cannot call `studio_send`.
+After the main session has handled a studio notice (a report, a task that ended without a report, an interruption, a handled handover or a question), the system SHALL send what the coordinator said in that turn to the main conversation as one message of its own: the reply it queued with `send_message` for that conversation, else its streamed text. Only the text SHALL be sent; files SHALL NOT. When the coordinator said nothing, except for a quiet handover notice as below, the system SHALL send one fixed line naming the studio's `W-` id and name and, when the notice has a task, the task's id and title, that says there is news to see in the control panel. The turn SHALL show no placeholder and SHALL NOT be a turn of the owner, so it still cannot call `studio_send`.
+
+A notice of a handled handover SHALL be quiet when the owner has nothing to answer. When the PM only opened tasks or sent messages to tasks, said nothing and did not fail, the notice SHALL be given to the session and nothing SHALL be sent, whatever the coordinator says. When the PM said something and did not fail, the prompt SHALL tell the coordinator to speak only when the PM asks the owner something or needs something from the owner, and otherwise to answer exactly `NOTHING_TO_TELL`; for such a notice that answer or no text at all SHALL send nothing. A notice for which nothing is sent SHALL count as delivered when its turn ends without an error. When the PM failed, or neither opened a task, sent a message nor said anything, the owner SHALL be told as for any other notice. For every other kind of notice `NOTHING_TO_TELL` SHALL count as saying nothing, so the fixed line is sent.
 
 A notice SHALL count as delivered only after its message was sent. When sending fails, the message SHALL be kept in memory and sent again as plain text at the next delivery without another turn of the coordinator, and later notices SHALL wait behind it. After a restart a notice that was not delivered SHALL be given to the session again. A notice whose turn failed SHALL stay pending and send nothing.
 
@@ -35,6 +37,29 @@ A notice SHALL count as delivered only after its message was sent. When sending 
 - **GIVEN** a report notice is pending
 - **WHEN** the owner writes in the main conversation before it was delivered
 - **THEN** the message of the notice is sent before the answer to the owner, as a message of its own
+
+#### Scenario: Opened task is not announced
+
+- **WHEN** the PM handled a handover by opening task `#12` without saying anything, and the coordinator answers the notice with `PM 開了任務`
+- **THEN** nothing is sent to the main conversation, and the notice is delivered
+
+#### Scenario: PM only confirms
+
+- **GIVEN** the PM opened task `#12` and said `開了，排第一個`
+- **WHEN** the coordinator answers the notice with `NOTHING_TO_TELL`
+- **THEN** nothing is sent to the main conversation, and the notice is delivered
+
+#### Scenario: PM asks the owner something
+
+- **GIVEN** the PM said `要合併重複的項目嗎？` while handling a handover
+- **WHEN** the coordinator answers the notice with `PM 想問：重複的要合併嗎？`
+- **THEN** the main conversation receives that message
+
+#### Scenario: Failed handover is told
+
+- **GIVEN** the PM turn of a handover failed
+- **WHEN** the coordinator answers the notice with `NOTHING_TO_TELL`
+- **THEN** the main conversation receives the fixed line naming the studio
 
 ### Requirement: Finished tasks are marked until read
 
