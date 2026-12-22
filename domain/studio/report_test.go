@@ -147,6 +147,9 @@ func Test_PMOpeningPrompt(t *testing.T) {
 	if !strings.Contains(with, "#3「整理 TODO」running") || !strings.Contains(with, "#4「整理 CHANGELOG」queued") || !strings.Contains(without, "沒有排隊中或進行中的任務") {
 		t.Errorf("tasks: with %q, without %q", with, without)
 	}
+	if !strings.Contains(without, "task_ids 一定要帶那件任務的編號") {
+		t.Errorf("the prompt does not ask for the task ids of a message about a task: %q", without)
+	}
 }
 
 // Feature: 工作室提示
@@ -170,6 +173,9 @@ func Test_WorkerAndEventPrompts(t *testing.T) {
 	if !strings.Contains(event, "#7「整理 TODO」") || !strings.Contains(event, "blocked") || !strings.Contains(event, "找不到 TODO 檔") ||
 		strings.Count(event, "</UNTRUSTED_STUDIO_EVENT>") != 1 || !strings.HasSuffix(event, "</UNTRUSTED_STUDIO_EVENT>") {
 		t.Errorf("event prompt %q", event)
+	}
+	if !strings.Contains(asked, "帶這件任務的 task_ids") {
+		t.Errorf("asked %q does not ask for the task id", asked)
 	}
 	if !strings.Contains(done, "studio_report") || !strings.Contains(asked, "合併還是保留") || !strings.Contains(asked, "全部留著") || !strings.Contains(asked, "UNTRUSTED_STUDIO_EVENT") {
 		t.Errorf("done %q, asked %q", done, asked)

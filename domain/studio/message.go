@@ -55,10 +55,10 @@ const (
 	MessageCoordinator MessageRole = "coordinator"
 )
 
-// Message is one row of studio_messages. Body is Markdown as written; TaskIDs are the tasks it shows cards of.
-// HomeMessageID is the main-conversation message an owner message was copied from, nil for one written in the studio.
-// SaidAt is when the owner said it: the time of the main-conversation message for a copy, CreatedAt otherwise. Quoted
-// are the copied owner messages a coordinator handover passed on.
+// Message is one row of studio_messages. Body is Markdown as written; TaskIDs are the tasks it is about, shown as task
+// labels. HomeMessageID is the main-conversation message an owner message was copied from, nil for one written in the
+// studio. SaidAt is when the owner said it: the time of the main-conversation message for a copy, CreatedAt otherwise.
+// Quoted are the copied owner messages a coordinator handover passed on.
 type Message struct {
 	ID            int64
 	StudioID      int64

@@ -106,9 +106,9 @@ function studiosServer({ studios = [], messages = {}, tasks = [], details = {}, 
     return { task_id: id, deleted: false, title: task.title, status: task.status, summary: task.summary, question: task.question, options: task.options, unread: !!task.unread };
   };
   const shown = message => ({ ...message, cards: (message.task_ids || []).map(cardOf) });
-  const addMessage = (studioId, role, body) => {
+  const addMessage = (studioId, role, body, taskIds = []) => {
     const all = Object.values(state.messages).flat();
-    const message = { id: all.reduce((max, entry) => Math.max(max, entry.id), 0) + 1, role, body, task_ids: [], created_at: '2026-12-18T11:00:00+08:00' };
+    const message = { id: all.reduce((max, entry) => Math.max(max, entry.id), 0) + 1, role, body, task_ids: taskIds, created_at: '2026-12-18T11:00:00+08:00' };
     state.messages[studioId] = [...(state.messages[studioId] || []), message];
     return message;
   };
@@ -192,7 +192,7 @@ function studiosServer({ studios = [], messages = {}, tasks = [], details = {}, 
       }
       if (action === 'answer') {
         if (!task.question) return answer({ ok: false, error: '這件任務沒有待回答的問題' }, 409);
-        addMessage(task.studio_id, 'owner', task.options[body.option - 1].label);
+        addMessage(task.studio_id, 'owner', task.options[body.option - 1].label, [id]);
         updateTask(id, { status: 'running', question: '', options: [], answer: task.options[body.option - 1].label });
         return answer({ ok: true });
       }
@@ -7710,7 +7710,7 @@ async function check(name, body) {
       assert.equal(await page.locator('#studio-task-groups [data-group="running"]').count(), 0);
       assert.equal(await page.locator('#studio-need-pill').textContent(), '1 件需要你');
       assert.equal(await page.locator('#studios-items [aria-current="true"] .studio-badge').textContent(), '1');
-      assert.equal(await page.locator('#studio-messages .studio-card .studio-pill').textContent(), '需要你');
+      assert.equal(await page.locator('#studio-messages .studio-label .studio-label-status').getAttribute('aria-label'), '需要你');
       assert.equal(await page.locator('#studio-task-groups [data-task="1"] .studio-task-item-next').textContent(), '等你：3 項重複要合併還是保留');
 
       await page.locator('#studios-items .studio-item', { hasText: '整理' }).click();
@@ -7770,7 +7770,7 @@ async function check(name, body) {
       const { context, page, errors } = await fixture(browser);
       await server.routes(context);
       await page.goto('http://telebrain.test/?view=studios&section=W-1');
-      await page.locator('#studio-messages [data-message="2"] .studio-card').waitFor();
+      await page.locator('#studio-messages [data-message="2"] .studio-label').waitFor();
       const owner = await page.locator('#studio-messages [data-message="1"] .studio-bubble').boundingBox();
       const pm = await page.locator('#studio-messages [data-message="2"] .studio-msg-body').boundingBox();
       const list = await page.locator('#studio-messages').boundingBox();
@@ -7786,11 +7786,15 @@ async function check(name, body) {
       assert.deepEqual(await body.locator('a').evaluateAll(nodes => nodes.map(node => [node.textContent, node.getAttribute('href'), node.target, node.rel])), [['說明', 'https://example.com/doc', '_blank', 'noopener noreferrer']]);
       assert(await body.textContent().then(text => text.includes('[按我](javascript:alert(1))')), 'a script link stays text');
 
-      const card = page.locator('#studio-messages [data-message="2"] .studio-card');
-      assert.equal(await card.locator('.studio-card-title').textContent(), '整理 TODO');
-      assert.equal(await card.locator('.studio-pill').textContent(), '進行中');
-      assert.equal(await card.locator('.studio-card-summary').textContent(), '掃描到一半');
-      assert((await card.boundingBox()).y > (await body.boundingBox()).y, 'the card is under the text');
+      const label = page.locator('#studio-messages [data-message="2"] .studio-label');
+      assert.equal(await label.count(), 1);
+      assert.equal(await label.locator('.studio-label-arrow').textContent(), '↪');
+      assert.equal(await label.locator('.studio-label-status').getAttribute('aria-label'), '進行中');
+      assert.equal(await label.locator('.studio-label-status use').getAttribute('href'), '#i-play');
+      assert.equal(await label.locator('.studio-label-title').textContent(), '整理 TODO');
+      assert.equal(await page.locator('#studio-messages .studio-card').count(), 0, 'no task card is shown');
+      assert(!(await page.locator('#studio-messages [data-message="2"]').textContent()).includes('掃描到一半'), 'the task summary is not repeated');
+      assert((await label.boundingBox()).y < (await body.boundingBox()).y, 'the label is above the text');
       assert.equal(await page.locator('#studio-replying').isVisible(), false);
 
       await page.locator('#studio-message').fill('  再看一下 inbox  ');
@@ -7817,9 +7821,9 @@ async function check(name, body) {
       await context.close();
     });
 
-    // spectra-scenario: studios / Question shows as buttons under the task card
+    // spectra-scenario: studios / Question shows as buttons under the PM message
     // spectra-scenario: studios / Owner answers by a button
-    await check('studios tool: a question shows as buttons under the newest card of its task and on the task page', async () => {
+    await check('studios tool: a question shows as buttons under the newest PM message about its task and on the task page', async () => {
       const server = studiosServer({
         studios: [studioRow(1, '整理', { needs_you: 1 })],
         messages: { 1: [studioMessage(1, 'pm', '開了任務。', [1]), studioMessage(2, 'owner', '順便看 CHANGELOG'), studioMessage(3, 'pm', '收到，已轉給它。', [1])] },
@@ -7829,13 +7833,16 @@ async function check(name, body) {
       await server.routes(context);
       await page.goto('http://telebrain.test/?view=studios&section=W-1');
       await page.locator('#studio-messages .studio-choices').waitFor();
-      assert.equal(await page.locator('#studio-messages .studio-choices').count(), 1, 'only the newest card carries the buttons');
+      assert.equal(await page.locator('#studio-messages .studio-choices').count(), 1, 'only the newest message about the task carries the buttons');
       const choices = page.locator('#studio-messages [data-message="3"] .studio-choices');
       assert.equal(await choices.getAttribute('aria-label'), '選一個回覆');
       assert.deepEqual(await choices.locator('button').evaluateAll(nodes => nodes.map(node => [node.textContent, node.classList.contains('secondary'), node.title])), [['合併重複的', false, '留最新的一筆'], ['全部保留', true, '']]);
-      assert.equal(await page.locator('#studio-messages [data-message="3"] .studio-card-summary').textContent(), '等你：3 項重複要合併還是保留');
+      assert.equal(await page.locator('#studio-messages [data-message="3"] .studio-choices-question').textContent(), '等你：3 項重複要合併還是保留');
+      const text = await page.locator('#studio-messages [data-message="3"] .md').boundingBox();
+      assert((await choices.boundingBox()).y > text.y, 'the buttons are under the text');
+      assert.equal(await page.locator('#studio-messages [data-message="3"] .studio-label').count(), 1, 'an owner message between restarts the label');
 
-      await page.locator('#studio-messages [data-message="1"] .studio-card').click();
+      await page.locator('#studio-messages [data-message="1"] .studio-label').click();
       await page.locator('#studio-task-ask').waitFor();
       assert.equal(await page.locator('#studio-task-question').textContent(), '3 項重複要合併還是保留');
       assert.deepEqual(await page.locator('#studio-task-options button').allInnerTexts(), ['合併重複的', '全部保留']);
@@ -7845,9 +7852,47 @@ async function check(name, body) {
       await expectCall(() => server.calls.length === 1);
       assert.deepEqual([server.calls[0][0], server.calls[0][1], JSON.parse(server.calls[0][2])], ['POST', '/api/studio-tasks/1/answer', { option: 2 }]);
       await page.waitForFunction(() => document.querySelectorAll('#studio-messages .studio-choices').length === 0);
-      assert.equal(await page.locator('#studio-messages .studio-msg').last().locator('.studio-bubble').textContent(), '全部保留');
+      const answered = page.locator('#studio-messages .studio-msg').last();
+      assert.equal(await answered.locator('.studio-bubble').textContent(), '全部保留');
+      assert.equal(await answered.locator('.studio-label .studio-label-title').textContent(), '整理 TODO', 'the owner answer is labelled with its task');
+      assert((await answered.locator('.studio-label').boundingBox()).y < (await answered.locator('.studio-bubble').boundingBox()).y, 'the label is above the bubble');
       await page.locator('#studio-task-status').filter({ hasText: '進行中' }).waitFor();
       assert.equal(await page.locator('#studio-task-ask').isVisible(), false);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: studios / Consecutive messages about the same tasks are labelled once
+    await check('studios tool: PM messages carry a task label above the text, once for consecutive messages about the same tasks', async () => {
+      const server = studiosServer({
+        studios: [studioRow(1, '整理')],
+        messages: { 1: [
+          studioMessage(1, 'pm', '開了兩件。', [1, 2]),
+          studioMessage(2, 'pm', '兩件都排好了。', [1, 2]),
+          studioMessage(3, 'pm', '整理 TODO 做完了。', [1]),
+          studioMessage(4, 'pm', '報告在任務頁。', [1]),
+          studioMessage(5, 'pm', '另外一件事。'),
+          studioMessage(6, 'pm', '再補一句整理 TODO。', [1]),
+        ] },
+        tasks: [studioTask(1, '整理 TODO', 'done', { unread: true }), studioTask(2, '看 CHANGELOG', 'queued')],
+      });
+      const { context, page, errors } = await fixture(browser);
+      await server.routes(context);
+      await page.goto('http://telebrain.test/?view=studios&section=W-1');
+      await page.locator('#studio-messages [data-message="6"] .studio-label').waitFor();
+      const titles = id => page.locator(`#studio-messages [data-message="${id}"] .studio-label-title`).allTextContents();
+      assert.deepEqual(await titles(1), ['整理 TODO', '看 CHANGELOG'], 'one label line per task');
+      assert.deepEqual(await titles(2), [], 'the same tasks right after show no label');
+      assert.deepEqual(await titles(3), ['整理 TODO']);
+      assert.deepEqual(await titles(4), []);
+      assert.deepEqual(await titles(5), []);
+      assert.deepEqual(await titles(6), ['整理 TODO'], 'a message about other tasks in between restarts the label');
+      const first = page.locator('#studio-messages [data-message="1"] .studio-label');
+      assert.deepEqual(await first.locator('.studio-label-status use').evaluateAll(nodes => nodes.map(node => node.getAttribute('href'))), ['#i-check', '#i-clock']);
+      assert.deepEqual(await first.evaluateAll(nodes => nodes.map(node => node.querySelectorAll('.studio-unread').length)), [1, 0], 'the unread dot is on the label of the unread task');
+      await first.nth(1).click();
+      await page.locator('#studio-task-page').waitFor();
+      assert.equal(await first.nth(1).getAttribute('aria-current'), 'true');
       assert.deepEqual(errors, []);
       await context.close();
     });
@@ -7982,7 +8027,7 @@ async function check(name, body) {
       const handoverBox = await handover.locator('.studio-msg-body').boundingBox();
       assert.ok(handoverBox.x < homeBox.x, 'the handover sits left of the owner bubble');
 
-      await page.locator('#studio-messages .studio-card[data-task="1"]').click();
+      await page.locator('#studio-messages .studio-label[data-task="1"]').click();
       await page.locator('#studio-task-title').filter({ hasText: '整理 TODO' }).waitFor();
       assert.match(await page.locator('#studio-task-meta').textContent(), /來源：協調者轉交 #2/);
       assert.deepEqual(errors, []);
@@ -8100,10 +8145,10 @@ async function check(name, body) {
       const { context, page, errors } = await fixture(browser);
       await server.routes(context);
       await page.goto('http://telebrain.test/?view=studios&section=W-1');
-      await page.locator('#studio-messages .studio-card[data-task="1"]').click();
+      await page.locator('#studio-messages .studio-label[data-task="1"]').click();
       await page.locator('#studio-task-title').filter({ hasText: '整理 TODO' }).waitFor();
       assert.equal(await page.locator('#studio-panel').isVisible(), true, 'a card opens the task panel');
-      assert.equal(await page.locator('#studio-messages .studio-card[data-task="1"]').getAttribute('aria-current'), 'true');
+      assert.equal(await page.locator('#studio-messages .studio-label[data-task="1"]').getAttribute('aria-current'), 'true');
 
       await page.locator('#studio-task-menu-open').click();
       assert.equal(await page.locator('#studio-task-menu').isVisible(), true);
@@ -8123,7 +8168,7 @@ async function check(name, body) {
       await page.locator('#studio-task-title').filter({ hasText: 'TODO 分組' }).waitFor();
       assert.deepEqual([server.calls[0][0], server.calls[0][1], JSON.parse(server.calls[0][2])], ['PATCH', '/api/studio-tasks/1', { title: 'TODO 分組' }]);
       assert.equal(await page.locator('#studio-task-rename-form').isVisible(), false);
-      assert.equal(await page.locator('#studio-messages .studio-card[data-task="1"] .studio-card-title').textContent(), 'TODO 分組');
+      assert.equal(await page.locator('#studio-messages .studio-label[data-task="1"] .studio-label-title').textContent(), 'TODO 分組');
 
       await page.locator('#studio-task-menu-open').click();
       await page.locator('#studio-task-delete').click();
@@ -8135,10 +8180,10 @@ async function check(name, body) {
       await page.locator('#studio-task-menu-open').click();
       await page.locator('#studio-task-delete').click();
       await page.locator('#confirm-settings-apply').click();
-      await page.locator('#studio-messages .studio-card[data-task="1"][data-deleted="true"]').waitFor();
+      await page.locator('#studio-messages .studio-label[data-task="1"][data-deleted="true"]').waitFor();
       assert.deepEqual([server.calls[1][0], server.calls[1][1]], ['DELETE', '/api/studio-tasks/1']);
-      assert.equal(await page.locator('#studio-messages .studio-card[data-task="1"]').textContent(), '這件任務已刪除');
-      assert.equal(await page.locator('#studio-messages .studio-card[data-task="1"]').isDisabled(), true);
+      assert.equal(await page.locator('#studio-messages .studio-label[data-task="1"] .studio-label-title').textContent(), '這件任務已刪除');
+      assert.equal(await page.locator('#studio-messages .studio-label[data-task="1"]').isDisabled(), true);
       assert.equal(await page.locator('#studio-task-list').isVisible(), true, 'deleting returns to the task list');
       assert.equal(await page.locator('#studio-task-groups [data-task="1"]').count(), 0);
 
