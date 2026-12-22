@@ -79,7 +79,7 @@ tests:
 ---
 ### Requirement: Bounded analysis of captured text
 
-Advice SHALL use the existing captured Inbox records and SHALL NOT expand capture whitelists or group mention eligibility. Every ten minutes, Advice SHALL select at most three chat/topic batches, with at most twenty previously unassigned inbound records from the previous twenty-four hours per batch that have non-empty text or a photo. It SHALL add at most twenty additional captured context records from the same chat/topic, including outbound records, and cap serialized input at 16000 Unicode characters. It SHALL preserve anchor messages, discard oldest extra context first, and explicitly mark truncated text. A chat no longer in the current whitelist SHALL NOT be analyzed or receive new Advice delivery. With no eligible input, Advice SHALL NOT invoke an analyzer. A later outbound message SHALL NOT alone exclude an inbound from Advice analysis.
+Advice SHALL use the existing captured Inbox records and SHALL NOT expand capture whitelists. Every ten minutes, Advice SHALL select at most three chat/topic batches, with at most twenty previously unassigned inbound records from the previous twenty-four hours per batch that have non-empty text or a photo and that are not unaddressed group messages, unless an addressed message takes them in (see "Unaddressed group messages are context only"). It SHALL add at most twenty additional captured context records from the same chat/topic, including outbound records, and cap serialized input at 16000 Unicode characters. It SHALL preserve anchor messages, discard oldest extra context first, and explicitly mark truncated text. A chat no longer in the current whitelist SHALL NOT be analyzed or receive new Advice delivery. With no eligible input, Advice SHALL NOT invoke an analyzer. A later outbound message SHALL NOT alone exclude an inbound from Advice analysis.
 
 A chat/topic that has a batch in pending_analysis or ready status SHALL NOT receive a new batch in that tick. The topic group of a chat/topic SHALL be its suggestions with status sent, not dismissed, not resolved, a non-null re-evaluation watermark, and a sent time within the twenty-four hours before the tick, limited to the five with the latest sent time. When a chat/topic has a non-empty topic group, batch selection SHALL NOT create a batch from its unassigned inbound records; those records SHALL be left for topic group re-evaluation. A chat/topic with neither a topic group nor an unsent batch SHALL be selected exactly as before.
 
@@ -144,52 +144,12 @@ A chat/topic that has a batch in pending_analysis or ready status SHALL NOT rece
 - **THEN** the record is selected into a batch
 
 
-<!-- @trace
-source: inbox-advice-images
-updated: 2026-12-03
-code:
-  - AGENTS.md
-  - CHANGELOG.md
-  - application/inbox/query/photos.go
-  - cmd/server/providers.go
-  - cmd/server/wire.go
-  - cmd/server/wire_gen.go
-  - controllers/inbox/controller.go
-  - docs/design/frontend.md
-  - domain/inbox/advice.go
-  - domain/inbox/advice_discussion.go
-  - domain/inbox/advice_group.go
-  - domain/inbox/advice_photos.go
-  - domain/inbox/advice_snapshot.go
-  - domain/userclient/userclient.go
-  - routers/console.go
-  - scripts/test-views.cjs
-  - services/agent/codex/backend.go
-  - services/agent/isolated.go
-  - services/agent/isolated_images.go
-  - services/inbox/advice.go
-  - services/inbox/advice_agent.go
-  - services/inbox/advice_media.go
-  - services/inbox/advice_reeval.go
-  - services/inbox/discussion.go
-  - services/inbox/photo_store.go
-  - services/userclient/live.go
-  - services/userclient/live_photo.go
-  - views/css/pages.css
-  - views/index.html
-  - views/js/inbox/detail.js
-  - views/js/inbox/photos.js
-tests:
-  - controllers/inbox/controller_test.go
-  - controllers/inbox/photos_test.go
-  - domain/inbox/advice_discussion_test.go
-  - domain/inbox/advice_photo_test.go
-  - services/agent/codex/image_test.go
-  - services/agent/isolated_images_test.go
-  - services/inbox/advice_photo_test.go
-  - services/inbox/advice_test.go
-  - services/userclient/live_photo_test.go
--->
+#### Scenario: Unaddressed chatter is context only
+
+- **GIVEN** group -100 holds unaddressed message 700 from amy and message 701 from bob that mentions the owner
+- **WHEN** a tick runs batch selection
+- **THEN** the batch of chat -100 has message 701 as its only anchor
+- **AND** message 700 may appear in the snapshot as context
 
 ---
 ### Requirement: Structured suggestions from isolated analysis
@@ -1304,71 +1264,6 @@ tests:
 -->
 
 ---
-### Requirement: Owner aliases widen group capture
-
-The setting `inbox.owner_aliases` SHALL hold up to 10 names others call the owner, each 2 to 20 characters after trimming, de-duplicated case-insensitively; saving a value that breaks these limits SHALL be refused naming the offending entry. In a whitelisted group, a message from someone else whose text contains any alias, compared case-insensitively, SHALL be captured as if it mentioned the owner. The settings page SHALL show the field with a warning to list only distinctive names.
-
-#### Scenario: Message naming the owner is captured
-
-- **GIVEN** `inbox.owner_aliases` is `["Power"]` and group -100 is whitelisted
-- **WHEN** someone else writes `power 那邊要重做 mock` in group -100 without mentioning or replying to the owner
-- **THEN** the message is captured
-- **AND** a message in that group that contains no alias, mention or reply is not captured
-
-#### Scenario: Too many aliases are refused
-
-- **WHEN** the owner saves 11 aliases
-- **THEN** the save is refused and the stored aliases are unchanged
-
-
-<!-- @trace
-source: advice-owner-identity
-updated: 2026-12-08
-code:
-  - AGENTS.md
-  - CHANGELOG.md
-  - application/settings/command/save_config.go
-  - application/settings/dto/dto.go
-  - cmd/server/providers.go
-  - cmd/server/wire_gen.go
-  - controllers/settings/controller.go
-  - controllers/settings/dto/dto.go
-  - domain/inbox/advice_group.go
-  - domain/inbox/advice_owner.go
-  - domain/inbox/advice_snapshot.go
-  - domain/inbox/capture.go
-  - domain/inbox/record.go
-  - domain/settings/config.go
-  - domain/settings/registry.go
-  - domain/settings/testdata/first_run_config.json
-  - domain/settings/validate.go
-  - domain/userclient/state.go
-  - domain/userclient/userclient.go
-  - scripts/test-views.cjs
-  - services/inbox/advice.go
-  - services/inbox/advice_agent.go
-  - services/inbox/feed.go
-  - services/userclient/mapping.go
-  - services/userclient/receive.go
-  - services/userclient/source.go
-  - views/index.html
-  - views/js/settings/form.js
-  - views/js/settings/readfirst.js
-tests:
-  - application/settings/unit_test/command/save_config_test.go
-  - contract-tests/inbox_owner_alias_test.go
-  - domain/inbox/advice_addressed_test.go
-  - domain/inbox/capture_test.go
-  - domain/settings/config_test.go
-  - domain/settings/owner_aliases_test.go
-  - domain/settings/registry_test.go
-  - services/inbox/advice_addressed_test.go
-  - services/inbox/advice_owner_test.go
-  - services/userclient/mapping_test.go
-  - services/userclient/receive_test.go
--->
-
----
 ### Requirement: Snapshot lines mark messages addressed to the owner
 
 A captured message from someone else SHALL store, when it applies, whether it mentions the owner, replies to the owner, or contains an alias (with the alias), preferring mention over reply over alias; earlier records SHALL stay readable without it. Snapshot lines SHALL mark such messages with `（@你）`, `（回覆你）` or `（提到你：<alias>）`; when another sender in the same chat among the snapshot's records has a name containing that alias, the alias mark SHALL read `（提到「<alias>」，群組裡有同名的人）`. Sender names and message texts in a snapshot line SHALL have the full-width parentheses `（` and `）` turned into `(` and `)`, so only the system can write a mark; sender names SHALL also have parentheses (either width) and colons (either width) replaced with spaces, so a name cannot imitate the line head such as `(ID: 5, outbound):`; and the prompt SHALL state that marks appear only between `inbound)` and the colon and that everything after the colon is message text.
@@ -1831,3 +1726,51 @@ code:
 tests:
   - domain/inbox/advice_analysis_test.go
 -->
+
+---
+### Requirement: Unaddressed group messages are context only
+
+An unaddressed group message is an inbound row with `group` true and no `to_owner`. Advice SHALL NOT analyze an unaddressed group message on its own: it SHALL NOT be an anchor, SHALL NOT trigger or join a re-evaluation, and MAY appear only as context of an analysis or re-evaluation. No turn SHALL judge unaddressed group messages before analysis.
+
+An inbound group message addressed to the owner SHALL take in, as if they were addressed to the owner: the message it replies to, when that is an unaddressed inbound message of the same chat; and the latest five unaddressed messages of the same sender (by Telegram user id when both rows have one, else by sender name) in the same chat/topic sent within ten minutes before it and with a lower message id. A message taken in SHALL be eligible as an anchor and as a re-evaluation trigger while the addressed message is in the twenty-four hour window, and its snapshot and re-evaluation line SHALL carry the mark `（同一人接著點名你）`, which the owner block of the prompts SHALL explain. The mark SHALL NOT be stored in the chat log.
+
+#### Scenario: Unaddressed message alone is not analyzed
+
+- **GIVEN** group -100 is whitelisted and unaddressed message 801 `明天 demo 改成下午三點` is the only new message
+- **WHEN** a tick runs
+- **THEN** no analyzer session opens and no batch is created
+
+#### Scenario: Message before a bare mention is taken in
+
+- **GIVEN** bob writes `報價單第 1 點要改` and four more messages in group -100 within ten minutes, amy writes in between, and bob then sends `@power` alone
+- **WHEN** a tick runs batch selection
+- **THEN** the batch owns bob's five messages and `@power`, not amy's
+- **AND** the snapshot marks bob's five messages `（同一人接著點名你）`
+
+#### Scenario: Replied message is taken in
+
+- **GIVEN** amy asked `這個 API 下週能上嗎` an hour ago and bob replies to it with `@power 這要你決定`
+- **WHEN** a tick runs batch selection
+- **THEN** the batch owns both messages
+
+#### Scenario: Chatter does not wake a delivered suggestion
+
+- **GIVEN** a suggestion of chat -100 was just delivered
+- **WHEN** an unaddressed message that no addressed message takes in arrives in the same topic
+- **THEN** no re-evaluation runs
+
+---
+### Requirement: Owner aliases mark group messages
+
+The setting `inbox.owner_aliases` SHALL hold up to 10 names others call the owner, each 2 to 20 characters after trimming, de-duplicated case-insensitively; saving a value that breaks these limits SHALL be refused naming the offending entry. In a whitelisted group, a message from someone else whose text contains any alias, compared case-insensitively, and that neither mentions nor replies to the owner SHALL be stored with `to_owner` kind `alias` and the matched alias. The settings page SHALL show the field with a warning to list only distinctive names.
+
+#### Scenario: Message naming the owner is marked
+
+- **GIVEN** `inbox.owner_aliases` is `["Power"]` and group -100 is whitelisted
+- **WHEN** someone else writes `power 那邊要重做 mock` in group -100 without mentioning or replying to the owner
+- **THEN** the message is captured with `to_owner` `{"kind":"alias","alias":"Power"}`
+
+#### Scenario: Too many aliases are refused
+
+- **WHEN** the owner saves 11 aliases
+- **THEN** the save is refused and the stored aliases are unchanged

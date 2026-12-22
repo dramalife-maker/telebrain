@@ -45,62 +45,6 @@ code:
 -->
 
 ---
-### Requirement: Group messages require mention of or reply to the operator
-
-For group chats on the group whitelist, the system SHALL append a message to inbox JSONL only when the message mentions the logged-in user (username or text mention) or replies to a message authored by that user. Direct messages on the DM whitelist SHALL NOT require mention or reply.
-
-#### Scenario: Group @mention is captured
-
-- **WHEN** a whitelisted group message contains an @mention of the logged-in user
-- **THEN** the message is appended to that group's inbox JSONL
-
-#### Scenario: Group reply-to-operator is captured
-
-- **WHEN** a whitelisted group message replies to a message previously sent by the logged-in user
-- **THEN** the message is appended to that group's inbox JSONL
-
-#### Scenario: Group message without mention or reply is ignored
-
-- **WHEN** a whitelisted group message neither mentions nor replies to the logged-in user
-- **THEN** the message is not appended to inbox JSONL
-
-
-<!-- @trace
-source: user-client-inbox-secretary
-updated: 2026-09-05
-code:
-  - src/settings/page.html
-  - src/inbox/confirm.rs
-  - src/inbox/digest.rs
-  - src/inbox/record.rs
-  - src/telegram_user/mod.rs
-  - src/db/schema.sql
-  - src/inbox/whitelist.rs
-  - src/inbox/candidates.rs
-  - src/inbox/schedule.rs
-  - src/settings/mod.rs
-  - src/telegram_user/supervision.rs
-  - src/db/store.rs
-  - src/main.rs
-  - src/config.rs
-  - src/inbox/store.rs
-  - src/mcp/tools.rs
-  - src/telegram_user/auth.rs
-  - src/settings/tests.rs
-  - src/inbox/gate.rs
-  - src/settings/handlers.rs
-  - src/inbox/mod.rs
-  - src/db/settings.rs
-  - src/inbox/capture.rs
-  - src/settings/state.rs
-  - src/inbox/runtime.rs
-  - src/inbox/summary.rs
-  - src/inbox/mention.rs
-  - src/inbox/names.rs
-  - src/lib.rs
--->
-
----
 ### Requirement: Per-chat JSONL records inbound and operator outbound traffic
 
 For each whitelisted chat that passes capture rules, the system SHALL maintain one JSONL file per chat id. The file SHALL record inbound messages and outbound messages sent by the logged-in user. Each line SHALL be a JSON object including at least `message_id`, `chat_id`, `thread_id`, `direction` (`in` or `out`), sender identity when available, timestamp, and either text content or media metadata. The `thread_id` field SHALL identify the forum topic when present: a string form of Telegram `message_thread_id` for non-General topics; `null` for direct messages, non-forum groups, and General (omitted or `message_thread_id` = 1), matching the project's existing thread-id normalization. Multiple topics in one forum group SHALL share the same JSONL file and SHALL be distinguished by `thread_id` on each line.
@@ -414,7 +358,7 @@ code:
 ---
 ### Requirement: Capture is driven by the live user-client receive loop
 
-Inbox JSONL capture for production traffic SHALL be driven by the long-lived user-client receive loop when a valid session exists. Pure capture helpers remain responsible for gating and append; the receive loop SHALL NOT bypass whitelist or group mention-or-reply rules.
+Inbox JSONL capture for production traffic SHALL be driven by the long-lived user-client receive loop when a valid session exists. Pure capture helpers remain responsible for gating and append; the receive loop SHALL NOT bypass the whitelist rules.
 
 #### Scenario: Receive loop respects empty whitelist
 
@@ -424,49 +368,8 @@ Inbox JSONL capture for production traffic SHALL be driven by the long-lived use
 
 #### Scenario: Receive loop uses existing append path
 
-- **WHEN** an eligible update passes session, whitelist, and group gates
+- **WHEN** an eligible update passes session and whitelist gates
 - **THEN** the row is stored via the same per-chat JSONL append contract used by unit-tested capture helpers
-
-<!-- @trace
-source: grammers-inbox-receive
-updated: 2026-09-05
-code:
-  - src/inbox/gate.rs
-  - src/telegram_user/session_store.rs
-  - src/inbox/capture.rs
-  - src/db/schema.sql
-  - src/settings/page.html
-  - src/db/settings.rs
-  - src/inbox/digest.rs
-  - src/inbox/mod.rs
-  - src/settings/tests.rs
-  - src/telegram_user/grammers_login.rs
-  - src/telegram_user/mod.rs
-  - src/inbox/schedule.rs
-  - Cargo.toml
-  - src/brain.rs
-  - src/inbox/candidates.rs
-  - src/inbox/store.rs
-  - src/mcp/tools.rs
-  - src/db/store.rs
-  - src/inbox/confirm.rs
-  - src/telegram_user/supervision.rs
-  - src/config.rs
-  - src/settings/state.rs
-  - src/inbox/record.rs
-  - src/inbox/names.rs
-  - src/inbox/runtime.rs
-  - src/settings/handlers.rs
-  - src/telegram_user/receive.rs
-  - src/inbox/summary.rs
-  - src/inbox/whitelist.rs
-  - src/main.rs
-  - src/inbox/mention.rs
-  - src/lib.rs
-  - src/telegram_user/auth.rs
-  - AGENTS.md
-  - src/settings/mod.rs
--->
 
 ---
 ### Requirement: Per-chat JSONL append is idempotent on message identity
@@ -540,3 +443,28 @@ code:
   - CHANGELOG.md
   - application/userclient/query/search.go
 -->
+
+---
+### Requirement: Whitelisted group messages are all captured
+
+For group chats on the group whitelist, the system SHALL append every message to inbox JSONL, whether or not it mentions or replies to the logged-in user, and SHALL record `"group": true` on the row. A message of someone else that mentions the logged-in user (username or text mention), replies to a message authored by that user, or contains one of the owner aliases SHALL keep its `to_owner` mark (`mention`, then `reply`, then `alias`); any other inbound group message SHALL have no `to_owner`. Direct messages on the DM whitelist SHALL be captured as before and SHALL NOT carry `group`.
+
+#### Scenario: Group @mention is captured and marked
+
+- **WHEN** a whitelisted group message contains an @mention of the logged-in user
+- **THEN** the message is appended to that group's inbox JSONL with `group` true and `to_owner.kind` `mention`
+
+#### Scenario: Group reply-to-operator is captured and marked
+
+- **WHEN** a whitelisted group message replies to a message previously sent by the logged-in user
+- **THEN** the message is appended with `to_owner.kind` `reply`
+
+#### Scenario: Group message without mention or reply is captured unmarked
+
+- **WHEN** a whitelisted group message neither mentions nor replies to the logged-in user and holds no owner alias
+- **THEN** the message is appended to that group's inbox JSONL with `group` true and no `to_owner`
+
+#### Scenario: Group not on the whitelist stays out
+
+- **WHEN** a group that is not on the group whitelist receives any message
+- **THEN** nothing is appended

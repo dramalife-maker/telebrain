@@ -36,30 +36,12 @@ tests:
 ---
 ### Requirement: Inbox capture parity
 
-The Go implementation SHALL map observed messages to inbox records as the Rust implementation does, SHALL apply separate DM and group whitelists with optional display labels, SHALL require a mention of or reply to the operator for group messages, SHALL append inbound and operator outbound messages to one JSONL file per chat under the brain-relative inbox root with chat and topic names and media metadata, SHALL append each message identity only once, and SHALL prefix forwarded text messages to the bot with the FYR source label.
+The Go implementation SHALL map observed messages to inbox records as the Rust implementation does, SHALL apply separate DM and group whitelists with optional display labels, SHALL capture every message of a whitelisted group and mark the ones addressed to the operator, SHALL append inbound and operator outbound messages to one JSONL file per chat under the brain-relative inbox root with chat and topic names and media metadata, SHALL append each message identity only once, and SHALL prefix forwarded text messages to the bot with the FYR source label.
 
 #### Scenario: Capture contract tests
 
 - **WHEN** the batch-eight `inbox-capture`, `inbox-whitelist-labels` and `forward-fyr-label` contract tests run against the Go executable
 - **THEN** they pass
-
-
-<!-- @trace
-source: go-inbox-capture
-updated: 2026-11-22
-code:
-  - contract-tests/README.md
-  - contract-tests/cmd/fakeagent/main.go
-  - contract-tests/harness/fakeagent.go
-  - contract-tests/harness/fakefeed.go
-  - contract-tests/harness/inbox.go
-  - contract-tests/internal/agentscript/script.go
-tests:
-  - contract-tests/batch9_helpers_test.go
-  - contract-tests/inbox_advice_test.go
-  - contract-tests/inbox_advice_thread_test.go
-  - contract-tests/inbox_todo_destination_test.go
--->
 
 ---
 ### Requirement: JSONL writes do not lose records
