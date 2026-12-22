@@ -20,9 +20,10 @@ type summariesFake struct {
 	body    string
 	err     error
 	entries []inbox.SummaryEntry
+	total   int
 	listed  struct {
-		chat  *int64
-		limit int
+		filter inbox.SummaryFilter
+		limit  int
 	}
 	got struct {
 		chat   int64
@@ -36,9 +37,9 @@ func (reader *summariesFake) Read(chatID int64, threadID *string, periodID strin
 	return reader.body, reader.err
 }
 
-func (reader *summariesFake) List(chatID *int64, limit int) ([]inbox.SummaryEntry, error) {
-	reader.listed.chat, reader.listed.limit = chatID, limit
-	return reader.entries, reader.err
+func (reader *summariesFake) List(filter inbox.SummaryFilter, limit int) ([]inbox.SummaryEntry, int, error) {
+	reader.listed.filter, reader.listed.limit = filter, limit
+	return reader.entries, max(reader.total, len(reader.entries)), reader.err
 }
 
 func loadedSettings() *fake.Settings {
@@ -135,16 +136,17 @@ func Test_InboxTools_SummaryList(t *testing.T) {
 	listed := tools.SummaryList(t.Context(), InboxSummaryListArguments{})
 	defaultLimit := reader.listed.limit
 	_ = tools.SummaryList(t.Context(), InboxSummaryListArguments{ChatID: &chat, Limit: 99})
-	cappedLimit, askedChat := reader.listed.limit, reader.listed.chat
+	cappedLimit, askedChat := reader.listed.limit, reader.listed.filter.ChatID
 	reader.err = errors.New("permission denied")
 	failed := tools.SummaryList(t.Context(), InboxSummaryListArguments{})
 	reader.err, reader.entries = nil, nil
 	empty := tools.SummaryList(t.Context(), InboxSummaryListArguments{})
+	emptyFiltered := tools.SummaryList(t.Context(), InboxSummaryListArguments{ChatTitle: "工作"})
 
 	want := "chat_id=-100 thread_id=42 period_id=20261221-1230-2000 chat_title=「工作群」 thread_title=「上線」\n" +
 		"chat_id=-100 thread_id=null period_id=20261221-0800-1230 chat_title=「工作群」 thread_title=「—」"
-	if listed != want || defaultLimit != 20 || cappedLimit != 50 || askedChat == nil || *askedChat != -100 || failed != "錯誤：permission denied" || empty != "沒有 inbox summary。" {
-		t.Fatalf("listed %q, limits %d %d, chat %v, failed %q, empty %q", listed, defaultLimit, cappedLimit, askedChat, failed, empty)
+	if listed != want || defaultLimit != 20 || cappedLimit != 50 || askedChat == nil || *askedChat != -100 || failed != "錯誤：permission denied" || empty != "沒有 inbox summary。" || emptyFiltered != "沒有符合條件的 inbox summary。" {
+		t.Fatalf("listed %q, limits %d %d, chat %v, failed %q, empty %q %q", listed, defaultLimit, cappedLimit, askedChat, failed, empty, emptyFiltered)
 	}
 }
 
@@ -171,5 +173,38 @@ func Test_InboxTools_SummaryGetKeepsTheSummaryInsideAnUntrustedBlock(t *testing.
 	}
 	if found.body != hostile || missing != "錯誤：找不到 summary：x" {
 		t.Errorf("the stored summary was changed or the error was wrapped: %q, %q", found.body, missing)
+	}
+}
+
+// Feature: inbox MCP 工具
+//
+//	Scenario: inbox_summary_list 把 chat_title 與 since／until 交給讀取器，日期接受 YYYY-MM-DD 或 YYYYMMDD 並轉成 YYYYMMDD；日期格式不對或 since 晚於 until 時回錯誤文字、不讀取；符合的比列出的多時最後一行說共幾筆
+//	  Given 讀取器回兩筆，總共 7 筆符合
+//	  When 呼叫 inbox_summary_list 帶 chat_title、since 2026-12-19、until 20261222、limit 2；since 寫成 12/19；since 晚於 until
+//	  Then 讀取器收到「工作」、20261219、20261222；兩行之後一行「（共 7 筆符合，只列出最新 2 筆；…）」；兩種錯誤文字，讀取器沒被叫到
+//
+// spectra-scenario: inbox-digest / More summaries than the limit
+// spectra-scenario: inbox-digest / A date in another format
+func Test_InboxTools_SummaryListFiltersByTitleAndDates(t *testing.T) {
+	reader := &summariesFake{total: 7, entries: []inbox.SummaryEntry{
+		{ChatID: -100, PeriodID: "20261222-0800-1230", ChatTitle: "工作群"},
+		{ChatID: -100, PeriodID: "20261221-1230-2000", ChatTitle: "工作群"},
+	}}
+	tools := NewInboxTools(loadedSettings(), nil, reader)
+
+	listed := tools.SummaryList(t.Context(), InboxSummaryListArguments{ChatTitle: " 工作 ", Since: "2026-12-19", Until: "20261222", Limit: 2})
+	asked := reader.listed
+	reader.listed.limit = 0
+	badDate := tools.SummaryList(t.Context(), InboxSummaryListArguments{Since: "12/19"})
+	reversed := tools.SummaryList(t.Context(), InboxSummaryListArguments{Since: "2026-12-22", Until: "2026-12-19"})
+
+	want := "chat_id=-100 thread_id=null period_id=20261222-0800-1230 chat_title=「工作群」 thread_title=「」\n" +
+		"chat_id=-100 thread_id=null period_id=20261221-1230-2000 chat_title=「工作群」 thread_title=「」\n" +
+		"（共 7 筆符合，只列出最新 2 筆；要看更早的請縮小日期範圍或調高 limit，最多 50。）"
+	if listed != want || asked.filter.ChatTitle != " 工作 " || asked.filter.Since != "20261219" || asked.filter.Until != "20261222" || asked.limit != 2 {
+		t.Fatalf("listed %q, asked %+v", listed, asked)
+	}
+	if badDate != `錯誤：since 格式不對："12/19"。必須是 YYYY-MM-DD（台灣時間的日期）。` || reversed != "錯誤：since（2026-12-22）晚於 until（2026-12-19）。" || reader.listed.limit != 0 {
+		t.Fatalf("bad date %q, reversed %q, listed again %+v", badDate, reversed, reader.listed)
 	}
 }
