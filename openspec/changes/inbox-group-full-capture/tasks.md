@@ -24,7 +24,7 @@
 
 ## 6. 沒點名的群組訊息只當上下文（2026-12-22）
 
-- [x] 6.1 拿掉初篩（`Screener`、verdict repository、`advice_screen` 回合），migration `1798500000` 刪 `inbox_screen_verdicts`。驗證：migration 測試（刪表、重跑不變）。
+- [x] 6.1 拿掉初篩（`Screener`、verdict repository、`advice_screen` 回合），`inbox_screen_verdicts` 先不刪（退回舊版時舊程式還會讀），之後的版本再刪。驗證：`make test`。
 - [x] 6.2 `WithLeadIns`：點名訊息帶進同一人 10 分鐘內最多 5 則與回覆的那則，快照標（同一人接著點名你），OWNER 區塊說明。驗證：domain 表格測試與「Message before a bare mention is taken in」「Replied message is taken in」。
 - [x] 6.3 錨點與重新評估只看點名或被帶進來的訊息。驗證：「Unaddressed message alone is not analyzed」「Chatter does not wake a delivered suggestion」、自動詢問的兩個測試改用舊建議當前提。
 - [x] 6.4 更新 `docs/subsystems/{inbox,inbox-advice}.md` 與 `CHANGELOG.md`。驗證：`make test`、`make linter`。

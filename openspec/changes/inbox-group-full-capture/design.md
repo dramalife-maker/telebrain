@@ -25,7 +25,7 @@
 
 ### 沒點名的群組訊息只當上下文（2026-12-22 擁有者改：都不出建議）
 
-- 初篩拿掉：`Screener`、`inbox_screen_verdicts` 與 `advice_screen` 回合都移除，migration `1798500000` 刪表。用量種類 `advice_screen` 與標籤留著，舊的用量列還讀得到。
+- 初篩拿掉：`Screener`、`inbox_screen_verdicts` 與 `advice_screen` 回合都移除，表 `inbox_screen_verdicts` 先留著不刪：退回舊版時舊程式還會讀它；之後的版本再刪。用量種類 `advice_screen` 與標籤留著，舊的用量列還讀得到。
 - `domain/inbox.WithLeadIns` 在記憶體裡把「被點名訊息帶進來」的沒點名訊息標成 `to_owner` `lead_in`：點名訊息回覆的那則（同一聊天、沒點名的 inbound），以及同一個寄件人（user id，沒有時比名字）在同一話題、點名訊息之前 10 分鐘內、message id 較小的最新 5 則。標記不寫回 JSONL。
 - `selectBatches` 先對視窗套 `WithLeadIns`，錨點是不是 `Unaddressed()` 的 inbound；上下文仍取該話題全部紀錄。`reevaluate` 用套過標記、拿掉 `Unaddressed()` 的紀錄；追蹤（counterpart）照舊用完整視窗。
 - 快照與重新評估行的標記是 `（同一人接著點名你）`，`<OWNER>` 區塊說明它。
