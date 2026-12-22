@@ -1,52 +1,35 @@
 ## ADDED Requirements
 
-### Requirement: Unaddressed group messages are screened before analysis
+### Requirement: Unaddressed group messages are context only
 
-An unaddressed group message is an inbound row with `group` true and no `to_owner`. While Advice is enabled and the Inbox is active, each Advice tick SHALL, before analysis, screen unaddressed group messages from the previous twenty-four hours that have non-empty text or a photo and no stored verdict. A tick SHALL run at most three screening turns; each turn SHALL take one chat/topic, the one whose oldest pending message is oldest, and at most twenty of its oldest pending messages, with at most ten earlier rows of the same chat/topic as context. The turn SHALL run in an isolated session of the inbox analysis agent that passes the analysis gate, with no MCP server, and SHALL be logged with run kind `advice_screen`. The prompt SHALL carry the owner block of the advice prompts and the messages, sanitized, inside the untrusted message block, and SHALL ask for a JSON array of `{"id","relevant"}`, relevant meaning the owner would want to know about it or act on it.
+An unaddressed group message is an inbound row with `group` true and no `to_owner`. Advice SHALL NOT analyze an unaddressed group message on its own: it SHALL NOT be an anchor, SHALL NOT trigger or join a re-evaluation, and MAY appear only as context of an analysis or re-evaluation. No turn SHALL judge unaddressed group messages before analysis.
 
-The system SHALL store one verdict per `(chat_id, message_id)` with the time it was judged, and SHALL delete verdicts older than forty-eight hours. A number the readable answer leaves out SHALL be stored as not relevant. An unreadable answer or a failed turn SHALL store nothing and SHALL NOT fail the tick. When the answers over the same first message are unreadable a third time in a running process, the batch SHALL be stored as not relevant and an error logged. A turn that ends without an answer (the agent cannot be opened, times out, is out of quota or is not connected) SHALL NOT count towards that, however often it happens: its messages stay pending until they are judged or leave the twenty-four hours. In the following ticks a chat/topic whose last turn ended without an answer SHALL be taken after the others that are due. With no screener configured, no unaddressed group message SHALL become an anchor.
+An inbound group message addressed to the owner SHALL take in, as if they were addressed to the owner: the message it replies to, when that is an unaddressed inbound message of the same chat; and the latest five unaddressed messages of the same sender (by Telegram user id when both rows have one, else by sender name) in the same chat/topic sent within ten minutes before it and with a lower message id. A message taken in SHALL be eligible as an anchor and as a re-evaluation trigger while the addressed message is in the twenty-four hour window, and its snapshot and re-evaluation line SHALL carry the mark `（同一人接著點名你）`, which the owner block of the prompts SHALL explain. The mark SHALL NOT be stored in the chat log.
 
-#### Scenario: Relevant chatter becomes an anchor
+#### Scenario: Unaddressed message alone is not analyzed
 
-- **GIVEN** group -100 is whitelisted and unaddressed message 800 `明天 demo 改成下午三點，Power 那組要準備` has no verdict
-- **WHEN** a tick runs and the screening answers `[{"id":1,"relevant":true}]`
-- **THEN** a verdict relevant is stored for message 800
-- **AND** message 800 is selected as an anchor of a batch in the same tick
+- **GIVEN** group -100 is whitelisted and unaddressed message 801 `明天 demo 改成下午三點` is the only new message
+- **WHEN** a tick runs
+- **THEN** no analyzer session opens and no batch is created
 
-#### Scenario: Unrelated chatter is not analyzed
+#### Scenario: Message before a bare mention is taken in
 
-- **GIVEN** unaddressed message 801 `中午吃什麼` has no verdict
-- **WHEN** the screening answers `[{"id":1,"relevant":false}]`
-- **THEN** no batch has message 801 as an anchor and it is not screened again
+- **GIVEN** bob writes `報價單第 1 點要改` and four more messages in group -100 within ten minutes, amy writes in between, and bob then sends `@power` alone
+- **WHEN** a tick runs batch selection
+- **THEN** the batch owns bob's five messages and `@power`, not amy's
+- **AND** the snapshot marks bob's five messages `（同一人接著點名你）`
 
-#### Scenario: Screening is bounded
+#### Scenario: Replied message is taken in
 
-- **WHEN** four topics each hold thirty pending unaddressed messages
-- **THEN** one tick runs three screening turns of at most twenty messages each
-- **AND** the rest is screened in later ticks
+- **GIVEN** amy asked `這個 API 下週能上嗎` an hour ago and bob replies to it with `@power 這要你決定`
+- **WHEN** a tick runs batch selection
+- **THEN** the batch owns both messages
 
-#### Scenario: Agent outage loses no message
+#### Scenario: Chatter does not wake a delivered suggestion
 
-- **GIVEN** unaddressed message 802 is pending and the analysis agent is out of quota
-- **WHEN** five ticks run and the agent answers `[{"id":1,"relevant":true}]` in the sixth
-- **THEN** no verdict is stored in the first five ticks
-- **AND** message 802 is stored as relevant in the sixth
-
-#### Scenario: Unreadable answers give up after three
-
-- **WHEN** the screening answers three times over the same first message with text that holds no JSON array
-- **THEN** its batch is stored as not relevant after the third and an error is logged
-
-#### Scenario: A failing topic does not hold back others
-
-- **GIVEN** the turns of three topics ended without an answer in the last tick and a fourth topic is pending
-- **WHEN** the next tick runs
-- **THEN** the fourth topic is screened in that tick
-
-#### Scenario: Addressed and direct messages are not screened
-
-- **WHEN** a tick sees a group message that mentions the owner and a direct message
-- **THEN** neither is screened and both stay eligible as before
+- **GIVEN** a suggestion of chat -100 was just delivered
+- **WHEN** an unaddressed message that no addressed message takes in arrives in the same topic
+- **THEN** no re-evaluation runs
 
 ### Requirement: Owner aliases mark group messages
 
@@ -67,7 +50,7 @@ The setting `inbox.owner_aliases` SHALL hold up to 10 names others call the owne
 
 ### Requirement: Bounded analysis of captured text
 
-Advice SHALL use the existing captured Inbox records and SHALL NOT expand capture whitelists. Every ten minutes, Advice SHALL select at most three chat/topic batches, with at most twenty previously unassigned inbound records from the previous twenty-four hours per batch that have non-empty text or a photo and that are either not unaddressed group messages or unaddressed group messages the screening judged relevant. An unaddressed group message that is not judged yet or was judged not relevant SHALL NOT be an anchor, SHALL NOT trigger or join a re-evaluation, and MAY appear only as context. It SHALL add at most twenty additional captured context records from the same chat/topic, including outbound records, and cap serialized input at 16000 Unicode characters. It SHALL preserve anchor messages, discard oldest extra context first, and explicitly mark truncated text. A chat no longer in the current whitelist SHALL NOT be analyzed or receive new Advice delivery. With no eligible input, Advice SHALL NOT invoke an analyzer. A later outbound message SHALL NOT alone exclude an inbound from Advice analysis.
+Advice SHALL use the existing captured Inbox records and SHALL NOT expand capture whitelists. Every ten minutes, Advice SHALL select at most three chat/topic batches, with at most twenty previously unassigned inbound records from the previous twenty-four hours per batch that have non-empty text or a photo and that are not unaddressed group messages, unless an addressed message takes them in (see "Unaddressed group messages are context only"). It SHALL add at most twenty additional captured context records from the same chat/topic, including outbound records, and cap serialized input at 16000 Unicode characters. It SHALL preserve anchor messages, discard oldest extra context first, and explicitly mark truncated text. A chat no longer in the current whitelist SHALL NOT be analyzed or receive new Advice delivery. With no eligible input, Advice SHALL NOT invoke an analyzer. A later outbound message SHALL NOT alone exclude an inbound from Advice analysis.
 
 A chat/topic that has a batch in pending_analysis or ready status SHALL NOT receive a new batch in that tick. The topic group of a chat/topic SHALL be its suggestions with status sent, not dismissed, not resolved, a non-null re-evaluation watermark, and a sent time within the twenty-four hours before the tick, limited to the five with the latest sent time. When a chat/topic has a non-empty topic group, batch selection SHALL NOT create a batch from its unassigned inbound records; those records SHALL be left for topic group re-evaluation. A chat/topic with neither a topic group nor an unsent batch SHALL be selected exactly as before.
 
@@ -134,7 +117,7 @@ A chat/topic that has a batch in pending_analysis or ready status SHALL NOT rece
 
 #### Scenario: Unaddressed chatter is context only
 
-- **GIVEN** group -100 holds unaddressed message 700 judged not relevant and message 701 that mentions the owner
+- **GIVEN** group -100 holds unaddressed message 700 from amy and message 701 from bob that mentions the owner
 - **WHEN** a tick runs batch selection
 - **THEN** the batch of chat -100 has message 701 as its only anchor
 - **AND** message 700 may appear in the snapshot as context

@@ -23,19 +23,13 @@
 
 `ShouldCapture` 不再丟群組訊息；`ToOwner` 照舊算（mention > reply > alias）。`Record.Group` 由 `Observed.IsGroup` 寫入（`omitempty`，舊紀錄沒有）。`Record.Unaddressed()` 是 inbound、`Group` 為真且 `ToOwner` 為 nil。舊紀錄沒有 `group`，視為不需要篩，因為舊版只收點名的群組訊息。
 
-### 初篩
+### 沒點名的群組訊息只當上下文（2026-12-22 擁有者改：都不出建議）
 
-- 存在新表 `inbox_screen_verdicts (chat_id, message_id, relevant, judged_at)`，主鍵 `(chat_id, message_id)`；群組 message id 在同一 chat 內唯一。保留 48 小時（建議視窗 24 小時的兩倍），每次建議 tick 刪掉更舊的。
-- `AdviceRunner.screen` 在建議 tick 裡、分析之前跑，只在建議開啟且收件匣 active 時跑；`Screener` 或 `Screens` 為 nil 時不篩，沒點名的群組訊息永遠不是錨點。
-- 每 tick 最多 3 回合（`MaxScreenPerTick`）；每回合取一個話題（chat + thread）最舊的最多 20 則（`MaxScreenBatch`）尚未判斷、可分析（有文字或照片）的沒點名訊息，話題依最舊一則的時間排序；另附該話題在第一則之前最多 10 則紀錄當前文。
-- 提示詞：`<OWNER>` 區塊（同建議分析）＋要判斷的訊息編號 `[n]`、前文 `[前文]`，全部放在 `<UNTRUSTED_INBOX_MESSAGES>`。回答 JSON 陣列 `[{"id":n,"relevant":bool}]`。可讀的回答漏掉的編號記為不相關；整份讀不懂不記錄，同一批第三次讀不懂時整批記為不相關並寫 error log；回合沒有回答（agent 開不起來、逾時、用量用完）不記錄也不計次，留到下次，該話題下次排在其他話題後面。篩選失敗不讓 tick 失敗。
-- 回合跑在分析 agent 的隔離 session（`agent.RequireAnalysis`，沒有 MCP、權限全拒），用量種類 `advice_screen`。
-
-### 錨點與重新評估
-
-- `selectBatches` 的錨點：inbound、未被擁有、可分析，且不是沒點名，或判斷為相關。上下文仍取該話題全部紀錄。
-- `reevaluate` 用的視窗先拿掉「沒點名且未判斷為相關」的 inbound，群組觸發與單則重新評估都看不到它們。追蹤（counterpart）照舊用完整視窗，因為它依寄件人判斷。
-- 尚未判斷的訊息要等下次 tick 判斷完才算數；超過每 tick 上限的積壓會晚一點進分析，24 小時沒判斷到就離開視窗。
+- 初篩拿掉：`Screener`、`inbox_screen_verdicts` 與 `advice_screen` 回合都移除，migration `1798500000` 刪表。用量種類 `advice_screen` 與標籤留著，舊的用量列還讀得到。
+- `domain/inbox.WithLeadIns` 在記憶體裡把「被點名訊息帶進來」的沒點名訊息標成 `to_owner` `lead_in`：點名訊息回覆的那則（同一聊天、沒點名的 inbound），以及同一個寄件人（user id，沒有時比名字）在同一話題、點名訊息之前 10 分鐘內、message id 較小的最新 5 則。標記不寫回 JSONL。
+- `selectBatches` 先對視窗套 `WithLeadIns`，錨點是不是 `Unaddressed()` 的 inbound；上下文仍取該話題全部紀錄。`reevaluate` 用套過標記、拿掉 `Unaddressed()` 的紀錄；追蹤（counterpart）照舊用完整視窗。
+- 快照與重新評估行的標記是 `（同一人接著點名你）`，`<OWNER>` 區塊說明它。
+- 內容先到、點名後到時，點名進來的那個 tick 才一起成為錨點；點名的訊息離開 24 小時視窗後，被帶進來的訊息也不再算。
 
 ### 摘要
 
@@ -46,6 +40,7 @@
 
 ## Risks / Trade-offs
 
-- 成本：初篩每 tick 最多 3 回合，加上相關訊息帶來的建議分析（仍受每 tick 3 批上限）；摘要每個 digest 時段每個有群組訊息的話題 1 回合。
+- 成本：沒點名的群組訊息不開任何回合；摘要每個 digest 時段每個有群組訊息的話題 1 回合。
+- 跟擁有者有關但沒點名、也沒有人接著點名的訊息不會出建議，只能從摘要檔看到。
 - 摘要的文字來自別人的訊息，大腦讀到時仍可能被誘導；摘要由隔離回合寫、sanitize、工具說明標明是資料，不是指示。
 - 判斷「不相關」的訊息不會再被分析；擁有者之後點名或回覆時，新訊息本身是點名的錨點。

@@ -38,9 +38,9 @@ func runLines(t *testing.T, act func()) []map[string]any {
 // Feature: AI 用量日誌
 //
 //	Scenario: 收件匣的每一種一次性回合都指定工作種類（ai-run-log: Every AI turn writes one usage log line）
-//	  Given 分析、重新評估、群組重新評估、習慣學習與摘要分類
+//	  Given 分析、重新評估、群組重新評估、習慣學習、摘要分類與內容摘要
 //	  When 各執行一次
-//	  Then 工作種類依序是 advice_analysis、advice_reeval、advice_reeval、habit_learning、digest_classify
+//	  Then 工作種類依序是 advice_analysis、advice_reeval、advice_reeval、habit_learning、digest_classify、digest_summary
 func Test_Inbox_StatesTheRunKindOfEveryTurn(t *testing.T) {
 	backend := &scriptedBackend{answers: []string{"{}", "{}", "{}", "{}", "yes"}}
 	resolver := &resolverFake{backend: backend}
@@ -54,11 +54,10 @@ func Test_Inbox_StatesTheRunKindOfEveryTurn(t *testing.T) {
 	_, _ = analyzer.ReevaluateGroup(ctx, "新訊息", map[int64]domain.ReevalLevel{}, "2026-12-10", nil)
 	_, _ = analyzer.ProposeHabits(ctx, domain.HabitInput{})
 	_, _, _ = classifier.IsRequestOrTask(ctx, domain.Record{Text: str("請安排")})
-	_, _ = analyzer.Screen(ctx, domain.BuildScreenPrompt(nil, nil))
 	_, _ = classifier.SummarizeTopic(ctx, domain.BuildTopicSummaryPrompt(nil))
 
 	want := []agent.RunKind{agent.RunAdviceAnalysis, agent.RunAdviceReeval, agent.RunAdviceReeval, agent.RunHabitLearning, agent.RunDigestClassify,
-		agent.RunAdviceScreen, agent.RunDigestSummary}
+		agent.RunDigestSummary}
 	if !slices.Equal(backend.kinds, want) {
 		t.Fatalf("run kinds = %v, want %v", backend.kinds, want)
 	}

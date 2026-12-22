@@ -6,7 +6,7 @@ An Advice from a group SHALL be asked about automatically only when at least one
 
 #### Scenario: Talk between others is never answered automatically
 
-- **GIVEN** group -100 allows automatic asking and Advice 30 owns only unaddressed message 800, judged relevant, with a reply draft that holds a question
+- **GIVEN** group -100 allows automatic asking and Advice 30 owns only unaddressed message 800 (an Advice made while unaddressed messages were screened), with a reply draft that holds a question
 - **WHEN** the time to ask has passed
 - **THEN** nothing is sent to group -100 and no attempt is marked
 

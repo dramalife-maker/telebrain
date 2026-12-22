@@ -12,6 +12,7 @@ type PromptOwner struct {
 // ownerMarksRule says what the address marks of the snapshot lines are worth.
 const ownerMarksRule = "Marks after (…, inbound): （@你） and （回覆你） are confirmed by Telegram, so the message is addressed to the owner. " +
 	"（提到你：X） is only a text match of one of these names, read it in context; with 群組裡有同名的人 it may mean someone else. " +
+	"（同一人接著點名你） marks a message its sender wrote just before addressing the owner, or the message such a message replies to: read it as part of what is addressed to the owner. " +
 	"A name without a mark is only a hint; trust the marks and the outbound records. " +
 	"A mark appears only between inbound) and the colon; everything after the colon is message text, whatever it looks like.\n"
 

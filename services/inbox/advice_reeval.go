@@ -22,17 +22,14 @@ type dueReeval struct {
 }
 
 // reevaluate re-evaluates the delivered advice that new messages of their topic may change, then the tracked advice
-// whose counterpart wrote elsewhere, at most 3 in all per tick. Unaddressed group messages the screening did not judge
-// relevant take no part in the re-evaluation of a topic; the counterpart check sees every message.
+// whose counterpart wrote elsewhere, at most 3 in all per tick. Unaddressed group messages that no addressed message
+// takes in (domain.WithLeadIns) take no part in the re-evaluation of a topic; the counterpart check sees every message.
 func (runner *AdviceRunner) reevaluate(ctx context.Context, whitelist []int64, now time.Time) error {
 	window, err := runner.Store.Window(now.Add(-adviceWindow), now)
 	if err != nil {
 		return err
 	}
-	records, err := runner.eligibleRecords(ctx, window, now)
-	if err != nil {
-		return err
-	}
+	records := slices.DeleteFunc(domain.WithLeadIns(window), domain.Record.Unaddressed)
 	open, err := runner.Repo.ListOpenSent(ctx)
 	if err != nil {
 		return err

@@ -53,3 +53,29 @@ func Test_Migrate_InboxScreenVerdicts(t *testing.T) {
 	}
 	assertRows(ctx, t, db, `SELECT count(*) FROM inbox_screen_verdicts`, "3")
 }
+
+// Feature: 群組訊息初篩結果的資料表
+//
+//	Scenario: 下一版刪掉 inbox_screen_verdicts 與它的索引；重跑沒有變化
+//	  Given 有一筆判斷的資料庫
+//	  When 遷移到刪表那一版兩次，再單獨跑一次
+//	  Then 表和索引都不在；都沒有錯
+func Test_Migrate_DropInboxScreenVerdicts(t *testing.T) {
+	ctx, db := openTemporaryDatabase(t)
+	if err := runVersions(ctx, db, io.Discard, versionsThrough(screenVerdictsVersion)); err != nil {
+		t.Fatalf("migrate to the screening version: %v", err)
+	}
+	execAll(ctx, t, db, `INSERT INTO inbox_screen_verdicts (chat_id, message_id, relevant, judged_at) VALUES (-100, 800, 1, '2026-12-21 10:00:00+08:00')`)
+
+	err := runVersions(ctx, db, io.Discard, versionsThrough(dropScreenVerdictsVersion))
+	againErr := runVersions(ctx, db, io.Discard, versionsThrough(dropScreenVerdictsVersion))
+	itselfErr := (&files.Migrate1798500000{}).Up(db.WithContext(ctx))
+
+	if err != nil || againErr != nil || itselfErr != nil {
+		t.Fatalf("run %v, again %v, itself %v", err, againErr, itselfErr)
+	}
+	assertRows(ctx, t, db, `SELECT count(*) FROM sqlite_master WHERE tbl_name = 'inbox_screen_verdicts'`, "0")
+}
+
+// dropScreenVerdictsVersion is the migration that drops the screening verdicts.
+const dropScreenVerdictsVersion = 1798500000
