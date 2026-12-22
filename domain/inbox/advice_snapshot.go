@@ -97,6 +97,8 @@ func (r Record) addressMark(senders []string) string {
 			return "（提到「" + alias + "」，群組裡有同名的人）"
 		}
 		return "（提到你：" + alias + "）"
+	case AddressedByLeadIn:
+		return "（同一人接著點名你）"
 	default:
 		return ""
 	}

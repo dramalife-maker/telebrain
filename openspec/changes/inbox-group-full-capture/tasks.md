@@ -2,7 +2,7 @@
 
 - [x] 1.1 `ShouldCapture` 收下白名單群組的每則訊息，`ToOwner` 照舊；`Record.Group` 由 `IsGroup` 寫入，`Record.Unaddressed()`。驗證：`domain/inbox` 表格測試、`services/inbox` capture 測試、契約測試 `Test_Inbox_Capture_WhitelistAndMention` 改為兩則都收、只有點名的有 `to_owner`。
 
-## 2. 初篩
+## 2. 初篩（2026-12-22 由第 6 節取代）
 
 - [x] 2.1 migration 新增 `inbox_screen_verdicts`，repository 列出、寫入、刪除 48 小時前的判斷。驗證：migration 測試（重跑不變、CHECK）、暫存資料庫 repository 測試。
 - [x] 2.2 `domain/inbox` 初篩提示詞與回答解析；`AgentAdviceAnalyzer.Screen`（用量種類 `advice_screen`）。驗證：提示詞含 OWNER 區塊與 untrusted 區塊、解析漏號與重號。
@@ -22,7 +22,14 @@
 - [x] 5.3 `inbox_summary_get` 用不可信區塊包住摘要。驗證：「Instruction in a group message stays inside the block」與找不到時的文字。
 - [x] 5.4 更新 `docs/subsystems/{inbox,inbox-advice,mcp}.md` 與 `CHANGELOG.md`。驗證：`make test`、`make linter`、收件匣契約測試在 Windows 通過。
 
+## 6. 沒點名的群組訊息只當上下文（2026-12-22）
+
+- [x] 6.1 拿掉初篩（`Screener`、verdict repository、`advice_screen` 回合），`inbox_screen_verdicts` 先不刪（退回舊版時舊程式還會讀），之後的版本再刪。驗證：`make test`。
+- [x] 6.2 `WithLeadIns`：點名訊息帶進同一人 10 分鐘內最多 5 則與回覆的那則，快照標（同一人接著點名你），OWNER 區塊說明。驗證：domain 表格測試與「Message before a bare mention is taken in」「Replied message is taken in」。
+- [x] 6.3 錨點與重新評估只看點名或被帶進來的訊息。驗證：「Unaddressed message alone is not analyzed」「Chatter does not wake a delivered suggestion」、自動詢問的兩個測試改用舊建議當前提。
+- [x] 6.4 更新 `docs/subsystems/{inbox,inbox-advice}.md` 與 `CHANGELOG.md`。驗證：`make test`、`make linter`。
+
 ## 4. 收尾
 
 - [x] 4.1 用量標籤、`cmd/server/providers.go` 接線、`docs/subsystems/{inbox,inbox-advice,mcp}.md`、`CHANGELOG.md`。驗證：`make test`、`make linter`。
-- [ ] 4.2 擁有者實測：白名單群組的閒聊進收件匣；跟他有關但沒點名的訊息出現建議；摘要檔有「其他動態」；用量頁看到建議初篩與收件匣內容摘要。
+- [ ] 4.2 擁有者實測：白名單群組的閒聊進收件匣、不出建議；先傳內容再單獨 @ 他時，內容一起進建議；摘要檔有「其他動態」；用量頁看到收件匣內容摘要。

@@ -568,13 +568,24 @@ func Test_AutoAsker_SendsOnlyDraftsWrittenKnowingTheirOwnChatOnly(t *testing.T) 
 	}
 }
 
-// unaddressedFixture is an advice that owns only an unaddressed group message the screening judged relevant.
+// unaddressedFixture is an advice that owns only an unaddressed group message, as the earlier screening could make: the
+// advice is made from message 1 addressed to the owner, and the chat log the asker reads holds message 1 unaddressed.
 func unaddressedFixture(t *testing.T) *autoFixture {
 	t.Helper()
-	return newAutoFixtureSeeded(t, goodDraft, true, func(base *adviceFixture) {
-		base.withScreening(relevantWhen("報價"))
-		base.captureGroup(t, 1, nil, 30, "請幫我報價", nil)
+	fixture := newAutoFixtureSeeded(t, goodDraft, true, func(base *adviceFixture) {
+		base.captureGroup(t, 1, nil, 30, "請幫我報價", &domain.ToOwner{Kind: domain.AddressedByMention})
 	})
+	fixture.asker.Store = inbox.NewStore(inbox.Root(t.TempDir()))
+	fixture.logGroup(t, 1, 30, "請幫我報價", nil)
+	return fixture
+}
+
+// logGroup stores a group message of someone else in the chat log the asker reads, addressed as to says.
+func (fixture *autoFixture) logGroup(t *testing.T, id int64, minutesAgo int, text string, to *domain.ToOwner) {
+	t.Helper()
+	if _, err := fixture.asker.Store.Append(groupRecord(fixture.now, id, nil, minutesAgo, text, to)); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // attempted is whether an automatic attempt was marked for the advice.
@@ -590,7 +601,7 @@ func (fixture *autoFixture) attempted(t *testing.T) bool {
 // Feature: 自動詢問只回應點名擁有者的訊息
 //
 //	Scenario: 建議擁有的訊息全是沒點名擁有者的群組訊息時，不用擁有者帳號發訊、不記嘗試，之後有點名的訊息併進來才可能自動問；時間到了也一樣
-//	  Given 群組允許自動詢問，建議 1 只擁有沒點名的訊息 1（初篩判斷相關），草稿有問句，內容已放超過等待時間
+//	  Given 群組允許自動詢問，建議 1 只擁有沒點名的訊息 1（之前的初篩做出來的建議），草稿有問句，內容已放超過等待時間
 //	  When 自動詢問 tick，之後一則點名擁有者的訊息 2 併進建議再 tick
 //	  Then 第一次沒送出、沒有送出紀錄、沒記嘗試；第二次送出
 //
@@ -601,7 +612,7 @@ func Test_AutoAsker_NeverAnswersTalkBetweenOthers(t *testing.T) {
 
 	fixture.tickAsk(t)
 	quiet := len(fixture.sender.sent()) == 0 && len(fixture.records(t)) == 0 && !fixture.attempted(t)
-	fixture.captureGroup(t, 2, nil, 10, "Power 報價好了嗎", &domain.ToOwner{Kind: domain.AddressedByAlias, Alias: "Power"})
+	fixture.logGroup(t, 2, 10, "Power 報價好了嗎", &domain.ToOwner{Kind: domain.AddressedByAlias, Alias: "Power"})
 	fixture.redraft(t, goodDraft)
 	fixture.now = fixture.now.Add(15 * time.Minute)
 	fixture.tickAsk(t)

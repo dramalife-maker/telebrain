@@ -58,6 +58,9 @@ const (
 	AddressedByMention Addressed = "mention"
 	AddressedByReply   Addressed = "reply"
 	AddressedByAlias   Addressed = "alias"
+	// AddressedByLeadIn marks, in memory only, a message an addressed message takes in (see WithLeadIns); it is never
+	// stored.
+	AddressedByLeadIn Addressed = "lead_in"
 )
 
 // ToOwner is the strongest way a message is addressed to the owner; Alias is the matched alias of AddressedByAlias.
