@@ -69,3 +69,32 @@ function adviceOutboundFailure(entry) {
   const label = entry.origin === 'auto' && entry.status === 'rejected' ? '未自動送出：' : '未送出：';
   return label + (entry.error || '送出失敗');
 }
+
+// 確認框沒連上伺服器、不確定有沒有送出時的文字。
+const ADVICE_SEND_UNSURE_TEXT = '網路錯誤，不確定有沒有送出；可以再按一次確認送出';
+
+// adviceSendDestinationNodes 是確認框的目的地說明（文字與 <b> 節點），被回覆那句放在 quoteClass 的 div。
+function adviceSendDestinationNodes(send, quoteClass) {
+  const parts = adviceSendTargetParts(send);
+  const strong = text => makeEl('b', null, text);
+  const nodes = ['將以', strong('你的帳號'), '傳到 ', strong(parts.chat), '（chat id ' + parts.chatId + '）'];
+  if (parts.topic) nodes.push('的話題 ', strong(parts.topic));
+  if (parts.quote) nodes.push('，回覆這一句：', makeEl('div', quoteClass, '「' + parts.quote + '」'));
+  else nodes.push('，沒有可回覆的訊息，會直接發在聊天裡。');
+  return nodes;
+}
+
+// 代發紀錄一則的時間行：時間，送出的再寫發到哪裡，送出中的寫送出中。
+function adviceOutboundMeta(record, timeText) {
+  if (record.status === 'sent' && record.destination) return timeText + ' · 已發到 ' + record.destination;
+  return timeText + (record.status === 'pending' ? ' · 送出中' : '');
+}
+
+// 討論輸入框的指令：整行去前後空白、轉小寫後等於 name 時執行，不當訊息送出；notice 的 {assistant} 換成助理名稱。
+const ADVICE_THREAD_COMMANDS = [
+  {
+    name: '/reset',
+    description: '重開這則建議的討論 session',
+    notice: '已重開討論 session，下一則訊息會開新的對話；建議內容與已回答問題仍會帶給{assistant}',
+  },
+];

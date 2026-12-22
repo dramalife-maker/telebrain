@@ -538,30 +538,7 @@ let currentAdviceId = null;
 let currentAdviceItem = null;
 
 // 提議可改的欄位，依詳情頁的順序；list 欄位是字串陣列。
-const PROPOSAL_FIELDS = [
-  { key: 'title', label: '標題' },
-  { key: 'summary', label: '摘要' },
-  { key: 'facts', label: '已知事實', list: true },
-  { key: 'next_step', label: '下一步建議' },
-  { key: 'questions', label: '待釐清問題', list: true },
-  { key: 'reply_draft', label: '回覆草稿' },
-  { key: 'memo', label: '記憶草稿', text: memo => (memo
-    ? ['標題：' + (memo.title || '（無）'), '內容：' + memo.content, '標籤：' + (memo.tag || '（無）'), '有效期：' + (memo.expires_at || '永久')].join('\n')
-    : '') },
-  { key: 'kind', label: '卡片類型', text: kind => adviceKindLabel(kind) },
-];
 const PROPOSAL_STALE_NOTE = '建議已有新進展，這份提議是在更新前提出的';
-
-function proposalFieldText(field, value) {
-  if (field.text) return field.text(value);
-  return Array.isArray(value) ? value.join('\n') : (value || '');
-}
-
-// proposalChanges 是提議裡和目前內容不同的欄位。
-function proposalChanges(proposal, current) {
-  return PROPOSAL_FIELDS.filter(field => proposal[field.key] !== undefined && proposal[field.key] !== null
-    && proposalFieldText(field, proposal[field.key]) !== proposalFieldText(field, current[field.key]));
-}
 
 // 提議的內容只能以文字節點放入。
 function proposalFieldNode(field, currentValue, proposed) {
@@ -573,14 +550,14 @@ function proposalFieldNode(field, currentValue, proposed) {
   label.textContent = field.label;
   const old = document.createElement('p');
   old.className = 'inbox-proposal-old';
-  old.textContent = proposalFieldText(field, currentValue) || '（無）';
+  old.textContent = adviceProposalText(field, currentValue) || '（無）';
   const body = document.createElement('p');
   body.className = 'inbox-proposal-body';
-  const text = proposalFieldText(field, proposed);
+  const text = adviceProposalText(field, proposed);
   if (field.key !== 'reply_draft') {
     body.textContent = text || '（無）';
   } else {
-    const diff = diffDraftProposal(proposalFieldText(field, currentValue), text);
+    const diff = diffDraftProposal(adviceProposalText(field, currentValue), text);
     label.textContent += diff.overLimit ? ' · 內容較長，未標示改動處' : ' · 綠色是改動處';
     for (const token of diff.tokens) {
       if (token.type !== 'added') {
@@ -613,7 +590,7 @@ function updateAdviceDetailProposal(proposal, currentReplyDraft) {
   const advice = currentAdviceItem;
   if (!proposal || !advice) return;
   const current = { ...advice, reply_draft: currentReplyDraft || advice.reply_draft };
-  const changes = proposalChanges(proposal, current);
+  const changes = adviceProposalChanges(proposal, current);
   if (changes.length === 0) return;
 
   const box = document.createElement('section');
@@ -718,7 +695,7 @@ function adviceAskedPill(advice) {
   const pill = document.createElement('span');
   pill.id = 'inbox-advice-asked';
   pill.className = 'inbox-asked-pill';
-  pill.textContent = '已代回 ' + advice.auto_ask_count + '/3';
+  pill.textContent = adviceAutoAskLabel(advice);
   return pill;
 }
 

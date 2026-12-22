@@ -33,8 +33,8 @@ function defaultProviderId(kind) {
 }
 
 function providerField(label, control) {
-  const row = brainElement('div', 'row');
-  row.append(brainElement('label', '', label), control);
+  const row = makeEl('div', 'row');
+  row.append(makeEl('label', '', label), control);
   return row;
 }
 
@@ -50,7 +50,7 @@ function providerInput(name, type, label, value) {
 }
 
 function providerEnvRow(name, value) {
-  const row = brainElement('div', 'provider-env-row');
+  const row = makeEl('div', 'provider-env-row');
   const nameInput = providerInput('name', 'text', '環境變數名稱', name);
   nameInput.placeholder = '名稱';
   const valueInput = providerInput('value', 'password', '環境變數的值', value);
@@ -70,7 +70,7 @@ function providerArgsText(args) {
 }
 
 function providerItem(provider) {
-  const item = brainElement('div', 'provider-item');
+  const item = makeEl('div', 'provider-item');
   item.dataset.providerId = String(provider.id);
   item.dataset.kind = provider.kind;
   item.dataset.name = provider.name;
@@ -85,7 +85,7 @@ function providerItem(provider) {
   useDefault.type = 'checkbox';
   useDefault.dataset.p = 'default-args';
   useDefault.checked = item.stored.args === null;
-  const useDefaultLabel = brainElement('label', 'provider-default-args');
+  const useDefaultLabel = makeEl('label', 'provider-default-args');
   useDefaultLabel.append(useDefault, document.createTextNode(' 使用預設參數'));
   const args = document.createElement('textarea');
   args.dataset.p = 'args';
@@ -96,10 +96,10 @@ function providerItem(provider) {
   args.value = providerArgsText(item.stored.args);
   args.hidden = useDefault.checked;
   useDefault.addEventListener('change', () => { args.hidden = useDefault.checked; });
-  const argsBox = brainElement('div', 'provider-args');
+  const argsBox = makeEl('div', 'provider-args');
   argsBox.append(useDefaultLabel, args);
 
-  const env = brainElement('div', 'provider-env');
+  const env = makeEl('div', 'provider-env');
   env.dataset.p = 'env';
   env.append(...Object.entries(provider.env || {}).map(([name, value]) => providerEnvRow(name, value)));
   const addEnv = iconButton({ icon: 'plus', label: '新增環境變數', withText: true });
@@ -111,17 +111,17 @@ function providerItem(provider) {
     updateSettingsState();
     row.querySelector('[data-e=name]').focus();
   });
-  const envBox = brainElement('div', 'provider-env-box');
-  envBox.append(env, addEnv, brainElement('p', 'setup-hint', '值是機密：存檔後只顯示遮罩，保留遮罩就沿用原值。'));
+  const envBox = makeEl('div', 'provider-env-box');
+  envBox.append(env, addEnv, makeEl('p', 'setup-hint', '值是機密：存檔後只顯示遮罩，保留遮罩就沿用原值。'));
 
-  const create = brainElement('button', '', '用這個 Provider 建立 Agent');
+  const create = makeEl('button', '', '用這個 Provider 建立 Agent');
   create.type = 'button';
   create.dataset.p = 'create-agent';
   create.addEventListener('click', () => createAgentFromProvider(provider.id));
-  const actions = brainElement('div', 'provider-row');
-  actions.append(create, brainElement('span', 'setup-hint', '到 Agent 區新增一筆使用這個 Provider 的 Agent，' + assistantName + '不變。'));
+  const actions = makeEl('div', 'provider-row');
+  actions.append(create, makeEl('span', 'setup-hint', '到 Agent 區新增一筆使用這個 Provider 的 Agent，' + assistantName + '不變。'));
 
-  item.append(brainElement('h3', 'provider-item-title', provider.name), providerField('指令', command), providerField('參數', argsBox), providerField('環境變數', envBox), actions);
+  item.append(makeEl('h3', 'provider-item-title', provider.name), providerField('指令', command), providerField('參數', argsBox), providerField('環境變數', envBox), actions);
   return item;
 }
 

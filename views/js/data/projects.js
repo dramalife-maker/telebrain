@@ -75,21 +75,21 @@ function writableConfirm(name, path, onConfirm) {
 }
 
 function buildProjectRow(project, field) {
-  const row = ctxEl('div', 'ctx-row');
+  const row = makeEl('div', 'ctx-row');
   row.dataset.field = field.key;
-  const main = ctxEl('div', 'ctx-row-main');
-  main.appendChild(ctxEl('span', 'ctx-label', field.label));
-  const value = ctxEl('span', field.mono ? 'ctx-value ctx-mono' : 'ctx-value');
-  const status = ctxEl('span', 'ctx-status');
+  const main = makeEl('div', 'ctx-row-main');
+  main.appendChild(makeEl('span', 'ctx-label', field.label));
+  const value = makeEl('span', field.mono ? 'ctx-value ctx-mono' : 'ctx-value');
+  const status = makeEl('span', 'ctx-status');
   status.setAttribute('role', 'status');
   const edit = ctxButton('修改' + field.label, 'ctx-edit', { icon: 'pencil' });
   edit.dataset.tipAlign = 'end';
   main.append(value, status, edit);
   row.appendChild(main);
 
-  const editor = ctxEl('div', 'ctx-editor');
+  const editor = makeEl('div', 'ctx-editor');
   editor.hidden = true;
-  const input = ctxEl(field.control === 'textarea' ? 'textarea' : 'input', 'ctx-input');
+  const input = makeEl(field.control === 'textarea' ? 'textarea' : 'input', 'ctx-input');
   if (field.control === 'textarea') input.rows = field.rows || 3;
   else input.type = 'text';
   if (field.mono) input.classList.add('ctx-mono');
@@ -97,7 +97,7 @@ function buildProjectRow(project, field) {
   input.setAttribute('data-ctx-input', '');
   input.setAttribute('aria-label', field.label);
   editor.appendChild(input);
-  const actions = ctxEl('div', 'ctx-editor-actions');
+  const actions = makeEl('div', 'ctx-editor-actions');
   const cancel = ctxButton('取消', 'secondary ctx-cancel', { icon: 'x', tone: 'danger', withText: true });
   const save = ctxButton('儲存', 'ctx-save', { icon: 'save', withText: true });
   actions.append(cancel, save);
@@ -180,14 +180,14 @@ function afterProjectChange(project) {
 }
 
 function buildEnabledCard(project) {
-  const card = ctxEl('div', 'ctx-card ctx-enabled');
-  const label = ctxEl('label', 'ctx-enabled-label');
-  const box = ctxEl('input');
+  const card = makeEl('div', 'ctx-card ctx-enabled');
+  const label = makeEl('label', 'ctx-enabled-label');
+  const box = makeEl('input');
   box.type = 'checkbox';
   box.id = 'context-project-enabled';
   box.checked = project.enabled !== false;
-  label.append(box, ctxEl('span', null, '啟用'), ctxEl('span', 'ctx-hint', '— 停用後 agent 不會選到這個專案'));
-  const status = ctxEl('span', 'ctx-status');
+  label.append(box, makeEl('span', null, '啟用'), makeEl('span', 'ctx-hint', '— 停用後 agent 不會選到這個專案'));
+  const status = makeEl('span', 'ctx-status');
   status.id = 'context-project-enabled-status';
   status.setAttribute('role', 'status');
   card.append(label, status);
@@ -218,14 +218,14 @@ function buildEnabledCard(project) {
 }
 
 function buildWritableCard(project) {
-  const card = ctxEl('div', 'ctx-card ctx-risk');
+  const card = makeEl('div', 'ctx-card ctx-risk');
   card.id = 'context-writable';
-  const text = ctxEl('div', 'ctx-risk-text');
-  const title = ctxEl('span', 'ctx-risk-title');
-  const status = ctxEl('span', 'ctx-status');
+  const text = makeEl('div', 'ctx-risk-text');
+  const title = makeEl('span', 'ctx-risk-title');
+  const status = makeEl('span', 'ctx-status');
   status.id = 'context-writable-status';
   status.setAttribute('role', 'status');
-  text.append(title, ctxEl('span', 'ctx-hint', '開啟後，agent 可以在這個資料夾裡新增、修改、刪除檔案，也能執行指令。只對你信任且有版本控制的專案開啟。'), status);
+  text.append(title, makeEl('span', 'ctx-hint', '開啟後，agent 可以在這個資料夾裡新增、修改、刪除檔案，也能執行指令。只對你信任且有版本控制的專案開啟。'), status);
   const toggle = ctxButton('', 'secondary ctx-writable-toggle');
   toggle.id = 'context-writable-toggle';
   card.append(text, toggle);
@@ -263,13 +263,13 @@ function buildWritableCard(project) {
 }
 
 function buildProjectSection(project) {
-  const section = ctxEl('section', 'ctx-section');
+  const section = makeEl('section', 'ctx-section');
   section.id = 'context-project';
   section.setAttribute('aria-label', '專案設定');
-  const title = ctxEl('h3', 'ctx-section-title', '專案設定');
-  title.appendChild(ctxEl('span', 'ctx-live', '立即生效'));
+  const title = makeEl('h3', 'ctx-section-title', '專案設定');
+  title.appendChild(makeEl('span', 'ctx-live', '立即生效'));
   section.append(title, buildEnabledCard(project), buildWritableCard(project));
-  const rows = ctxEl('div', 'ctx-rows');
+  const rows = makeEl('div', 'ctx-rows');
   for (const field of projectFields) rows.appendChild(buildProjectRow(project, field));
   section.appendChild(rows);
   return section;

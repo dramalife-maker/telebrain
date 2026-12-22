@@ -43,30 +43,30 @@ function miniTodoTitle(todo) {
 
 function miniTodoRow(todo) {
   const isDone = todo.status === 'done' || miniTodos.pending.has(todo.id);
-  const row = miniEl('div', 'row');
+  const row = makeEl('div', 'row');
   const isDoing = todo.status === 'doing' && !isDone;
   const check = miniButton('', 'chk' + (isDone ? ' done' : isDoing ? ' doing' : ''), () => miniTodoSetStatus(todo.id, todo.status === 'done' ? 'open' : 'done'));
   check.setAttribute('aria-label', isDone ? '改回未完成：' + miniTodoTitle(todo) : '完成：' + miniTodoTitle(todo));
   check.disabled = miniTodos.pending.has(todo.id);
   if (isDone) check.appendChild(iconSvg('check'));
-  const text = miniEl('div', 't');
-  text.appendChild(miniEl('div', isDone ? 'done-t' : '', miniTodoTitle(todo)));
+  const text = makeEl('div', 't');
+  text.appendChild(makeEl('div', isDone ? 'done-t' : '', miniTodoTitle(todo)));
   text.tabIndex = 0;
   text.setAttribute('role', 'button');
   const open = () => miniOpenTodo(todo.id);
   text.addEventListener('click', open);
   text.addEventListener('keydown', event => { if (event.key === 'Enter') open(); });
   row.append(check, text);
-  if (isDoing) row.appendChild(miniEl('span', 'pill doing', '進行中'));
+  if (isDoing) row.appendChild(makeEl('span', 'pill doing', '進行中'));
   const due = isDone ? '' : miniDueText(todo, miniTodos.today);
-  if (due) row.appendChild(miniEl('span', 'pill due', due));
+  if (due) row.appendChild(makeEl('span', 'pill due', due));
   return row;
 }
 
 function miniTodoGroupNode(name, todos) {
   const fragment = document.createDocumentFragment();
-  fragment.appendChild(miniEl('div', 'sec-title', name));
-  const group = miniEl('div', 'group');
+  fragment.appendChild(makeEl('div', 'sec-title', name));
+  const group = makeEl('div', 'group');
   group.append(...todos.map(miniTodoRow));
   fragment.appendChild(group);
   return fragment;
@@ -77,7 +77,7 @@ function miniRenderTodos() {
   const active = todoStoreActive();
   const nodes = [];
   for (const group of miniTodoGroups(active, miniTodos.today)) nodes.push(miniTodoGroupNode(group.name, group.todos));
-  if (active.length === 0) nodes.push(miniEl('p', 'empty', '沒有進行中的待辦'));
+  if (active.length === 0) nodes.push(makeEl('p', 'empty', '沒有進行中的待辦'));
   const toggle = miniButton((miniTodos.completedOpen ? '▾ ' : '▸ ') + '已完成', 'fold', miniToggleCompleted);
   toggle.setAttribute('aria-expanded', String(miniTodos.completedOpen));
   nodes.push(toggle);
@@ -85,7 +85,7 @@ function miniRenderTodos() {
     const done = todoStoreRecords(todoStore.completedIds).filter(todo => todo.status === 'done');
     const groups = miniCompletedGroups(done, miniTodos.today);
     for (const group of groups) nodes.push(miniTodoGroupNode(group.name, group.todos));
-    if (groups.length === 0) nodes.push(miniEl('p', 'empty', '這段時間沒有完成的待辦'));
+    if (groups.length === 0) nodes.push(makeEl('p', 'empty', '這段時間沒有完成的待辦'));
     nodes.push(miniButton('顯示更早', 'fold', miniShowEarlierCompleted));
   }
   body.replaceChildren(...nodes);
@@ -217,7 +217,7 @@ const MINI_STATUSES = [['open', '未開始'], ['doing', '進行中'], ['done', '
 // miniStatusControl 是編輯面板最上面的三段狀態：點了就送出，送出時停用，失敗還原並交給 fail 顯示錯誤。
 function miniStatusControl(todo, fail, clearError) {
   let current = MINI_STATUSES.some(([status]) => status === todo.status) ? todo.status : 'open';
-  const group = miniEl('div', 'seg status');
+  const group = makeEl('div', 'seg status');
   group.id = 'mini-status';
   group.setAttribute('role', 'group');
   group.setAttribute('aria-label', '狀態');
@@ -266,7 +266,7 @@ async function miniFillAdviceSource(node, todo, adviceId) {
     return;
   }
   if (!node.isConnected) return;
-  const link = miniEl('button', 'todo-source-link', ['收件匣建議 ' + formatEntityRef('advice', adviceId), data.title].filter(Boolean).join(' '));
+  const link = makeEl('button', 'todo-source-link', ['收件匣建議 ' + formatEntityRef('advice', adviceId), data.title].filter(Boolean).join(' '));
   link.type = 'button';
   link.addEventListener('click', () => miniShowTab('inbox', Number(adviceId)));
   const others = (Array.isArray(data.todo_ids) ? data.todo_ids : []).filter(id => String(id) !== String(todo.id));
@@ -284,18 +284,18 @@ async function miniTodoSheet(todo, defs = { connectors: [], defaultId: null }) {
     }
   }
   const types = miniTodos.types || [];
-  const title = miniEl('input');
+  const title = makeEl('input');
   title.type = 'text';
   title.value = todo ? todo.title || '' : '';
   title.maxLength = 200;
-  const date = miniEl('input');
+  const date = makeEl('input');
   date.type = 'date';
   date.value = todo && todo.due_date ? todo.due_date : '';
-  const type = miniEl('select');
+  const type = makeEl('select');
   type.appendChild(new Option('無類型', ''));
   for (const entry of types) type.appendChild(new Option(entry.name, String(entry.id)));
   type.value = todo && todo.type ? String(todo.type.id) : '';
-  const content = miniEl('textarea');
+  const content = makeEl('textarea');
   content.rows = 6;
   content.value = todo ? todo.content || '' : '';
   // 備註至少 6 行，內容多了往下長高。
@@ -304,20 +304,20 @@ async function miniTodoSheet(todo, defs = { connectors: [], defaultId: null }) {
     content.style.height = content.scrollHeight + 'px';
   };
   content.addEventListener('input', growContent);
-  const error = miniEl('p', 'form-error');
+  const error = makeEl('p', 'form-error');
   error.setAttribute('role', 'alert');
   error.hidden = true;
   const save = miniButton(todo ? '儲存' : '新增', 'full');
-  const body = miniEl('div');
+  const body = makeEl('div');
   const fail = message => { error.textContent = message; error.hidden = false; };
   if (todo && todo.status !== 'cancelled') body.appendChild(miniStatusControl(todo, fail, () => { error.hidden = true; }));
   // 備註下面的「參數（N）」區塊：表格和控制台同一支 shared/todo-params.js；預設收合，
   // 必填的連接器參數空白或存檔被參數錯誤擋下時展開；換類型時帶著目前的值重畫。
-  const params = miniEl('div', 'todo-params-box');
-  const fold = miniEl('div', 'todo-params-fold');
+  const params = makeEl('div', 'todo-params-box');
+  const fold = makeEl('div', 'todo-params-fold');
   const foldToggle = iconButton({ icon: 'chevron-right', label: '參數（0）', withText: true });
   foldToggle.classList.add('todo-params-fold-toggle', 'secondary');
-  const foldWarn = miniEl('span', 'todo-params-fold-warn', '有必填未填');
+  const foldWarn = makeEl('span', 'todo-params-fold-warn', '有必填未填');
   foldWarn.hidden = true;
   foldToggle.appendChild(foldWarn);
   const setFold = open => {
@@ -348,7 +348,7 @@ async function miniTodoSheet(todo, defs = { connectors: [], defaultId: null }) {
   setFold(false);
   // 來源是收件匣建議時：先是純文字，讀到那張建議後換成可點的「收件匣建議 A-id 標題」，另有待辦時附「（另有待辦 T-12）」；讀不到維持純文字。
   const adviceId = todo && todo.source_type === 'inbox_advice' && todo.source ? todo.source.advice_id : null;
-  const source = adviceId == null ? null : miniEl('p', 'todo-source', '來源：收件匣建議 ' + formatEntityRef('advice', adviceId));
+  const source = adviceId == null ? null : makeEl('p', 'todo-source', '來源：收件匣建議 ' + formatEntityRef('advice', adviceId));
   if (source) miniFillAdviceSource(source, todo, adviceId);
   if (todo) {
     drawParams(todo.params);

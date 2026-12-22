@@ -310,11 +310,6 @@ async function runInboxRemoteSearch(query) {
   renderInboxWatch();
 }
 
-function showInboxManualError(text) {
-  el('inbox-manual-error').hidden = !text;
-  setText('inbox-manual-error', text || '');
-}
-
 // 「用 Chat ID 加入」的類型預設為目前分頁的類型。
 function presetInboxManualKind() {
   document.querySelector('input[name="inbox-manual-kind"][value="' + (currentInboxTab === 'group' ? 'group' : 'dm') + '"]').checked = true;
@@ -325,7 +320,7 @@ function openInboxManual() {
   presetInboxManualKind();
   const query = inboxWatch.search.trim();
   el('inbox-manual-id').value = /^-?\d+$/.test(query) ? query : '';
-  showInboxManualError('');
+  setMessage('inbox-manual-error', '');
   renderInboxWatch();
   el('inbox-manual-id').focus();
 }
@@ -334,7 +329,7 @@ function closeInboxManual() {
   inboxWatch.manualOpen = false;
   el('inbox-manual-id').value = '';
   el('inbox-manual-label').value = '';
-  showInboxManualError('');
+  setMessage('inbox-manual-error', '');
   renderInboxWatch();
 }
 
@@ -343,12 +338,12 @@ function addInboxManual() {
   const raw = el('inbox-manual-id').value.trim();
   const number = Number(raw);
   if (!/^-?\d+$/.test(raw) || !Number.isSafeInteger(number) || number === 0) {
-    showInboxManualError('Chat ID 必須是整數，例如 -100123456789。');
+    setMessage('inbox-manual-error', 'Chat ID 必須是整數，例如 -100123456789。');
     return;
   }
   const id = String(number);
   if (inboxWatch.checked.has(id)) {
-    showInboxManualError('這個 Chat ID 已經在監聽清單裡。');
+    setMessage('inbox-manual-error', '這個 Chat ID 已經在監聽清單裡。');
     return;
   }
   const kind = document.querySelector('input[name="inbox-manual-kind"]:checked').value;
@@ -361,10 +356,7 @@ function addInboxManual() {
 
 // 儲存與載入的錯誤同時寫在監聽對話面板與主動建議卡片，兩邊只有一邊看得到。
 function showInboxWatchError(text) {
-  for (const id of ['inbox-watch-error', 'inbox-advice-error']) {
-    el(id).hidden = !text;
-    setText(id, text || '');
-  }
+  for (const id of ['inbox-watch-error', 'inbox-advice-error']) setMessage(id, text);
 }
 
 async function refreshInboxWatch() {

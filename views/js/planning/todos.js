@@ -102,6 +102,63 @@ async function reloadCreatedTodo(id) {
   } catch (_) {}
 }
 
+// setTodoStatusWithUndo 把待辦改成 nextStatus 再呼叫 rerender（可為 async）；改成完成或取消時顯示可復原的提示，
+// 復原改回原本的狀態。失敗時把錯誤寫進 errorNode（錯誤沒有訊息時用 failText）並回 false。
+async function setTodoStatusWithUndo(todo, nextStatus, { rerender, errorNode, failText }) {
+  const todoId = todo.id;
+  const prevStatus = (todoRecord(todoId) || todo).status || 'open';
+  try {
+    const changed = await changeTodoStatus(todoId, nextStatus);
+    clearPlanningError(errorNode);
+    await rerender();
+    const verb = nextStatus === 'done' ? '已完成' : nextStatus === 'cancelled' ? '已取消' : '';
+    if (verb) {
+      showTodoToast(`${verb}「${todoDisplayTitle(changed)}」`, async () => {
+        await changeTodoStatus(todoId, prevStatus);
+        await rerender();
+      });
+    }
+    return true;
+  } catch (err) {
+    showPlanningError(errorNode, err.message || failText);
+    return false;
+  }
+}
+
+// todoCancelButton 是待辦列的取消鈕；options 同 setTodoStatusWithUndo。
+function todoCancelButton(todo, options) {
+  const button = makeEl('button', 'todo-cancel-btn');
+  button.type = 'button';
+  decorateButton(button, { icon: 'x', label: '取消', tone: 'danger' });
+  button.dataset.tipAlign = 'end';
+  button.addEventListener('click', () => setTodoStatusWithUndo(todo, 'cancelled', options));
+  return button;
+}
+
+// postTodo 送出 POST /api/todos，回新待辦的 id；失敗丟 Error（伺服器沒給訊息時用 failText）。
+async function postTodo(payload, failText) {
+  const res = await fetch('/api/todos', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok || !body.ok) throw new Error(body.error || failText);
+  return body.id;
+}
+
+// announceCreatedTodo 讀回剛新增的待辦、呼叫 rerender（可為 async），再顯示可復原的提示；復原把它改成取消。
+async function announceCreatedTodo(id, title, rerender) {
+  await reloadCreatedTodo(id);
+  await rerender();
+  showTodoToast(`已新增「${title}」`, async () => {
+    if (id) {
+      await changeTodoStatus(id, 'cancelled');
+      await rerender();
+    }
+  });
+}
+
 // 待辦列裡可取得焦點的控制項，重繪前後以 class 對應。
 const TODO_ROW_CONTROLS = ['todo-checkbox', 'status-cycle-btn', 'todo-content', 'todo-cancel-btn'];
 
@@ -253,38 +310,13 @@ async function submitQuickAdd() {
   qaSubmitting = true;
   updateQaSubmitState();
   try {
-    const res = await fetch('/api/todos', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok || !body.ok) {
-      if (errEl) {
-        errEl.textContent = body.error || '新增待辦失敗';
-        errEl.hidden = false;
-      }
-      return;
-    }
-
+    const newId = await postTodo(payload, '新增待辦失敗');
     clearQuickAdd();
     if (errEl) errEl.hidden = true;
     closeQuickAdd();
-
-    const newId = body.id;
-    await reloadCreatedTodo(newId);
-    if (activeTool === 'overview') {
-      await refreshOverviewPlanning();
-    } else if (activeTool === 'calendar') {
-      await refreshCalendarTool();
-    }
-
-    showTodoToast(`已新增「${payload.title}」`, async () => {
-      if (newId) {
-        await changeTodoStatus(newId, 'cancelled');
-        if (activeTool === 'overview') await refreshOverviewPlanning();
-        else if (activeTool === 'calendar') await refreshCalendarTool();
-      }
+    await announceCreatedTodo(newId, payload.title, async () => {
+      if (activeTool === 'overview') await refreshOverviewPlanning();
+      else if (activeTool === 'calendar') await refreshCalendarTool();
     });
     // 有參數的類型接著開編輯視窗填寫
     if (needsParams && newId) await openTodoEditor(newId);
@@ -1092,21 +1124,8 @@ async function populateTodoTypeSubmenu(todo) {
 
 async function applyTodoStatus(todo, nextStatus) {
   closeTodoContextMenu();
-  const todoId = todo.id;
-  const prevStatus = (todoRecord(todoId) || todo).status || 'open';
-  if (nextStatus === prevStatus) return;
-  try {
-    const changed = await changeTodoStatus(todoId, nextStatus);
-    refreshActivePlanningView();
-    if (nextStatus === 'done') {
-      showTodoToast(`已完成「${todoDisplayTitle(changed)}」`, async () => {
-        await changeTodoStatus(todoId, prevStatus);
-        refreshActivePlanningView();
-      });
-    }
-  } catch (err) {
-    showPlanningError(getActivePlanningErrorNode(), err.message || '更新狀態失敗');
-  }
+  if (nextStatus === ((todoRecord(todo.id) || todo).status || 'open')) return;
+  await setTodoStatusWithUndo(todo, nextStatus, { rerender: refreshActivePlanningView, errorNode: getActivePlanningErrorNode(), failText: '更新狀態失敗' });
 }
 
 async function applyTodoType(todo, typeId) {
@@ -1129,18 +1148,7 @@ async function applyTodoType(todo, typeId) {
 
 async function applyTodoCancel(todo) {
   closeTodoContextMenu();
-  const todoId = todo.id;
-  const prevStatus = (todoRecord(todoId) || todo).status || 'open';
-  try {
-    const changed = await changeTodoStatus(todoId, 'cancelled');
-    refreshActivePlanningView();
-    showTodoToast(`已取消「${todoDisplayTitle(changed)}」`, async () => {
-      await changeTodoStatus(todoId, prevStatus);
-      refreshActivePlanningView();
-    });
-  } catch (err) {
-    showPlanningError(getActivePlanningErrorNode(), err.message || '取消待辦失敗');
-  }
+  await setTodoStatusWithUndo(todo, 'cancelled', { rerender: refreshActivePlanningView, errorNode: getActivePlanningErrorNode(), failText: '取消待辦失敗' });
 }
 
 async function openTodoContextMenu(row, clientX, clientY) {

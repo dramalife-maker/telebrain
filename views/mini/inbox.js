@@ -17,42 +17,18 @@ const miniInbox = {
   closeDetail: null,
 };
 
-// 提議可改的欄位，依詳情頁的順序；list 欄位是字串陣列。
-const MINI_PROPOSAL_FIELDS = [
-  { key: 'title', label: '標題' },
-  { key: 'summary', label: '摘要' },
-  { key: 'facts', label: '已知事實', list: true },
-  { key: 'next_step', label: '下一步建議' },
-  { key: 'questions', label: '待釐清問題', list: true },
-  { key: 'reply_draft', label: '回覆草稿' },
-  { key: 'memo', label: '記憶草稿', text: memo => (memo
-    ? ['標題：' + (memo.title || '（無）'), '內容：' + memo.content, '標籤：' + (memo.tag || '（無）'), '有效期：' + (memo.expires_at || '永久')].join('\n')
-    : '') },
-  { key: 'kind', label: '卡片類型', text: kind => adviceKindLabel(kind) },
-];
-
-function miniProposalText(field, value) {
-  if (field.text) return field.text(value);
-  return Array.isArray(value) ? value.join('\n') : (value || '');
-}
-
-function miniProposalChanges(proposal, current) {
-  return MINI_PROPOSAL_FIELDS.filter(field => proposal[field.key] !== undefined && proposal[field.key] !== null
-    && miniProposalText(field, proposal[field.key]) !== miniProposalText(field, current[field.key]));
-}
-
 function miniAdviceList() {
   return (miniInbox.data && miniInbox.data.advice) || [];
 }
 
-// miniInboxGroups 是清單的四組：待處理、追蹤中、已轉待辦、已過期。追蹤中與已轉待辦的建議不算待處理，也不會過期。
+// miniInboxGroups 是清單有內容的組，依待處理、追蹤中、已轉待辦、已過期的順序。
 function miniInboxGroups(advice) {
-  const own = advice.filter(entry => !adviceHasTodo(entry) && !isTrackedAdvice(entry));
+  const groups = adviceGroups(advice);
   return [
-    { name: '待處理', items: own.filter(entry => !entry.expired) },
-    { name: '追蹤中', items: advice.filter(entry => !adviceHasTodo(entry) && isTrackedAdvice(entry)) },
-    { name: '已轉待辦', items: advice.filter(entry => adviceHasTodo(entry)) },
-    { name: '已過期', items: own.filter(entry => entry.expired) },
+    { name: '待處理', items: groups.pending },
+    { name: '追蹤中', items: groups.tracked },
+    { name: '已轉待辦', items: groups.withTodo },
+    { name: '已過期', items: groups.expired },
   ].filter(group => group.items.length > 0);
 }
 
@@ -70,7 +46,7 @@ function miniKindClass(advice) {
 }
 
 function miniKindPill(advice) {
-  return miniEl('span', 'pill ' + miniKindClass(advice), adviceKindLabel(advice.kind));
+  return makeEl('span', 'pill ' + miniKindClass(advice), adviceKindLabel(advice.kind));
 }
 
 function miniInboxBadge(count) {
@@ -81,7 +57,7 @@ function miniInboxBadge(count) {
     return;
   }
   if (!badge) {
-    badge = miniEl('span', 'badge');
+    badge = makeEl('span', 'badge');
     tab.appendChild(badge);
   }
   badge.textContent = String(count);
@@ -110,33 +86,33 @@ async function miniInboxShow() {
 function miniRenderInboxList() {
   const body = document.getElementById('mini-body');
   if (!miniInbox.data) {
-    body.replaceChildren(miniEl('p', 'empty', '無法讀取收件匣'));
+    body.replaceChildren(makeEl('p', 'empty', '無法讀取收件匣'));
     return;
   }
   if (miniInbox.data.enabled === false) {
-    body.replaceChildren(miniEl('p', 'empty', '收件匣沒有開啟'));
+    body.replaceChildren(makeEl('p', 'empty', '收件匣沒有開啟'));
     return;
   }
   const groups = miniInboxGroups(miniAdviceList());
   if (groups.length === 0) {
-    body.replaceChildren(miniEl('p', 'empty', '目前沒有建議'));
+    body.replaceChildren(makeEl('p', 'empty', '目前沒有建議'));
     return;
   }
   const nodes = [];
   for (const group of groups) {
-    nodes.push(miniEl('div', 'sec-title', group.name + ' · ' + group.items.length));
-    const list = miniEl('div', 'group');
+    nodes.push(makeEl('div', 'sec-title', group.name + ' · ' + group.items.length));
+    const list = makeEl('div', 'group');
     for (const advice of group.items) {
-      const row = miniEl('div', 'row tap' + (advice.expired ? ' old' : ''));
+      const row = makeEl('div', 'row tap' + (advice.expired ? ' old' : ''));
       row.tabIndex = 0;
       row.setAttribute('role', 'button');
       row.dataset.id = String(advice.id);
-      const text = miniEl('div', 't');
-      text.appendChild(miniEl('div', 'ttl', adviceHeading(advice) || '建議 ' + formatEntityRef('advice', advice.id)));
-      if (isTrackedAdvice(advice) && !adviceHasTodo(advice)) text.appendChild(miniEl('div', 'sub track', adviceTrackingLine(advice)));
-      text.appendChild(miniEl('div', 'sub', miniAdviceSource(advice)));
-      if (advice.awaiting_owner) text.append(miniEl('div', 'waiting', ADVICE_WAITING_LABEL));
-      row.append(text, adviceHasTodo(advice) ? miniEl('span', 'pill todo', adviceTodoLabel(advice)) : miniKindPill(advice));
+      const text = makeEl('div', 't');
+      text.appendChild(makeEl('div', 'ttl', adviceHeading(advice) || '建議 ' + formatEntityRef('advice', advice.id)));
+      if (isTrackedAdvice(advice) && !adviceHasTodo(advice)) text.appendChild(makeEl('div', 'sub track', adviceTrackingLine(advice)));
+      text.appendChild(makeEl('div', 'sub', miniAdviceSource(advice)));
+      if (advice.awaiting_owner) text.append(makeEl('div', 'waiting', ADVICE_WAITING_LABEL));
+      row.append(text, adviceHasTodo(advice) ? makeEl('span', 'pill todo', adviceTodoLabel(advice)) : miniKindPill(advice));
       const open = () => miniInboxOpen(advice.id);
       row.addEventListener('click', open);
       row.addEventListener('keydown', event => { if (event.key === 'Enter') open(); });
@@ -208,38 +184,38 @@ function miniInboxClose() {
 }
 
 function miniSection(title, text) {
-  const card = miniEl('div', 'card');
-  card.append(miniEl('h4', null, title), miniEl('p', null, text));
+  const card = makeEl('div', 'card');
+  card.append(makeEl('h4', null, title), makeEl('p', null, text));
   return card;
 }
 
 function miniDetailHead(advice) {
   const back = miniButton('收件匣', 'back', miniInboxClose);
   back.prepend(iconSvg('chevron-left'));
-  const card = miniEl('div', 'card');
-  const meta = miniEl('div', 'meta');
+  const card = makeEl('div', 'card');
+  const meta = makeEl('div', 'meta');
   const kind = miniButton(adviceKindLabel(advice.kind) + ' ⇄', 'pill ' + miniKindClass(advice), () => miniKindSheet(advice));
   kind.id = 'mini-kind';
   kind.setAttribute('aria-haspopup', 'dialog');
   kind.setAttribute('aria-label', '類型是' + adviceKindLabel(advice.kind) + '，點一下改成' + adviceOtherKinds(advice.kind).map(adviceKindLabel).join('或'));
-  const asked = advice.auto_ask_count > 0 ? [miniEl('span', 'pill asked', '已代回 ' + advice.auto_ask_count + '/3')] : [];
-  const waiting = advice.awaiting_owner ? [miniEl('span', 'pill waiting', ADVICE_WAITING_LABEL)] : [];
-  meta.append(kind, ...asked, ...waiting, miniEl('span', null, miniAdviceSource(advice)));
-  card.append(meta, miniEl('h2', null, adviceHeading(advice) || '建議 ' + formatEntityRef('advice', advice.id)));
+  const asked = advice.auto_ask_count > 0 ? [makeEl('span', 'pill asked', adviceAutoAskLabel(advice))] : [];
+  const waiting = advice.awaiting_owner ? [makeEl('span', 'pill waiting', ADVICE_WAITING_LABEL)] : [];
+  meta.append(kind, ...asked, ...waiting, makeEl('span', null, miniAdviceSource(advice)));
+  card.append(meta, makeEl('h2', null, adviceHeading(advice) || '建議 ' + formatEntityRef('advice', advice.id)));
   // 有自己的標題時，摘要放在內文
-  if (advice.summary && advice.summary !== adviceHeading(advice)) card.appendChild(miniEl('p', 'summary', advice.summary));
+  if (advice.summary && advice.summary !== adviceHeading(advice)) card.appendChild(makeEl('p', 'summary', advice.summary));
   const facts = Array.isArray(advice.facts) ? advice.facts : advice.facts ? [advice.facts] : [];
-  if (facts.length > 0) card.append(miniEl('h4', null, '事實'), miniEl('p', null, facts.join('\n')));
+  if (facts.length > 0) card.append(makeEl('h4', null, '事實'), makeEl('p', null, facts.join('\n')));
   const sparse = isInformationalAdvice(advice) || !advice.next_step;
-  if (!sparse) card.append(miniEl('h4', null, '下一步建議'), miniEl('p', null, advice.next_step));
+  if (!sparse) card.append(makeEl('h4', null, '下一步建議'), makeEl('p', null, advice.next_step));
   const questions = advice.questions || [];
   if (questions.length > 0) {
-    card.appendChild(miniEl('h4', null, '待釐清問題 · ' + questions.length));
-    const list = miniEl('ol', 'questions');
+    card.appendChild(makeEl('h4', null, '待釐清問題 · ' + questions.length));
+    const list = makeEl('ol', 'questions');
     const send = miniSendTarget();
     const answers = miniInbox.threadData && miniInbox.threadData.answers;
     questions.forEach((question, index) => {
-      const item = miniEl('li', null, question);
+      const item = makeEl('li', null, question);
       if (send && !adviceQuestionAnswered(answers, index)) item.appendChild(miniAskButton(advice, index, question, send));
       list.appendChild(item);
     });
@@ -252,9 +228,9 @@ function miniReplyDraft(advice) {
   const draft = advice.reply_draft || '';
   const sparse = isInformationalAdvice(advice) || !advice.next_step;
   if (!draft && sparse) return null;
-  const card = miniEl('div', 'card');
-  const head = miniEl('div', 'draft-head');
-  head.appendChild(miniEl('h4', null, '回覆草稿'));
+  const card = makeEl('div', 'card');
+  const head = makeEl('div', 'draft-head');
+  head.appendChild(makeEl('h4', null, '回覆草稿'));
   const copy = miniButton('複製草稿', 'copy', async () => {
     try {
       await navigator.clipboard.writeText(draft);
@@ -264,16 +240,16 @@ function miniReplyDraft(advice) {
     }
   });
   copy.prepend(iconSvg('copy'));
-  const actions = miniEl('div', 'draft-actions');
+  const actions = makeEl('div', 'draft-actions');
   actions.appendChild(copy);
   const send = miniSendTarget();
   const sending = send && draft.trim() ? miniDraftSendControls(advice, draft, send) : null;
   if (sending) actions.appendChild(sending.button);
   head.appendChild(actions);
-  const body = miniEl('p', 'draft');
+  const body = makeEl('p', 'draft');
   for (const part of draft.split(/(\[請填入[^\]]*\])/g)) {
     if (!part) continue;
-    if (/^\[請填入[^\]]*\]$/.test(part)) body.appendChild(miniEl('mark', null, part));
+    if (/^\[請填入[^\]]*\]$/.test(part)) body.appendChild(makeEl('mark', null, part));
     else body.appendChild(document.createTextNode(part));
   }
   card.append(head, body);
@@ -285,20 +261,20 @@ function miniProposalBox(advice) {
   const proposal = miniInbox.threadData && miniInbox.threadData.proposal;
   if (!proposal) return null;
   const current = { ...advice, reply_draft: (miniInbox.threadData && miniInbox.threadData.reply_draft) || advice.reply_draft };
-  const changes = miniProposalChanges(proposal, current);
+  const changes = adviceProposalChanges(proposal, current);
   if (changes.length === 0) return null;
-  const box = miniEl('section', 'card proposal');
+  const box = makeEl('section', 'card proposal');
   box.id = 'mini-proposal';
-  box.appendChild(miniEl('h4', null, '助理提議的更新'));
-  if (proposal.stale) box.appendChild(miniEl('p', 'note', '建議已有新進展，這份提議是在更新前提出的'));
+  box.appendChild(makeEl('h4', null, '助理提議的更新'));
+  if (proposal.stale) box.appendChild(makeEl('p', 'note', '建議已有新進展，這份提議是在更新前提出的'));
   for (const field of changes) {
-    const oldText = miniProposalText(field, current[field.key]);
-    const newText = miniProposalText(field, proposal[field.key]);
-    box.append(miniEl('div', 'plabel', field.label), miniEl('p', 'pold', oldText || '（無）'));
-    const body = miniEl('p', 'pnew');
+    const oldText = adviceProposalText(field, current[field.key]);
+    const newText = adviceProposalText(field, proposal[field.key]);
+    box.append(makeEl('div', 'plabel', field.label), makeEl('p', 'pold', oldText || '（無）'));
+    const body = makeEl('p', 'pnew');
     if (field.key === 'reply_draft') {
       for (const token of diffDraftProposal(oldText, newText).tokens) {
-        if (token.type === 'added') body.appendChild(miniEl('mark', null, token.text));
+        if (token.type === 'added') body.appendChild(makeEl('mark', null, token.text));
         else body.appendChild(document.createTextNode(token.text));
       }
     } else {
@@ -306,7 +282,7 @@ function miniProposalBox(advice) {
     }
     box.appendChild(body);
   }
-  const error = miniEl('p', 'form-error');
+  const error = makeEl('p', 'form-error');
   error.hidden = true;
   const adopt = miniButton('採用提議', 'full');
   const keep = miniButton('保留原本', 'full quiet');
@@ -351,42 +327,37 @@ function miniSimilarChoices(advice, state) {
   const own = miniOwnMemoryIds(advice);
   const related = ((miniInbox.related && miniInbox.related.memories) || []).filter(memory => !own.has(memory.id));
   if (related.length === 0) return null;
-  const choices = miniEl('fieldset', 'sim');
-  choices.appendChild(miniEl('legend', null, '相似的記憶'));
+  const choices = makeEl('fieldset', 'sim');
+  choices.appendChild(makeEl('legend', null, '相似的記憶'));
   const options = [[null, '新增一筆'], ...related.map(memory => [memory.id, '取代 ' + formatEntityRef('memory', memory.id) + ' ' + memory.display_title + (memory.expired ? '（已過期）' : '')])];
   for (const [value, label] of options) {
-    const row = miniEl('label');
-    const radio = miniEl('input');
+    const row = makeEl('label');
+    const radio = makeEl('input');
     radio.type = 'radio';
     radio.name = 'mini-memo-replace';
     radio.checked = state.replaceId === value;
     radio.addEventListener('change', () => { state.replaceId = value; });
-    row.append(radio, miniEl('span', null, label));
+    row.append(radio, makeEl('span', null, label));
     choices.appendChild(row);
   }
   return choices;
 }
 
-function miniMemoExpiry(row) {
-  if (!row.expires_at) return '永久';
-  return row.expired ? memoryDayLabel(row.expires_at) + ' 已過期' : '有效到 ' + memoryDayLabel(row.expires_at);
-}
-
 // miniSavedCard 是一筆已記下的記憶：實際存進去的標題、內容、標籤與有效期；isLast 的那張帶「再記一筆」。
 function miniSavedCard(advice, memory, isLast) {
   const row = miniInbox.savedRows.get(memory.id);
-  const card = miniEl('div', 'saved');
+  const card = makeEl('div', 'saved');
   card.dataset.id = String(memory.id);
-  const head = miniEl('div', 'hd');
+  const head = makeEl('div', 'hd');
   head.appendChild(iconSvg('check'));
   head.appendChild(document.createTextNode(row === null ? '已記下 ' + formatEntityRef('memory', memory.id) + '（這筆記憶已刪除）' : '已記下 ' + formatEntityRef('memory', memory.id)));
   card.appendChild(head);
-  if (row !== null) card.appendChild(miniEl('div', 'mt', row ? row.title || row.display_title : memory.display_title));
-  if (row) card.appendChild(miniEl('p', 'mc', row.content || ''));
-  const foot = miniEl('div', 'foot');
-  const chips = miniEl('div', 'chips');
-  if (row && row.tag) chips.appendChild(miniEl('span', 'chip', '# ' + row.tag));
-  if (row) chips.appendChild(miniEl('span', 'chip' + (row.expired ? ' exp' : ''), miniMemoExpiry(row)));
+  if (row !== null) card.appendChild(makeEl('div', 'mt', row ? row.title || row.display_title : memory.display_title));
+  if (row) card.appendChild(makeEl('p', 'mc', row.content || ''));
+  const foot = makeEl('div', 'foot');
+  const chips = makeEl('div', 'chips');
+  if (row && row.tag) chips.appendChild(makeEl('span', 'chip', '# ' + row.tag));
+  if (row) chips.appendChild(makeEl('span', 'chip' + (row.expired ? ' exp' : ''), memoryExpiryLabel(row)));
   foot.appendChild(chips);
   if (isLast) {
     const more = miniButton('再記一筆', 'more', () => miniMemoSheet(advice, true));
@@ -414,9 +385,9 @@ function miniMemoCards(advice) {
 function miniMemoCard(advice) {
   const state = miniMemoState(advice);
   if (!advice.memo && !state.open) return null;
-  const card = miniEl('div', 'memo');
+  const card = makeEl('div', 'memo');
   card.id = 'mini-memo';
-  const head = miniEl('div', 'hd');
+  const head = makeEl('div', 'hd');
   head.appendChild(iconSvg('bookmark'));
   head.appendChild(document.createTextNode('記憶草稿'));
   const edit = miniButton('', 'ed', () => miniMemoSheet(advice, false));
@@ -424,15 +395,15 @@ function miniMemoCard(advice) {
   edit.appendChild(iconSvg('pencil'));
   head.appendChild(edit);
   const draft = state.draft;
-  const chips = miniEl('div', 'chips');
-  if (draft.tag) chips.appendChild(miniEl('span', 'chip', '# ' + draft.tag));
-  chips.appendChild(miniEl('span', 'chip' + (draft.expires_at ? ' exp' : ''), draft.expires_at ? '有效到 ' + memoryDayLabel(draft.expires_at) : '永久'));
-  card.append(head, miniEl('div', 'mt', draft.title), miniEl('p', 'mc', draft.content), chips);
+  const chips = makeEl('div', 'chips');
+  if (draft.tag) chips.appendChild(makeEl('span', 'chip', '# ' + draft.tag));
+  chips.appendChild(makeEl('span', 'chip' + (draft.expires_at ? ' exp' : ''), draft.expires_at ? '有效到 ' + memoryDayLabel(draft.expires_at) : '永久'));
+  card.append(head, makeEl('div', 'mt', draft.title), makeEl('p', 'mc', draft.content), chips);
   const choices = miniSimilarChoices(advice, state);
   if (choices) card.appendChild(choices);
-  card.appendChild(miniEl('p', 'note', '內容來自收件匣，存之前請確認'));
+  card.appendChild(makeEl('p', 'note', '內容來自收件匣，存之前請確認'));
   if (state.error) {
-    const error = miniEl('p', 'form-error', state.error);
+    const error = makeEl('p', 'form-error', state.error);
     error.setAttribute('role', 'alert');
     card.appendChild(error);
   }
@@ -443,13 +414,13 @@ function miniRelatedCard() {
   if (!related) return null;
   const total = related.memories.length + related.advice.length;
   if (total === 0) return null;
-  const card = miniEl('div', 'card rel');
+  const card = makeEl('div', 'card rel');
   card.id = 'mini-related';
-  card.appendChild(miniEl('h4', null, '相關 · ' + total));
+  card.appendChild(makeEl('h4', null, '相關 · ' + total));
   const add = (kind, isMemory, title, reason, isOld, activate) => {
     const item = miniButton('', 'ritem' + (isOld ? ' old' : ''));
-    item.append(miniEl('span', 'k' + (isMemory ? ' m' : ''), kind), miniEl('span', 'rt', title), miniEl('span', 'r', reason));
-    const peek = miniEl('p', 'peek');
+    item.append(makeEl('span', 'k' + (isMemory ? ' m' : ''), kind), makeEl('span', 'rt', title), makeEl('span', 'r', reason));
+    const peek = makeEl('p', 'peek');
     peek.hidden = true;
     item.addEventListener('click', () => activate(peek));
     card.append(item, peek);
@@ -484,16 +455,16 @@ function miniRelatedCard() {
 
 // miniActionBar 是詳情底部固定的兩列：上列「已處理」「不需要」，下列討論與依種類排的主要與次要按鈕。
 function miniActionBar(advice) {
-  const bar = miniEl('div', 'mainbtn');
+  const bar = makeEl('div', 'mainbtn');
   bar.id = 'mini-actions';
-  const reasons = miniEl('div', 'reasons');
+  const reasons = makeEl('div', 'reasons');
   reasons.id = 'mini-dismiss-row';
   const handled = miniButton('已處理', '', () => miniDismissAdvice(advice, 'handled'));
   handled.id = 'mini-dismiss-handled';
   const notNeeded = miniButton('不需要', '', () => miniDismissAdvice(advice, 'not_needed'));
   notNeeded.id = 'mini-dismiss-not-needed';
   reasons.append(handled, notNeeded);
-  const row = miniEl('div', 'btnrow');
+  const row = makeEl('div', 'btnrow');
   bar.append(reasons, row);
   const discuss = miniButton('', 'g', () => miniThreadOpen(advice));
   discuss.setAttribute('aria-label', '討論');
@@ -520,7 +491,7 @@ function miniActionBar(advice) {
   accept.disabled = miniInbox.busy.has(advice.id);
   // 記下過的建議沒有「記下來」（再記一筆在已記下卡上），主按鈕是「加入待辦」
   if (adviceHasTodo(advice)) {
-    const done = miniEl('span', 'done-ref', '已加入待辦 ' + adviceTodoLabel(advice));
+    const done = makeEl('span', 'done-ref', '已加入待辦 ' + adviceTodoLabel(advice));
     done.id = 'mini-todo-ref';
     memo.classList.add('g');
     row.append(discuss, done, ...(hasSaved ? [] : [memo]));
@@ -545,10 +516,10 @@ function miniRenderDetail() {
   const scroll = page.scrollTop;
   const [back, card] = miniDetailHead(advice);
   const nodes = [back, card];
-  const photos = miniEl('div', 'photos');
+  const photos = makeEl('div', 'photos');
   photos.id = 'mini-photos';
   for (const url of miniInbox.photos.get(advice.id) || []) {
-    const image = miniEl('img');
+    const image = makeEl('img');
     image.src = url;
     image.alt = '訊息圖片';
     image.addEventListener('click', () => image.classList.toggle('big'));
@@ -621,7 +592,7 @@ async function miniLoadRelated(advice) {
 
 // miniKindSheet 開類型選單：列出另外兩種類型，選了就改。
 function miniKindSheet(advice) {
-  const body = miniEl('div', 'kindbox');
+  const body = makeEl('div', 'kindbox');
   adviceOtherKinds(advice.kind).forEach((kind, index) => {
     const choice = miniButton('改成' + adviceKindLabel(kind), index === 0 ? 'full' : 'full quiet', () => {
       close();
@@ -656,30 +627,30 @@ async function miniSetKind(advice, kind) {
 function miniTrackingCard(advice) {
   if (!isTrackedAdvice(advice) || adviceHasTodo(advice)) return null;
   const tracking = advice.tracking || {};
-  const card = miniEl('div', 'trackcard');
+  const card = makeEl('div', 'trackcard');
   card.id = 'mini-tracking';
-  const head = miniEl('div', 'hd');
+  const head = makeEl('div', 'hd');
   head.appendChild(document.createTextNode('追蹤'));
   const edit = miniButton('', 'ed', () => miniTrackingSheet(advice));
   edit.id = 'mini-tracking-edit';
   edit.setAttribute('aria-label', '編輯追蹤');
   edit.appendChild(iconSvg('pencil'));
   head.appendChild(edit);
-  const fields = miniEl('dl', 'tf');
+  const fields = makeEl('dl', 'tf');
   const due = tracking.due_date ? memoryDayLabel(tracking.due_date) : '沒有期限';
   for (const [label, value, name] of [['等誰', tracking.waiting_on || '', 'waiting_on'], ['等什麼', tracking.waiting_for || '', 'waiting_for'], ['期限', due + ' · 已等 ' + adviceWaitedDays(tracking.since) + ' 天', 'due_date']]) {
-    const detail = miniEl('dd', null, value);
+    const detail = makeEl('dd', null, value);
     detail.dataset.field = name;
-    fields.append(miniEl('dt', null, label), detail);
+    fields.append(makeEl('dt', null, label), detail);
   }
   card.append(head, fields);
   const draft = miniInbox.nudgeDrafts.get(advice.id);
   if (draft) {
-    const box = miniEl('div', 'nudge');
+    const box = makeEl('div', 'nudge');
     box.id = 'mini-nudge-draft';
-    const top = miniEl('div', 'draft-head');
-    top.appendChild(miniEl('h4', null, '催促草稿'));
-    const actions = miniEl('div', 'draft-actions');
+    const top = makeEl('div', 'draft-head');
+    top.appendChild(makeEl('h4', null, '催促草稿'));
+    const actions = makeEl('div', 'draft-actions');
     const copy = miniButton('複製', 'copy', async () => {
       try {
         await navigator.clipboard.writeText(draft.text);
@@ -700,11 +671,11 @@ function miniTrackingCard(advice) {
     top.appendChild(actions);
     box.appendChild(top);
     if (draft.refusal) {
-      const refusal = miniEl('p', 'note', draft.refusal);
+      const refusal = makeEl('p', 'note', draft.refusal);
       refusal.id = 'mini-nudge-refusal';
       box.appendChild(refusal);
     }
-    box.appendChild(miniEl('p', 'draft', draft.text));
+    box.appendChild(makeEl('p', 'draft', draft.text));
     card.appendChild(box);
   }
   return card;
@@ -714,7 +685,7 @@ function miniTrackingCard(advice) {
 function miniTrackingSheet(advice) {
   const tracking = advice.tracking || {};
   const input = (type, value, maxLength) => {
-    const control = miniEl('input');
+    const control = makeEl('input');
     control.type = type;
     control.value = value || '';
     if (maxLength) control.maxLength = maxLength;
@@ -726,18 +697,18 @@ function miniTrackingSheet(advice) {
   waitingFor.id = 'mini-tracking-waiting-for';
   const due = input('date', tracking.due_date);
   due.id = 'mini-tracking-due-date';
-  const quick = miniEl('div', 'quick');
+  const quick = makeEl('div', 'quick');
   const clear = miniButton('不設期限', 'chipbtn', () => { due.value = ''; });
   clear.id = 'mini-tracking-clear-due';
   quick.appendChild(clear);
-  const error = miniEl('p', 'form-error');
+  const error = makeEl('p', 'form-error');
   error.id = 'mini-tracking-error';
   error.setAttribute('role', 'alert');
   error.hidden = true;
   const save = miniButton('儲存', 'full', async () => {
-    const body = { waiting_on: waitingOn.value.trim(), waiting_for: waitingFor.value.trim(), due_date: due.value || null };
-    if (!body.waiting_on || !body.waiting_for) {
-      error.textContent = body.waiting_on ? '等什麼不可空白' : '等誰不可空白';
+    const { body, error: problem } = adviceTrackingRequest({ waiting_on: waitingOn.value, waiting_for: waitingFor.value, due_date: due.value });
+    if (problem) {
+      error.textContent = problem;
       error.hidden = false;
       return;
     }
@@ -759,7 +730,7 @@ function miniTrackingSheet(advice) {
     if (miniInbox.current) miniRenderDetail();
   });
   save.id = 'mini-tracking-save';
-  const body = miniEl('div');
+  const body = makeEl('div');
   body.append(miniField('等誰', waitingOn), miniField('等什麼', waitingFor), miniField('期限', due), quick, error, save);
   const close = miniOpenSheet('編輯追蹤', body);
 }
@@ -870,7 +841,7 @@ async function miniSaveMemo(advice, onError) {
   miniInbox.memoStates.delete(advice.id);
   miniHaptic();
   if (data.dismissed) {
-    miniLeaveAdvice(advice, '已記下 ' + formatEntityRef('memory', data.memory_id) + ' · 卡片已收進已處理');
+    miniLeaveAdvice(advice, adviceMemoSavedNotice(data.memory_id));
     return true;
   }
   const memory = { id: data.memory_id, display_title: draft.title || Array.from(draft.content).slice(0, 30).join('') };
@@ -886,35 +857,35 @@ async function miniMemoSheet(advice, saving) {
   const state = miniMemoState(advice);
   state.open = true;
   const draft = state.draft;
-  const title = miniEl('input');
+  const title = makeEl('input');
   title.type = 'text';
   title.maxLength = 60;
   title.value = draft.title;
-  const tag = miniEl('input');
+  const tag = makeEl('input');
   tag.type = 'text';
   tag.maxLength = 30;
   tag.value = draft.tag;
   tag.setAttribute('list', 'mini-memo-tags');
-  const suggestions = miniEl('datalist');
+  const suggestions = makeEl('datalist');
   suggestions.id = 'mini-memo-tags';
   miniApi('GET', '/memories/tags').then(data => {
     for (const name of (data && data.tags) || []) {
-      const option = miniEl('option');
+      const option = makeEl('option');
       option.value = name;
       suggestions.appendChild(option);
     }
   }).catch(() => {});
-  const content = miniEl('textarea');
+  const content = makeEl('textarea');
   content.rows = 5;
   content.value = draft.content;
-  const expires = miniEl('input');
+  const expires = makeEl('input');
   expires.type = 'date';
   expires.value = draft.expires_at;
-  const quick = miniEl('div', 'quick');
+  const quick = makeEl('div', 'quick');
   for (const [label, next] of [['+1 週', () => memoryExtended(expires.value, 7, 0)], ['+1 月', () => memoryExtended(expires.value, 0, 1)], ['永久', () => '']]) {
     quick.appendChild(miniButton(label, 'chipbtn', () => { expires.value = next(); }));
   }
-  const error = miniEl('p', 'form-error');
+  const error = makeEl('p', 'form-error');
   error.hidden = true;
   const done = miniButton(saving ? '記下來' : '完成編輯', 'full', async () => {
     if (!saving) return close();
@@ -928,7 +899,7 @@ async function miniMemoSheet(advice, saving) {
     if (saved) close();
     else done.disabled = false;
   });
-  const body = miniEl('div');
+  const body = makeEl('div');
   const choices = saving ? miniSimilarChoices(advice, state) : null;
   body.append(miniField('標題', title), miniField('標籤', tag), miniField('內容', content), miniField('有效到', expires), quick, suggestions, ...(choices ? [choices] : []), error, done);
   const close = miniOpenSheet(saving ? '再記一筆' : '編輯記憶草稿', body, () => {

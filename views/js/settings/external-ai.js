@@ -99,16 +99,11 @@ async function openExternalAi() {
   await loadExternalClients();
 }
 
-function showExternalError(message) {
-  setText('external-error', message || '');
-  el('external-error').hidden = !message;
-}
-
 async function loadExternalClients() {
   const load = ++externalLoad;
   const { json, error } = await agentRequest('/settings/api/mcp-clients');
   if (load !== externalLoad) return;
-  showExternalError(error);
+  setMessage('external-error', error);
   if (error) return;
   externalClients = json.clients || [];
   externalLockdownAt = json.lockdown_at || null;
@@ -131,7 +126,7 @@ function externalKind(name) {
 }
 
 function externalAvatar(kind, letter) {
-  const node = ctxEl('span', 'external-avatar external-avatar-' + kind, letter);
+  const node = makeEl('span', 'external-avatar external-avatar-' + kind, letter);
   node.setAttribute('aria-hidden', 'true');
   return node;
 }
@@ -155,7 +150,7 @@ function externalUsedText(at, now = Date.now()) {
 }
 
 function externalMenu(client, more) {
-  const menu = ctxEl('div', 'external-menu');
+  const menu = makeEl('div', 'external-menu');
   menu.id = 'external-menu-' + client.id;
   menu.popover = 'auto';
   more.setAttribute('popovertarget', menu.id);
@@ -166,7 +161,7 @@ function externalMenu(client, more) {
     ['refresh', '換一把新鑰匙', '', () => confirmExternalRotate(client)],
     ['trash', '移除這個 AI', 'danger', () => confirmExternalRemove(client)],
   ]) {
-    const item = ctxEl('button', 'external-menu-item' + (tone ? ' ' + tone : ''));
+    const item = makeEl('button', 'external-menu-item' + (tone ? ' ' + tone : ''));
     item.type = 'button';
     item.append(iconSvg(icon), label);
     item.onclick = () => {
@@ -180,22 +175,22 @@ function externalMenu(client, more) {
 }
 
 function externalCard(client) {
-  const card = ctxEl('div', 'external-card external-ai-card' + (client.enabled ? '' : ' off'));
+  const card = makeEl('div', 'external-card external-ai-card' + (client.enabled ? '' : ' off'));
   card.dataset.clientId = client.id;
   const kind = externalKind(client.name);
   const letter = EXTERNAL_KINDS.find(item => item.kind === kind && kind !== 'other')?.avatar || Array.from(client.name)[0].toUpperCase();
 
-  const body = ctxEl('div', 'external-ai-body');
-  const name = ctxEl('div', 'external-ai-name');
+  const body = makeEl('div', 'external-ai-body');
+  const name = makeEl('div', 'external-ai-name');
   const state = client.enabled ? '使用中' : client.lockdown_at ? '緊急暫停' : '已暫停';
-  name.append(ctxEl('span', '', client.name), ctxEl('span', 'external-pill', state));
-  const can = ctxEl('ul', 'external-can');
+  name.append(makeEl('span', '', client.name), makeEl('span', 'external-pill', state));
+  const can = makeEl('ul', 'external-can');
   const lines = externalPermissions(client);
-  can.append(...(lines.length ? lines : ['目前什麼都看不到']).map(line => ctxEl('li', '', line)));
-  body.append(name, can, ctxEl('div', 'external-when', externalUsedText(client.last_used_at)));
+  can.append(...(lines.length ? lines : ['目前什麼都看不到']).map(line => makeEl('li', '', line)));
+  body.append(name, can, makeEl('div', 'external-when', externalUsedText(client.last_used_at)));
 
-  const side = ctxEl('div', 'external-ai-side');
-  const enabled = ctxEl('input', 'external-switch');
+  const side = makeEl('div', 'external-ai-side');
+  const enabled = makeEl('input', 'external-switch');
   enabled.type = 'checkbox';
   enabled.setAttribute('role', 'switch');
   enabled.checked = client.enabled;
@@ -206,7 +201,7 @@ function externalCard(client) {
     if (error) {
       enabled.checked = !enabled.checked;
       enabled.disabled = false;
-      showExternalError(error);
+      setMessage('external-error', error);
       return;
     }
     await loadExternalClients();
@@ -228,7 +223,7 @@ async function endExternalLockdown(button, path) {
   button.disabled = true;
   const { error } = await externalSend(path, 'POST');
   button.disabled = false;
-  if (error) return showExternalError(error);
+  if (error) return setMessage('external-error', error);
   await loadExternalClients();
 }
 
@@ -246,7 +241,7 @@ function confirmExternalRotate(client) {
     confirmLabel: '換鑰匙',
     onConfirm: async () => {
       const { json, error } = await externalSend('/' + client.id + '/rotate', 'POST');
-      if (error) return showExternalError(error);
+      if (error) return setMessage('external-error', error);
       showExternalRotated(client.name, externalKind(client.name), json.token);
       await loadExternalClients();
     },
@@ -261,7 +256,7 @@ function confirmExternalRemove(client) {
     danger: true,
     onConfirm: async () => {
       const { error } = await externalSend('/' + client.id, 'DELETE');
-      if (error) return showExternalError(error);
+      if (error) return setMessage('external-error', error);
       await loadExternalClients();
     },
   });
@@ -270,7 +265,7 @@ function confirmExternalRemove(client) {
 // ---- 對話框 ----
 
 function externalButton(label, { icon, secondary, after, onClick }) {
-  const button = ctxEl('button', secondary ? 'secondary' : '');
+  const button = makeEl('button', secondary ? 'secondary' : '');
   button.type = 'button';
   if (icon) {
     decorateButton(button, { icon, label, withText: true });
@@ -282,11 +277,6 @@ function externalButton(label, { icon, secondary, after, onClick }) {
   return button;
 }
 
-function showExternalDialogError(message) {
-  setText('external-dialog-error', message || '');
-  el('external-dialog-error').hidden = !message;
-}
-
 // showExternalDialog 換對話框的內容；step 是 1 到 3 的進度，0 不顯示。locked 的對話框只能按它自己的按鈕關閉。
 function showExternalDialog({ step, title, sub, body, foot, locked = false }) {
   const dialog = el('external-dialog');
@@ -296,7 +286,7 @@ function showExternalDialog({ step, title, sub, body, foot, locked = false }) {
   setText('external-dialog-sub', sub);
   el('external-dialog-body').replaceChildren(...body);
   el('external-dialog-foot').replaceChildren(...foot);
-  showExternalDialogError('');
+  setMessage('external-dialog-error', '');
   dialog.dataset.locked = locked ? 'true' : '';
   dialog.setAttribute('closedby', locked ? 'none' : 'closerequest');
   if (!dialog.open) dialog.showModal();
@@ -321,17 +311,17 @@ function openExternalWizard() {
 function externalNameTaken(name) { return externalClients.some(client => client.name === name); }
 
 function showExternalChoice() {
-  const tiles = ctxEl('fieldset', 'external-tiles');
-  tiles.append(ctxEl('legend', 'visually-hidden', '要連接哪個 AI'));
-  const nameBox = ctxEl('div', 'external-name');
-  const label = ctxEl('label', '', '名稱');
+  const tiles = makeEl('fieldset', 'external-tiles');
+  tiles.append(makeEl('legend', 'visually-hidden', '要連接哪個 AI'));
+  const nameBox = makeEl('div', 'external-name');
+  const label = makeEl('label', '', '名稱');
   label.htmlFor = 'external-name';
-  const input = ctxEl('input', '');
+  const input = makeEl('input', '');
   input.id = 'external-name';
   input.type = 'text';
   input.maxLength = EXTERNAL_NAME_MAX;
   input.autocomplete = 'off';
-  const hint = ctxEl('p', 'external-sub');
+  const hint = makeEl('p', 'external-sub');
   nameBox.append(label, input, hint);
 
   // 名稱欄只在選「其他」或預設名稱已被使用時出現
@@ -347,14 +337,14 @@ function showExternalChoice() {
   };
 
   for (const item of EXTERNAL_KINDS) {
-    const tile = ctxEl('label', 'external-tile');
-    const radio = ctxEl('input', 'visually-hidden');
+    const tile = makeEl('label', 'external-tile');
+    const radio = makeEl('input', 'visually-hidden');
     radio.type = 'radio';
     radio.name = 'external-choice';
     radio.value = item.kind;
     radio.checked = externalWizard.choice === item.kind;
     radio.onchange = () => choose(item.kind);
-    tile.append(radio, externalAvatar(item.kind, item.avatar), ctxEl('span', '', item.label));
+    tile.append(radio, externalAvatar(item.kind, item.avatar), makeEl('span', '', item.label));
     tiles.append(tile);
   }
   choose(externalWizard.choice);
@@ -370,8 +360,8 @@ function showExternalChoice() {
       externalButton('下一步', {
         icon: 'chevron-right', after: true, onClick: () => {
           const name = input.value.trim();
-          if (!name) return showExternalDialogError('請填名稱。');
-          if (externalNameTaken(name)) return showExternalDialogError('已經有叫「' + name + '」的 AI 了，請換個名稱。');
+          if (!name) return setMessage('external-dialog-error', '請填名稱。');
+          if (externalNameTaken(name)) return setMessage('external-dialog-error', '已經有叫「' + name + '」的 AI 了，請換個名稱。');
           externalWizard.name = name;
           showExternalAccess();
         },
@@ -392,16 +382,16 @@ function openExternalEdit(client) {
 }
 
 function externalOption(id, title, detail, checked, onChange) {
-  const option = ctxEl('div', 'external-option');
-  const input = ctxEl('input', '');
+  const option = makeEl('div', 'external-option');
+  const input = makeEl('input', '');
   input.type = 'checkbox';
   input.id = id;
   input.checked = checked;
   input.onchange = () => onChange(input.checked);
-  const text = ctxEl('div', 'external-option-text');
-  const label = ctxEl('label', 'external-option-title', title);
+  const text = makeEl('div', 'external-option-text');
+  const label = makeEl('label', 'external-option-title', title);
   label.htmlFor = id;
-  text.append(label, ctxEl('p', 'external-sub', detail));
+  text.append(label, makeEl('p', 'external-sub', detail));
   option.append(input, text);
   return option;
 }
@@ -428,7 +418,7 @@ function showExternalAccess() {
         ? await externalSend('/' + wizard.id, 'PATCH', { tools })
         : await externalSend('', 'POST', { name: wizard.name, tools });
       submit.disabled = false;
-      if (error) return showExternalDialogError(error);
+      if (error) return setMessage('external-dialog-error', error);
       if (editing) closeExternalDialog();
       else showExternalKey(wizard.name, wizard.choice, json.token);
       await loadExternalClients();
@@ -454,8 +444,8 @@ function showExternalAccess() {
 }
 
 function externalCopyRow(id, text, label) {
-  const row = ctxEl('div', 'external-copy-row');
-  const code = ctxEl('code', '', text);
+  const row = makeEl('div', 'external-copy-row');
+  const code = makeEl('code', '', text);
   code.id = id;
   const button = iconButton({ icon: 'copy', label });
   button.dataset.copy = id;
@@ -468,7 +458,7 @@ function externalAddress() {
   const url = externalUrl();
   return url
     ? externalCopyRow('external-key-url', url, '複製網址')
-    : ctxEl('p', 'external-error', '還沒有連線網址：先完成這一頁上方的設定。');
+    : makeEl('p', 'external-error', '還沒有連線網址：先完成這一頁上方的設定。');
 }
 
 function externalKeyRow(token) { return externalCopyRow('external-key', token, '複製鑰匙'); }
@@ -494,9 +484,9 @@ function showExternalRotated(name, kind, token) {
 }
 
 function showExternalSteps({ step, title, sub, steps }) {
-  const list = ctxEl('ol', 'external-steps');
+  const list = makeEl('ol', 'external-steps');
   list.append(...steps.map(parts => {
-    const item = ctxEl('li', '');
+    const item = makeEl('li', '');
     item.append(...parts);
     return item;
   }));
@@ -504,8 +494,8 @@ function showExternalSteps({ step, title, sub, steps }) {
     step,
     title,
     sub,
-    body: [list, ctxEl('p', 'external-note', '這把鑰匙只會顯示這一次。關掉之後如果忘了，可以換一把新的。')],
-    foot: [ctxEl('span', ''), externalButton('完成', { icon: 'check', onClick: closeExternalDialog })],
+    body: [list, makeEl('p', 'external-note', '這把鑰匙只會顯示這一次。關掉之後如果忘了，可以換一把新的。')],
+    foot: [makeEl('span', ''), externalButton('完成', { icon: 'check', onClick: closeExternalDialog })],
     locked: true,
   });
 }

@@ -5,15 +5,8 @@ const adviceRelatedCache = new Map();
 // 已記下的記憶全文：記憶 id → GET /api/memories 的一列；null 是讀過但已不存在（被刪除），沒有這個 id 是還沒讀到。
 const adviceSavedRows = new Map();
 
-function memoElement(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text != null) node.textContent = text;
-  return node;
-}
-
 function memoButton(label, className) {
-  const button = memoElement('button', className, label);
+  const button = makeEl('button', className, label);
   button.type = 'button';
   return button;
 }
@@ -29,7 +22,7 @@ function redrawAdvice(advice) {
 
 // 詳情標題列的類型標籤：按下打開另外兩種類型的選單，選了就改類型。
 function adviceKindButton(advice) {
-  const wrap = memoElement('span', 'inbox-kind-wrap');
+  const wrap = makeEl('span', 'inbox-kind-wrap');
   const button = memoButton('', 'inbox-kind inbox-kind-' + (ADVICE_KINDS.includes(advice.kind) ? advice.kind : 'action'));
   button.id = 'inbox-advice-kind';
   button.append(adviceKindLabel(advice.kind), iconSvg('chevron-down'));
@@ -37,7 +30,7 @@ function adviceKindButton(advice) {
   button.setAttribute('aria-expanded', 'false');
   button.setAttribute('aria-controls', 'inbox-advice-kind-menu');
   button.title = '改成' + adviceOtherKinds(advice.kind).map(adviceKindLabel).join('或');
-  const menu = memoElement('div', 'inbox-kind-menu');
+  const menu = makeEl('div', 'inbox-kind-menu');
   menu.id = 'inbox-advice-kind-menu';
   menu.setAttribute('role', 'menu');
   menu.setAttribute('aria-label', '改成其他類型');
@@ -158,11 +151,11 @@ function trackingDraftOf(advice) {
 
 // 追蹤中建議的「追蹤」區：等誰、等什麼、期限，可編輯；擬好的催促草稿也放在這裡。
 function adviceTrackingSection(advice) {
-  const section = memoElement('section', 'inbox-detail-section inbox-tracking');
+  const section = makeEl('section', 'inbox-detail-section inbox-tracking');
   section.id = 'inbox-tracking';
   section.setAttribute('aria-label', '追蹤');
-  const head = memoElement('div', 'inbox-tracking-head');
-  head.appendChild(memoElement('h3', 'inbox-section-title', '追蹤'));
+  const head = makeEl('div', 'inbox-tracking-head');
+  head.appendChild(makeEl('h3', 'inbox-section-title', '追蹤'));
   section.appendChild(head);
   const edit = adviceTrackingEdits.get(advice.id);
   if (edit) {
@@ -180,11 +173,11 @@ function adviceTrackingSection(advice) {
     });
     head.appendChild(button);
     const tracking = advice.tracking || {};
-    const list = memoElement('dl', 'inbox-tracking-fields');
+    const list = makeEl('dl', 'inbox-tracking-fields');
     const due = tracking.due_date ? memoryDayLabel(tracking.due_date) : '沒有期限';
     for (const [label, value, field] of [['等誰', tracking.waiting_on || '', 'waiting_on'], ['等什麼', tracking.waiting_for || '', 'waiting_for'], ['期限', due + ' · 已等 ' + adviceWaitedDays(tracking.since) + ' 天', 'due_date']]) {
-      const term = memoElement('dt', null, label);
-      const detail = memoElement('dd', null, value);
+      const term = makeEl('dt', null, label);
+      const detail = makeEl('dd', null, value);
       detail.dataset.field = field;
       list.append(term, detail);
     }
@@ -196,9 +189,9 @@ function adviceTrackingSection(advice) {
 }
 
 function adviceTrackingForm(advice, edit) {
-  const form = memoElement('div', 'inbox-tracking-form');
+  const form = makeEl('div', 'inbox-tracking-form');
   const field = (label, name, type, maxLength) => {
-    const control = memoElement('input', 'inbox-memo-input');
+    const control = makeEl('input', 'inbox-memo-input');
     control.type = type;
     control.dataset.field = name;
     control.id = 'inbox-tracking-' + name.replace('_', '-');
@@ -207,8 +200,8 @@ function adviceTrackingForm(advice, edit) {
     control.readOnly = edit.saving;
     control.addEventListener('input', () => { edit.draft[name] = control.value; });
     control.addEventListener('change', () => { edit.draft[name] = control.value; });
-    const wrap = memoElement('label', 'inbox-memo-field');
-    wrap.append(memoElement('span', null, label), control);
+    const wrap = makeEl('label', 'inbox-memo-field');
+    wrap.append(makeEl('span', null, label), control);
     return wrap;
   };
   const due = field('期限', 'due_date', 'date');
@@ -222,16 +215,16 @@ function adviceTrackingForm(advice, edit) {
       input.dispatchEvent(new Event('change', { bubbles: true }));
     }
   });
-  const dueRow = memoElement('div', 'inbox-memo-expiry');
+  const dueRow = makeEl('div', 'inbox-memo-expiry');
   dueRow.append(due, clear);
   form.append(field('等誰', 'waiting_on', 'text', 40), field('等什麼', 'waiting_for', 'text', 100), dueRow);
   if (edit.error) {
-    const error = memoElement('p', 'inbox-error', edit.error);
+    const error = makeEl('p', 'inbox-error', edit.error);
     error.id = 'inbox-tracking-error';
     error.setAttribute('role', 'alert');
     form.appendChild(error);
   }
-  const actions = memoElement('div', 'inbox-actions-row');
+  const actions = makeEl('div', 'inbox-actions-row');
   const save = memoButton(edit.saving ? '儲存中…' : '儲存', 'inbox-btn-primary inbox-btn-small');
   save.id = 'inbox-tracking-save';
   save.disabled = edit.saving;
@@ -262,9 +255,9 @@ function adviceTrackingForm(advice, edit) {
 async function saveAdviceTracking(advice) {
   const edit = adviceTrackingEdits.get(advice.id);
   if (!edit || edit.saving) return;
-  const body = { waiting_on: edit.draft.waiting_on.trim(), waiting_for: edit.draft.waiting_for.trim(), due_date: edit.draft.due_date || null };
-  if (!body.waiting_on || !body.waiting_for) {
-    edit.error = body.waiting_on ? '等什麼不可空白' : '等誰不可空白';
+  const { body, error } = adviceTrackingRequest(edit.draft);
+  if (error) {
+    edit.error = error;
     redrawAdvice(advice);
     return;
   }
@@ -314,12 +307,12 @@ function openNudgeSend(advice, draft, send) {
 function adviceNudgeDraftCard(advice) {
   const draft = adviceNudgeDrafts.get(advice.id);
   if (!draft) return null;
-  const card = memoElement('div', 'inbox-card inbox-nudge-draft');
+  const card = makeEl('div', 'inbox-card inbox-nudge-draft');
   card.id = 'inbox-nudge-draft';
-  const head = memoElement('div', 'inbox-draft-head');
-  head.appendChild(memoElement('span', 'inbox-draft-heading', '催促草稿'));
-  const actions = memoElement('div', 'inbox-copy-wrap');
-  const status = memoElement('span', 'inbox-copy-status');
+  const head = makeEl('div', 'inbox-draft-head');
+  head.appendChild(makeEl('span', 'inbox-draft-heading', '催促草稿'));
+  const actions = makeEl('div', 'inbox-copy-wrap');
+  const status = makeEl('span', 'inbox-copy-status');
   status.setAttribute('role', 'status');
   const copy = memoButton('複製', 'inbox-btn-secondary inbox-btn-small');
   decorateButton(copy, { icon: 'copy', label: '複製催促草稿' });
@@ -349,17 +342,17 @@ function adviceNudgeDraftCard(advice) {
   head.appendChild(actions);
   card.appendChild(head);
   if (draft.refusal) {
-    const refusal = memoElement('p', 'advice-send-hint', draft.refusal);
+    const refusal = makeEl('p', 'advice-send-hint', draft.refusal);
     refusal.id = 'inbox-nudge-refusal';
     card.appendChild(refusal);
   }
-  card.appendChild(memoElement('p', 'inbox-draft-body', draft.text));
+  card.appendChild(makeEl('p', 'inbox-draft-body', draft.text));
   return card;
 }
 
 // 追蹤中建議的動作列：「催」擬草稿並打開送出框、「結案」以已處理略過，與「不需要」。
 function renderAdviceTrackActions(advice, mainCol) {
-  const errBox = memoElement('div', 'inbox-error');
+  const errBox = makeEl('div', 'inbox-error');
   errBox.id = 'inbox-advice-nudge-error';
   errBox.setAttribute('role', 'alert');
   const err = adviceNudgeErrors.get(advice.id);
@@ -382,12 +375,12 @@ function renderAdviceTrackActions(advice, mainCol) {
   });
   const notNeeded = adviceDismissButtons(advice).find(button => button.id === 'inbox-advice-not-needed');
 
-  const hint = memoElement('span', 'inbox-busy-hint');
+  const hint = makeEl('span', 'inbox-busy-hint');
   hint.setAttribute('role', 'status');
   setNamedText(hint, '正在請{assistant}擬催促訊息，可能要幾秒。');
   hint.hidden = !busy;
 
-  const wrap = memoElement('div', 'inbox-actions-row');
+  const wrap = makeEl('div', 'inbox-actions-row');
   wrap.append(nudge, close, notNeeded, hint);
   mainCol.append(errBox, wrap);
 }
@@ -493,17 +486,17 @@ function adviceMemoReplaceChoices(advice, state) {
   const own = new Set((advice.memories || []).map(memory => memory.id));
   const memories = ((related && related.memories) || []).filter(memory => !own.has(memory.id));
   if (memories.length === 0) return null;
-  const box = memoElement('fieldset', 'inbox-memo-similar');
-  box.appendChild(memoElement('legend', null, '相似的記憶'));
+  const box = makeEl('fieldset', 'inbox-memo-similar');
+  box.appendChild(makeEl('legend', null, '相似的記憶'));
   const choices = [[null, '新增一筆'], ...memories.map(memory => [memory.id, '取代 ' + formatEntityRef('memory', memory.id) + ' ' + memory.display_title + (memory.expired ? '（已過期）' : '')])];
   for (const [id, label] of choices) {
-    const row = memoElement('label', 'inbox-memo-choice');
-    const radio = memoElement('input');
+    const row = makeEl('label', 'inbox-memo-choice');
+    const radio = makeEl('input');
     radio.type = 'radio';
     radio.name = 'inbox-memo-replace';
     radio.checked = state.replaceId === id;
     radio.addEventListener('change', () => { state.replaceId = id; });
-    row.append(radio, memoElement('span', null, label));
+    row.append(radio, makeEl('span', null, label));
     box.appendChild(row);
   }
   return box;
@@ -511,38 +504,38 @@ function adviceMemoReplaceChoices(advice, state) {
 
 // adviceMemoForm 是草稿的表單；saving 為真（已有記下的記憶、再記一筆）時主按鈕是「記下來」，直接送出。
 function adviceMemoForm(advice, state, saving = false) {
-  const form = memoElement('div', 'inbox-memo-form');
+  const form = makeEl('div', 'inbox-memo-form');
   const field = (label, control, name) => {
     control.className = 'inbox-memo-input inbox-memo-input-' + name;
     control.value = state.draft[name === 'expires' ? 'expires_at' : name];
     control.addEventListener('input', () => { state.draft[name === 'expires' ? 'expires_at' : name] = control.value; });
-    const wrap = memoElement('label', 'inbox-memo-field');
-    wrap.append(memoElement('span', null, label), control);
+    const wrap = makeEl('label', 'inbox-memo-field');
+    wrap.append(makeEl('span', null, label), control);
     return wrap;
   };
   const input = type => {
-    const control = memoElement('input');
+    const control = makeEl('input');
     control.type = type;
     return control;
   };
   const title = input('text');
   const tag = input('text');
   tag.setAttribute('list', 'inbox-memo-tags');
-  const content = memoElement('textarea');
+  const content = makeEl('textarea');
   content.rows = 4;
   const expires = input('date');
-  const suggestions = memoElement('datalist');
+  const suggestions = makeEl('datalist');
   suggestions.id = 'inbox-memo-tags';
   fetch('/api/memories/tags').then(res => res.json()).then(data => {
     for (const name of (data && data.tags) || []) {
-      const option = memoElement('option');
+      const option = makeEl('option');
       option.value = name;
       suggestions.appendChild(option);
     }
   }).catch(() => {});
-  const pair = memoElement('div', 'inbox-memo-pair');
+  const pair = makeEl('div', 'inbox-memo-pair');
   pair.append(field('標題', title, 'title'), field('標籤', tag, 'tag'));
-  const expiry = memoElement('div', 'inbox-memo-expiry');
+  const expiry = makeEl('div', 'inbox-memo-expiry');
   expiry.appendChild(field('有效到', expires, 'expires'));
   for (const [label, next] of [
     ['+1 週', () => memoryExtended(expires.value, 7, 0)],
@@ -559,7 +552,7 @@ function adviceMemoForm(advice, state, saving = false) {
   }
   form.append(pair, field('內容', content, 'content'), expiry, suggestions);
 
-  const actions = memoElement('div', 'inbox-actions-row');
+  const actions = makeEl('div', 'inbox-actions-row');
   const done = memoButton(saving ? '記下來' : '完成編輯', saving ? 'inbox-btn-primary inbox-btn-small' : 'inbox-btn-secondary inbox-btn-small');
   const cancel = memoButton('取消', 'inbox-btn-secondary inbox-btn-small');
   const close = () => {
@@ -596,18 +589,13 @@ async function loadSavedMemories(advice) {
   renderAdviceMemo(advice);
 }
 
-function savedMemoryExpiry(row) {
-  if (!row.expires_at) return '永久';
-  return row.expired ? memoryDayLabel(row.expires_at) + ' 已過期' : '有效到 ' + memoryDayLabel(row.expires_at);
-}
-
 // 一筆已記下的記憶：實際存進去的標題、內容、標籤與有效期；isLast 的那張帶「再記一筆」。
 function savedMemoryCard(advice, memory, isLast) {
   const row = adviceSavedRows.get(memory.id);
-  const card = memoElement('section', 'inbox-saved-card');
+  const card = makeEl('section', 'inbox-saved-card');
   card.dataset.id = String(memory.id);
-  const head = memoElement('div', 'inbox-saved-head');
-  const mark = memoElement('span', 'inbox-saved-mark');
+  const head = makeEl('div', 'inbox-saved-head');
+  const mark = makeEl('span', 'inbox-saved-mark');
   mark.append(iconSvg('check'), document.createTextNode(row === null ? '已記下 ' + formatEntityRef('memory', memory.id) + '（這筆記憶已刪除）' : '已記下 ' + formatEntityRef('memory', memory.id)));
   head.appendChild(mark);
   if (row !== null) {
@@ -617,13 +605,13 @@ function savedMemoryCard(advice, memory, isLast) {
   }
   card.appendChild(head);
   if (row !== null) {
-    card.append(memoElement('p', 'inbox-saved-title', row ? row.title || row.display_title : memory.display_title));
-    if (row) card.appendChild(memoElement('p', 'inbox-saved-content', row.content || ''));
+    card.append(makeEl('p', 'inbox-saved-title', row ? row.title || row.display_title : memory.display_title));
+    if (row) card.appendChild(makeEl('p', 'inbox-saved-content', row.content || ''));
   }
-  const foot = memoElement('div', 'inbox-saved-foot');
-  const chips = memoElement('div', 'inbox-memo-chips');
-  if (row && row.tag) chips.appendChild(memoElement('span', 'inbox-memo-chip', '# ' + row.tag));
-  if (row) chips.appendChild(memoElement('span', 'inbox-memo-chip', savedMemoryExpiry(row)));
+  const foot = makeEl('div', 'inbox-saved-foot');
+  const chips = makeEl('div', 'inbox-memo-chips');
+  if (row && row.tag) chips.appendChild(makeEl('span', 'inbox-memo-chip', '# ' + row.tag));
+  if (row) chips.appendChild(makeEl('span', 'inbox-memo-chip', memoryExpiryLabel(row)));
   foot.appendChild(chips);
   if (isLast) {
     const more = memoButton('再記一筆', 'inbox-saved-more');
@@ -657,11 +645,11 @@ function renderAdviceMemo(advice) {
     if (!state.editing) return;
   }
 
-  const card = memoElement('section', 'inbox-memo-card');
+  const card = makeEl('section', 'inbox-memo-card');
   card.id = 'inbox-memo-card';
   card.setAttribute('aria-label', saved ? '再記一筆' : '記憶草稿');
-  const head = memoElement('div', 'inbox-memo-head');
-  head.appendChild(memoElement('span', null, saved ? '再記一筆' : '記憶草稿'));
+  const head = makeEl('div', 'inbox-memo-head');
+  head.appendChild(makeEl('span', null, saved ? '再記一筆' : '記憶草稿'));
   if (!state.editing) {
     const edit = memoButton('編輯草稿', 'inbox-btn-secondary inbox-btn-small inbox-memo-edit');
     decorateButton(edit, { icon: 'pencil', label: '編輯草稿' });
@@ -670,7 +658,7 @@ function renderAdviceMemo(advice) {
     head.appendChild(edit);
   }
   card.appendChild(head);
-  card.appendChild(memoElement('p', 'inbox-memo-warning', '內容來自收件匣，存之前請確認'));
+  card.appendChild(makeEl('p', 'inbox-memo-warning', '內容來自收件匣，存之前請確認'));
   let formActions = null;
   if (state.editing) {
     const { form, actions } = adviceMemoForm(advice, state, saved);
@@ -678,16 +666,16 @@ function renderAdviceMemo(advice) {
     formActions = actions;
   } else {
     const draft = state.draft;
-    const chips = memoElement('div', 'inbox-memo-chips');
-    if (draft.tag) chips.appendChild(memoElement('span', 'inbox-memo-chip', draft.tag));
-    chips.appendChild(memoElement('span', 'inbox-memo-chip', draft.expires_at ? '有效到 ' + memoryDayLabel(draft.expires_at) : '永久'));
-    card.append(memoElement('p', 'inbox-memo-title', draft.title), memoElement('p', 'inbox-memo-content', draft.content), chips);
+    const chips = makeEl('div', 'inbox-memo-chips');
+    if (draft.tag) chips.appendChild(makeEl('span', 'inbox-memo-chip', draft.tag));
+    chips.appendChild(makeEl('span', 'inbox-memo-chip', draft.expires_at ? '有效到 ' + memoryDayLabel(draft.expires_at) : '永久'));
+    card.append(makeEl('p', 'inbox-memo-title', draft.title), makeEl('p', 'inbox-memo-content', draft.content), chips);
   }
   const choices = adviceMemoReplaceChoices(advice, state);
   if (choices) card.appendChild(choices);
   if (formActions) card.appendChild(formActions);
   if (state.error) {
-    const error = memoElement('p', 'inbox-error', state.error);
+    const error = makeEl('p', 'inbox-error', state.error);
     error.setAttribute('role', 'alert');
     card.appendChild(error);
   }
@@ -724,7 +712,7 @@ async function saveAdviceMemo(advice) {
   // 即時事件可能已經換掉清單資料
   const listed = ((currentInboxData && currentInboxData.advice) || []).find(entry => entry.id === advice.id) || advice;
   if (data.dismissed) {
-    finishDismiss('advice', advice.id, listed, '已記下 ' + formatEntityRef('memory', data.memory_id) + ' · 卡片已收進已處理');
+    finishDismiss('advice', advice.id, listed, adviceMemoSavedNotice(data.memory_id));
     return;
   }
   const memory = { id: data.memory_id, display_title: draft.title || Array.from(draft.content).slice(0, 30).join('') };
@@ -758,17 +746,17 @@ function renderAdviceRelated(advice) {
   const related = adviceRelatedCache.get(advice.id);
   const total = related ? related.memories.length + related.advice.length : 0;
   if (total === 0) return;
-  const section = memoElement('section', 'inbox-related');
+  const section = makeEl('section', 'inbox-related');
   section.id = 'inbox-related';
   section.setAttribute('aria-label', '相關');
-  const heading = memoElement('h3', 'inbox-section-title', '相關 · ' + total);
-  heading.appendChild(memoElement('span', 'inbox-related-why', '依同標籤、同群組、標題相近自動找出；點記憶可展開內容，點卡片會跳過去'));
+  const heading = makeEl('h3', 'inbox-section-title', '相關 · ' + total);
+  heading.appendChild(makeEl('span', 'inbox-related-why', '依同標籤、同群組、標題相近自動找出；點記憶可展開內容，點卡片會跳過去'));
   section.appendChild(heading);
 
   const add = (kind, title, reason, old, activate) => {
     const item = memoButton('', 'inbox-related-item' + (old ? ' is-old' : ''));
-    item.append(memoElement('span', 'inbox-related-kind', kind), memoElement('span', 'inbox-related-title', title), memoElement('span', 'inbox-related-reason', reason));
-    const peek = memoElement('p', 'inbox-related-peek');
+    item.append(makeEl('span', 'inbox-related-kind', kind), makeEl('span', 'inbox-related-title', title), makeEl('span', 'inbox-related-reason', reason));
+    const peek = makeEl('p', 'inbox-related-peek');
     peek.hidden = true;
     item.addEventListener('click', () => activate(peek));
     section.append(item, peek);

@@ -205,10 +205,10 @@ function renderTodoSync() {
 async function runTodoSyncNow() {
   const { res } = await todoSyncRead('/api/todo-sync/run', { method: 'POST' });
   if (res.status === 409) {
-    setTodoSyncError('todo-sync-run-error', '正在同步，請稍候');
+    setMessage('todo-sync-run-error', '正在同步，請稍候');
     return;
   }
-  setTodoSyncError('todo-sync-run-error', '');
+  setMessage('todo-sync-run-error', '');
   todoSyncStatus.running = true;
   const state = el('todo-sync-run-state');
   if (state) state.textContent = '同步中…';
@@ -236,13 +236,6 @@ async function saveTodoSyncSettings(patch) {
 
 function saveTodoSyncDefault(value) {
   saveTodoSyncSettings({ default_connector_id: value ? Number(value) : null });
-}
-
-function setTodoSyncError(id, message) {
-  const node = el(id);
-  if (!node) return;
-  node.hidden = !message;
-  node.textContent = message || '';
 }
 
 const TODO_SYNC_FIELD_OPTIONS = [
@@ -293,7 +286,7 @@ function openTodoSyncEditor(connector) {
   if (connector && connector.token_set) note.textContent = '•••• ' + (connector.token_hint || '');
   else note.textContent = '未設定';
   el('todo-sync-token-replace').hidden = !connector;
-  for (const id of ['todo-sync-create-error', 'todo-sync-update-error', 'todo-sync-editor-error', 'todo-sync-name-error', 'todo-sync-url-error']) setTodoSyncError(id, '');
+  for (const id of ['todo-sync-create-error', 'todo-sync-update-error', 'todo-sync-editor-error', 'todo-sync-name-error', 'todo-sync-url-error']) setMessage(id, '');
   showTodoSyncNeeds('todo-sync-create-needs', []);
   showTodoSyncNeeds('todo-sync-update-needs', []);
   for (const id of ['todo-sync-suggest-notes', 'todo-sync-suggest-hint', 'todo-sync-tools-ok']) {
@@ -405,8 +398,8 @@ function refreshTodoSyncFooter() {
 function validateTodoSyncConnection() {
   const name = el('todo-sync-name').value.trim();
   const url = el('todo-sync-url').value.trim();
-  setTodoSyncError('todo-sync-name-error', name ? '' : '必填');
-  setTodoSyncError('todo-sync-url-error', url ? '' : '必填');
+  setMessage('todo-sync-name-error', name ? '' : '必填');
+  setMessage('todo-sync-url-error', url ? '' : '必填');
   return !!(name && url);
 }
 
@@ -436,7 +429,7 @@ function parseTodoSyncJson(id, errorId) {
   try {
     return { ok: true, value: JSON.parse(text) };
   } catch (_) {
-    setTodoSyncError(errorId, '參數範本不是 JSON');
+    setMessage(errorId, '參數範本不是 JSON');
     return { ok: false };
   }
 }
@@ -560,7 +553,7 @@ function enterTodoSyncMapping() {
   loadTodoSyncTools().then(result => {
     if (!result.ok) {
       todoSyncToolsKey = key;
-      setTodoSyncError('todo-sync-editor-error', result.error);
+      setMessage('todo-sync-editor-error', result.error);
       return;
     }
     renderTodoSyncAll();
@@ -942,7 +935,7 @@ function todoSyncPayload() {
 
 // 儲存連接器本身；成功回傳 true，失敗時顯示錯誤並跳到對應步驟。
 async function saveTodoSyncConnector(overrides) {
-  for (const id of ['todo-sync-create-error', 'todo-sync-update-error', 'todo-sync-editor-error']) setTodoSyncError(id, '');
+  for (const id of ['todo-sync-create-error', 'todo-sync-update-error', 'todo-sync-editor-error']) setMessage(id, '');
   const built = todoSyncPayload();
   if (!built.ok) {
     el('todo-sync-advanced').open = true;
@@ -962,14 +955,14 @@ async function saveTodoSyncConnector(overrides) {
     const token = named ? named[1] : '';
     let step;
     if (token && el('todo-sync-create-args').value.includes(token)) {
-      setTodoSyncError('todo-sync-create-error', message);
+      setMessage('todo-sync-create-error', message);
       step = 2;
     } else if (token && el('todo-sync-update-args').value.includes(token)) {
-      setTodoSyncError('todo-sync-update-error', message);
+      setMessage('todo-sync-update-error', message);
       el('todo-sync-advanced').open = true;
       step = 2;
     } else {
-      setTodoSyncError('todo-sync-editor-error', message);
+      setMessage('todo-sync-editor-error', message);
       step = todoSyncStepForSaveError(message);
     }
     showTodoSyncStep(step, true);
@@ -993,7 +986,7 @@ async function saveTodoSyncEditor() {
   await refreshTodoSync();
   if (failure) {
     todoSyncDirty = true;
-    setTodoSyncError('todo-sync-editor-error', failure);
+    setMessage('todo-sync-editor-error', failure);
     return;
   }
   closeTodoSyncDrawer();
@@ -1080,7 +1073,7 @@ function setSuggestBusy(button, busy) {
 // 讀工具清單後請 AI 建議設定；建議失敗時不動欄位、帶著錯誤進入對應欄位步驟。
 async function connectAndSuggestTodoSync(button) {
   if (!validateTodoSyncConnection()) return;
-  setTodoSyncError('todo-sync-editor-error', '');
+  setMessage('todo-sync-editor-error', '');
   if (todoSyncSuggestFilled()) {
     const overwrite = await confirmTodoSyncOverwrite();
     if (!overwrite) return;
@@ -1089,7 +1082,7 @@ async function connectAndSuggestTodoSync(button) {
   try {
     const tools = await loadTodoSyncTools();
     if (!tools.ok) {
-      setTodoSyncError('todo-sync-editor-error', tools.error);
+      setMessage('todo-sync-editor-error', tools.error);
       return;
     }
     todoSyncSetupDone = true;
@@ -1106,7 +1099,7 @@ async function connectAndSuggestTodoSync(button) {
     });
     if (!res.ok || body.ok === false) {
       showTodoSyncStep(2, true);
-      setTodoSyncError('todo-sync-editor-error', body.error || '無法分析連接器');
+      setMessage('todo-sync-editor-error', body.error || '無法分析連接器');
       return;
     }
     applyTodoSyncSuggestion(body);
@@ -1130,10 +1123,10 @@ async function previewTodoSync() {
   });
   const out = el('todo-sync-preview-out');
   if (!res.ok || body.ok === false) {
-    setTodoSyncError('todo-sync-editor-error', body.error || '無法預覽參數');
+    setMessage('todo-sync-editor-error', body.error || '無法預覽參數');
     return;
   }
-  setTodoSyncError('todo-sync-editor-error', '');
+  setMessage('todo-sync-editor-error', '');
   out.hidden = false;
   out.textContent = JSON.stringify({ create_args: body.create_args, update_args: body.update_args }, null, 2);
 }

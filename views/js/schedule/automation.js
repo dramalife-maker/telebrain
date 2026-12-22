@@ -208,16 +208,11 @@ function renderHeartbeatDrawer() {
   el('heartbeat-checklist-save').disabled = !dirty || heartbeatDrawer.busy;
 }
 
-function showHeartbeatDrawerError(message) {
-  el('heartbeat-drawer-error').hidden = !message;
-  setText('heartbeat-drawer-error', message || '');
-}
-
 async function openHeartbeatDrawer() {
   const drawer = { loaded: false, busy: false };
   heartbeatDrawer = drawer;
   setText('heartbeat-checklist-state', '');
-  showHeartbeatDrawerError('');
+  setMessage('heartbeat-drawer-error', '');
   el('heartbeat-checklist').value = heartbeatChecklistSaved ?? '';
   el('heartbeat-drawer-overlay').hidden = false;
   document.querySelector('.shell').inert = true;
@@ -228,7 +223,7 @@ async function openHeartbeatDrawer() {
     if (heartbeatDrawer !== drawer) return;
     takeHeartbeatChecklist(body.content || '');
   } catch (err) {
-    if (heartbeatDrawer === drawer) showHeartbeatDrawerError(err.message);
+    if (heartbeatDrawer === drawer) setMessage('heartbeat-drawer-error', err.message);
     return;
   }
   drawer.loaded = true;
@@ -267,13 +262,13 @@ async function saveHeartbeatChecklist() {
   if (!heartbeatDirty() || drawer.busy) return;
   const content = el('heartbeat-checklist').value;
   drawer.busy = true;
-  showHeartbeatDrawerError('');
+  setMessage('heartbeat-drawer-error', '');
   renderHeartbeatDrawer();
   try {
     await requestHeartbeatChecklist({ method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content }) });
   } catch (err) {
     drawer.busy = false;
-    showHeartbeatDrawerError(err.message);
+    setMessage('heartbeat-drawer-error', err.message);
     renderHeartbeatDrawer();
     return;
   }

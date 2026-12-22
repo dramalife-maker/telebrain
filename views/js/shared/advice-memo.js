@@ -84,3 +84,65 @@ function memoDraftOf(advice) {
     expires_at: '',
   };
 }
+
+// adviceGroups 把建議分成四組：待處理、追蹤中、已轉待辦、已過期。連著待辦的建議歸已轉待辦（追蹤中的也是）；
+// 追蹤中與已轉待辦的建議不算待處理，也不會過期。
+function adviceGroups(advice) {
+  const own = advice.filter(entry => !adviceHasTodo(entry) && !isTrackedAdvice(entry));
+  return {
+    pending: own.filter(entry => !entry.expired),
+    tracked: advice.filter(entry => !adviceHasTodo(entry) && isTrackedAdvice(entry)),
+    withTodo: advice.filter(entry => adviceHasTodo(entry)),
+    expired: own.filter(entry => entry.expired),
+  };
+}
+
+// 自動代回過的建議掛的字樣，例如「已代回 2/3」。
+function adviceAutoAskLabel(advice) {
+  return '已代回 ' + advice.auto_ask_count + '/3';
+}
+
+// 討論裡的提議可改的欄位，依詳情頁的順序；list 欄位是字串陣列，text 把值換成比對與顯示用的文字。
+const ADVICE_PROPOSAL_FIELDS = [
+  { key: 'title', label: '標題' },
+  { key: 'summary', label: '摘要' },
+  { key: 'facts', label: '已知事實', list: true },
+  { key: 'next_step', label: '下一步建議' },
+  { key: 'questions', label: '待釐清問題', list: true },
+  { key: 'reply_draft', label: '回覆草稿' },
+  { key: 'memo', label: '記憶草稿', text: memo => (memo
+    ? ['標題：' + (memo.title || '（無）'), '內容：' + memo.content, '標籤：' + (memo.tag || '（無）'), '有效期：' + (memo.expires_at || '永久')].join('\n')
+    : '') },
+  { key: 'kind', label: '卡片類型', text: kind => adviceKindLabel(kind) },
+];
+
+function adviceProposalText(field, value) {
+  if (field.text) return field.text(value);
+  return Array.isArray(value) ? value.join('\n') : (value || '');
+}
+
+// adviceProposalChanges 是提議裡和目前內容不同的欄位。
+function adviceProposalChanges(proposal, current) {
+  return ADVICE_PROPOSAL_FIELDS.filter(field => proposal[field.key] !== undefined && proposal[field.key] !== null
+    && adviceProposalText(field, proposal[field.key]) !== adviceProposalText(field, current[field.key]));
+}
+
+// adviceTrackingRequest 把追蹤區的輸入（等誰、等什麼、期限）整理成 POST .../tracking 的本文；
+// 等誰或等什麼空白時 error 是要顯示的文字，body 不送。
+function adviceTrackingRequest({ waiting_on, waiting_for, due_date }) {
+  const body = { waiting_on: String(waiting_on || '').trim(), waiting_for: String(waiting_for || '').trim(), due_date: due_date || null };
+  if (!body.waiting_on) return { body, error: '等誰不可空白' };
+  if (!body.waiting_for) return { body, error: '等什麼不可空白' };
+  return { body, error: '' };
+}
+
+// 已記下的記憶的有效期字樣：永久、有效到 M/D 或 M/D 已過期。
+function memoryExpiryLabel(row) {
+  if (!row.expires_at) return '永久';
+  return row.expired ? memoryDayLabel(row.expires_at) + ' 已過期' : '有效到 ' + memoryDayLabel(row.expires_at);
+}
+
+// 記下記憶的同時卡片被收進已處理時的提示。
+function adviceMemoSavedNotice(memoryId) {
+  return '已記下 ' + formatEntityRef('memory', memoryId) + ' · 卡片已收進已處理';
+}

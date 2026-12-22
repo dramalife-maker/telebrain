@@ -31,11 +31,6 @@ function renderAgentDrawer() {
   el('agent-skill-delete').hidden = agentDrawer.kind !== 'skill';
 }
 
-function showAgentDrawerError(message) {
-  el('agent-drawer-error').hidden = !message;
-  setText('agent-drawer-error', message || '');
-}
-
 function agentSkillURL(drawer) {
   return `${drawer.url}/skills/${drawer.ref.root}/${encodeURIComponent(drawer.ref.folder)}`;
 }
@@ -60,7 +55,7 @@ async function openAgentDrawer({ kind, row, ref, opener }) {
   fillAgentDrawer({});
   el('agent-drawer-body').disabled = true;
   setText('agent-drawer-status', '');
-  showAgentDrawerError('');
+  setMessage('agent-drawer-error', '');
   el('agent-drawer-overlay').hidden = false;
   document.querySelector('.shell').inert = true;
   renderAgentDrawer();
@@ -71,7 +66,7 @@ async function openAgentDrawer({ kind, row, ref, opener }) {
     const { json, error } = await agentRequest(kind === 'memory' ? drawer.url + '/memory' : agentSkillURL(drawer));
     if (agentDrawer !== drawer) return;
     if (error) {
-      showAgentDrawerError(error);
+      setMessage('agent-drawer-error', error);
       return;
     }
     if (kind === 'memory') {
@@ -95,7 +90,7 @@ async function saveAgentDrawer() {
   const values = agentDrawerValues();
   const send = (url, method, body) => agentRequest(url, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   drawer.busy = true;
-  showAgentDrawerError('');
+  setMessage('agent-drawer-error', '');
   setText('agent-drawer-status', '儲存中…');
   renderAgentDrawer();
   let request;
@@ -107,7 +102,7 @@ async function saveAgentDrawer() {
   if (agentDrawer !== drawer) return;
   setText('agent-drawer-status', error ? '' : '已儲存');
   if (error) {
-    showAgentDrawerError(error);
+    setMessage('agent-drawer-error', error);
     renderAgentDrawer();
     return;
   }
@@ -180,7 +175,7 @@ function deleteAgentSkill() {
     const { error } = await agentRequest(agentSkillURL(drawer), { method: 'DELETE' });
     drawer.busy = false;
     if (error) {
-      showAgentDrawerError(error);
+      setMessage('agent-drawer-error', error);
       renderAgentDrawer();
       return;
     }
@@ -197,7 +192,7 @@ el('agent-drawer-save').onclick = saveAgentDrawer;
 el('agent-skill-delete').onclick = deleteAgentSkill;
 el('agent-drawer-revert').onclick = () => {
   fillAgentDrawer(agentDrawer.saved);
-  showAgentDrawerError('');
+  setMessage('agent-drawer-error', '');
   renderAgentDrawer();
 };
 el('agent-drawer-overlay').addEventListener('input', () => {

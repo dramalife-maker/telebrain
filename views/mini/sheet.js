@@ -106,13 +106,13 @@ function miniCloseSheet() {
 
 // miniField 是面板裡的一個欄位：標籤加輸入元件。
 function miniField(label, control) {
-  const wrap = miniEl('label', 'f');
-  wrap.append(miniEl('span', null, label), control);
+  const wrap = makeEl('label', 'f');
+  wrap.append(makeEl('span', null, label), control);
   return wrap;
 }
 
 function miniButton(text, className, onClick) {
-  const button = miniEl('button', className, text);
+  const button = makeEl('button', className, text);
   button.type = 'button';
   if (onClick) button.addEventListener('click', onClick);
   return button;

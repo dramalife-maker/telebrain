@@ -125,16 +125,16 @@ function miniShouldStartText(item, record, today) {
 }
 
 function miniProgressRow(item, record, sub, late) {
-  const row = miniEl('div', 'row tap progress-row');
+  const row = makeEl('div', 'row tap progress-row');
   row.dataset.id = String(item.id);
-  const text = miniEl('div', 't');
-  text.appendChild(miniEl('div', 'ttl', miniTodoTitle(record)));
-  const subLine = miniEl('div', 'sub');
+  const text = makeEl('div', 't');
+  text.appendChild(makeEl('div', 'ttl', miniTodoTitle(record)));
+  const subLine = makeEl('div', 'sub');
   if (late === true) subLine.classList.add('late');
   subLine.append(sub);
   if (typeof late === 'string' && late) {
     subLine.append('，');
-    subLine.appendChild(miniEl('span', 'late', late));
+    subLine.appendChild(makeEl('span', 'late', late));
   }
   text.appendChild(subLine);
   row.appendChild(text);
@@ -160,23 +160,23 @@ function miniProgressBlock() {
     else if (item.phase === 'should_start' && record.status === 'open') due.push({ item, record });
   }
   if (!doing.length && !due.length) return null;
-  const block = miniEl('div', 'progress-block');
+  const block = makeEl('div', 'progress-block');
   block.id = 'mini-progress';
   if (doing.length) {
-    const list = miniEl('div', 'group');
+    const list = makeEl('div', 'group');
     for (const { item, record } of doing.sort(started)) {
       const { text, late } = miniProgressText(item, record, today);
       list.appendChild(miniProgressRow(item, record, text, late));
     }
-    block.append(miniEl('div', 'sec-title', '進行中'), list);
+    block.append(makeEl('div', 'sec-title', '進行中'), list);
   }
   if (due.length) {
-    const list = miniEl('div', 'group');
+    const list = makeEl('div', 'group');
     for (const { item, record } of due.sort(started)) {
       const { text, late } = miniShouldStartText(item, record, today);
       list.appendChild(miniProgressRow(item, record, text, late));
     }
-    block.append(miniEl('div', 'sec-title', '該開始了'), list);
+    block.append(makeEl('div', 'sec-title', '該開始了'), list);
   }
   return block;
 }
@@ -193,14 +193,14 @@ function miniCalendarStatus(record, today) {
 function miniCalendarItemRow(item) {
   const isTodo = item.kind === 'todo';
   const record = isTodo ? todoRecord(item.id) : null;
-  const row = miniEl('div', 'row' + (item.isDone ? ' done-cal' : ''));
-  row.appendChild(miniEl('span', 'time', item.time || '全天'));
-  const text = miniEl('div', 't');
-  text.appendChild(miniEl('div', null, (item.isDone ? '✓ ' : '') + (record ? miniTodoTitle(record) : item.title)));
+  const row = makeEl('div', 'row' + (item.isDone ? ' done-cal' : ''));
+  row.appendChild(makeEl('span', 'time', item.time || '全天'));
+  const text = makeEl('div', 't');
+  text.appendChild(makeEl('div', null, (item.isDone ? '✓ ' : '') + (record ? miniTodoTitle(record) : item.title)));
   row.appendChild(text);
   if (isTodo) {
     const status = item.isDone ? 'done' : miniCalendarStatus(record, miniCalendar.today);
-    const label = miniEl('span', 'pill st-' + status, MINI_CALENDAR_STATUS_LABELS[status]);
+    const label = makeEl('span', 'pill st-' + status, MINI_CALENDAR_STATUS_LABELS[status]);
     label.dataset.status = status;
     row.appendChild(label);
     row.classList.add('tap');
@@ -209,7 +209,7 @@ function miniCalendarItemRow(item) {
     row.addEventListener('click', () => miniOpenTodo(item.id));
     row.addEventListener('keydown', event => { if (event.key === 'Enter') miniOpenTodo(item.id); });
   } else {
-    row.appendChild(miniEl('span', 'pill', '排程'));
+    row.appendChild(makeEl('span', 'pill', '排程'));
   }
   return row;
 }
@@ -219,29 +219,29 @@ function miniRenderCalendar() {
   const selected = parseYmd(miniCalendar.selected);
   const marked = miniCalendarMarked();
 
-  const segment = miniEl('div', 'seg');
+  const segment = makeEl('div', 'seg');
   for (const [mode, label] of [['month', '月'], ['week', '週']]) {
     const button = miniButton(label, miniCalendar.mode === mode ? 'on' : '', () => { miniCalendar.mode = mode; miniCalendarShow(); });
     button.setAttribute('aria-pressed', String(miniCalendar.mode === mode));
     segment.appendChild(button);
   }
 
-  const head = miniEl('div', 'calh');
+  const head = makeEl('div', 'calh');
   const previous = miniButton('‹', 'nav', () => miniCalendarMove(-1));
   previous.setAttribute('aria-label', miniCalendar.mode === 'week' ? '上一週' : '上個月');
   const next = miniButton('›', 'nav', () => miniCalendarMove(1));
   next.setAttribute('aria-label', miniCalendar.mode === 'week' ? '下一週' : '下個月');
-  head.append(previous, miniEl('b', null, miniCalendarTitle(days)), next);
+  head.append(previous, makeEl('b', null, miniCalendarTitle(days)), next);
 
-  const grid = miniEl('div', 'grid');
-  for (const name of MINI_WEEKDAYS) grid.appendChild(miniEl('div', 'w', name));
+  const grid = makeEl('div', 'grid');
+  for (const name of MINI_WEEKDAYS) grid.appendChild(makeEl('div', 'w', name));
   for (const day of days) {
     const date = ymd(day);
     const isOther = miniCalendar.mode === 'month' && day.getMonth() !== selected.getMonth();
     const cell = miniButton(String(day.getDate()), 'd' + (isOther ? ' o' : '') + (date === miniCalendar.today ? ' today' : '') + (date === miniCalendar.selected ? ' sel' : ''));
     cell.dataset.date = date;
     cell.setAttribute('aria-label', (day.getMonth() + 1) + '月' + day.getDate() + '日' + (marked.has(date) ? '，有行程' : ''));
-    if (marked.has(date)) cell.appendChild(miniEl('i'));
+    if (marked.has(date)) cell.appendChild(makeEl('i'));
     cell.addEventListener('click', () => {
       miniCalendar.selected = date;
       if (isOther) miniCalendarShow();
@@ -249,14 +249,14 @@ function miniRenderCalendar() {
     });
     grid.appendChild(cell);
   }
-  const calendar = miniEl('div', 'cal');
+  const calendar = makeEl('div', 'cal');
   calendar.append(head, grid);
 
   const items = miniCalendarItemsOn(miniCalendar.selected);
-  const list = miniEl('div', 'group');
-  if (items.length === 0) list.appendChild(miniEl('div', 'row', '這天沒有行程'));
+  const list = makeEl('div', 'group');
+  if (items.length === 0) list.appendChild(makeEl('div', 'row', '這天沒有行程'));
   else list.append(...items.map(miniCalendarItemRow));
   const title = (selected.getMonth() + 1) + '/' + selected.getDate() + '（' + MINI_WEEKDAYS[selected.getDay()] + '）';
   const progress = miniProgressBlock();
-  document.getElementById('mini-body').replaceChildren(...[segment, progress, calendar, miniEl('div', 'sec-title', title), list].filter(Boolean));
+  document.getElementById('mini-body').replaceChildren(...[segment, progress, calendar, makeEl('div', 'sec-title', title), list].filter(Boolean));
 }

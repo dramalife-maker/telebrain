@@ -16,13 +16,6 @@ class MiniApiError extends Error {
   }
 }
 
-function miniEl(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text != null) node.textContent = text;
-  return node;
-}
-
 function miniWebApp() {
   return (window.Telegram && window.Telegram.WebApp) || null;
 }

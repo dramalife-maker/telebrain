@@ -32,10 +32,10 @@ function openProjectRegistration() {
 
 // 最近一次大腦回合失敗時的原因與那個 Provider 的登入步驟。
 function checklistFailure(data) {
-  const nodes = [brainElement('p', 'setup-brain-status', assistantName + '回覆失敗：' + data.brain_failure)];
+  const nodes = [makeEl('p', 'setup-brain-status', assistantName + '回覆失敗：' + data.brain_failure)];
   nodes[0].dataset.state = 'failed';
   if (Object.hasOwn(BRAIN_GUIDES, data.brain_profile)) {
-    const guide = brainElement('div', 'setup-brain-guide');
+    const guide = makeEl('div', 'setup-brain-guide');
     guide.append(...brainGuideNodes(data.brain_profile, { install: false }));
     nodes.push(guide);
   }
@@ -43,21 +43,21 @@ function checklistFailure(data) {
 }
 
 function checklistRow(item, data) {
-  const row = brainElement('li', 'checklist-item');
+  const row = makeEl('li', 'checklist-item');
   row.dataset.item = item.id;
   const failed = item.id === 'brain' && !!data.brain_failure;
   row.dataset.state = item.done ? 'done' : failed ? 'failed' : 'todo';
-  const mark = brainElement('span', 'checklist-mark', item.done ? '✓' : failed ? '!' : '');
+  const mark = makeEl('span', 'checklist-mark', item.done ? '✓' : failed ? '!' : '');
   mark.setAttribute('aria-hidden', 'true');
-  const body = brainElement('div', 'checklist-body');
-  const title = brainElement('span', 'checklist-title', item.title);
-  title.append(brainElement('span', 'checklist-tag', item.tag), brainElement('span', 'visually-hidden', item.done ? '（已完成）' : '（未完成）'));
+  const body = makeEl('div', 'checklist-body');
+  const title = makeEl('span', 'checklist-title', item.title);
+  title.append(makeEl('span', 'checklist-tag', item.tag), makeEl('span', 'visually-hidden', item.done ? '（已完成）' : '（未完成）'));
   body.appendChild(title);
-  if (!item.done && item.text) body.appendChild(brainElement('span', 'setup-hint', item.text));
+  if (!item.done && item.text) body.appendChild(makeEl('span', 'setup-hint', item.text));
   if (failed) body.append(...checklistFailure(data));
   row.append(mark, body);
   if (!item.done && item.open) {
-    const button = brainElement('button', 'secondary small', '去設定');
+    const button = makeEl('button', 'secondary small', '去設定');
     button.type = 'button';
     button.dataset.open = item.id;
     button.setAttribute('aria-label', '去設定' + item.title);
@@ -72,7 +72,7 @@ function fillChecklist(container, data) {
   const key = JSON.stringify([data, checklistRequiredText()]);
   if (container.dataset.key === key) return;
   container.dataset.key = key;
-  const list = brainElement('ul', 'checklist');
+  const list = makeEl('ul', 'checklist');
   list.append(...checklistItems(data).map(item => checklistRow(item, data)));
   container.replaceChildren(list);
 }
@@ -105,15 +105,10 @@ async function refreshChecklist() {
 }
 
 // message 空字串代表清掉錯誤。
-function showChecklistError(message) {
-  setText('overview-checklist-error', message);
-  el('overview-checklist-error').hidden = !message;
-}
-
 async function dismissChecklist() {
   const button = el('overview-checklist-dismiss');
   button.disabled = true;
-  showChecklistError('');
+  setMessage('overview-checklist-error', '');
   try {
     const res = await fetch('/api/onboarding/dismiss', { method: 'POST' });
     const json = await res.json();
@@ -123,7 +118,7 @@ async function dismissChecklist() {
     checklistState.data = { ...checklistState.data, dismissed: true };
     renderChecklists();
   } catch (error) {
-    showChecklistError('無法收起清單：' + error.message);
+    setMessage('overview-checklist-error', '無法收起清單：' + error.message);
   } finally {
     button.disabled = false;
   }
