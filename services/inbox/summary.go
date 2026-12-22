@@ -100,9 +100,9 @@ func (summaries *Summaries) Read(chatID int64, threadID *string, periodID string
 	return ReadSummary(summaries.root, chatID, threadID, periodID)
 }
 
-// List returns at most limit stored summaries, of chatID only when it is not nil: the newest period first, then by
-// chat and thread. A file whose path is not chat/thread/period.md is left out.
-func (summaries *Summaries) List(chatID *int64, limit int) ([]domain.SummaryEntry, error) {
+// List returns at most limit of the stored summaries the filter keeps, the newest period first, then by chat and
+// thread, and how many the filter keeps in all. A file whose path is not chat/thread/period.md is left out.
+func (summaries *Summaries) List(filter domain.SummaryFilter, limit int) ([]domain.SummaryEntry, int, error) {
 	var entries []domain.SummaryEntry
 	base := filepath.Join(string(summaries.root), "summaries")
 	err := filepath.WalkDir(base, func(path string, entry fs.DirEntry, walkErr error) error {
@@ -124,7 +124,7 @@ func (summaries *Summaries) List(chatID *int64, limit int) ([]domain.SummaryEntr
 			return nil
 		}
 		chat, err := strconv.ParseInt(parts[0], 10, 64)
-		if err != nil || chatID != nil && chat != *chatID {
+		if err != nil || filter.ChatID != nil && chat != *filter.ChatID {
 			return nil
 		}
 		found := domain.SummaryEntry{ChatID: chat, PeriodID: strings.TrimSuffix(parts[2], ".md")}
@@ -136,8 +136,13 @@ func (summaries *Summaries) List(chatID *int64, limit int) ([]domain.SummaryEntr
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("list summaries: %w", err)
+		return nil, 0, fmt.Errorf("list summaries: %w", err)
 	}
+	if filter.HasTitle() {
+		summaries.readTitles(entries)
+		entries = keepTitledChats(entries, filter)
+	}
+	entries = slices.DeleteFunc(entries, func(entry domain.SummaryEntry) bool { return !filter.MatchesPeriod(entry.PeriodID) })
 	slices.SortFunc(entries, func(left, right domain.SummaryEntry) int {
 		if byPeriod := cmp.Compare(right.PeriodID, left.PeriodID); byPeriod != 0 {
 			return byPeriod
@@ -147,7 +152,16 @@ func (summaries *Summaries) List(chatID *int64, limit int) ([]domain.SummaryEntr
 		}
 		return cmp.Compare(threadText(left.ThreadID), threadText(right.ThreadID))
 	})
-	entries = entries[:min(len(entries), max(limit, 0))]
+	total := len(entries)
+	entries = entries[:min(total, max(limit, 0))]
+	if !filter.HasTitle() {
+		summaries.readTitles(entries)
+	}
+	return entries, total, nil
+}
+
+// readTitles fills the chat and thread titles of the entries from their files; an unreadable file leaves them empty.
+func (summaries *Summaries) readTitles(entries []domain.SummaryEntry) {
 	for index := range entries {
 		body, err := ReadSummary(summaries.root, entries[index].ChatID, entries[index].ThreadID, entries[index].PeriodID)
 		if err != nil {
@@ -155,7 +169,19 @@ func (summaries *Summaries) List(chatID *int64, limit int) ([]domain.SummaryEntr
 		}
 		entries[index].ChatTitle, entries[index].ThreadTitle = metadataOf(body, "chat_title"), metadataOf(body, "thread_title")
 	}
-	return entries, nil
+}
+
+// keepTitledChats keeps the entries of the chats whose chat title, in any of their entries, the filter matches.
+func keepTitledChats(entries []domain.SummaryEntry, filter domain.SummaryFilter) []domain.SummaryEntry {
+	titles := map[int64][]string{}
+	for _, entry := range entries {
+		titles[entry.ChatID] = append(titles[entry.ChatID], entry.ChatTitle)
+	}
+	matched := map[int64]bool{}
+	for chat, chatTitles := range titles {
+		matched[chat] = filter.MatchesTitles(chatTitles)
+	}
+	return slices.DeleteFunc(entries, func(entry domain.SummaryEntry) bool { return !matched[entry.ChatID] })
 }
 
 func threadText(thread *string) string {

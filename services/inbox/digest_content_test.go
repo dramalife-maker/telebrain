@@ -173,7 +173,7 @@ func Test_Digest_ContentSummaryIsNotAskedAgainAfterAFailedRun(t *testing.T) {
 //	Scenario: 列出已存的摘要：新的時段在前，可只看一個聊天，有上限，標題從檔案讀出
 //	  Given 兩個聊天、兩個時段的摘要檔，和一個不在 chat/thread/period 結構裡的檔案
 //	  When 列出全部、只列 -100、只列一筆
-//	  Then 全部三筆，第一筆是較新的時段；-100 兩筆；只列一筆時是最新的；標題來自檔案
+//	  Then 全部三筆，第一筆是較新的時段；-100 兩筆；只列一筆時是最新的，總數仍是三；標題來自檔案
 //
 // spectra-scenario: inbox-digest / Latest summaries of a group
 func Test_Summaries_ListsTheNewestFirst(t *testing.T) {
@@ -193,11 +193,11 @@ func Test_Summaries_ListsTheNewestFirst(t *testing.T) {
 	summaries := inbox.NewSummaries(root)
 	chat := int64(-100)
 
-	all, allErr := summaries.List(nil, 10)
-	group, groupErr := summaries.List(&chat, 10)
-	newest, newestErr := summaries.List(nil, 1)
+	all, _, allErr := summaries.List(domain.SummaryFilter{}, 10)
+	group, _, groupErr := summaries.List(domain.SummaryFilter{ChatID: &chat}, 10)
+	newest, newestTotal, newestErr := summaries.List(domain.SummaryFilter{}, 1)
 
-	if allErr != nil || groupErr != nil || newestErr != nil || len(all) != 3 || len(group) != 2 || len(newest) != 1 {
+	if allErr != nil || groupErr != nil || newestErr != nil || len(all) != 3 || len(group) != 2 || len(newest) != 1 || newestTotal != 3 {
 		t.Fatalf("all %+v %v, group %+v %v, newest %+v %v", all, allErr, group, groupErr, newest, newestErr)
 	}
 	first := all[0]
