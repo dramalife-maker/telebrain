@@ -343,7 +343,7 @@ func Test_Controller_Get_ShowsTheStudio(t *testing.T) {
 //	  Then 第一頁 50 則舊的在前，最後一則的卡片依序是等回答的任務與 deleted；往前翻拿到最早的 2 則；壞的 before 400；不存在的工作室 404
 //
 // spectra-scenario: studios / Owner and PM messages
-// spectra-scenario: studios / Question shows as buttons under the task card
+// spectra-scenario: studios / Question shows as buttons under the PM message
 // spectra-scenario: studios / Delete a running task
 func Test_Controller_Messages_PagesAndCards(t *testing.T) {
 	f := newFixture(t)

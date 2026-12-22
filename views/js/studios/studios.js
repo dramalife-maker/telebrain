@@ -36,6 +36,10 @@ const STUDIO_STATE_LABELS = { idle: '閒置', working: '工作中', paused: '已
 const STUDIO_TASK_LABELS = {
   queued: '排隊中', running: '進行中', needs_you: '需要你', done: '已完成', failed: '失敗', stopped: '已停止',
 };
+// STUDIO_LABEL_ICONS 是任務標籤上各狀態的圖示（index.html 的 #i-…）。
+const STUDIO_LABEL_ICONS = {
+  queued: 'clock', running: 'play', needs_you: 'ask', done: 'check', failed: 'x', stopped: 'stop',
+};
 const STUDIO_TASK_GROUPS = [
   { key: 'needs_you', label: '需要你', statuses: ['needs_you'] },
   { key: 'running', label: '進行中', statuses: ['running'] },
@@ -424,7 +428,7 @@ function renderStudioMain() {
   renderStudioPanel();
 }
 
-// 選項按鈕只放在帶這件任務的最新一則 PM 訊息的卡片下面。
+// 選項按鈕只放在帶這件任務的最新一則 PM 訊息的文字下面。
 function studioChoiceOwners() {
   const owners = new Map();
   for (const message of studioMessages) {
@@ -440,10 +444,34 @@ function renderStudioMessages() {
   el('studio-conversation-empty').hidden = studioMessages.length > 0;
   el('studio-older').hidden = !studioHasOlder;
   const owners = studioChoiceOwners();
-  for (const message of studioMessages) list.appendChild(studioMessageItem(message, owners));
+  let previous = null;
+  for (const message of studioMessages) {
+    list.appendChild(studioMessageItem(message, owners, studioShowsLabels(message, previous)));
+    previous = message;
+  }
 }
 
-function studioMessageItem(message, owners) {
+// studioLabelKey 是一則訊息所講任務的編號串；只有 PM 訊息與擁有者按選項的回答會有，其他都是空字串。
+function studioLabelKey(message) {
+  if (message.role !== 'pm' && message.role !== 'owner') return '';
+  return (message.cards || []).map(card => card.task_id).join(',');
+}
+
+// studioShowsLabels：訊息有任務標籤，且前一則不是同一角色講同一組任務時才顯示標籤。
+function studioShowsLabels(message, previous) {
+  const key = studioLabelKey(message);
+  if (!key) return false;
+  return !previous || previous.role !== message.role || studioLabelKey(previous) !== key;
+}
+
+function studioTaskLabels(cards) {
+  const labels = document.createElement('div');
+  labels.className = 'studio-labels';
+  for (const card of cards) labels.appendChild(studioTaskLabel(card));
+  return labels;
+}
+
+function studioMessageItem(message, owners, showLabels) {
   const item = document.createElement('li');
   item.className = 'studio-msg';
   item.dataset.role = message.role;
@@ -463,6 +491,7 @@ function studioMessageItem(message, owners) {
       time.textContent = `主場 · ${studioTimeText(message.said_at || message.created_at)}`;
       time.title = message.home_message;
     }
+    if (showLabels) body.appendChild(studioTaskLabels(message.cards));
     body.append(bubble, time);
     item.appendChild(body);
     return item;
@@ -491,45 +520,52 @@ function studioMessageItem(message, owners) {
   avatar.className = 'studio-avatar';
   avatar.setAttribute('aria-hidden', 'true');
   avatar.textContent = 'PM';
+  const cards = message.cards || [];
+  if (showLabels) body.appendChild(studioTaskLabels(cards));
   if (message.body) body.appendChild(renderMarkdown(message.body));
-  for (const card of message.cards || []) {
-    body.appendChild(studioCard(card));
+  for (const card of cards) {
     const waiting = !card.deleted && card.status === 'needs_you' && card.question && (card.options || []).length;
-    if (waiting && owners.get(card.task_id) === message.id) body.appendChild(studioChoices(card.task_id, card.options, '選一個回覆'));
+    if (!waiting || owners.get(card.task_id) !== message.id) continue;
+    const question = document.createElement('p');
+    question.className = 'studio-choices-question';
+    question.textContent = cards.length > 1 ? `等你：${card.title}：${card.question}` : `等你：${card.question}`;
+    body.append(question, studioChoices(card.task_id, card.options, '選一個回覆'));
   }
   body.appendChild(time);
   item.append(avatar, body);
   return item;
 }
 
-function studioCard(card) {
+// studioTaskLabel 是訊息上方標出所講任務的一行：回覆箭頭、任務狀態圖示、任務標題與完成未看的圓點，按了打開任務頁。
+function studioTaskLabel(card) {
   const button = document.createElement('button');
   button.type = 'button';
-  button.className = 'studio-card';
+  button.className = 'studio-label';
   button.dataset.task = String(card.task_id);
+  const arrow = document.createElement('span');
+  arrow.className = 'studio-label-arrow';
+  arrow.setAttribute('aria-hidden', 'true');
+  arrow.textContent = '↪';
+  const title = document.createElement('span');
+  title.className = 'studio-label-title';
   if (card.deleted) {
     button.dataset.deleted = 'true';
     button.disabled = true;
-    button.textContent = '這件任務已刪除';
+    title.textContent = '這件任務已刪除';
+    button.append(arrow, title);
     return button;
   }
+  button.dataset.status = card.status;
   button.setAttribute('aria-current', card.task_id === studioTaskPageId ? 'true' : 'false');
-  const head = document.createElement('span');
-  head.className = 'studio-card-head';
-  const title = document.createElement('span');
-  title.className = 'studio-card-title';
+  const status = document.createElement('span');
+  status.className = 'studio-label-status';
+  status.setAttribute('role', 'img');
+  status.setAttribute('aria-label', STUDIO_TASK_LABELS[card.status] || card.status);
+  status.appendChild(iconSvg(STUDIO_LABEL_ICONS[card.status] || 'tasks'));
   title.textContent = card.title;
-  head.append(title);
-  if (card.unread) head.appendChild(studioUnreadDot('完成未看'));
-  head.append(studioPill(card.status));
-  button.appendChild(head);
-  const line = card.status === 'needs_you' && card.question ? `等你：${card.question}` : card.summary;
-  if (line) {
-    const summary = document.createElement('span');
-    summary.className = 'studio-card-summary';
-    summary.textContent = line;
-    button.appendChild(summary);
-  }
+  button.append(arrow, status, title);
+  if (card.unread) button.appendChild(studioUnreadDot('完成未看'));
+  button.title = `${STUDIO_TASK_LABELS[card.status] || card.status} · ${card.title}`;
   button.addEventListener('click', () => openStudioTaskPage(card.task_id));
   return button;
 }

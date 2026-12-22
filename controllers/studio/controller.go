@@ -70,7 +70,7 @@ type DetailResponse struct {
 	Studio Studio `json:"studio"`
 }
 
-// Card is a task as a PM message shows it; Deleted is true for a task that no longer exists and then only TaskID is
+// Card is a task a message is about, shown as its task label; Deleted is true for a task that no longer exists and then only TaskID is
 // set.
 type Card struct {
 	TaskID   int64           `json:"task_id"`

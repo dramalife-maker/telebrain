@@ -460,7 +460,7 @@ func Test_Tasks_ParentEndsFirst(t *testing.T) {
 //	  When 擁有者選第 3 個、再選第 2 個、再選一次
 //	  Then 第一次 ErrChoice、第二次成功、第三次 ErrNoQuestion；worker 收到「擁有者選了「保留」」；PM 收到問題與回答的通知
 //
-// spectra-scenario: studios / Question shows as buttons under the task card
+// spectra-scenario: studios / Question shows as buttons under the PM message
 // spectra-scenario: studios / Owner answers by a button
 // spectra-scenario: studios / Answer without a question
 func Test_Tasks_OwnerAnswersAQuestion(t *testing.T) {

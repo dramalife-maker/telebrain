@@ -162,7 +162,7 @@ func studioPMServer(version string, run StudioPMRun) *sdkmcp.Server {
 			objectSchema([]string{"body"},
 				property{"body", stringSchema("要說的話，1 到 4000 字，可用粗體、清單、程式碼、連結與引言。")},
 				property{"task_ids", &jsonschema.Schema{Type: "array", Items: &jsonschema.Schema{Type: "integer"},
-					Description: "可選；這則訊息要帶的任務卡片，最多 5 個，只能是這個工作室的任務編號。"}}),
+					Description: "這則訊息講到的任務編號，最多 5 個，只能是這個工作室的任務；講到某件任務時一定要帶，畫面會在訊息上方標出這些任務。"}}),
 			run.Say)
 	}
 	if run.TaskNew != nil {

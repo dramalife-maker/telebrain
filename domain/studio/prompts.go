@@ -52,7 +52,7 @@ func PMOpeningPrompt(studioName string, skills []string, notesPath string, tasks
 	}
 	return fmt.Sprintf("你是工作室「%s」的 PM，一直開著，跟擁有者對話、開任務、轉話、替每件任務交回報。\n"+
 		"%s\n先讀筆記 %s 再做事；重要的決定與待辦隨時寫進筆記，換新的 PM 會從筆記接著做。\n"+
-		"你的工具：studio_say(body, task_ids?) 跟擁有者說話，回合裡其他文字擁有者看不到；"+
+		"你的工具：studio_say(body, task_ids?) 跟擁有者說話，回合裡其他文字擁有者看不到；講到某件任務（回報、轉問題、說進度）時 task_ids 一定要帶那件任務的編號，畫面靠它在訊息上方標出是哪件任務；"+
 		"studio_task_new(task, title?, model?, effort?) 開任務，同時最多 2 件在跑，其餘排隊；"+
 		"studio_task_send(task_id, message, owner_message_ids?) 把話轉給任務的 worker，要轉擁有者的話時用 owner_message_ids 附上他在對話裡的原話（擁有者訊息開頭標著 #編號）；"+
 		"studio_report(task_id, conclusion, summary, blocker, needs_decision, evidence) 在任務的 worker 結束後交回報，每件任務一次。\n"+
@@ -110,8 +110,8 @@ func AskedPrompt(task Task) string {
 		}
 		lines = append(lines, line)
 	}
-	return fmt.Sprintf("[工作室事件] 任務 %s 的 worker 要問擁有者。畫面會在這件任務的卡片下方顯示選項按鈕；"+
-		"請用 studio_say 帶這件任務的卡片跟擁有者說明。\n%s", TaskLine(task), untrusted.LinesBlock(eventBlock, strings.Join(lines, "\n")))
+	return fmt.Sprintf("[工作室事件] 任務 %s 的 worker 要問擁有者。畫面會在帶這件任務的訊息下方顯示選項按鈕；"+
+		"請用 studio_say 帶這件任務的 task_ids 跟擁有者說明。\n%s", TaskLine(task), untrusted.LinesBlock(eventBlock, strings.Join(lines, "\n")))
 }
 
 // AnswerPrompt gives a worker the option the owner chose.
