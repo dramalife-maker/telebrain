@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -43,7 +44,7 @@ func (fake *buttonsFake) HandleButtonPress(_ context.Context, _ *telegram.Client
 //	  When 啟動服務
 //	  Then 有處理者的服務收到那次按壓（data、按的人、所在訊息），且允許名單認得按的人；沒有處理者的服務不報錯
 func Test_Service_RoutesButtonPresses(t *testing.T) {
-	var once sync.Once
+	var delivered atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Content-Type", "application/json")
 		method := request.URL.Path[strings.LastIndex(request.URL.Path, "/")+1:]
@@ -52,12 +53,12 @@ func Test_Service_RoutesButtonPresses(t *testing.T) {
 			return
 		}
 		updates := []map[string]any{}
-		once.Do(func() {
+		if delivered.CompareAndSwap(false, true) {
 			updates = append(updates, map[string]any{"update_id": 1, "callback_query": map[string]any{
 				"id": "cb-1", "from": map[string]any{"id": 7}, "data": "inbox:add:7:_:9",
 				"message": map[string]any{"message_id": 55, "chat": map[string]any{"id": 7, "type": "private"}},
 			}})
-		})
+		}
 		if len(updates) == 0 {
 			select {
 			case <-request.Context().Done():
@@ -84,7 +85,7 @@ func Test_Service_RoutesButtonPresses(t *testing.T) {
 		t.Fatal("the press did not arrive")
 	}
 	stop()
-	once = sync.Once{}
+	delivered.Store(false)
 	build(nil).Start(t.Context(), config, telegram.NewClient(server.URL, "123:token"), "bot")()
 
 	if len(handler.queries) != 1 || handler.queries[0].Data != "inbox:add:7:_:9" || handler.queries[0].From.ID != 7 || handler.queries[0].Message.MessageID != 55 || !handler.admitted[0] {
