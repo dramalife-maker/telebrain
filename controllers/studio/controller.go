@@ -114,8 +114,9 @@ type MessageResponse struct {
 	Message Message `json:"message"`
 }
 
-// Task is a task of a studio. Answer is the option chosen, counted from 1, null when none was; StartedAt and EndedAt
-// are null until then.
+// Task is a task of a studio. Status is the stored status, or review for a done task that waits for the owner to mark
+// it complete. Answer is the option chosen, counted from 1, null when none was; StartedAt and EndedAt are null until
+// then.
 type Task struct {
 	ID       int64           `json:"id"`
 	StudioID int64           `json:"studio_id"`
@@ -136,6 +137,8 @@ type Task struct {
 	CreatedAt string  `json:"created_at"`
 	StartedAt *string `json:"started_at"`
 	EndedAt   *string `json:"ended_at"`
+	// CompletedAt is when the owner marked the task complete, null until then.
+	CompletedAt *string `json:"completed_at"`
 }
 
 // TasksResponse is the body of GET /api/studios/{id}/tasks, oldest first.
@@ -480,6 +483,19 @@ func (controller *Controller) ResumeTask(req *handler.EmptyRequest) (TaskWriteRe
 	return TaskWriteResponse{OK: true, Task: newTask(query.TaskView{Task: task})}, nil
 }
 
+// Complete marks a task that waits for the owner complete.
+func (controller *Controller) Complete(req *handler.EmptyRequest) (TaskWriteResponse, error) {
+	id, err := idParameter(req.Ctx, "id")
+	if err != nil {
+		return TaskWriteResponse{}, err
+	}
+	task, err := controller.manage.Complete(req.Ctx.Context(), id)
+	if err != nil {
+		return TaskWriteResponse{}, describe(err, "標為完成失敗")
+	}
+	return TaskWriteResponse{OK: true, Task: newTask(query.TaskView{Task: task})}, nil
+}
+
 // ReadResponse answers POST /api/studio-tasks/{id}/read and /api/studios/{id}/read; Changed is false when the report was read already.
 type ReadResponse struct {
 	OK      bool `json:"ok"`
@@ -631,9 +647,9 @@ func newMessage(view query.MessageView) Message {
 func newTask(view query.TaskView) Task {
 	task := Task{
 		ID: view.ID, StudioID: view.StudioID, Title: view.Title, Task: view.TaskText, Model: view.Model, Effort: view.Effort,
-		Status: string(view.Status), Summary: view.Summary, Steps: nonNil(view.Steps), Question: view.Question,
+		Status: string(view.Shown()), Summary: view.Summary, Steps: nonNil(view.Steps), Question: view.Question,
 		Options: nonNil(view.Options), CreatedAt: rfc3339(view.CreatedAt), StartedAt: optionalTime(view.StartedAt),
-		EndedAt: optionalTime(view.EndedAt), Unread: view.Unread,
+		EndedAt: optionalTime(view.EndedAt), CompletedAt: optionalTime(view.CompletedAt), Unread: view.Unread,
 	}
 	if view.FromCoordinator() {
 		task.Source = view.SourceMessageID

@@ -138,7 +138,8 @@ func (query *TaskLog) Handle(ctx context.Context, taskID, afterID int64) ([]stud
 	return query.repo.Logs(ctx, taskID, afterID, studio.LogPage)
 }
 
-// Card is a task as a PM message shows it; Deleted is true for a task that no longer exists.
+// Card is a task as a PM message shows it, with the status it is shown with (Task.Shown); Deleted is true for a task
+// that no longer exists.
 type Card struct {
 	TaskID   int64
 	Deleted  bool
@@ -202,7 +203,7 @@ func (query *ListMessages) Handle(ctx context.Context, studioID, beforeID int64)
 				summaries[id], unread[id] = summary, taskView.Unread
 			}
 			view.Cards = append(view.Cards, Card{
-				TaskID: id, Title: task.Title, Status: task.Status, Summary: summary,
+				TaskID: id, Title: task.Title, Status: task.Shown(), Summary: summary,
 				Question: task.Question, Options: task.Options, Unread: unread[id],
 			})
 		}

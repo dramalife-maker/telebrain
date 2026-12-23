@@ -94,7 +94,8 @@ func statuses(tasks []map[string]any) []any {
 func Test_Studios_MessageToReportReachesTheHomeSession(t *testing.T) {
 	verifies(t, "studios", "First message opens the PM")
 	verifies(t, "studios", "PM opens a task")
-	verifies(t, "studios", "Report finishes a task")
+	verifies(t, "studios", "Report hands the task to the owner")
+	verifies(t, "studios", "Owner marks the task complete")
 	verifies(t, "studios", "Creating a studio makes its folder")
 	ctx, inst := startWith(t, harness.Options{AgentNames: []string{studioTestAgent}})
 	inst.Agent.SetScript(t, studioScript())
@@ -105,7 +106,7 @@ func Test_Studios_MessageToReportReachesTheHomeSession(t *testing.T) {
 	var tasks []map[string]any
 	harness.Eventually(t, 3*eventTimeout, "the task is reported", func() bool {
 		tasks = studioTasks(ctx, t, inst, id)
-		return len(tasks) == 1 && tasks[0]["status"] == "done"
+		return len(tasks) == 1 && tasks[0]["status"] == "review"
 	})
 	detail := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet, "/api/studio-tasks/1", nil).DecodeObject(t)
 	report := readObject(t, readObject(t, detail, "result"), "report")
@@ -114,6 +115,16 @@ func Test_Studios_MessageToReportReachesTheHomeSession(t *testing.T) {
 	}
 	if task := readObject(t, detail, "task"); readString(t, task, "title") != "整理 TODO" || len(readList(t, task, "steps")) != 1 {
 		t.Fatalf("task = %v", task)
+	}
+	if studio := studioDetail(ctx, t, inst, id); readNumber(t, studio, "needs_you") != 1 {
+		t.Fatalf("studio while the task waits to be marked complete = %v", studio)
+	}
+	completed := readObject(t, inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, "/api/studio-tasks/1/complete", nil).DecodeObject(t), "task")
+	if readString(t, completed, "status") != "done" || completed["completed_at"] == nil {
+		t.Fatalf("completed task = %v", completed)
+	}
+	if studio := studioDetail(ctx, t, inst, id); readNumber(t, studio, "needs_you") != 0 {
+		t.Fatalf("studio after the task is marked complete = %v", studio)
 	}
 	messages := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet, fmt.Sprintf("/api/studios/%d/messages", id), nil).DecodeObject(t)
 	var roles []any
@@ -430,7 +441,7 @@ func Test_Studios_OwnerAnswersAWorkerQuestion(t *testing.T) {
 
 	harness.Eventually(t, 3*eventTimeout, "the task is reported after the answer", func() bool {
 		tasks := studioTasks(ctx, t, inst, id)
-		return len(tasks) == 1 && tasks[0]["status"] == "done"
+		return len(tasks) == 1 && tasks[0]["status"] == "review"
 	})
 	answered := false
 	for _, prompt := range inst.Agent.ListPrompts() {
