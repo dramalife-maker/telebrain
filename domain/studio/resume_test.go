@@ -3,6 +3,7 @@ package studio_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"telebrain/domain/studio"
 )
@@ -59,5 +60,37 @@ func Test_AskAgainPrompts(t *testing.T) {
 	}
 	if !strings.Contains(prompt, `工作室資料夾：C:\s`) || !strings.Contains(note, "要合併嗎") || strings.Count(note, "</UNTRUSTED_STUDIO_EVENT>") != 1 {
 		t.Errorf("prompt %q, note %q", prompt, note)
+	}
+}
+
+// Feature: 任務等擁有者標完成
+//
+//	Scenario: 交了回報、沒有完成時間的 done 顯示成 review；標完成後、其他狀態照原樣；接著做的提示寫明擁有者看過要接著做、帶步驟與最後紀錄
+//	  Given 沒有完成時間的 done、有完成時間的 done、執行中的任務
+//	  When 問 Reviewing 與 Shown，做接著做的兩種提示
+//	  Then 只有第一件 Reviewing、顯示 review；提示含說明、步驟、紀錄與工作室資料夾
+//
+// spectra-scenario: studios / Report waits for the owner
+// spectra-scenario: studios / Owner asks for more
+func Test_TaskShownAndReopenedPrompts(t *testing.T) {
+	at := time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
+	waiting := studio.Task{TaskText: "整理 TODO", Status: studio.TaskDone, EndedAt: &at, Steps: []studio.Step{{Text: "讀清單", Mark: studio.StepDone}}}
+	completed := waiting
+	completed.CompletedAt = &at
+	running := studio.Task{Status: studio.TaskRunning}
+
+	if !waiting.Reviewing() || waiting.Shown() != studio.TaskReview || completed.Reviewing() || completed.Shown() != studio.TaskDone || running.Shown() != studio.TaskRunning || studio.TaskReview.Valid() {
+		t.Fatalf("waiting %v %s, completed %v %s, running %s", waiting.Reviewing(), waiting.Shown(), completed.Reviewing(), completed.Shown(), running.Shown())
+	}
+	access := studio.Access{Folder: `C:\data\studios\1`}
+	resumed := studio.ReopenedPrompt(access)
+	fresh := studio.ReopenedWorkerPrompt(waiting, "整理完了", access)
+	if !strings.HasPrefix(resumed, "擁有者看過你上次做完的結果") || !strings.Contains(resumed, `C:\data\studios\1`) {
+		t.Errorf("resumed prompt %q", resumed)
+	}
+	for _, want := range []string{"整理 TODO", "這件任務之前做完並交了結果", "done：讀清單", "最後一筆紀錄：整理完了", `C:\data\studios\1`} {
+		if !strings.Contains(fresh, want) {
+			t.Errorf("the fresh prompt lacks %q:\n%s", want, fresh)
+		}
 	}
 }

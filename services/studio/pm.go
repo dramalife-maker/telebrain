@@ -720,7 +720,7 @@ func (manager *Manager) report(ctx context.Context, pm *live, arguments mcp.Stud
 	delete(manager.runOf(pm.row.StudioID).awaiting, task.ID)
 	manager.mutex.Unlock()
 	manager.notify()
-	return fmt.Sprintf("任務 #%d 的回報已收到，已轉給協調者。", task.ID)
+	return fmt.Sprintf("任務 #%d 的回報已收到，已轉給協調者；任務等擁有者看過後標完成。", task.ID)
 }
 
 // workerRunning tells whether the worker of a task has not ended.

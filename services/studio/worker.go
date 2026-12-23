@@ -53,6 +53,9 @@ func (manager *Manager) firstPrompt(started studio.Started) (func(studio.Access)
 		return fresh, nil
 	}
 	history := manager.historyOf(ctx, started.Task.ID, earlier.ID)
+	if earlier.Status == studio.SessionDone {
+		return manager.reopenedPrompt(ctx, started.Task, *earlier, history)
+	}
 	suffix, continued := "", studio.ContinuePrompt
 	// it waited for the owner on a question whose options were not kept
 	askAgain := history.answered == "" && history.unanswered != ""
@@ -76,6 +79,43 @@ func (manager *Manager) firstPrompt(started studio.Started) (func(studio.Access)
 	return func(access studio.Access) string { return continued(access) + suffix }, again
 }
 
+// reopenedPrompt is firstPrompt for a task the owner wants more of after its worker earlier ended done: the agent session
+// of that worker is resumed with studio.ReopenedPrompt, or a new one gets studio.ReopenedWorkerPrompt; either ends with
+// the owner's words, the newest owner line kept in the output of that worker after it ended, or the summary of the
+// queued event once the output is pruned.
+func (manager *Manager) reopenedPrompt(ctx context.Context, task studio.Task, earlier studio.Session, history interruption) (func(studio.Access) string, *resumption) {
+	words := history.reopened
+	if line, ok := manager.ownerLineAfter(ctx, task.ID, earlier); ok {
+		words = studio.OwnerToWorkerPrompt(line)
+	}
+	suffix := "\n\n" + words
+	otherwise := func(access studio.Access) string {
+		return studio.ReopenedWorkerPrompt(task, history.last, access) + suffix
+	}
+	if earlier.ACPSessionID == nil {
+		return otherwise, nil
+	}
+	again := &resumption{agentSessionID: *earlier.ACPSessionID, otherwise: otherwise}
+	return func(access studio.Access) string { return studio.ReopenedPrompt(access) + suffix }, again
+}
+
+// ownerLineAfter is the newest owner line in the output of a worker session written after the session ended; false
+// when there is none.
+func (manager *Manager) ownerLineAfter(ctx context.Context, taskID int64, session studio.Session) (string, bool) {
+	entries, err := manager.deps.Repo.Logs(ctx, taskID, 0, studio.MaxLogLines)
+	if err != nil {
+		slog.WarnContext(ctx, "could not read the owner words of a reopened studio task", "task", taskID, "error", err)
+		return "", false
+	}
+	for index := len(entries) - 1; index >= 0; index-- {
+		entry := entries[index]
+		if entry.SessionID == session.ID && entry.Kind == studio.LogOwner && session.EndedAt != nil && !entry.CreatedAt.Before(*session.EndedAt) {
+			return entry.Body, true
+		}
+	}
+	return "", false
+}
+
 // interruption is what the events of a task tell the worker that goes on after the interrupted one.
 type interruption struct {
 	// last is the summary of the last event of the interrupted worker.
@@ -84,6 +124,8 @@ type interruption struct {
 	answered string
 	// unanswered is the summary of the question the owner has not answered, "" for none.
 	unanswered string
+	// reopened is the summary of the newest queued event, which holds the owner's words for a reopened task.
+	reopened string
 }
 
 func (manager *Manager) historyOf(ctx context.Context, taskID, sessionID int64) interruption {
@@ -108,6 +150,8 @@ func (manager *Manager) historyOf(ctx context.Context, taskID, sessionID int64) 
 			}
 		case event.Kind == studio.EventInterrupted && event.SessionID == sessionID:
 			interrupted = true
+		case event.Kind == studio.EventQueued:
+			history.reopened = event.Summary
 		}
 	}
 	return history

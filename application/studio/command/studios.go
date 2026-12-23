@@ -21,6 +21,7 @@ type Operator interface {
 	RenameTask(ctx context.Context, taskID int64, title string) (studio.Task, error)
 	StopTask(ctx context.Context, taskID int64) (bool, error)
 	ResumeTask(ctx context.Context, taskID int64) (studio.Task, error)
+	CompleteTask(ctx context.Context, taskID int64) (studio.Task, error)
 	DeleteTask(ctx context.Context, taskID int64) error
 }
 
@@ -116,6 +117,11 @@ func (manage *ManageStudios) Rename(ctx context.Context, taskID int64, title str
 // ResumeTask resumes a task a restart interrupted and returns it as it is now.
 func (manage *ManageStudios) ResumeTask(ctx context.Context, taskID int64) (studio.Task, error) {
 	return manage.operator.ResumeTask(ctx, taskID)
+}
+
+// Complete marks a task that waits for the owner complete and returns it as it is now.
+func (manage *ManageStudios) Complete(ctx context.Context, taskID int64) (studio.Task, error) {
+	return manage.operator.CompleteTask(ctx, taskID)
 }
 
 // MarkRead marks the report of a task as opened and reports whether that changed anything; studio.ErrNotFound for no

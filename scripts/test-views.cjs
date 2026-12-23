@@ -197,11 +197,21 @@ function studiosServer({ studios = [], messages = {}, tasks = [], details = {}, 
         return answer({ ok: true });
       }
       if (action === 'messages') {
-        if (!['running', 'needs_you'].includes(task.status)) return answer({ ok: false, error: `任務的狀態是 ${task.status}，不能這樣做` }, 409);
+        if (!['running', 'needs_you', 'review'].includes(task.status)) return answer({ ok: false, error: `任務的狀態是 ${task.status}，不能這樣做` }, 409);
         const log = state.logs[id] || [];
         state.logs[id] = [...log, { id: log.reduce((max, entry) => Math.max(max, entry.id), 0) + 1, kind: 'owner', body: body.body, sub: '', at: '2026-12-18T11:05:00+08:00' }];
         if (task.status === 'needs_you') updateTask(id, { status: 'running', question: '', options: [] });
+        if (task.status === 'review') {
+          updateTask(id, { status: 'queued', started_at: null, ended_at: null });
+          state.details[id] = { ...detail, result: null };
+        }
         return answer({ ok: true });
+      }
+      if (action === 'complete' && method === 'POST') {
+        if (task.status !== 'review') return answer({ ok: false, error: `任務的狀態是 ${task.status}，不能這樣做` }, 409);
+        updateTask(id, { status: 'done', unread: false, completed_at: '2026-12-18T11:20:00+08:00' });
+        state.studios = state.studios.map(row => row.id === task.studio_id ? { ...row, needs_you: Math.max(0, (row.needs_you || 0) - 1) } : row);
+        return answer({ ok: true, task: state.tasks.find(entry => entry.id === id) });
       }
       if (action === 'stop') {
         updateTask(id, { status: 'stopped', ended_at: '2026-12-18T11:10:00+08:00' });
@@ -227,7 +237,8 @@ const studioProjectsFixture = [
 const studioRow = (id, name, extra = {}) => ({ id, name, purpose: '整理專案 TODO', provider_id: 1, project_ids: [], pm_model: 'opus', pm_effort: 'high', state: 'idle', pm_status: 'idle', running_tasks: 0, needs_you: 0, unread: 0, status: 'active', created_at: '2026-12-18T09:00:00+08:00', ...extra });
 const studioTask = (id, title, status, extra = {}) => ({
   id, studio_id: 1, title, task: `請${title}，完成後回報`, model: 'opus', effort: 'high', status, summary: '', steps: [], question: '', options: [], answer: '', unread: false,
-  created_at: '2026-12-18T09:30:00+08:00', started_at: status === 'queued' ? null : '2026-12-18T09:31:00+08:00', ended_at: ['done', 'failed', 'stopped'].includes(status) ? '2026-12-18T09:55:00+08:00' : null, ...extra,
+  created_at: '2026-12-18T09:30:00+08:00', started_at: status === 'queued' ? null : '2026-12-18T09:31:00+08:00', ended_at: ['done', 'review', 'failed', 'stopped'].includes(status) ? '2026-12-18T09:55:00+08:00' : null,
+  completed_at: status === 'done' ? '2026-12-18T10:00:00+08:00' : null, ...extra,
 });
 const studioMessage = (id, role, body, taskIds = [], extra = {}) => ({ id, role, body, task_ids: taskIds, created_at: '2026-12-18T09:20:00+08:00', ...extra });
 const studioQuestion = { question: '3 項重複要合併還是保留', options: [{ label: '合併重複的', desc: '留最新的一筆' }, { label: '全部保留', desc: '' }] };
@@ -7889,7 +7900,7 @@ async function check(name, body) {
       assert.deepEqual(await titles(5), []);
       assert.deepEqual(await titles(6), ['整理 TODO'], 'a message about other tasks in between restarts the label');
       const first = page.locator('#studio-messages [data-message="1"] .studio-label');
-      assert.deepEqual(await first.locator('.studio-label-status use').evaluateAll(nodes => nodes.map(node => node.getAttribute('href'))), ['#i-check', '#i-clock']);
+      assert.deepEqual(await first.locator('.studio-label-status use').evaluateAll(nodes => nodes.map(node => node.getAttribute('href'))), ['#i-check-all', '#i-clock']);
       assert.deepEqual(await first.evaluateAll(nodes => nodes.map(node => node.querySelectorAll('.studio-unread').length)), [1, 0], 'the unread dot is on the label of the unread task');
       await first.nth(1).click();
       await page.locator('#studio-task-page').waitFor();
@@ -8104,6 +8115,67 @@ async function check(name, body) {
       await page.locator('#studio-task-status').filter({ hasText: '進行中' }).waitFor();
       assert.equal(await resume.isVisible(), false);
       assert.deepEqual(server.calls.map(call => [call[0], call[1]]), [['POST', '/api/studio-tasks/1/resume']]);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: studios / Report waits for the owner
+    // spectra-scenario: studios / Owner marks the task complete
+    // spectra-scenario: studios / Owner asks for more
+    await check('studios tool: a reported task waits under 需要你 as 可以標完成 until the owner marks it complete, and a message asks the worker for more', async () => {
+      const result = { event_id: 9, conclusion: '12 個欄位沒說明', at: '2026-12-18T09:55:00+08:00', report: { conclusion: '12 個欄位沒說明', summary: '盤點完設定頁', blocker: '', needs_decision: false, evidence: [] } };
+      const server = studiosServer({
+        studios: [studioRow(1, '整理', { needs_you: 2 })],
+        tasks: [
+          studioTask(1, '設定頁說明盤點', 'review', { summary: '12 個欄位沒說明' }),
+          studioTask(2, '補說明', 'review', { summary: '補好了' }),
+          studioTask(3, '舊的', 'done', { summary: '好了' }),
+        ],
+        details: { 1: { result }, 2: { result } },
+      });
+      const { context, page, errors } = await fixture(browser);
+      await server.routes(context);
+      await page.goto('http://telebrain.test/?view=studios&section=W-1');
+      await page.locator('#studio-body').waitFor();
+      await page.locator('#studio-panel-toggle').click();
+      const needsYou = page.locator('#studio-task-groups [data-group="needs_you"]');
+      await needsYou.locator('[data-task="1"]').waitFor();
+      assert.equal(await needsYou.locator('[data-task="2"]').count(), 1, 'every task that waits to be marked complete is under 需要你');
+      assert.equal(await needsYou.locator('[data-task="1"] .studio-pill').textContent(), '可以標完成');
+      assert.equal(await needsYou.locator('[data-task="1"] .studio-task-item-next').textContent(), '12 個欄位沒說明', 'the report conclusion is its summary');
+      assert.equal(await page.locator('#studio-task-groups [data-group="done"] [data-task="3"]').count(), 1, 'a task marked complete stays under 已完成');
+
+      await needsYou.locator('[data-task="1"]').click();
+      const complete = page.locator('#studio-task-complete');
+      await complete.waitFor();
+      assert.equal(await complete.evaluate(node => node.classList.contains('btn-icon-text') && node.querySelector('use').getAttribute('href') === '#i-check' && node.textContent.trim() === '標為完成'), true, 'an icon button labelled 標為完成');
+      assert.equal(await page.locator('#studio-task-message').isDisabled(), false, 'the owner can still ask for more');
+      assert.equal(await page.locator('#studio-task-compose-note').isVisible(), false);
+      assert.equal(await page.locator('#studio-task-stop').isVisible(), false, 'nothing runs, so there is nothing to stop');
+      assert.equal(await page.locator('#studio-task-message').getAttribute('placeholder'), '還沒好？說要補什麼，worker 會接著做');
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        await settleLayout(page);
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `the task page overflows at ${width}`);
+        assert.equal(await complete.isVisible(), true, `the complete button is reachable at ${width}`);
+        await page.screenshot({ path: path.join(output, `studios-review-${width}.png`), fullPage: true });
+      }
+      await page.setViewportSize({ width: 1280, height: 800 });
+
+      await complete.click();
+      await page.locator('#studio-task-status').filter({ hasText: '已完成' }).waitFor();
+      assert.equal(await complete.isVisible(), false);
+      assert.equal(await page.locator('#studio-task-message').isDisabled(), true, 'a task marked complete takes no message');
+      assert.deepEqual(server.calls.map(call => [call[0], call[1]]), [['POST', '/api/studio-tasks/1/complete']]);
+
+      await page.locator('#studio-task-back').click();
+      await needsYou.locator('[data-task="2"]').click();
+      await page.locator('#studio-task-title').filter({ hasText: '補說明' }).waitFor();
+      await page.locator('#studio-task-message').fill('再補上預設值');
+      await page.locator('#studio-task-send').click();
+      await page.locator('#studio-task-status').filter({ hasText: '排隊中' }).waitFor();
+      assert.equal(await complete.isVisible(), false);
+      assert.deepEqual([server.calls[1][1], JSON.parse(server.calls[1][2])], ['/api/studio-tasks/2/messages', { body: '再補上預設值' }]);
       assert.deepEqual(errors, []);
       await context.close();
     });

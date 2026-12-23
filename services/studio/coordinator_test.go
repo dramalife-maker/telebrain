@@ -316,7 +316,7 @@ func Test_Coordinator_ReadsStudiosAndTasks(t *testing.T) {
 	detail := h.manager.StudioTasks(h.ctx, mcp.StudioTasksArguments{TaskID: 1})
 	wrong := h.manager.StudioTasks(h.ctx, mcp.StudioTasksArguments{StudioID: second.ID, TaskID: 1})
 
-	if !strings.Contains(list, "W-1 整理｜測試｜進行中 0、排隊 0、需要你 1") || !strings.Contains(list, "W-2 測試｜測試｜進行中 0、排隊 0、需要你 0｜暫停中") {
+	if !strings.Contains(list, "W-1 整理｜測試｜進行中 0、排隊 0、需要你 1") || !strings.Contains(list, "W-2 測試｜測試｜進行中 0、排隊 0、需要你 0、可以標完成 0｜暫停中") {
 		t.Errorf("list %q", list)
 	}
 	for _, text := range []string{all, ofFirst} {

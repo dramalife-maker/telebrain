@@ -91,7 +91,7 @@ func Test_Studios_HandoverAnswerAndReportThroughTheMainConversation(t *testing.T
 	verifies(t, "coordinator-studio-tools", "Coordinator learns the new task id")
 	verifies(t, "coordinator-studio-tools", "Question on a handed-over task reaches the coordinator")
 	verifies(t, "coordinator-studio-tools", "Owner's answer in the main conversation clears the question")
-	verifies(t, "studios", "Report finishes a task")
+	verifies(t, "studios", "Report hands the task to the owner")
 	ctx, inst := startWith(t, harness.Options{AgentNames: []string{studioTestAgent}})
 	inst.Agent.SetScript(t, coordinatorScript())
 	id := createStudio(ctx, t, inst, "整理")
@@ -140,7 +140,7 @@ func Test_Studios_HandoverAnswerAndReportThroughTheMainConversation(t *testing.T
 	inst.Bot.SendText(inst.ChatID, inst.UserID, answerMark+" 用表格")
 	harness.Eventually(t, 3*eventTimeout, "the task is done after the owner's answer", func() bool {
 		tasks := studioTasks(ctx, t, inst, id)
-		return len(tasks) == 1 && tasks[0]["status"] == "done"
+		return len(tasks) == 1 && tasks[0]["status"] == "review"
 	})
 	if results := inst.Agent.ListToolResults("studio_task_send"); len(results) != 1 || results[0].IsError {
 		t.Fatalf("studio_task_send results %+v", results)

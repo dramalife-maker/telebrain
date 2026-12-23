@@ -286,7 +286,7 @@ func Test_StudioRepository_SetSteps(t *testing.T) {
 //	  When PM 回報兩次；再結束任務；另一件任務結束兩次
 //	  Then 第一次存下、任務 done、結果是那筆事件；第二次回 false；回報後結束回 false；另一件第一次 true 第二次 false；未送達的通知只有那筆回報
 //
-// spectra-scenario: studios / Report finishes a task
+// spectra-scenario: studios / Report hands the task to the owner
 func Test_StudioRepository_ReportTask(t *testing.T) {
 	ctx, repository := newStudioRepository(t)
 	opened, started := repository.mustRunningTask(ctx, t, "一", "設定頁說明盤點")
@@ -697,11 +697,12 @@ func Test_StudioRepository_InterruptRunning(t *testing.T) {
 // Feature: 清理
 //
 //	Scenario: 7 天前的 worker 輸出、90 天前的事件與 PM 對話、結束超過 90 天的任務與 session 刪掉；子 worker、worker、PM 依序；其餘留著
-//	  Given 8 天前的輸出與 PM 對話；91 天前結束的任務（worker 與子 worker 也結束）；10 天前結束的任務；執行中的任務；91 天前結束但還有 worker 指著的 PM
+//	  Given 8 天前的輸出與 PM 對話；91 天前結束且已標完成的任務（worker 與子 worker 也結束）；10 天前結束的任務；91 天前結束但還沒標完成的任務；執行中的任務；91 天前結束但還有 worker 指著的 PM
 //	  When 清理（輸出 7 天前、其他 90 天前）
-//	  Then 輸出刪掉、PM 對話留著；舊任務與它的 session 刪掉；其餘留著
+//	  Then 輸出刪掉、PM 對話留著；舊任務與它的 session 刪掉；還沒標完成的任務與它的 worker 留著；其餘留著
 //
 // spectra-scenario: studios / Old output is removed first
+// spectra-scenario: studios / Task waiting to be marked complete is kept
 func Test_StudioRepository_Prune(t *testing.T) {
 	ctx, repository := newStudioRepository(t)
 	row := repository.mustStudio(ctx, t, "一")
@@ -727,6 +728,21 @@ func Test_StudioRepository_Prune(t *testing.T) {
 		if _, err := repository.EndTask(ctx, id, studio.TaskDone, studio.Event{StudioID: row.ID, Kind: studio.EventDone, Summary: "完成", CreatedAt: at}, at); err != nil {
 			t.Fatal(err)
 		}
+		if _, _, err := repository.CompleteTask(ctx, id, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitingPM := repository.mustOpen(ctx, t, pm(row.ID))
+	repository.mustTask(ctx, t, row.ID, waitingPM.ID, "等標完成")
+	waiting := repository.mustStart(ctx, t, row.ID)
+	if _, err := repository.SetStatus(ctx, waiting.Worker.ID, studio.SessionDone, old); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repository.EndTask(ctx, waiting.Task.ID, studio.TaskDone, studio.Event{StudioID: row.ID, Kind: studio.EventDone, Summary: "完成", CreatedAt: old}, old); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repository.SetStatus(ctx, waitingPM.ID, studio.SessionDone, studioNow); err != nil {
+		t.Fatal(err)
 	}
 	runningPM := repository.mustOpen(ctx, t, pm(row.ID))
 	repository.mustTask(ctx, t, row.ID, runningPM.ID, "執行中")
@@ -742,7 +758,8 @@ func Test_StudioRepository_Prune(t *testing.T) {
 	tasks, _ := repository.Tasks(ctx, row.ID)
 	messages, _ := repository.Messages(ctx, row.ID, 0, 10)
 	if err != nil || pruned.Logs != 1 || pruned.Tasks != 1 || pruned.Sessions != 2 || pruned.Messages != 0 || len(messages) != 1 ||
-		!slices.Equal(ids, []int64{oldPM.ID, recentTask.Worker.ID, runningPM.ID, running.Worker.ID}) || len(tasks) != 2 || tasks[0].ID != recentTask.Task.ID {
+		!slices.Equal(ids, []int64{oldPM.ID, recentTask.Worker.ID, waitingPM.ID, waiting.Worker.ID, runningPM.ID, running.Worker.ID}) || len(tasks) != 3 ||
+		tasks[0].ID != recentTask.Task.ID || tasks[1].ID != waiting.Task.ID {
 		t.Fatalf("pruned %+v %v, sessions %v, tasks %+v, messages %+v", pruned, err, ids, tasks, messages)
 	}
 }
@@ -1053,5 +1070,108 @@ func Test_StudioRepository_ResumeTask_AfterAnAnswer(t *testing.T) {
 
 	if err != nil || resumed.Status != studio.TaskQueued || resumed.Question != "" {
 		t.Fatalf("resumed %+v, %v", resumed, err)
+	}
+}
+
+// Feature: 任務等擁有者標完成
+//
+//	Scenario: 交了回報的任務是 done 但沒有完成時間，顯示成 review、算進開著的任務與數量；標完成只成功一次；不是 done 的任務不能標；接著做把任務放回佇列並清掉結果
+//	  Given 一件交了回報的任務、一件執行中的任務
+//	  When 列出開著的任務與數量，接著做執行中的那件與交了回報的那件，再交一次回報後標完成兩次，最後標執行中的那件
+//	  Then 交了回報的是 review、在開著的任務裡、數量算 review；接著做執行中的被拒；接著做的任務 queued、沒有開始、結束與結果、有 queued 事件；標完成第一次改了、第二次沒改；執行中的回狀態錯誤
+//
+// spectra-scenario: studios / Report waits for the owner
+// spectra-scenario: studios / Owner marks the task complete
+// spectra-scenario: studios / Owner asks for more
+func Test_StudioRepository_CompleteAndReopen(t *testing.T) {
+	ctx, repository := newStudioRepository(t)
+	opened, started := repository.mustRunningTask(ctx, t, "一", "設定頁說明盤點")
+	repository.mustTask(ctx, t, started.Task.StudioID, opened.ID, "還在跑")
+	running := repository.mustStart(ctx, t, started.Task.StudioID)
+	report := func() {
+		t.Helper()
+		text := `{"conclusion":"12 個欄位沒說明"}`
+		if _, err := repository.EndSession(ctx, started.Worker.ID, studio.SessionDone, nil, studioNow); err != nil {
+			t.Fatal(err)
+		}
+		if stored, err := repository.ReportTask(ctx, started.Task.ID, studio.Event{StudioID: started.Task.StudioID, SessionID: opened.ID, Kind: studio.EventReport, Summary: "12 個欄位沒說明", ReportJSON: &text, CreatedAt: studioNow}, studioNow); err != nil || !stored {
+			t.Fatalf("report %v %v", stored, err)
+		}
+	}
+	report()
+
+	reported, _ := repository.Task(ctx, started.Task.ID)
+	open, _ := repository.OpenTasks(ctx)
+	counts, _ := repository.TaskCounts(ctx)
+	if !reported.Reviewing() || reported.Shown() != studio.TaskReview || reported.CompletedAt != nil || len(open) != 2 || counts[started.Task.StudioID][studio.TaskReview] != 1 || counts[started.Task.StudioID][studio.TaskRunning] != 1 {
+		t.Fatalf("reported %+v, open %d, counts %v", reported, len(open), counts)
+	}
+	var refused *studio.TaskStatusError
+	if _, err := repository.ReopenTask(ctx, running.Task.ID, "擁有者要接著做：再看看", studioNow); !errors.As(err, &refused) || refused.Status != studio.TaskRunning {
+		t.Errorf("reopen a running task: %v", err)
+	}
+	later := studioNow.Add(time.Hour)
+	reopened, err := repository.ReopenTask(ctx, started.Task.ID, "擁有者要接著做：再補上預設值", later)
+	events, _ := repository.TaskEvents(ctx, started.Task.ID)
+	if err != nil || reopened.Status != studio.TaskQueued || reopened.StartedAt != nil || reopened.EndedAt != nil || reopened.ResultEventID != nil ||
+		events[len(events)-1].Kind != studio.EventQueued || events[len(events)-1].Summary != "擁有者要接著做：再補上預設值" {
+		t.Fatalf("reopened %+v %v, last event %+v", reopened, err, events[len(events)-1])
+	}
+	if _, err := repository.ReopenTask(ctx, started.Task.ID, "再一次", later); !errors.As(err, &refused) || refused.Status != studio.TaskQueued {
+		t.Errorf("reopen a queued task: %v", err)
+	}
+	started = repository.mustStart(ctx, t, started.Task.StudioID)
+	report()
+
+	completed, changed, err := repository.CompleteTask(ctx, started.Task.ID, later)
+	_, again, againErr := repository.CompleteTask(ctx, started.Task.ID, later.Add(time.Minute))
+	_, _, runningErr := repository.CompleteTask(ctx, running.Task.ID, later)
+	open, _ = repository.OpenTasks(ctx)
+	if err != nil || !changed || completed.CompletedAt == nil || !completed.CompletedAt.Equal(later) || completed.Shown() != studio.TaskDone || againErr != nil || again || len(open) != 1 {
+		t.Fatalf("completed %+v %v %v, again %v %v, open %d", completed, changed, err, again, againErr, len(open))
+	}
+	if !errors.As(runningErr, &refused) || refused.Status != studio.TaskRunning {
+		t.Errorf("complete a running task: %v", runningErr)
+	}
+	if _, _, err := repository.CompleteTask(ctx, 999, later); !errors.Is(err, studio.ErrNotFound) {
+		t.Errorf("complete a missing task: %v", err)
+	}
+}
+
+// Feature: 協調者看還沒標完成的任務
+//
+//	Scenario: 還沒標完成的任務不受 3 天限制，排在需要你之後、執行中之前；已標完成的照結束時間
+//	  Given 一件 5 天前交了回報還沒標完成的任務、一件 5 天前結束且已標完成的任務、一件執行中的任務
+//	  When 列出 3 天內的任務
+//	  Then 只有還沒標完成的與執行中的，前者在前
+//
+// spectra-scenario: studios / Task waiting to be marked complete stays listed
+func Test_StudioRepository_CoordinatorTasks_KeepsReviewing(t *testing.T) {
+	ctx, repository := newStudioRepository(t)
+	row := repository.mustStudio(ctx, t, "一")
+	opened := repository.mustOpen(ctx, t, pm(row.ID))
+	fiveDays := studioNow.AddDate(0, 0, -5)
+	var ended []studio.Started
+	for _, text := range []string{"等標完成", "已標完成"} {
+		repository.mustTask(ctx, t, row.ID, opened.ID, text)
+		started := repository.mustStart(ctx, t, row.ID)
+		if _, err := repository.EndSession(ctx, started.Worker.ID, studio.SessionDone, nil, fiveDays); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := repository.EndTask(ctx, started.Task.ID, studio.TaskDone, studio.Event{StudioID: row.ID, Kind: studio.EventDone, Summary: "完成", CreatedAt: fiveDays}, fiveDays); err != nil {
+			t.Fatal(err)
+		}
+		ended = append(ended, started)
+	}
+	if _, _, err := repository.CompleteTask(ctx, ended[1].Task.ID, fiveDays); err != nil {
+		t.Fatal(err)
+	}
+	repository.mustTask(ctx, t, row.ID, opened.ID, "執行中")
+	running := repository.mustStart(ctx, t, row.ID)
+
+	tasks, err := repository.CoordinatorTasks(ctx, 0, studioNow.AddDate(0, 0, -3), 30)
+
+	if err != nil || len(tasks) != 2 || tasks[0].ID != ended[0].Task.ID || tasks[1].ID != running.Task.ID {
+		t.Fatalf("tasks %+v %v", tasks, err)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -117,6 +118,16 @@ func (fake *operatorFake) ResumeTask(_ context.Context, taskID int64) (studio.Ta
 	return studio.Task{ID: taskID, Title: "掃描", Status: studio.TaskRunning}, fake.record("resume %d", taskID)
 }
 
+func (fake *operatorFake) CompleteTask(_ context.Context, taskID int64) (studio.Task, error) {
+	if err := fake.record("complete %d", taskID); err != nil {
+		return studio.Task{}, err
+	}
+	task := fake.task(taskID)
+	completed := time.Date(2026, 12, 23, 9, 0, 0, 0, taipei.Location)
+	task.Status, task.EndedAt, task.CompletedAt = studio.TaskDone, &completed, &completed
+	return task, nil
+}
+
 func (fake *operatorFake) DeleteTask(_ context.Context, taskID int64) error {
 	return fake.record("delete %d", taskID)
 }
@@ -166,6 +177,7 @@ func newFixture(t *testing.T) *fixture {
 	api.Post("/studio-tasks/:id/stop", handler.ResponseHandler(controller.Stop))
 	api.Post("/studio-tasks/:id/resume", handler.ResponseHandler(controller.ResumeTask))
 	api.Post("/studio-tasks/:id/read", handler.ResponseHandler(controller.MarkRead))
+	api.Post("/studio-tasks/:id/complete", handler.ResponseHandler(controller.Complete))
 	api.Post("/studios/:id/read", handler.ResponseHandler(controller.MarkAllRead))
 	api.Get("/studio-tasks/:id/log", handler.ResponseHandler(controller.Log))
 	return &fixture{t: t, ctx: ctx, repo: repo, operator: operator, app: app, now: time.Date(2026, 12, 18, 10, 0, 0, 0, taipei.Location)}
@@ -401,7 +413,7 @@ func Test_Controller_Messages_PagesAndCards(t *testing.T) {
 //	  Then 清單兩件、B 是 queued；A 的 steps、answer=2、events 依序、result 帶回報欄位、worker_running=false；紀錄兩行與一行；404
 //
 // spectra-scenario: studios / Worker lists steps
-// spectra-scenario: studios / Report finishes a task
+// spectra-scenario: studios / Report hands the task to the owner
 // spectra-scenario: studios / Output appears while the worker runs
 func Test_Controller_Tasks_DetailAndLog(t *testing.T) {
 	f := newFixture(t)
@@ -448,7 +460,7 @@ func Test_Controller_Tasks_DetailAndLog(t *testing.T) {
 	missingLog, _ := f.request(http.MethodGet, "/api/studio-tasks/99/log", "")
 
 	tasks := objects(list["tasks"])
-	if listStatus != http.StatusOK || len(tasks) != 2 || tasks[0]["status"] != "done" || tasks[0]["summary"] != "整理完了" || tasks[1]["status"] != "queued" ||
+	if listStatus != http.StatusOK || len(tasks) != 2 || tasks[0]["status"] != "review" || tasks[0]["summary"] != "整理完了" || tasks[1]["status"] != "queued" ||
 		tasks[1]["title"] != "整理 CHANGELOG" || tasks[1]["started_at"] != nil {
 		t.Fatalf("tasks %d %v", listStatus, tasks)
 	}
@@ -825,5 +837,46 @@ func Test_Controller_MarkAllRead(t *testing.T) {
 		if task["unread"] != false {
 			t.Errorf("a task of the studio is still unread: %v", task)
 		}
+	}
+}
+
+// Feature: 任務等擁有者標完成
+//
+//	Scenario: 交了回報的任務顯示 review、算進需要你、沒有完成時間；標完成回 done 與完成時間；狀態不對 409 含狀態；壞編號 400
+//	  Given 工作室 W-1 有一件交了回報的任務與一件還在跑的任務
+//	  When 讀清單與任務，標完成，再讓工作室服務回狀態錯誤，最後用 abc
+//	  Then 交了回報的任務 status 是 review、completed_at 是 null，W-1 needs_you 是 1；標完成 200 帶 done 與 completed_at；狀態錯誤 409 含 running；abc 400
+//
+// spectra-scenario: studios / Report waits for the owner
+// spectra-scenario: studios / Owner marks the task complete
+// spectra-scenario: studios / Completing a running task is refused
+func Test_Controller_OwnerCompletesTask(t *testing.T) {
+	f := newFixture(t)
+	room := f.studio("整理")
+	pm := f.pm(room.ID)
+	finished := f.started(room.ID, pm.ID, "設定頁說明盤點")
+	f.started(room.ID, pm.ID, "盤點")
+	report := `{"conclusion":"12 個欄位沒說明","summary":"盤點完"}`
+	if _, err := f.repo.ReportTask(f.ctx, finished.Task.ID, studio.Event{StudioID: room.ID, SessionID: pm.ID, Kind: studio.EventReport, Summary: "12 個欄位沒說明", ReportJSON: &report, CreatedAt: f.now}, f.now); err != nil {
+		t.Fatal(err)
+	}
+
+	_, studios := f.request(http.MethodGet, "/api/studios", "")
+	_, detail := f.request(http.MethodGet, fmt.Sprintf("/api/studio-tasks/%d", finished.Task.ID), "")
+	status, completed := f.request(http.MethodPost, fmt.Sprintf("/api/studio-tasks/%d/complete", finished.Task.ID), "")
+	f.operator.err = &studio.TaskStatusError{Status: studio.TaskRunning}
+	refused, refusal := f.request(http.MethodPost, "/api/studio-tasks/4/complete", "")
+	bad, _ := f.request(http.MethodPost, "/api/studio-tasks/abc/complete", "")
+
+	task, _ := detail["task"].(map[string]any)
+	if task["status"] != "review" || task["completed_at"] != nil || task["summary"] != "12 個欄位沒說明" || objects(studios["studios"])[0]["needs_you"] != float64(1) {
+		t.Errorf("before: task %v, studio %v", task, objects(studios["studios"])[0])
+	}
+	done, _ := completed["task"].(map[string]any)
+	if status != http.StatusOK || done["status"] != "done" || done["completed_at"] == nil || !slices.Contains(f.operator.calls, fmt.Sprintf("complete %d", finished.Task.ID)) {
+		t.Errorf("complete %d %v, calls %v", status, completed, f.operator.calls)
+	}
+	if message, _ := refusal["error"].(string); refused != http.StatusConflict || !strings.Contains(message, "running") || bad != http.StatusBadRequest {
+		t.Errorf("refused %d %q, bad id %d", refused, message, bad)
 	}
 }

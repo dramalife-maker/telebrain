@@ -9,7 +9,7 @@ import (
 )
 
 // Summary is a studio as the list shows it: its state, the status of its running PM ("" for none), how many tasks have
-// a running worker and how many wait for the owner.
+// a running worker and how many wait for the owner (to answer or to mark them complete).
 type Summary struct {
 	studio.Studio
 	State        studio.State
@@ -75,7 +75,7 @@ func summarize(row studio.Studio, running []studio.Session, open []studio.Task) 
 		}
 	}
 	for _, task := range open {
-		if task.StudioID == row.ID && task.Status == studio.TaskNeedsYou {
+		if task.StudioID == row.ID && (task.Status == studio.TaskNeedsYou || task.Reviewing()) {
 			summary.NeedsYou++
 		}
 	}
