@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -16,7 +17,7 @@ import (
 type ReevalDecision string
 
 // updateFieldsRule is what the fields of an "update" hold, in a single and a group re-evaluation.
-const updateFieldsRule = "summary, facts, questions, and next_step MUST use Traditional Chinese. reply_draft follows the conversation language. " + draftPlaceholderRule + " summary and next_step must be non-empty, and either questions has at least one item or reply_draft is non-empty. facts has at most 5 items and questions has at most 5 items; keep only the 5 most important if there are more. Total characters under 4000.\n"
+var updateFieldsRule = "summary, facts, questions, and next_step MUST use Traditional Chinese. reply_draft follows the conversation language. " + draftPlaceholderRule + " summary and next_step must be non-empty, and either questions has at least one item or reply_draft is non-empty. facts has at most " + strconv.Itoa(MaxArrayItems) + " items and questions has at most " + strconv.Itoa(MaxArrayItems) + " items; keep only the " + strconv.Itoa(MaxArrayItems) + " most important if there are more. Total characters under " + strconv.Itoa(MaxResultChars) + ".\n"
 
 // Decisions of a single-suggestion re-evaluation.
 const (
@@ -93,14 +94,14 @@ var (
 	errTrackWithoutOperator = errors.New("沒有運營者新的 outbound 時不得 track")
 )
 
-const (
+var (
 	resolvedRule = "For \"resolved\", the same matter is finished. Set summary and next_step to \"\", facts and questions to [], and reply_draft to null.\n"
-	titleRule    = "title: keep the current title unless the matter has turned into another one, by leaving it out or empty; a new one is a Traditional Chinese phrase of at most 20 characters.\n"
+	titleRule    = "title: keep the current title unless the matter has turned into another one, by leaving it out or empty; a new one is a Traditional Chinese phrase of at most " + strconv.Itoa(MaxTitleChars) + " characters.\n"
 	closingNote  = "only when the other party merely closes the matter: thanks, OK, received"
 	autoSendNote = "only when the other party's reply leaves nothing more to ask"
-	trackRule    = "For \"track\", the owner replied and the matter now waits on the other party: fill the fields as for \"update\" (next_step may be \"\", questions [] and reply_draft null) and add \"tracking\": {\"waiting_on\": \"...\", \"waiting_for\": \"...\", \"due_date\": \"YYYY-MM-DD\" or null}: whom the owner waits on (1 to 40 characters), what the owner waits for (1 to 100 characters), both in Traditional Chinese keeping names as written, and the day it is due when one was named.\n"
+	trackRule    = "For \"track\", the owner replied and the matter now waits on the other party: fill the fields as for \"update\" (next_step may be \"\", questions [] and reply_draft null) and add \"tracking\": {\"waiting_on\": \"...\", \"waiting_for\": \"...\", \"due_date\": \"YYYY-MM-DD\" or null}: whom the owner waits on (1 to " + strconv.Itoa(MaxWaitingOnChars) + " characters), what the owner waits for (1 to " + strconv.Itoa(MaxWaitingForChars) + " characters), both in Traditional Chinese keeping names as written, and the day it is due when one was named.\n"
 	trackedRule  = "A tracked suggestion carries \"tracking\": whom (waiting_on) and what (waiting_for) the owner waits for. For it, \"update\" fills the fields as for a \"track\" (next_step may be \"\", questions [] and reply_draft null); add \"kind\": \"action\" when the reply needs the owner to respond or act, and the fields then follow the rules of an action. Add \"tracking\" only when whom or what the owner waits for, or the due date, changed.\n"
-	todoRule     = "For \"todo\", add \"todo\": {\"title\": \"...\", \"due_date\": \"YYYY-MM-DD\" or null}: a short Traditional Chinese title (1 to 100 characters) of what the owner committed to do, and the day it is due when one was named. Set summary and next_step to \"\", facts and questions to [], and reply_draft to null.\n"
+	todoRule     = "For \"todo\", add \"todo\": {\"title\": \"...\", \"due_date\": \"YYYY-MM-DD\" or null}: a short Traditional Chinese title (1 to " + strconv.Itoa(reevalTodoTitleChars) + " characters) of what the owner committed to do, and the day it is due when one was named. Set summary and next_step to \"\", facts and questions to [], and reply_draft to null.\n"
 )
 
 // closingCriteria says who is who, what day it is and when each decision applies; a decision none of the suggestions may

@@ -27,13 +27,15 @@ import (
 	"telebrain/services/telegram"
 )
 
+// replyTooLong is what a coworker group is told of a message longer than maxMessageChars.
+var replyTooLong = fmt.Sprintf("訊息太長了，請縮短到 %d 字以內", maxMessageChars)
+
 // The fixed sentences a coworker group is told; nothing else telebrain says there carries an error or an internal.
 const (
 	replyResting          = "我先休息一下，稍後再問"
 	replyNoAttachment     = "同事群組目前不支援附件"
 	replyUnsupportedAgent = "目前的 AI 設定不支援同事群組"
 	replyFailed           = "暫時無法回答，請稍後再問"
-	replyTooLong          = "訊息太長了，請縮短到 2000 字以內"
 	replyReset            = "已重新開始。"
 	replyOnlyReset        = "同事群組只支援 /reset"
 	replyWaiting          = "…"

@@ -3,6 +3,7 @@ package inbox
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"time"
 
@@ -25,7 +26,7 @@ const (
 // Errors of sending an advice message from the owner's account.
 var (
 	// ErrSendText is a text that is blank, longer than MaxOutboundChars, or has no valid kind.
-	ErrSendText = errors.New("內容不可為空，且不得超過 4096 字")
+	ErrSendText = fmt.Errorf("內容不可為空，且不得超過 %d 字", MaxOutboundChars)
 	// ErrSendPlaceholder is a text that still holds an unfilled [請填入…].
 	ErrSendPlaceholder = errors.New("內容還有未填的 [請填入…]")
 	// ErrSendKind is an origin kind that is neither draft nor question, or a question index the advice does not have.

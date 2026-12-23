@@ -2,7 +2,10 @@ package mcp
 
 import (
 	"context"
+	"fmt"
 	"slices"
+
+	studiodomain "telebrain/domain/studio"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -160,16 +163,16 @@ func studioPMServer(version string, run StudioPMRun) *sdkmcp.Server {
 	if run.Say != nil {
 		register(server, "studio_say", "在工作室對話裡對擁有者說話。你回合裡的其他文字擁有者看不到，只有這個工具會出現在對話。",
 			objectSchema([]string{"body"},
-				property{"body", stringSchema("要說的話，1 到 4000 字，可用粗體、清單、程式碼、連結與引言。")},
+				property{"body", stringSchema(fmt.Sprintf("要說的話，1 到 %d 字，可用粗體、清單、程式碼、連結與引言。", studiodomain.MaxMessageChars))},
 				property{"task_ids", &jsonschema.Schema{Type: "array", Items: &jsonschema.Schema{Type: "integer"},
-					Description: "這則訊息講到的任務編號，最多 5 個，只能是這個工作室的任務；講到某件任務時一定要帶，畫面會在訊息上方標出這些任務。"}}),
+					Description: fmt.Sprintf("這則訊息講到的任務編號，最多 %d 個，只能是這個工作室的任務；講到某件任務時一定要帶，畫面會在訊息上方標出這些任務。", studiodomain.MaxMessageTasks)}}),
 			run.Say)
 	}
 	if run.TaskNew != nil {
 		register(server, "studio_task_new", "開一件任務。有空位就立刻開 worker 去做，沒有就排隊；worker 的事件會主動推給你。",
 			objectSchema([]string{"task"}, slices.Concat([]property{
-				{"task", stringSchema("交給 worker 的任務，1 到 2000 字；要自成一體，worker 看不到這段對話。")},
-				{"title", stringSchema("可選；任務標題，1 到 60 字。省略就取任務第一行。")},
+				{"task", stringSchema(fmt.Sprintf("交給 worker 的任務，1 到 %d 字；要自成一體，worker 看不到這段對話。", studiodomain.MaxTaskChars))},
+				{"title", stringSchema(fmt.Sprintf("可選；任務標題，1 到 %d 字。省略就取任務第一行。", studiodomain.MaxTaskTitleChars))},
 			}, modelProperties())...),
 			run.TaskNew)
 	}
@@ -178,20 +181,20 @@ func studioPMServer(version string, run StudioPMRun) *sdkmcp.Server {
 			"要轉擁有者的決定時用 owner_message_ids 附上他的原話，附上他在問題之後說的話才算回答需要你的任務。",
 			objectSchema([]string{"task_id", "message"},
 				property{"task_id", integerSchema("任務編號。")},
-				property{"message", stringSchema("你要說的話，1 到 2000 字。")},
+				property{"message", stringSchema(fmt.Sprintf("你要說的話，1 到 %d 字。", studiodomain.MaxOwnerToTaskChars))},
 				property{"owner_message_ids", &jsonschema.Schema{Type: "array", Items: &jsonschema.Schema{Type: "integer"},
-					Description: "可選；要附上的擁有者訊息編號，最多 3 個，只能是這個工作室對話裡擁有者的訊息。"}}),
+					Description: fmt.Sprintf("可選；要附上的擁有者訊息編號，最多 %d 個，只能是這個工作室對話裡擁有者的訊息。", studiodomain.MaxQuotedOwner)}}),
 			run.TaskSend)
 	}
 	if run.Report != nil {
 		register(server, "studio_report", "替一件 worker 已結束的任務交回報給協調者。每件任務只交一次；欄位超過限制會被退回，不會截斷。",
 			objectSchema([]string{"task_id", "conclusion", "summary", "needs_decision"},
 				property{"task_id", integerSchema("任務編號。")},
-				property{"conclusion", stringSchema("結論，一行 1 到 60 字。")},
-				property{"summary", stringSchema("摘要，1 到 300 字。")},
-				property{"blocker", stringSchema("卡在哪，0 到 100 字；沒有就留空。")},
+				property{"conclusion", stringSchema(fmt.Sprintf("結論，一行 1 到 %d 字。", studiodomain.MaxConclusionChars))},
+				property{"summary", stringSchema(fmt.Sprintf("摘要，1 到 %d 字。", studiodomain.MaxReportSummaryChars))},
+				property{"blocker", stringSchema(fmt.Sprintf("卡在哪，0 到 %d 字；沒有就留空。", studiodomain.MaxBlockerChars))},
 				property{"needs_decision", &jsonschema.Schema{Type: "boolean", Description: "true 表示協調者必須先問過擁有者才能往下做。"}},
-				property{"evidence", textListSchema("證據，最多 5 個，每個 200 字內（檔案路徑、數字）。")}),
+				property{"evidence", textListSchema(fmt.Sprintf("證據，最多 %d 個，每個 %d 字內（檔案路徑、數字）。", studiodomain.MaxEvidenceItems, studiodomain.MaxEvidenceChars))}),
 			run.Report)
 	}
 	return server.server
@@ -200,7 +203,7 @@ func studioPMServer(version string, run StudioPMRun) *sdkmcp.Server {
 func eventSchema() *jsonschema.Schema {
 	return objectSchema([]string{"kind", "summary"},
 		property{"kind", stringSchema("progress、blocked 或 done；做完時用 done。")},
-		property{"summary", stringSchema("摘要，1 到 200 字。")})
+		property{"summary", stringSchema(fmt.Sprintf("摘要，1 到 %d 字。", studiodomain.MaxSummaryChars))})
 }
 
 // studioWorkerServer offers the tools of StudioWorkerTools and no other.
@@ -209,8 +212,8 @@ func studioWorkerServer(version string, run StudioWorkerRun) *sdkmcp.Server {
 	if run.Steps != nil {
 		register(server, "studio_steps", "列出或更新這件任務的步驟；每次都給完整清單，會取代舊的。",
 			objectSchema([]string{"steps"},
-				property{"steps", &jsonschema.Schema{Type: "array", Description: "1 到 20 步。", Items: objectSchema([]string{"text", "mark"},
-					property{"text", stringSchema("步驟，1 到 80 字。")},
+				property{"steps", &jsonschema.Schema{Type: "array", Description: fmt.Sprintf("1 到 %d 步。", studiodomain.MaxSteps), Items: objectSchema([]string{"text", "mark"},
+					property{"text", stringSchema(fmt.Sprintf("步驟，1 到 %d 字。", studiodomain.MaxStepChars))},
 					property{"mark", stringSchema("done、doing 或 todo。")})}}),
 			run.Steps)
 	}
@@ -219,22 +222,22 @@ func studioWorkerServer(version string, run StudioWorkerRun) *sdkmcp.Server {
 	}
 	if run.AskPM != nil {
 		register(server, "studio_ask_pm", "問 PM 一個查得到的事實（擁有者之前的選擇、筆記、PR 狀態）。PM 不替擁有者做決定；答案會以下一個訊息送來。",
-			objectSchema([]string{"question"}, property{"question", stringSchema("問題，1 到 500 字。")}),
+			objectSchema([]string{"question"}, property{"question", stringSchema(fmt.Sprintf("問題，1 到 %d 字。", studiodomain.MaxPMQuestionChars))}),
 			run.AskPM)
 	}
 	if run.Ask != nil {
-		register(server, "studio_ask", "請擁有者從 2 到 4 個選項選一個。問了就結束這個回合，等答案以下一個訊息送來。已有問題沒回答時不能再問。",
+		register(server, "studio_ask", fmt.Sprintf("請擁有者從 %d 到 %d 個選項選一個。問了就結束這個回合，等答案以下一個訊息送來。已有問題沒回答時不能再問。", studiodomain.MinOptions, studiodomain.MaxOptions),
 			objectSchema([]string{"question", "options"},
-				property{"question", stringSchema("問題，1 到 120 字。")},
-				property{"options", &jsonschema.Schema{Type: "array", Description: "2 到 4 個選項，第一個是你建議的。", Items: objectSchema([]string{"label"},
-					property{"label", stringSchema("選項，1 到 30 字。")},
-					property{"desc", stringSchema("可選；說明，0 到 80 字。")})}}),
+				property{"question", stringSchema(fmt.Sprintf("問題，1 到 %d 字。", studiodomain.MaxQuestionChars))},
+				property{"options", &jsonschema.Schema{Type: "array", Description: fmt.Sprintf("%d 到 %d 個選項，第一個是你建議的。", studiodomain.MinOptions, studiodomain.MaxOptions), Items: objectSchema([]string{"label"},
+					property{"label", stringSchema(fmt.Sprintf("選項，1 到 %d 字。", studiodomain.MaxOptionChars))},
+					property{"desc", stringSchema(fmt.Sprintf("可選；說明，0 到 %d 字。", studiodomain.MaxOptionDesc))})}}),
 			run.Ask)
 	}
 	if run.Spawn != nil {
 		register(server, "studio_spawn", "開一個子 worker 幫你做這件任務的一部分；它的事件會主動推給你，你不用輪詢。",
 			objectSchema([]string{"task"}, slices.Concat([]property{
-				{"task", stringSchema("交給子 worker 的任務，1 到 2000 字；要自成一體，它看不到你的對話。")},
+				{"task", stringSchema(fmt.Sprintf("交給子 worker 的任務，1 到 %d 字；要自成一體，它看不到你的對話。", studiodomain.MaxTaskChars))},
 			}, modelProperties())...),
 			run.Spawn)
 	}

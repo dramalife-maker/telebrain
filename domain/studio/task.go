@@ -2,6 +2,7 @@ package studio
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -21,11 +22,11 @@ const (
 
 var (
 	// ErrTitle is a task title that is blank or longer than MaxTaskTitleChars.
-	ErrTitle = errors.New("任務名稱必須是 1 到 60 字")
+	ErrTitle = fmt.Errorf("任務名稱必須是 1 到 %d 字", MaxTaskTitleChars)
 	// ErrSteps is a step list that breaks a limit.
-	ErrSteps = errors.New("步驟最多 20 步，每步 1 到 80 字，標記只能是 done、doing 或 todo")
+	ErrSteps = fmt.Errorf("步驟最多 %d 步，每步 1 到 %d 字，標記只能是 done、doing 或 todo", MaxSteps, MaxStepChars)
 	// ErrQuestion is a question or options that break a limit.
-	ErrQuestion = errors.New("問題必須是 1 到 120 字，選項 2 到 4 個，標籤 1 到 30 字，說明最多 80 字")
+	ErrQuestion = fmt.Errorf("問題必須是 1 到 %d 字，選項 %d 到 %d 個，標籤 1 到 %d 字，說明最多 %d 字", MaxQuestionChars, MinOptions, MaxOptions, MaxOptionChars, MaxOptionDesc)
 	// ErrQuestionPending is a question asked while another one waits for the owner.
 	ErrQuestionPending = errors.New("這件任務已有問題在等擁有者回答")
 	// ErrNoQuestion is an answer to a task that has no question waiting.

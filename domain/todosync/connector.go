@@ -3,6 +3,7 @@ package todosync
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"unicode/utf8"
 )
@@ -72,7 +73,7 @@ func invalid(message string) error { return &InvalidError{Message: message} }
 func Normalize(input Input) (Connector, error) {
 	name := strings.TrimSpace(input.Name)
 	if length := utf8.RuneCountInString(name); length < NameMinChars || length > NameMaxChars {
-		return Connector{}, invalid("名稱需為 1 到 40 個字")
+		return Connector{}, invalid(fmt.Sprintf("名稱需為 1 到 %d 個字", NameMaxChars))
 	}
 	url := strings.TrimSpace(input.URL)
 	if !ValidMCPURL(url) {
@@ -131,7 +132,7 @@ func NormalizeParams(value any) ([]Param, error) {
 		return nil, invalid("參數定義必須是陣列")
 	}
 	if len(items) > MaxParams {
-		return nil, invalid("參數最多 10 個")
+		return nil, invalid(fmt.Sprintf("參數最多 %d 個", MaxParams))
 	}
 	seen := map[string]bool{}
 	params := make([]Param, 0, len(items))
@@ -157,14 +158,14 @@ func NormalizeParams(value any) ([]Param, error) {
 		}
 		label = strings.TrimSpace(label)
 		if length := utf8.RuneCountInString(label); length < 1 || length > ParamLabelMaxChars {
-			return nil, invalid("參數顯示名稱需為 1 到 40 個字")
+			return nil, invalid(fmt.Sprintf("參數顯示名稱需為 1 到 %d 個字", ParamLabelMaxChars))
 		}
 		description, isDescription := object["description"].(string)
 		if !isDescription {
 			return nil, invalid("參數說明不正確")
 		}
 		if utf8.RuneCountInString(description) > ParamDescriptionChars {
-			return nil, invalid("參數說明最多 200 個字")
+			return nil, invalid(fmt.Sprintf("參數說明最多 %d 個字", ParamDescriptionChars))
 		}
 		required, isBool := object["required"].(bool)
 		if !isBool {
@@ -189,7 +190,7 @@ func normalizeDefault(value any) (*string, error) {
 		return nil, nil
 	case string:
 		if utf8.RuneCountInString(typed) > ParamDefaultMaxChars {
-			return nil, invalid("參數預設值最多 500 個字")
+			return nil, invalid(fmt.Sprintf("參數預設值最多 %d 個字", ParamDefaultMaxChars))
 		}
 		if trimmed := strings.TrimSpace(typed); trimmed != "" {
 			return &trimmed, nil

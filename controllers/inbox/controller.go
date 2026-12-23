@@ -637,8 +637,8 @@ var memoRefusals = []struct {
 }{
 	{memory.ErrEmpty, "記憶內容不可為空"},
 	{memory.ErrTooLong, "記憶內容超過字數上限"},
-	{memory.ErrTitleTooLong, "標題最多 60 字"},
-	{memory.ErrTagTooLong, "標籤最多 30 字"},
+	{memory.ErrTitleTooLong, fmt.Sprintf("標題最多 %d 字", memory.MaxTitleChars)},
+	{memory.ErrTagTooLong, fmt.Sprintf("標籤最多 %d 字", memory.MaxTagChars)},
 	{memory.ErrExpiryFormat, "有效期格式錯誤"},
 	{memory.ErrAtLimit, "此範圍記憶筆數已達上限"},
 	{memory.ErrHabit, "「習慣」只能從每天的提議採用，不能用「記下來」存或覆寫"},

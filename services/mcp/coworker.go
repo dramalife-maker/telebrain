@@ -2,9 +2,11 @@ package mcp
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 
+	"telebrain/domain/coworker"
 	"telebrain/domain/entityref"
 	"telebrain/domain/memory"
 
@@ -41,7 +43,7 @@ func coworkerServer(version string, memories *MemoryTools, general *GeneralTools
 		shared := coworkerMemories{tools: memories, tags: run.Tags}
 		register(server, "memory_list", "列出這個群組可讀的長期記憶（#id [標籤] 標題）。", objectSchema(nil),
 			func(ctx context.Context, _ struct{}) string { return shared.list(ctx) })
-		register(server, "memory_get", "依 id 讀長期記憶全文，一次最多 10 筆。",
+		register(server, "memory_get", fmt.Sprintf("依 id 讀長期記憶全文，一次最多 %d 筆。", maxReadIDs),
 			objectSchema([]string{"ids"}, property{"ids", entityIDsSchema(entityref.Memory, "要讀的記憶編號（例如 M-9）。")}), shared.get)
 		register(server, "memory_search", "以關鍵字搜尋這個群組可讀的長期記憶。",
 			objectSchema([]string{"keyword"}, property{"keyword", stringSchema("標題或內容要包含的字。")}), shared.search)
@@ -49,7 +51,7 @@ func coworkerServer(version string, memories *MemoryTools, general *GeneralTools
 	registerDatetimeTools(server, general)
 	if run.AskOwner != nil {
 		register(server, "ask_owner", "記憶裡沒有答案或不確定時，把問題轉給擁有者回答。每次回覆最多用一次。",
-			objectSchema([]string{"question"}, property{"question", stringSchema("要問擁有者的問題，1 到 500 字。")}),
+			objectSchema([]string{"question"}, property{"question", stringSchema(fmt.Sprintf("要問擁有者的問題，1 到 %d 字。", coworker.MaxQuestionChars))}),
 			func(ctx context.Context, arguments coworkerAskArguments) string {
 				return run.AskOwner(ctx, arguments.Question)
 			})
@@ -92,7 +94,7 @@ func (shared coworkerMemories) get(ctx context.Context, arguments MemoryGetArgum
 	case len(arguments.IDs) == 0:
 		return "錯誤：ids 不能是空的。"
 	case len(arguments.IDs) > maxReadIDs:
-		return "錯誤：一次最多讀 10 筆。"
+		return fmt.Sprintf("錯誤：一次最多讀 %d 筆。", maxReadIDs)
 	}
 	memories, err := shared.readable(ctx)
 	if err != nil {

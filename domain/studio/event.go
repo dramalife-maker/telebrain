@@ -86,13 +86,13 @@ func (event Event) Validate() error {
 	case event.SessionID < 1 && event.TaskID == nil:
 		return reject("沒有 session 也沒有任務")
 	case utf8.RuneCountInString(strings.TrimSpace(event.Summary)) < 1 || utf8.RuneCountInString(event.Summary) > MaxSummaryChars:
-		return reject("摘要必須是 1 到 200 字")
+		return reject(fmt.Sprintf("摘要必須是 1 到 %d 字", MaxSummaryChars))
 	case (event.Kind == EventReport) != (event.ReportJSON != nil):
 		return reject("只有 report 有 report_json，report 一定有")
 	case event.ReportJSON != nil && (!json.Valid([]byte(*event.ReportJSON)) || utf8.RuneCountInString(*event.ReportJSON) > MaxReportJSONChars):
-		return reject("report_json 不是 JSON 或超過 4000 字")
+		return reject(fmt.Sprintf("report_json 不是 JSON 或超過 %d 字", MaxReportJSONChars))
 	case event.DetailJSON != nil && (!event.Kind.detailed() || !json.Valid([]byte(*event.DetailJSON)) || utf8.RuneCountInString(*event.DetailJSON) > MaxReportJSONChars):
-		return reject("detail_json 只屬於 handover 或 asked，必須是 4000 字內的 JSON")
+		return reject(fmt.Sprintf("detail_json 只屬於 handover 或 asked，必須是 %d 字內的 JSON", MaxReportJSONChars))
 	case event.Kind == EventHandover && event.DetailJSON == nil:
 		return reject("handover 一定有 detail_json")
 	case event.Kind != EventReport && (event.NeedsDecision || event.ReadAt != nil):

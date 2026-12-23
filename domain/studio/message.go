@@ -2,6 +2,7 @@ package studio
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -30,18 +31,18 @@ const (
 
 var (
 	// ErrMessage is a message that is blank or longer than MaxMessageChars.
-	ErrMessage = errors.New("訊息必須是 1 到 4000 字")
+	ErrMessage = fmt.Errorf("訊息必須是 1 到 %d 字", MaxMessageChars)
 	// ErrMessageTasks is a message card list that is too long or names a task of another studio.
 	ErrMessageTasks = errors.New("訊息最多帶 5 件任務，而且只能是這個工作室的任務")
 	// ErrOwnerToTask is a message to a task that is blank or longer than MaxOwnerToTaskChars.
-	ErrOwnerToTask = errors.New("給任務的話必須是 1 到 2000 字")
+	ErrOwnerToTask = fmt.Errorf("給任務的話必須是 1 到 %d 字", MaxOwnerToTaskChars)
 	// ErrPMQuestion is a question to the PM that is blank or longer than MaxPMQuestionChars.
-	ErrPMQuestion = errors.New("問 PM 的問題必須是 1 到 500 字")
+	ErrPMQuestion = fmt.Errorf("問 PM 的問題必須是 1 到 %d 字", MaxPMQuestionChars)
 	// ErrQuotedOwner is a list of quoted owner messages that is too long or names a message that is not the owner's
 	// in this studio.
-	ErrQuotedOwner = errors.New("最多附 3 則擁有者訊息，而且只能是這個工作室對話裡擁有者的訊息")
+	ErrQuotedOwner = fmt.Errorf("最多附 %d 則擁有者訊息，而且只能是這個工作室對話裡擁有者的訊息", MaxQuotedOwner)
 	// ErrHandoverText is a coordinator text of a handover that is longer than MaxHandoverChars.
-	ErrHandoverText = errors.New("協調者的話最多 2000 字")
+	ErrHandoverText = fmt.Errorf("協調者的話最多 %d 字", MaxHandoverChars)
 )
 
 // MessageRole is who wrote a message of the conversation of a studio.

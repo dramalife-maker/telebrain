@@ -3,13 +3,16 @@ package mcp
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
 
+	todoquery "telebrain/application/todo/query"
 	"telebrain/domain/entityref"
 	"telebrain/domain/mcpclient"
+	"telebrain/domain/todo"
 	"telebrain/environment"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -77,20 +80,20 @@ func registerExternalTodoTools(server *toolServer, tools *TodoTools, clients mcp
 	if clients != nil {
 		register(server, "mytodo_add", "新增一件待辦。只是記下來，不會自動提醒。idempotency_key 由你決定：同一件事重送時用同一個值，才不會重複建立。",
 			objectSchema([]string{"title", "idempotency_key"},
-				property{"title", stringSchema("標題，必填，最多 200 字。")},
+				property{"title", stringSchema(fmt.Sprintf("標題，必填，最多 %d 字。", todo.TitleMaxChars))},
 				property{"content", stringSchema("內文。可省略。")},
 				property{"due_at", stringSchema("期限，格式 'YYYY-MM-DD' 或 'YYYY-MM-DD HH:MM'。可省略。")},
-				property{"idempotency_key", stringSchema("這次新增的識別字串，1 到 128 字。")}),
+				property{"idempotency_key", stringSchema(fmt.Sprintf("這次新增的識別字串，1 到 %d 字。", mcpclient.IdempotencyKeyMaxChars))}),
 			func(ctx context.Context, arguments externalAddArguments) string {
 				return tools.addExternal(ctx, clients, clientID, arguments)
 			})
 	}
 	register(server, "mytodo_list", "列出待辦。完成的待辦會附完成時間；要找某天完成的待辦用 mytodo_completed。要看單一待辦內文用 mytodo_get。",
-		objectSchema(nil, property{"status", stringSchema("'active'（預設，含 open 與 doing）、'open'、'doing'、'done'（依完成時間由新到舊，最多 50 筆）、'cancelled'，或 'all' 列全部。")}),
+		objectSchema(nil, property{"status", stringSchema(fmt.Sprintf("'active'（預設，含 open 與 doing）、'open'、'doing'、'done'（依完成時間由新到舊，最多 %d 筆）、'cancelled'，或 'all' 列全部。", todoquery.StatusListLimit))}),
 		tools.List)
 	register(server, "mytodo_get", "讀單一待辦的完整內容（含內文與參數）。列清單用 mytodo_list。",
 		objectSchema([]string{"todo_id"}, property{"todo_id", entityIDSchema(entityref.Todo, "mytodo_list 裡看到的編號，例如 T-42。")}), tools.Get)
-	register(server, "mytodo_completed", "依完成日（台灣時間）列出已完成的待辦。最長 42 天。",
+	register(server, "mytodo_completed", fmt.Sprintf("依完成日（台灣時間）列出已完成的待辦。最長 %d 天。", todoquery.MaxCompletedDays),
 		objectSchema([]string{"from"},
 			property{"from", stringSchema("起日（含），格式 'YYYY-MM-DD'。")},
 			property{"to", stringSchema("迄日（含），格式 'YYYY-MM-DD'；省略表示只查 from 那一天。")}),
@@ -106,7 +109,7 @@ func registerExternalMemoryTools(server *toolServer, tools *MemoryTools) {
 	shared := coworkerMemories{tools: tools, anyTag: true}
 	register(server, "memory_list", "列出長期記憶（編號、標籤、標題）。內容用 memory_get 讀。", objectSchema(nil),
 		func(ctx context.Context, _ struct{}) string { return shared.list(ctx) })
-	register(server, "memory_get", "依編號讀長期記憶全文，一次最多 10 筆。",
+	register(server, "memory_get", fmt.Sprintf("依編號讀長期記憶全文，一次最多 %d 筆。", maxReadIDs),
 		objectSchema([]string{"ids"}, property{"ids", entityIDsSchema(entityref.Memory, "記憶編號（例如 M-9）。")}), shared.get)
 	register(server, "memory_search", "以關鍵字搜尋長期記憶。",
 		objectSchema([]string{"keyword"}, property{"keyword", stringSchema("標題或內容要包含的字。")}), shared.search)

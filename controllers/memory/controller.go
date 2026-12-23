@@ -158,9 +158,9 @@ func describe(err error, failedMessage string) error {
 	case errors.Is(err, memory.ErrAtLimit):
 		return errorpkg.ErrInvalidParameter.Err().WithMessage("此範圍記憶筆數已達上限")
 	case errors.Is(err, memory.ErrTitleTooLong):
-		return errorpkg.ErrInvalidParameter.Err().WithMessage("標題最多 60 字")
+		return errorpkg.ErrInvalidParameter.Err().WithMessage("標題最多 %d 字", memory.MaxTitleChars)
 	case errors.Is(err, memory.ErrTagTooLong):
-		return errorpkg.ErrInvalidParameter.Err().WithMessage("標籤最多 30 字")
+		return errorpkg.ErrInvalidParameter.Err().WithMessage("標籤最多 %d 字", memory.MaxTagChars)
 	case errors.Is(err, memory.ErrExpiryFormat):
 		return errorpkg.ErrInvalidParameter.Err().WithMessage("有效期格式錯誤")
 	case errors.Is(err, memory.ErrNoChanges):

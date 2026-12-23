@@ -21,7 +21,7 @@ var (
 	// ErrProposalNoDraft is a stored proposal without a reply_draft.
 	ErrProposalNoDraft = errors.New("提議無 reply_draft")
 	// ErrMessageLength is a discussion message that is empty or longer than MaxDiscussionChars.
-	ErrMessageLength = errors.New("訊息文字須介於 1 到 4000 字元")
+	ErrMessageLength = fmt.Errorf("訊息文字須介於 1 到 %d 字元", MaxDiscussionChars)
 	// ErrAdviceBusy is a session reset of an advice whose session is answering.
 	ErrAdviceBusy = errors.New("這則建議的討論回覆中，請等回覆完成再重開")
 	// ErrDiscussionUnavailable is a discussion while the brain is not running.

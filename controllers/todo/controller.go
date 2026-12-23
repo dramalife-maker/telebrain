@@ -4,6 +4,7 @@ package todo
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -243,7 +244,7 @@ func describe(err error, failedMessage string) error {
 	case errors.Is(err, todo.ErrBlankTitle):
 		return invalid("標題不能空白")
 	case errors.Is(err, todo.ErrTitleTooLong):
-		return invalid("標題不可超過 200 字")
+		return invalid(fmt.Sprintf("標題不可超過 %d 字", todo.TitleMaxChars))
 	case errors.Is(err, todo.ErrBadDate):
 		return invalid(invalidDateMessage)
 	case errors.Is(err, todo.ErrStartAfterDue):

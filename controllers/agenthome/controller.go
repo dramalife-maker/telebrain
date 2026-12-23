@@ -180,7 +180,7 @@ func describe(err error, failedMessage string) error {
 	case errors.Is(err, agenthome.ErrUnknownSkill):
 		return errorpkg.ErrNotFound.Err().WithMessage("找不到這個 skill")
 	case errors.Is(err, agenthome.ErrSkillName):
-		return errorpkg.ErrInvalidParameter.Err().WithMessage("名稱只能用小寫字母、數字與連字號，1 到 64 個字")
+		return errorpkg.ErrInvalidParameter.Err().WithMessage("名稱只能用小寫字母、數字與連字號，1 到 %d 個字", agenthome.MaxSkillNameChars)
 	case errors.Is(err, agenthome.ErrSkillExists):
 		return errorpkg.ErrInvalidParameter.Err().WithMessage("已經有同名的 skill")
 	case errors.Is(err, agenthome.ErrSkillTooLarge):

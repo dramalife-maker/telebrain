@@ -24,12 +24,14 @@ const (
 	actionDone    = "done"
 )
 
+// ownerTooLong is what the owner is told of a reply longer than questiondomain.MaxAnswerChars.
+var ownerTooLong = fmt.Sprintf("回覆最多 %d 字，沒有貼出", questiondomain.MaxAnswerChars)
+
 // What the owner is told.
 const (
 	ownerAnswered     = "這題已經回覆過"
 	ownerDismissed    = "這題已標成不用回"
 	ownerTextOnly     = "只能用文字回覆這個問題，沒有貼出"
-	ownerTooLong      = "回覆最多 2000 字，沒有貼出"
 	ownerNotCoworker  = "這個群組已不是同事群組，沒有貼出"
 	ownerSendFailed   = "貼回失敗（原訊息可能已刪除），這題還沒回覆"
 	pressNotOwner     = "只有擁有者能操作"
@@ -58,7 +60,7 @@ func (service *Service) groupName(chatID int64) string {
 func (service *Service) askOwner(ctx context.Context, key slotKey, active *slot, question string) string {
 	question = strings.TrimSpace(question)
 	if length := len([]rune(question)); length == 0 || length > questiondomain.MaxQuestionChars {
-		return "錯誤：question 要 1 到 500 字。"
+		return fmt.Sprintf("錯誤：question 要 1 到 %d 字。", questiondomain.MaxQuestionChars)
 	}
 	forwarded := "已轉給 " + service.salutation()
 	active.asking.Lock()

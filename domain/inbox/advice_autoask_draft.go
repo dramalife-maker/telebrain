@@ -1,6 +1,7 @@
 package inbox
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -199,7 +200,7 @@ func CheckAutoDraft(draft string) string {
 
 // autoDraftReasons say in words why a draft was not sent.
 var autoDraftReasons = map[string]string{
-	AutoDraftLength:      "草稿超過 500 字或是空的",
+	AutoDraftLength:      fmt.Sprintf("草稿超過 %d 字或是空的", AutoDraftMaxChars),
 	AutoDraftNoQuestion:  "草稿沒有問句",
 	AutoDraftHandle:      "含帳號或 email",
 	AutoDraftLink:        "含網址或網域",
