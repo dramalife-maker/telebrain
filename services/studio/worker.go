@@ -480,6 +480,9 @@ func (manager *Manager) ask(ctx context.Context, worker *live, arguments mcp.Stu
 		return "錯誤：" + err.Error() + "。"
 	}
 	manager.enqueue(task.StudioID, item{text: studio.AskedPrompt(task)})
+	if task.FromCoordinator() {
+		manager.notify()
+	}
 	return "問題已送給擁有者。請結束這個回合；答案會以下一個訊息送來，等待的時間不算進你的時限。"
 }
 

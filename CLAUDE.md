@@ -20,7 +20,7 @@ telebrain 是 Go 實作（Rust 版已移除）。專案慣例寫在 `AGENTS.md`�
 
 - 系統架構：`docs/design/architecture.md`
 - Go 資料夾結構與分層規則：`docs/design/go-structure.md`
-- 控制台前端檔案結構、載入順序與建置規則：`docs/design/frontend.md`
+- 控制台前端檔案結構、載入順序與建置規則：`docs/design/frontend.md`。寫或改控制台、Mini App 前端前，先看它開頭的「可直接用的共用元件」總表：有現成的就用，不要另寫一份；加了共用函式要同步更新那張表。
 - 收件匣資料庫設計：`docs/design/go-inbox-db.md`
 
 <!-- SPECTRA:START v1.5.0 -->

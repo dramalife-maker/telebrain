@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -368,4 +369,45 @@ func Test_Coordinator_FailedHandoverTurnIsReported(t *testing.T) {
 	if handover.Summary != "PM 處理轉交時出錯" || !strings.Contains(notice, "出錯") || !strings.Contains(notice, "模型忙線") || strings.Contains(notice, "沒有開任務也沒有回話") {
 		t.Errorf("summary %q, notice:\n%s", handover.Summary, notice)
 	}
+}
+
+// Feature: 協調者派工給工作室
+//
+//	Scenario: 協調者轉交而開的任務，worker 一問問題就把通知交給協調者，不等下一次 tick
+//	  Given 任務 #1 由協調者轉交而開，PM 的轉交回合還沒結束（沒有轉交通知可送），worker 問了問題
+//	  When 不推進任何 tick
+//	  Then 通知者在問題寫入後被叫（叫的時候問題通知已經在待送裡）
+//
+// spectra-scenario: studios / Question on a handed-over task reaches the coordinator
+func Test_Coordinator_AQuestionOnAHandedOverTaskIsOfferedAtOnce(t *testing.T) {
+	h := newHarness(t)
+	release := make(chan struct{})
+	h.useScripts(func(session *fakeSession, ctx context.Context, prompt string) error {
+		if strings.Contains(prompt, "[協調者轉交") {
+			h.call(session, "studio_task_new", `{"task":"任務一","title":"任務一"}`)
+			return session.hold(ctx, release)
+		}
+		return nil
+	}, func(session *fakeSession, ctx context.Context, prompt string) error {
+		if strings.HasPrefix(prompt, "任務一") {
+			h.call(session, "studio_ask", `{"question":"要不要合併","options":[{"label":"要"},{"label":"不要"}]}`)
+			return nil
+		}
+		return session.hold(ctx, nil)
+	}, nil)
+	var sawQuestion atomic.Bool
+	h.notifier.deliver = func(ctx context.Context) {
+		pending, _ := h.notices.Pending(ctx)
+		for _, notice := range pending {
+			if notice.Event.Kind == studiodomain.EventAsked {
+				sawQuestion.Store(true)
+			}
+		}
+	}
+	created := h.newStudio("整理")
+
+	h.send(created.ID, "", h.homeSaid("800", "先開任務", 2*time.Minute))
+	h.waitFor("the question", func() bool { return h.statusOf(1) == studiodomain.TaskNeedsYou })
+	h.waitFor("the coordinator to be offered the question", sawQuestion.Load)
+	close(release)
 }
