@@ -172,12 +172,9 @@ function renderHeartbeatCount() {
   setText('heartbeat-checklist-count', count ? count + ' 條' : '尚未設定');
 }
 
-async function requestHeartbeatChecklist(options) {
-  const res = await fetch('/api/heartbeat/checklist', options);
-  let body = {};
-  try { body = await res.json(); } catch (_) {}
-  if (!res.ok || !body.ok) throw new Error(body.error || (options ? '儲存失敗' : '讀取失敗'));
-  return body;
+function requestHeartbeatChecklist(content) {
+  if (content === undefined) return requestJSON('/api/heartbeat/checklist', { fallback: '讀取失敗' });
+  return requestJSON('/api/heartbeat/checklist', { method: 'PUT', body: { content }, fallback: '儲存失敗' });
 }
 
 function takeHeartbeatChecklist(content) {
@@ -214,8 +211,7 @@ async function openHeartbeatDrawer() {
   setText('heartbeat-checklist-state', '');
   setMessage('heartbeat-drawer-error', '');
   el('heartbeat-checklist').value = heartbeatChecklistSaved ?? '';
-  el('heartbeat-drawer-overlay').hidden = false;
-  document.querySelector('.shell').inert = true;
+  heartbeatDrawerShell.show();
   renderHeartbeatDrawer();
   el('heartbeat-drawer-close').focus();
   try {
@@ -235,27 +231,15 @@ function closeHeartbeatDrawer() {
   if (!heartbeatDrawer) return;
   heartbeatDrawer = null;
   el('heartbeat-checklist').value = heartbeatChecklistSaved ?? '';
-  el('heartbeat-drawer-overlay').hidden = true;
-  document.querySelector('.shell').inert = false;
-  // 確認框關閉時也會移動焦點，這裡必須排在它後面
-  setTimeout(() => el('heartbeat-checklist-edit').focus(), 0);
+  heartbeatDrawerShell.hide(() => el('heartbeat-checklist-edit').focus());
 }
 
-function requestCloseHeartbeatDrawer() {
-  if (!heartbeatDrawer || heartbeatDrawer.busy) return;
-  if (!heartbeatDirty()) {
-    closeHeartbeatDrawer();
-    return;
-  }
-  openConfirmDialog({
-    title: '放棄未儲存的修改？',
-    body: '關閉後這次的修改不會保留。',
-    confirmLabel: '放棄',
-    cancelLabel: '繼續編輯',
-    danger: true,
-    onConfirm: closeHeartbeatDrawer,
-  });
-}
+const heartbeatDrawerShell = setupDrawer('heartbeat', {
+  isOpen: () => !!heartbeatDrawer,
+  isBusy: () => heartbeatDrawer.busy,
+  isDirty: heartbeatDirty,
+  close: closeHeartbeatDrawer,
+});
 
 async function saveHeartbeatChecklist() {
   const drawer = heartbeatDrawer;
@@ -265,7 +249,7 @@ async function saveHeartbeatChecklist() {
   setMessage('heartbeat-drawer-error', '');
   renderHeartbeatDrawer();
   try {
-    await requestHeartbeatChecklist({ method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content }) });
+    await requestHeartbeatChecklist(content);
   } catch (err) {
     drawer.busy = false;
     setMessage('heartbeat-drawer-error', err.message);
@@ -280,23 +264,8 @@ async function saveHeartbeatChecklist() {
 }
 
 el('heartbeat-checklist-edit').onclick = openHeartbeatDrawer;
-el('heartbeat-drawer-close').onclick = requestCloseHeartbeatDrawer;
-el('heartbeat-drawer-shade').onclick = requestCloseHeartbeatDrawer;
 el('heartbeat-checklist-save').onclick = saveHeartbeatChecklist;
 el('heartbeat-checklist').addEventListener('input', renderHeartbeatDrawer);
-el('heartbeat-drawer-overlay').addEventListener('keydown', event => {
-  if (event.key !== 'Escape' || event.isComposing) return;
-  event.preventDefault();
-  event.stopPropagation();
-  requestCloseHeartbeatDrawer();
-});
-// 確認框關閉時解除 .shell 的 inert；抽屜開著時必須維持。
-new MutationObserver(() => {
-  if (heartbeatDrawer && el('settings-apply-overlay').hidden) document.querySelector('.shell').inert = true;
-}).observe(el('settings-apply-overlay'), { attributes: true, attributeFilter: ['hidden'] });
-window.addEventListener('beforeunload', event => {
-  if (heartbeatDirty()) { event.preventDefault(); event.returnValue = ''; }
-});
 function refreshHeartbeatPanel() {
   const request = ++heartbeatRequest;
   refreshHeartbeatToday();

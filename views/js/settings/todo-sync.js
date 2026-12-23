@@ -314,20 +314,14 @@ function closeTodoSyncDrawer() {
 function requestCloseTodoSyncDrawer() {
   const overlay = el('todo-sync-overlay');
   if (!overlay || overlay.hidden) return;
-  if (!todoSyncDirty || typeof openConfirmDialog !== 'function') {
+  if (!todoSyncDirty) {
     closeTodoSyncDrawer();
     return;
   }
-  openConfirmDialog({
-    title: '放棄未儲存的變更？',
-    body: '放棄未儲存的變更？',
-    confirmLabel: '放棄',
-    cancelLabel: '取消',
-    onConfirm: () => {
-      todoSyncDirty = false;
-      closeTodoSyncDrawer();
-    },
-  });
+  confirmDiscardChanges(() => {
+    todoSyncDirty = false;
+    closeTodoSyncDrawer();
+  }, '放棄未儲存的變更？');
 }
 
 function todoSyncStepForSaveError(message) {

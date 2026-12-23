@@ -24,22 +24,8 @@ function ctxButton(label, className, icon) {
   return button;
 }
 
-async function ctxRequest(url, method, body) {
-  const options = { method };
-  if (body !== undefined) {
-    options.headers = { 'content-type': 'application/json' };
-    options.body = JSON.stringify(body);
-  }
-  let res;
-  try { res = await fetch(url, options); } catch (_) { throw new Error('無法連線，請確認服務仍在運行後再試'); }
-  const json = await res.json().catch(() => ({}));
-  return { res, json };
-}
-
-async function ctxSend(url, method, body, fallback) {
-  const { res, json } = await ctxRequest(url, method, body);
-  if (!res.ok || !json.ok) throw new Error(json.error || fallback);
-  return json;
+function ctxSend(url, method, body, fallback) {
+  return requestJSON(url, { method, body, fallback });
 }
 
 function ctxSetError(container, message) {
@@ -54,16 +40,11 @@ function ctxSetError(container, message) {
 async function loadContextResource(kind, reset) {
   const spec = contextResources[kind];
   try {
-    const { res, json } = await ctxRequest(spec.url, 'GET');
-    if (res.status === 503 || !res.ok || !json.ok) {
-      contextStore.errors[kind] = json.error || (res.status === 503 ? spec.unavailable() : spec.failure);
-      if (reset) contextStore[kind] = [];
-    } else {
-      contextStore.errors[kind] = '';
-      contextStore[kind] = json[spec.list] || [];
-    }
+    const json = await requestJSON(spec.url, { fallback: spec.failure });
+    contextStore.errors[kind] = '';
+    contextStore[kind] = json[spec.list] || [];
   } catch (err) {
-    contextStore.errors[kind] = err.message;
+    contextStore.errors[kind] = err.status === 503 ? err.body.error || spec.unavailable() : err.message;
     if (reset) contextStore[kind] = [];
   }
   contextChatCache = null;

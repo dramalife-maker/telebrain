@@ -27,8 +27,7 @@ const PROJECT_CONFLICT = '專案權限已在別處變更，已重新載入，請
 class ProjectConflict extends Error {}
 
 async function fetchProject(id) {
-  const { res, json } = await ctxRequest('/api/projects', 'GET');
-  if (!res.ok || !json.ok) throw new Error(json.error || '無法確認專案目前的設定，請稍後再試');
+  const json = await requestJSON('/api/projects', { fallback: '無法確認專案目前的設定，請稍後再試' });
   const fresh = (json.projects || []).find(item => item.id === id);
   if (!fresh) throw new Error('找不到這個專案，可能已在別處刪除');
   return fresh;

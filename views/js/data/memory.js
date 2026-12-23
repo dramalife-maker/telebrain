@@ -215,8 +215,7 @@ function openMemoryDrawer(row, key) {
   const opener = row ? '.ctx-memory[data-id="' + row.id + '"] .ctx-memory-edit' : '#context-memory-add';
   memoryDrawer = { row, key, fields, opener, initial: '', busy: false };
   memoryDrawer.initial = memoryDrawerValues();
-  el('memory-drawer-overlay').hidden = false;
-  document.querySelector('.shell').inert = true;
+  memoryDrawerShell.show();
   renderMemoryDrawer();
   body.querySelector('.ctx-memory-title').focus();
 }
@@ -225,28 +224,16 @@ function closeMemoryDrawer() {
   const drawer = memoryDrawer;
   if (!drawer) return;
   memoryDrawer = null;
-  el('memory-drawer-overlay').hidden = true;
   el('memory-drawer-body').replaceChildren();
-  document.querySelector('.shell').inert = false;
-  // 確認框關閉時也會移動焦點，這裡必須排在它後面
-  if (drawer.opener) setTimeout(() => document.querySelector(drawer.opener)?.focus(), 0);
+  memoryDrawerShell.hide(drawer.opener ? () => document.querySelector(drawer.opener)?.focus() : null);
 }
 
-function requestCloseMemoryDrawer() {
-  if (!memoryDrawer || memoryDrawer.busy) return;
-  if (!memoryDirty()) {
-    closeMemoryDrawer();
-    return;
-  }
-  openConfirmDialog({
-    title: '放棄未儲存的修改？',
-    body: '關閉後這次的修改不會保留。',
-    confirmLabel: '放棄',
-    cancelLabel: '繼續編輯',
-    danger: true,
-    onConfirm: closeMemoryDrawer,
-  });
-}
+const memoryDrawerShell = setupDrawer('memory', {
+  isOpen: () => !!memoryDrawer,
+  isBusy: () => memoryDrawer.busy,
+  isDirty: memoryDirty,
+  close: closeMemoryDrawer,
+});
 
 // 編輯只送改過的欄位，空字串清除該欄位；回 null 代表輸入不完整，錯誤已顯示。
 function memoryRequest({ row, key, fields }) {
@@ -310,25 +297,10 @@ function confirmDeleteMemory(row, afterConfirm) {
   });
 }
 
-el('memory-drawer-close').onclick = requestCloseMemoryDrawer;
-el('memory-drawer-shade').onclick = requestCloseMemoryDrawer;
 el('memory-drawer-save').onclick = saveMemoryDrawer;
 el('memory-drawer-delete').onclick = () => confirmDeleteMemory(memoryDrawer.row, closeMemoryDrawer);
 el('memory-drawer-body').addEventListener('input', renderMemoryDrawer);
 el('memory-drawer-body').addEventListener('change', renderMemoryDrawer);
-el('memory-drawer-overlay').addEventListener('keydown', event => {
-  if (event.key !== 'Escape' || event.isComposing) return;
-  event.preventDefault();
-  event.stopPropagation();
-  requestCloseMemoryDrawer();
-});
-// 確認框關閉時解除 .shell 的 inert；抽屜開著時必須維持。
-new MutationObserver(() => {
-  if (memoryDrawer && el('settings-apply-overlay').hidden) document.querySelector('.shell').inert = true;
-}).observe(el('settings-apply-overlay'), { attributes: true, attributeFilter: ['hidden'] });
-window.addEventListener('beforeunload', event => {
-  if (memoryDirty()) { event.preventDefault(); event.returnValue = ''; }
-});
 function buildMemoryCard(row, key) {
   const card = makeEl('div', 'ctx-memory');
   card.dataset.id = String(row.id);

@@ -8,19 +8,13 @@ function todoTypeSummary() {
   return todoTypes.length ? todoTypes.length + ' 個類型' : '尚未建立類型';
 }
 
-async function todoTypeRequest(method, path, body) {
-  const options = { method };
-  if (body !== undefined) {
-    options.headers = { 'Content-Type': 'application/json' };
-    options.body = JSON.stringify(body);
+// todoTypeRequest 回 { ok: true, data }，失敗回 { ok: false, error: 給使用者看的訊息 }；fallback 同 requestJSON。
+async function todoTypeRequest(method, path, body, fallback) {
+  try {
+    return { ok: true, data: await requestJSON(path, { method, body, fallback }) };
+  } catch (err) {
+    return { ok: false, error: err.message };
   }
-  const res = await fetch(path, options);
-  const data = await res.json().catch(() => ({}));
-  return { ok: res.ok && data.ok !== false, status: res.status, data };
-}
-
-function todoTypeErrorText(result, fallback) {
-  return (result.data && result.data.error) || fallback + '（HTTP ' + result.status + '）';
 }
 
 async function refreshTodoTypes() {
@@ -152,9 +146,9 @@ function cancelTodoTypeRename() {
 async function submitTodoTypeRename(type, input, errorBox) {
   const name = input.value;
   try {
-    const result = await todoTypeRequest('PATCH', '/api/todo-types/' + type.id, { name });
+    const result = await todoTypeRequest('PATCH', '/api/todo-types/' + type.id, { name }, '改名失敗');
     if (!result.ok) {
-      errorBox.textContent = todoTypeErrorText(result, '改名失敗');
+      errorBox.textContent = result.error;
       errorBox.hidden = false;
       return;
     }
@@ -174,9 +168,9 @@ async function submitNewTodoType() {
   button.setAttribute('disabled', '');
   setTodoTypeError('');
   try {
-    const result = await todoTypeRequest('POST', '/api/todo-types', { name: input.value });
+    const result = await todoTypeRequest('POST', '/api/todo-types', { name: input.value }, '新增失敗');
     if (!result.ok) {
-      setTodoTypeError(todoTypeErrorText(result, '新增失敗'));
+      setTodoTypeError(result.error);
       return;
     }
     input.value = '';
@@ -198,9 +192,9 @@ async function moveTodoType(index, delta) {
   try {
     for (let position = 0; position < types.length; position++) {
       if (types[position].sort_order === position) continue;
-      const result = await todoTypeRequest('PATCH', '/api/todo-types/' + types[position].id, { sort_order: position });
+      const result = await todoTypeRequest('PATCH', '/api/todo-types/' + types[position].id, { sort_order: position }, '調整順序失敗');
       if (!result.ok) {
-        setTodoTypeError(todoTypeErrorText(result, '調整順序失敗'));
+        setTodoTypeError(result.error);
         break;
       }
     }
@@ -225,9 +219,9 @@ function confirmDeleteTodoType(type) {
 async function deleteTodoType(type) {
   setTodoTypeError('');
   try {
-    const result = await todoTypeRequest('DELETE', '/api/todo-types/' + type.id);
+    const result = await todoTypeRequest('DELETE', '/api/todo-types/' + type.id, undefined, '刪除失敗');
     if (!result.ok && result.status !== 404) {
-      setTodoTypeError(todoTypeErrorText(result, '刪除失敗'));
+      setTodoTypeError(result.error);
       return;
     }
   } catch (err) {
