@@ -6,6 +6,7 @@ run:
 linters:
   enable:
     - bodyclose
+    - forbidigo
     - revive
     - sloglint
     - staticcheck
@@ -15,6 +16,11 @@ linters:
     errcheck:
       disable-default-exclusions: true
       check-type-assertions: true
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^time\.Sleep$
+          msg: 正式程式不可用 time.Sleep，它不能被取消；改用 select 等 ctx.Done() 與 time.After 或 time.NewTimer
     revive:
       rules:
         - name: unexported-return
@@ -29,6 +35,10 @@ linters:
         - -ST1022
   exclusions:
     generated: lax
+    rules:
+      - path: _test\.go
+        linters:
+          - forbidigo
     presets:
       - comments
       - common-false-positives
