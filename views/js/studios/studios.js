@@ -34,14 +34,14 @@ const STUDIO_COLLAPSE_KEY = 'telebrain.studios.listCollapsed';
 
 const STUDIO_STATE_LABELS = { idle: '閒置', working: '工作中', paused: '已暫停' };
 const STUDIO_TASK_LABELS = {
-  queued: '排隊中', running: '進行中', needs_you: '需要你', done: '已完成', failed: '失敗', stopped: '已停止',
+  queued: '排隊中', running: '進行中', needs_you: '需要你', review: '可以標完成', done: '已完成', failed: '失敗', stopped: '已停止',
 };
 // STUDIO_LABEL_ICONS 是任務標籤上各狀態的圖示（index.html 的 #i-…）。
 const STUDIO_LABEL_ICONS = {
-  queued: 'clock', running: 'play', needs_you: 'ask', done: 'check', failed: 'x', stopped: 'stop',
+  queued: 'clock', running: 'play', needs_you: 'ask', review: 'check', done: 'check-all', failed: 'x', stopped: 'stop',
 };
 const STUDIO_TASK_GROUPS = [
-  { key: 'needs_you', label: '需要你', statuses: ['needs_you'] },
+  { key: 'needs_you', label: '需要你', statuses: ['needs_you', 'review'] },
   { key: 'running', label: '進行中', statuses: ['running'] },
   { key: 'queued', label: '排隊中', statuses: ['queued'] },
   { key: 'done', label: '已完成', statuses: ['done', 'failed', 'stopped'] },
@@ -737,7 +737,7 @@ function studioTaskItem(task) {
 }
 
 function openFirstNeedsYouTask() {
-  const task = studioTasks.find(entry => entry.status === 'needs_you');
+  const task = studioTasks.find(entry => entry.status === 'needs_you') || studioTasks.find(entry => entry.status === 'review');
   if (task) openStudioTaskPage(task.id);
   else setStudioPanelOpen(true);
 }
@@ -973,18 +973,23 @@ function renderStudioTaskPage() {
   renderStudioTaskLogEmpty();
 
   const open = task.status === 'running' || task.status === 'needs_you';
+  const reviewing = task.status === 'review';
   const input = el('studio-task-message');
-  input.disabled = !open;
-  el('studio-task-send').disabled = !open;
+  input.disabled = !open && !reviewing;
+  el('studio-task-send').disabled = input.disabled;
   const note = el('studio-task-compose-note');
-  note.hidden = open;
+  note.hidden = !input.disabled;
   note.textContent = task.status === 'queued'
     ? '這件任務還在排隊，開始後才能跟它說話。'
     : data.resumable ? '這件任務被程式重啟中斷了，按「接續」讓 worker 接著做。' : '這件任務已結束，不能再跟 worker 說話；要接著做請跟 PM 說。';
   const resume = el('studio-task-resume');
   resume.hidden = !data.resumable;
   resume.disabled = false;
-  input.placeholder = task.status === 'needs_you' ? '回答 worker 的問題，或補充說明' : '跟這件任務說';
+  const complete = el('studio-task-complete');
+  complete.hidden = !reviewing;
+  complete.disabled = false;
+  input.placeholder = task.status === 'needs_you' ? '回答 worker 的問題，或補充說明'
+    : reviewing ? '還沒好？說要補什麼，worker 會接著做' : '跟這件任務說';
   el('studio-task-stop').hidden = !(open || data.worker_running);
   markStudioTaskRead();
 }
@@ -1099,6 +1104,20 @@ function confirmStopStudioTask() {
       await refreshStudios().catch(err => toolLoadFailure('studios', err));
     },
   });
+}
+
+// 把可以標完成的任務標為完成；按下後停用按鈕，任務重讀後按它的狀態重畫。
+async function completeStudioTask() {
+  const data = studioTaskDetail;
+  if (!data) return;
+  el('studio-task-complete').disabled = true;
+  clearStudioResult();
+  try {
+    await requestJSON(`/api/studio-tasks/${data.task.id}/complete`, { method: 'POST' });
+  } catch (err) {
+    showStudioResult('error', `標為完成失敗：${err.message}`);
+  }
+  await refreshStudios().catch(err => toolLoadFailure('studios', err));
 }
 
 // 接續被程式重啟中斷的任務；按下後停用按鈕，任務重讀後按它的狀態重畫。
@@ -1359,6 +1378,7 @@ el('studio-task-compose').addEventListener('submit', submitStudioTaskMessage);
 el('studio-task-message').addEventListener('keydown', studioSubmitOnEnter(el('studio-task-compose')));
 el('studio-task-stop').addEventListener('click', confirmStopStudioTask);
 el('studio-task-resume').addEventListener('click', resumeStudioTask);
+el('studio-task-complete').addEventListener('click', completeStudioTask);
 el('studio-form-cancel').addEventListener('click', () => closeStudioForm());
 el('studio-form').addEventListener('submit', submitStudioForm);
 el('studio-restart-pm').addEventListener('click', confirmRestartStudioPm);
