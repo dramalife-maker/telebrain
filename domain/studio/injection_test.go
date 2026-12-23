@@ -62,7 +62,7 @@ func injectedPrompts(payload string) map[string]string {
 
 	return map[string]string{
 		"TaskLine":              studio.TaskLine(task),
-		"PMOpeningPrompt":       studio.PMOpeningPrompt("studio", []string{"flow"}, "C:/studios/3/pm-notes.md", []studio.Task{task}, access),
+		"PMOpeningPrompt":       studio.PMOpeningPrompt("studio", []string{"flow", payload}, "C:/studios/3/pm-notes.md", []studio.Task{task}, access),
 		"WorkerPrompt":          studio.WorkerPrompt(untrusted.Of(task.TaskText), access),
 		"SubWorkerPrompt":       studio.SubWorkerPrompt(untrusted.Of(payload), access),
 		"TaskEventPrompt":       studio.TaskEventPrompt(task, studio.EventDone, untrusted.Of(payload)),
@@ -96,15 +96,15 @@ func injectedPrompts(payload string) map[string]string {
 //
 //	Scenario: agent、worker、PM、協調者寫的每一段文字都放進 Payload，組出來的 prompt 沒有可被當真的偽造標記
 //	  Given 任務標題與交代（PM 寫的）、步驟、問題與選項、事件摘要、最後一筆紀錄（worker 寫的）、PM 的話、協調者的話、
-//	        回報與轉交細節，都是 untrustedtest.Payload
+//	        回報與轉交細節、工作室資料夾裡的流程 skill 名稱，都是 untrustedtest.Payload
 //	  When 組出每一個工作室 prompt
 //	  Then 每個 prompt 都沒有偽造的標籤；真區塊裡沒有角括號；真區塊外沒有一行以偽造的標頭開頭；
 //	       交給 worker 當指示的 PM 與 worker 文字放在區塊外，角括號（untrustedtest.ForgedTags）與沒有方括號的開頭
 //	       （untrustedtest.ForgedOpeners）不擋
 //
 // 擁有者自己的話（OwnerMessagePrompt、PMWordsPrompt 附的擁有者原話、HandoverPrompt 抄的主場原話、OwnerToWorkerPrompt、
-// OwnerSpokeNotice、ReopenedNotice 的擁有者說的話）、工作室名稱、流程 skill 名稱與專案清單是擁有者自己設定的，照設計以擁有者
-// 的話放在區塊外，不在這張表裡。
+// OwnerSpokeNotice、ReopenedNotice 的擁有者說的話）、工作室名稱與專案清單是擁有者自己設定的，照設計以擁有者的話放在區塊外，
+// 不放 Payload。
 func Test_StudioPrompts_KeepForgedMarkersOut(t *testing.T) {
 	for name, prompt := range injectedPrompts(untrustedtest.Payload) {
 		assertPrompt(t, name, prompt)
@@ -173,7 +173,7 @@ func Test_StudioPrompts_EveryBuilderIsChecked(t *testing.T) {
 // stringArguments are the builders that take a string or []string argument, with what those arguments hold; text an
 // agent, a worker, the PM or the coordinator writes comes as an untrusted.Text or inside a Task, Message or Notice.
 var stringArguments = map[string]string{
-	"PMOpeningPrompt":     "工作室名稱（擁有者設定）、工作室資料夾裡的流程 skill 名稱、筆記檔路徑",
+	"PMOpeningPrompt":     "工作室名稱（擁有者設定）、筆記檔路徑；流程 skill 名稱是工作室資料夾裡的資料夾名稱，在注入測試表裡",
 	"OwnerToWorkerPrompt": "擁有者在任務頁自己寫的話",
 	"OwnerSpokeNotice":    "擁有者在任務頁自己寫的話",
 	"ReopenedNotice":      "擁有者在任務頁自己寫的話",

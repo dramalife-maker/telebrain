@@ -36,11 +36,15 @@ func TaskLine(task Task) string {
 
 // PMOpeningPrompt is the first prompt of a PM: who it is, its tools and the limits of a report, the flow skills of the
 // studio folder, its notes file, what it may reach, and the queued and running tasks. skills are the names of the flow
-// skills.
+// skills, folder names any session that writes in the studio folder can choose, so each is sanitized.
 func PMOpeningPrompt(studioName string, skills []string, notesPath string, tasks []Task, access Access) string {
 	flow := "這個工作室沒有流程 skill。"
 	if len(skills) > 0 {
-		flow = "照工作室流程 skill " + strings.Join(skills, "、") + " 做事。"
+		names := make([]string, 0, len(skills))
+		for _, skill := range skills {
+			names = append(names, untrusted.Sanitize(skill))
+		}
+		flow = "照工作室流程 skill " + strings.Join(names, "、") + " 做事。"
 	}
 	list := "目前沒有排隊中或進行中的任務。"
 	if len(tasks) > 0 {
