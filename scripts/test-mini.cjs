@@ -1,9 +1,10 @@
 // 手機版 Mini App 畫面測試：以假的 Telegram.WebApp 與假的 /mini/api 在 Chromium 跑真正的 views/mini 與 views/js/shared。
-// 需要 Playwright 與 Chromium（同 scripts/test-views.cjs，PLAYWRIGHT_MODULE、CHROMIUM_EXECUTABLE 可指定）；UI_TEST_FILTER 只跑名稱含該字串的測試。
+// 需要 Playwright 與 Chromium（同 scripts/test-views.cjs，PLAYWRIGHT_MODULE、CHROMIUM_EXECUTABLE 可指定）；UI_TEST_FILTER、UI_TEST_LIST、UI_TEST_FAIL_FAST 見 scripts/ui-check.cjs。
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const { createRunner } = require('./ui-check.cjs');
 
 // 測試固定在台灣時區與繁體中文語系：Node 端的 Date 以 TEST_TIMEZONE 計算，瀏覽器 context 預設同一時區（openMini 可換）。
 const TEST_TIMEZONE = 'Asia/Taipei';
@@ -245,11 +246,7 @@ async function openMini(browser, options = {}) {
 
 const apiCalls = (state, method, prefix) => state.calls.filter(call => call.method === method && call.path.startsWith(prefix));
 
-async function check(name, body) {
-  if (process.env.UI_TEST_FILTER && !name.includes(process.env.UI_TEST_FILTER)) return;
-  await body();
-  console.log(`PASS ${name}`);
-}
+const { check, start, finish } = createRunner(__filename);
 
 // shot 在設了 UI_REVIEW_DIR 時存一張截圖給人看；沒設就不做事。
 async function shot(page, name) {
@@ -261,7 +258,7 @@ async function goto(page, hash) {
 }
 
 (async () => {
-  const browser = await chromium.launch({ headless: true, ...(process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {}) });
+  const browser = await start(() => chromium.launch({ headless: true, ...(process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {}) }));
   try {
     // spectra-scenario: mini-app-ui / Opened outside Telegram
     await check('mini opened outside Telegram shows the notice and sends no API request', async () => {
@@ -1664,9 +1661,10 @@ async function goto(page, hash) {
       await context.close();
     });
   } finally {
-    await browser.close();
+    if (browser) await browser.close();
+    finish();
   }
 })().catch(error => {
   console.error(error);
-  process.exit(1);
+  process.exitCode = 1;
 });

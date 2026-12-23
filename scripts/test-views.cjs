@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const { createRunner } = require('./ui-check.cjs');
 
 // 測試固定在台灣時區與繁體中文語系：瀏覽器 context 預設用 contextDefaults，Node 端的 Date 也以 TEST_TIMEZONE 計算。
 const TEST_TIMEZONE = 'Asia/Taipei';
@@ -950,14 +951,10 @@ const memoryClosed = page => page.locator('#memory-drawer-overlay').waitFor({ st
 // 取消確認框的「放棄」
 const discardMemory = async page => { await closeMemory(page); await page.locator('#confirm-settings-apply').click(); };
 
-async function check(name, body) {
-  if (process.env.UI_TEST_FILTER && !name.includes(process.env.UI_TEST_FILTER)) return;
-  await body();
-  console.log(`PASS ${name}`);
-}
+const { check, start, finish } = createRunner(__filename);
 
 (async () => {
-  const browser = await chromium.launch({ headless: true, ...(process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {}) });
+  const browser = await start(() => chromium.launch({ headless: true, ...(process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {}) }));
   try {
     // spectra-scenario: schedule-console / Create
     await check('schedule sentence create supports preview, edit, create, and mobile width', async () => {
@@ -17847,7 +17844,10 @@ async function check(name, body) {
       await context.close();
     });
   } finally {
-    await browser.close();
-    console.log(`Screenshots: ${output}`);
+    if (browser) {
+      await browser.close();
+      console.log(`Screenshots: ${output}`);
+    }
+    finish();
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });

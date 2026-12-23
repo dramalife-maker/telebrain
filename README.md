@@ -135,6 +135,8 @@ npm run test-mini
 Playwright 的版本固定在 `package.json` 與 `package-lock.json`；`PLAYWRIGHT_MODULE` 可改用其他位置的套件，
 `CHROMIUM_EXECUTABLE` 可指定 Chromium 執行檔，`UI_REVIEW_DIR` 可指定截圖目錄。
 測試一律以台灣時區（Asia/Taipei）與 zh-TW 語系執行，不受本機時區影響。
+一個測試失敗不會停下其他測試，跑完會列出全部失敗；`UI_TEST_FILTER` 只跑名稱含該字串的測試，
+`UI_TEST_LIST=1` 只列出測試名稱與所在行，`UI_TEST_FAIL_FAST=1` 在第一個失敗後停止。
 
 同一台機器只跑一個 telebrain（不要同時開前景模式與系統匣模式，或兩個都指向同一顆資料庫）。
 ## Telegram 這邊要做的事
