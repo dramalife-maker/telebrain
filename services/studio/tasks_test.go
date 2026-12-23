@@ -13,6 +13,7 @@ import (
 
 	"telebrain/domain/agent"
 	studiodomain "telebrain/domain/studio"
+	"telebrain/domain/untrusted"
 )
 
 // releases lets the test end the held turns of each task, by the task text in the turn's prompt.
@@ -716,7 +717,7 @@ func Test_Tasks_ReportFinishesATask(t *testing.T) {
 	}
 	h.waitFor("the coordinator to be told", func() bool { return h.notifier.calls.Load() > 1 })
 	pending, err := h.notices.Pending(h.ctx)
-	if err != nil || len(pending) != 1 || pending[0].Event.Kind != studiodomain.EventReport || pending[0].TaskTitle != task.Title || pending[0].StudioName != "整理" {
+	if err != nil || len(pending) != 1 || pending[0].Event.Kind != studiodomain.EventReport || pending[0].TaskTitle != untrusted.Of(task.Title) || pending[0].StudioName != "整理" {
 		t.Errorf("pending %+v %v", pending, err)
 	}
 }
@@ -745,7 +746,7 @@ func Test_Tasks_ReminderThenFailure(t *testing.T) {
 	}
 	h.waitFor("the coordinator to be told", func() bool { return h.notifier.calls.Load() > 1 })
 	pending, err := h.notices.Pending(h.ctx)
-	if err != nil || len(pending) != 1 || pending[0].TaskTitle != "TODO" || pending[0].Event.Kind != studiodomain.EventFailed {
+	if err != nil || len(pending) != 1 || pending[0].TaskTitle != untrusted.Of("TODO") || pending[0].Event.Kind != studiodomain.EventFailed {
 		t.Errorf("pending %+v %v", pending, err)
 	}
 }

@@ -12,6 +12,7 @@ import (
 
 	"telebrain/domain/homemessage"
 	studiodomain "telebrain/domain/studio"
+	"telebrain/domain/untrusted"
 	"telebrain/services/mcp"
 )
 
@@ -242,7 +243,7 @@ func Test_Coordinator_QuestionsOnHandedOverTasks(t *testing.T) {
 		}
 		return len(questions) == 1
 	})
-	notice := studiodomain.NoticePrompt(studiodomain.Notice{Event: questions[0], StudioName: "整理", TaskTitle: "任務一"})
+	notice := studiodomain.NoticePrompt(studiodomain.Notice{Event: questions[0], StudioName: "整理", TaskTitle: untrusted.Of("任務一")})
 	if !strings.Contains(notice, "任務 #1「任務一」要擁有者決定") || !strings.Contains(notice, "問題：要不要合併") || !strings.Contains(notice, "studio_send") {
 		t.Errorf("notice %q", notice)
 	}

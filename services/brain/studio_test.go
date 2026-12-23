@@ -12,6 +12,7 @@ import (
 	"telebrain/domain/agent"
 	"telebrain/domain/chat"
 	"telebrain/domain/studio"
+	"telebrain/domain/untrusted"
 	"telebrain/services/brain"
 )
 
@@ -63,7 +64,7 @@ func (notices *studioNotices) addForTask(id, studioID int64, name string, taskID
 	notices.mutex.Lock()
 	defer notices.mutex.Unlock()
 	last := &notices.pending[len(notices.pending)-1]
-	last.TaskTitle, last.Event.TaskID = title, &taskID
+	last.TaskTitle, last.Event.TaskID = untrusted.Of(title), &taskID
 }
 
 // addHandover adds the notice of a handover the PM handled as detail says.

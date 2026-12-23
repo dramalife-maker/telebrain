@@ -11,6 +11,7 @@ import (
 
 	"telebrain/domain/project"
 	"telebrain/domain/studio"
+	"telebrain/domain/untrusted"
 	"telebrain/domain/untrusted/untrustedtest"
 )
 
@@ -53,7 +54,7 @@ func injectedPrompts(payload string) map[string]string {
 	event := func(kind studio.EventKind, report, detail *string) studio.Notice {
 		return studio.Notice{
 			Event:      studio.Event{ID: 9, StudioID: 3, TaskID: &taskID, Kind: kind, Summary: payload, ReportJSON: report, DetailJSON: detail, CreatedAt: time.Now()},
-			StudioName: "studio", TaskTitle: payload,
+			StudioName: "studio", TaskTitle: untrusted.Of(payload),
 		}
 	}
 	coordinator := studio.Message{ID: 5, Role: studio.MessageCoordinator, Body: payload}
@@ -62,15 +63,15 @@ func injectedPrompts(payload string) map[string]string {
 	return map[string]string{
 		"TaskLine":              studio.TaskLine(task),
 		"PMOpeningPrompt":       studio.PMOpeningPrompt("studio", []string{"flow"}, "C:/studios/3/pm-notes.md", []studio.Task{task}, access),
-		"WorkerPrompt":          studio.WorkerPrompt(task.TaskText, access),
-		"SubWorkerPrompt":       studio.SubWorkerPrompt(payload, access),
-		"TaskEventPrompt":       studio.TaskEventPrompt(task, studio.EventDone, payload),
-		"SubEventPrompt":        studio.SubEventPrompt(2, studio.EventProgress, payload),
+		"WorkerPrompt":          studio.WorkerPrompt(untrusted.Of(task.TaskText), access),
+		"SubWorkerPrompt":       studio.SubWorkerPrompt(untrusted.Of(payload), access),
+		"TaskEventPrompt":       studio.TaskEventPrompt(task, studio.EventDone, untrusted.Of(payload)),
+		"SubEventPrompt":        studio.SubEventPrompt(2, studio.EventProgress, untrusted.Of(payload)),
 		"AskedPrompt":           studio.AskedPrompt(task),
-		"AnswerPrompt":          studio.AnswerPrompt(task.Options[0].Label),
-		"AnsweredNotice":        studio.AnsweredNotice(task, task.Options[0].Label),
-		"AskPMPrompt":           studio.AskPMPrompt(task, payload),
-		"PMWordsPrompt":         studio.PMWordsPrompt(payload, []studio.Message{owner}),
+		"AnswerPrompt":          studio.AnswerPrompt(untrusted.Of(task.Options[0].Label)),
+		"AnsweredNotice":        studio.AnsweredNotice(task, untrusted.Of(task.Options[0].Label)),
+		"AskPMPrompt":           studio.AskPMPrompt(task, untrusted.Of(payload)),
+		"PMWordsPrompt":         studio.PMWordsPrompt(untrusted.Of(payload), []studio.Message{owner}),
 		"OwnerSpokeNotice":      studio.OwnerSpokeNotice(task, "繼續"),
 		"ReopenedNotice":        studio.ReopenedNotice(task, "再改一下"),
 		"CompletedNotice":       studio.CompletedNotice(task),
@@ -79,9 +80,9 @@ func injectedPrompts(payload string) map[string]string {
 		"DeletedLine":           studio.DeletedLine(task),
 		"ReminderPrompt":        studio.ReminderPrompt(task),
 		"ResumedNotice":         studio.ResumedNotice(task),
-		"AskAgainNote":          studio.AskAgainNote(payload),
-		"ResumedWorkerPrompt":   studio.ResumedWorkerPrompt(task, payload, access),
-		"ReopenedWorkerPrompt":  studio.ReopenedWorkerPrompt(task, payload, access),
+		"AskAgainNote":          studio.AskAgainNote(untrusted.Of(payload)),
+		"ResumedWorkerPrompt":   studio.ResumedWorkerPrompt(task, untrusted.Of(payload), access),
+		"ReopenedWorkerPrompt":  studio.ReopenedWorkerPrompt(task, untrusted.Of(payload), access),
 		"HandoverPrompt":        studio.HandoverPrompt(coordinator, []studio.Message{owner}),
 		"NoticePrompt report":   studio.NoticePrompt(event(studio.EventReport, &report, nil)),
 		"NoticePrompt failed":   studio.NoticePrompt(event(studio.EventFailed, nil, nil)),
@@ -118,8 +119,8 @@ func Test_StudioPrompts_KeepForgedMarkersOut(t *testing.T) {
 //	  Then 沒有可被當真的偽造標記
 func Test_StudioPrompts_KeepShortForgedMarkersOut(t *testing.T) {
 	task := injectedTask(untrustedtest.ShortPayload)
-	assertPrompt(t, "AnswerPrompt", studio.AnswerPrompt(task.Options[0].Label))
-	assertPrompt(t, "AnsweredNotice", studio.AnsweredNotice(task, task.Options[0].Label))
+	assertPrompt(t, "AnswerPrompt", studio.AnswerPrompt(untrusted.Of(task.Options[0].Label)))
+	assertPrompt(t, "AnsweredNotice", studio.AnsweredNotice(task, untrusted.Of(task.Options[0].Label)))
 	assertPrompt(t, "AskedPrompt", studio.AskedPrompt(task))
 }
 
@@ -164,6 +165,50 @@ func Test_StudioPrompts_EveryBuilderIsChecked(t *testing.T) {
 			}
 			if name := function.Name.Name; !covered[name] && fixedText[name] == "" {
 				t.Errorf("%s (%s) is neither in injectedPrompts nor in fixedText", name, file)
+			}
+		}
+	}
+}
+
+// stringArguments are the builders that take a string or []string argument, with what those arguments hold; text an
+// agent, a worker, the PM or the coordinator writes comes as an untrusted.Text or inside a Task, Message or Notice.
+var stringArguments = map[string]string{
+	"PMOpeningPrompt":     "工作室名稱（擁有者設定）、工作室資料夾裡的流程 skill 名稱、筆記檔路徑",
+	"OwnerToWorkerPrompt": "擁有者在任務頁自己寫的話",
+	"OwnerSpokeNotice":    "擁有者在任務頁自己寫的話",
+	"ReopenedNotice":      "擁有者在任務頁自己寫的話",
+	"NotesPrompt":         "筆記檔的路徑",
+}
+
+// Feature: 工作室 prompt 擋得住偽造的標記
+//
+//	Scenario: 組工作室 prompt 的函式收 string 參數時，要標明那是誰寫的
+//	  Given prompts.go、handover.go、resume.go、access.go 裡每一個回傳 string 的公開函式
+//	  When 看它的參數型別
+//	  Then 有 string 或 []string 參數的函式都在 stringArguments 裡
+func Test_StudioPrompts_StringArgumentsAreNamed(t *testing.T) {
+	fileSet := token.NewFileSet()
+	for _, file := range []string{"prompts.go", "handover.go", "resume.go", "access.go"} {
+		parsed, err := parser.ParseFile(fileSet, file, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, declaration := range parsed.Decls {
+			function, ok := declaration.(*ast.FuncDecl)
+			if !ok || function.Recv != nil || !function.Name.IsExported() || function.Type.Results == nil || len(function.Type.Results.List) != 1 {
+				continue
+			}
+			if result, ok := function.Type.Results.List[0].Type.(*ast.Ident); !ok || result.Name != "string" {
+				continue
+			}
+			for _, parameter := range function.Type.Params.List {
+				kind := parameter.Type
+				if list, isList := kind.(*ast.ArrayType); isList {
+					kind = list.Elt
+				}
+				if name, isName := kind.(*ast.Ident); isName && name.Name == "string" && stringArguments[function.Name.Name] == "" {
+					t.Errorf("%s (%s) takes a string argument and is not in stringArguments", function.Name.Name, file)
+				}
 			}
 		}
 	}

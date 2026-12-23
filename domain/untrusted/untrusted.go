@@ -67,3 +67,31 @@ func Instructions(text string) string {
 	}
 	return strings.Join(lines, "\n")
 }
+
+// Text is text written by someone else on its way into a prompt. Its field is unexported, so a builder that takes a
+// Text cannot concatenate it: the text leaves only through Block, LinesBlock, Sanitized and Instructions.
+type Text struct{ text string }
+
+// Of is text written by someone else.
+func Of(text string) Text { return Text{text: text} }
+
+// Concat is the texts one after another.
+func Concat(texts ...Text) Text {
+	parts := make([]string, 0, len(texts))
+	for _, text := range texts {
+		parts = append(parts, text.text)
+	}
+	return Text{text: strings.Join(parts, "")}
+}
+
+// Block is untrusted.Block of the text.
+func (text Text) Block(tag string) string { return Block(tag, text.text) }
+
+// LinesBlock is untrusted.LinesBlock of the text.
+func (text Text) LinesBlock(tag string) string { return LinesBlock(tag, text.text) }
+
+// Sanitized is untrusted.Sanitize of the text.
+func (text Text) Sanitized() string { return Sanitize(text.text) }
+
+// Instructions is untrusted.Instructions of the text.
+func (text Text) Instructions() string { return Instructions(text.text) }

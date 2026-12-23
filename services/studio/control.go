@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"telebrain/domain/studio"
+	"telebrain/domain/untrusted"
 )
 
 // Answer answers the open question of a task with option choice, counted from 0: the worker gets the label as its next
@@ -30,11 +31,11 @@ func (manager *Manager) Answer(ctx context.Context, taskID int64, choice int) (s
 	var answered studio.Task
 	switch worker := manager.workerOf(taskID); {
 	case worker != nil:
-		answered, err = manager.answerThenPush(worker, studio.AnswerPrompt(label), func() (studio.Task, error) {
+		answered, err = manager.answerThenPush(worker, studio.AnswerPrompt(untrusted.Of(label)), func() (studio.Task, error) {
 			return manager.deps.Repo.Answer(ctx, taskID, &choice, summary, manager.now())
 		})
 	default:
-		answered, err = manager.answerResumed(ctx, task, &choice, summary, studio.AnswerPrompt(label))
+		answered, err = manager.answerResumed(ctx, task, &choice, summary, studio.AnswerPrompt(untrusted.Of(label)))
 	}
 	if err != nil {
 		return studio.Task{}, err
@@ -44,7 +45,7 @@ func (manager *Manager) Answer(ctx context.Context, taskID int64, choice int) (s
 	}); err != nil {
 		slog.WarnContext(ctx, "could not add the answer to the studio conversation", "task", taskID, "error", err)
 	}
-	manager.enqueue(task.StudioID, item{text: studio.AnsweredNotice(answered, label)})
+	manager.enqueue(task.StudioID, item{text: studio.AnsweredNotice(answered, untrusted.Of(label))})
 	return answered, nil
 }
 

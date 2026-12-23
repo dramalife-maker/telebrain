@@ -6,6 +6,7 @@ import (
 
 	"telebrain/domain/project"
 	"telebrain/domain/studio"
+	"telebrain/domain/untrusted"
 )
 
 // Feature: 工作室的資料夾與專案
@@ -52,8 +53,8 @@ func Test_Access_IsInEveryOpeningPrompt(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			prompts := map[string]string{
 				"pm":         studio.PMOpeningPrompt("整理", nil, "notes.md", nil, testCase.access),
-				"worker":     studio.WorkerPrompt("列出 TODO", testCase.access),
-				"sub-worker": studio.SubWorkerPrompt("列出 TODO", testCase.access),
+				"worker":     studio.WorkerPrompt(untrusted.Of("列出 TODO"), testCase.access),
+				"sub-worker": studio.SubWorkerPrompt(untrusted.Of("列出 TODO"), testCase.access),
 			}
 			for kind, prompt := range prompts {
 				for _, want := range testCase.want {
