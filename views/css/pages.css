@@ -3450,7 +3450,8 @@
   .provider-item { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-input); }
   .provider-item-title { margin: 0 0 4px; font-size: var(--font-body); }
   .provider-item .row { align-items: flex-start; }
-  .provider-args, .provider-env-box, .provider-env { display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 0; }
+  .provider-args, .provider-env-box, .provider-env, .provider-account { display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 0; }
+  .provider-account .setup-brain-status { flex: 1 1 200px; min-width: 0; }
   .provider-env-box > button { align-self: flex-start; }
   .provider-env:empty { display: none; }
   .row label.provider-default-args { width: auto; display: flex; align-items: center; gap: 6px; }

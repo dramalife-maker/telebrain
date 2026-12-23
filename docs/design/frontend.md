@@ -201,7 +201,7 @@ views/
     │   ├── brain-guides.js # 各 AI Provider 的安裝與登入教學（install／login 步驟、可複製指令、官方連結）
     │   ├── brain-setup.js # 精靈的「選擇 AI Provider」步驟（startBrainSetup）與共用的教學節點（brainGuideNodes）、握手（handshakeResult）
     │   ├── miniapp.js  # 手機 Mini App 區：監聽狀態（`GET /api/status` 的 `miniapp`，由 status.js 呼叫 renderMiniAppStatus）與隨連接埠、對外網址更新的 Cloudflare Tunnel 步驟（用 brain-setup.js 的 brainStepList）
-    │   ├── providers.js # AI Provider 區所選分頁：安裝狀態、重新檢查、教學、限制、各 Provider 的指令／參數／環境變數編輯與建立 Agent（collectProviders, defaultProviderId, validateProviderInputs, markProvidersSaved）；agent 列的 Provider 選項由它提供
+    │   ├── providers.js # AI Provider 區所選分頁：安裝狀態、重新檢查、教學、限制、各 Provider 的指令／參數／環境變數編輯與建立 Agent；claude-code 的帳號資料夾、登入指令與登入狀態（loadClaudeAccounts），改資料夾存檔前的確認（confirmAccountFolderChange）（collectProviders, defaultProviderId, validateProviderInputs, markProvidersSaved）；agent 列的 Provider 選項由它提供
     │   ├── setup.js    # 首次設定精靈：步驟列與一次一步、token 格式檢查、對話偵測（POST /settings/api/setup/detect）、續填 cookie、啟動前摘要、儲存並啟動（submitFirstStart，POST /settings/api/setup/start）、啟動步驟（轉到執行中控制台並等啟動完成）與完成畫面（refreshSetupSteps, enterSetupMode, showSetupStarting, awaitStartup, showCompletionView）
     │   ├── port-conflict.js # 設定模式因 port 被占用時的頁面與「改用空的 port」（POST /settings/api/setup/use-free-port）
     │   ├── inbox-setup.js # 收件匣連接元件（#inbox-connect）：申請教學、登入使用者帳號、勾選監聽聊天、主動建議；兩種外殼——精靈第 5 步內嵌（openInboxSetup, leaveInboxSetup）與設定頁置中對話框（openInboxConnect 的 connect／relogin 模式，已存 API 金鑰時跳過金鑰步驟）

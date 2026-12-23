@@ -2,7 +2,10 @@ package settings
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -136,7 +139,7 @@ func Test_Config_UnmarshalJSON_Providers_Table(t *testing.T) {
 		{name: "missing id", provider: `{"kind":"codex","name":"Codex"}`, want: "missing field `id`"},
 		{name: "missing kind", provider: `{"id":3,"name":"Codex"}`, want: "missing field `kind`"},
 		{name: "missing name", provider: `{"id":3,"kind":"codex"}`, want: "missing field `name`"},
-		{name: "unknown field", provider: `{"id":3,"kind":"codex","name":"Codex","enabled":true}`, want: "unknown field `enabled`, expected one of `id`, `kind`, `name`, `command`, `args`, `env`"},
+		{name: "unknown field", provider: `{"id":3,"kind":"codex","name":"Codex","enabled":true}`, want: "unknown field `enabled`, expected one of `id`, `kind`, `name`, `command`, `args`, `env`, `config_dir`"},
 		{name: "unknown kind", provider: `{"id":3,"kind":"nope","name":"N"}`, want: "unknown variant `nope`, expected one of `claude-code`, `cursor`, `agy`, `codex`"},
 	}
 	for _, testCase := range tests {
@@ -267,5 +270,106 @@ func Test_Config_ProviderEnvironmentSecrets(t *testing.T) {
 	want := EnvVars{"ANTHROPIC_API_KEY": "sk-original", "CLAUDE_CONFIG_DIR": `D:\claude-home`, "ADDED": SecretMask}
 	if !reflect.DeepEqual(next.Providers[3].Env, want) || next.Providers[0].Env["CODEX_HOME"] != `D:\codex` {
 		t.Fatalf("restored %v %v", next.Providers[3].Env, next.Providers[0].Env)
+	}
+}
+
+// Feature: Claude Provider 的帳號資料夾
+//
+//	Scenario: 有帳號資料夾的 claude-code Provider 啟動時多一個 CLAUDE_CONFIG_DIR（排在環境變數之後、展開後的絕對路徑）；空白的照舊；~ 展開成家目錄
+//	  Given 帶資料夾、帶 ~ 資料夾、空白資料夾（還有環境變數）的 claude-code Provider
+//	  When 取得啟動方式
+//	  Then 帶資料夾的環境變數最後一項是 CLAUDE_CONFIG_DIR=<展開後的路徑>，ConfigDir 同；空白的沒有，也沒有 ConfigDir
+//
+// spectra-scenario: settings-sqlite-store / Work account launches with its folder
+// spectra-scenario: settings-sqlite-store / Empty folder keeps the default login
+func Test_ProviderConfig_Launch_ConfigDir(t *testing.T) {
+	folder := filepath.Join(t.TempDir(), "claude-work")
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip("no home folder")
+	}
+
+	work := ProviderConfig{Kind: ProfileClaudeCode, Name: "Claude（工作）", ConfigDir: "  " + folder + string(filepath.Separator) + " ", Env: EnvVars{"ANTHROPIC_API_KEY": "k", "ZZZ": "z"}}.Launch()
+	tilde := ProviderConfig{Kind: ProfileClaudeCode, ConfigDir: "~/.claude-work"}.Launch()
+	empty := ProviderConfig{Kind: ProfileClaudeCode, Name: "Claude Code", ConfigDir: "  ", Env: EnvVars{"A": "1"}}.Launch()
+	other := ProviderConfig{Kind: ProfileCodex, ConfigDir: folder}.Launch()
+
+	if want := []string{"ANTHROPIC_API_KEY=k", "ZZZ=z", "CLAUDE_CONFIG_DIR=" + folder}; !reflect.DeepEqual(work.Env, want) || work.ConfigDir != folder || work.Name != "Claude（工作）" {
+		t.Errorf("work launch = %+v", work)
+	}
+	if want := filepath.Join(home, ".claude-work"); tilde.ConfigDir != want || !reflect.DeepEqual(tilde.Env, []string{"CLAUDE_CONFIG_DIR=" + want}) {
+		t.Errorf("tilde launch = %+v", tilde)
+	}
+	if !reflect.DeepEqual(empty.Env, []string{"A=1"}) || empty.ConfigDir != "" {
+		t.Errorf("empty launch = %+v", empty)
+	}
+	if other.Env != nil || other.ConfigDir != "" {
+		t.Errorf("a provider of another kind got a folder: %+v", other)
+	}
+}
+
+// Feature: Claude Provider 的帳號資料夾
+//
+//	Scenario: 存檔前檢查帳號資料夾：只有 claude-code、必須是絕對路徑、兩個 Provider 不能同一個（展開與清理後比，Windows 不分大小寫）、環境變數不能設 CLAUDE_CONFIG_DIR（不分大小寫）
+//	  Given 一份合法設定逐項改壞
+//	  When 呼叫 ValidateForSave
+//	  Then 合法的沒有錯；壞的回報 providers 的錯誤，點名 Provider，訊息不含環境變數的值
+//
+// spectra-scenario: settings-sqlite-store / Folder in the environment variables is refused
+// spectra-scenario: settings-sqlite-store / Relative folder is refused
+func Test_Config_ValidateForSave_ConfigDir_Table(t *testing.T) {
+	const secretValue = "sk-very-secret-value"
+	folder := filepath.Join(t.TempDir(), "claude-work")
+	tests := []struct {
+		name     string
+		mutate   func(config *Config)
+		wantText string
+	}{
+		{name: "an absolute folder", mutate: func(config *Config) { config.Providers[0].ConfigDir = folder }},
+		{name: "a home folder", mutate: func(config *Config) { config.Providers[0].ConfigDir = "~/.claude-work" }},
+		{name: "two different folders", mutate: func(config *Config) {
+			config.Providers = append(config.Providers, ProviderConfig{ID: 6, Kind: ProfileClaudeCode, Name: "Claude（個人）", ConfigDir: folder + "-2"})
+			config.Providers[0].ConfigDir = folder
+		}},
+		{name: "relative folder", mutate: func(config *Config) { config.Providers[0].ConfigDir = "claude-work" }, wantText: "絕對路徑"},
+		{name: "folder of a codex provider", mutate: func(config *Config) { config.Providers[3].ConfigDir = folder }, wantText: "只有 claude-code"},
+		{name: "same folder twice", mutate: func(config *Config) {
+			config.Providers = append(config.Providers, ProviderConfig{ID: 6, Kind: ProfileClaudeCode, Name: "Claude（個人）", ConfigDir: folder + string(filepath.Separator)})
+			config.Providers[0].ConfigDir = folder
+		}, wantText: "帳號資料夾重複"},
+		{name: "folder in the variables", mutate: func(config *Config) {
+			config.Providers[0].Env = EnvVars{"claude_config_dir": secretValue}
+		}, wantText: "不能設 CLAUDE_CONFIG_DIR"},
+	}
+	if runtime.GOOS == "windows" {
+		tests = append(tests, struct {
+			name     string
+			mutate   func(config *Config)
+			wantText string
+		}{name: "same folder in another case", mutate: func(config *Config) {
+			config.Providers = append(config.Providers, ProviderConfig{ID: 6, Kind: ProfileClaudeCode, Name: "Claude（個人）", ConfigDir: strings.ToUpper(folder)})
+			config.Providers[0].ConfigDir = strings.ToLower(folder)
+		}, wantText: "帳號資料夾重複"})
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			config := buildValidConfig()
+			testCase.mutate(&config)
+
+			errors := config.ValidateForSave(SaveOptions{IsPortAvailable: func(uint16) bool { return true }})
+
+			if testCase.wantText == "" {
+				if len(errors) != 0 {
+					t.Fatalf("errors = %v", errors)
+				}
+				return
+			}
+			if len(errors) != 1 || errors[0].Field != "providers" || !strings.Contains(errors[0].Message, testCase.wantText) || strings.Contains(errors[0].Message, secretValue) {
+				t.Fatalf("errors = %+v", errors)
+			}
+			if !strings.Contains(errors[0].Message, "Claude") && !strings.Contains(errors[0].Message, "Codex") {
+				t.Errorf("the message does not name the provider: %q", errors[0].Message)
+			}
+		})
 	}
 }

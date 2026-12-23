@@ -313,3 +313,34 @@ func Test_Backend_Open_KeepsModelAndEffortOutOfTheArguments(t *testing.T) {
 		})
 	}
 }
+
+// Feature: ACP agent session
+//
+//	Scenario: 沒有登入的 Claude Provider 不啟動（claude-account-dir: A Claude Provider without a login does not start）
+//	  Given 啟動前檢查回傳錯誤的 backend
+//	  When 開啟 session
+//	  Then 回傳該錯誤，沒有任何 agent 行程啟動；檢查通過時照常開啟
+func Test_Backend_Open_StartCheck(t *testing.T) {
+	t.Run("failing check starts no process", func(t *testing.T) {
+		t.Setenv(fakeAgentEnv, modeNormal)
+		capturePath := filepath.Join(t.TempDir(), "capture.log")
+		t.Setenv(fakeCaptureEnv, capturePath)
+		backend := acp.NewBackend(os.Args[0], nil, acp.ClaudeCodeProfile{}, acp.WithStartCheck(func() error { return errors.New("還沒登入") }))
+
+		_, err := backend.Open(t.Context(), openOptions(&eventRecorder{}, &fixedGate{}))
+		if err == nil || !strings.Contains(err.Error(), "還沒登入") {
+			t.Fatalf("Open error = %v", err)
+		}
+		if _, statErr := os.Stat(capturePath); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("a process started: %v", statErr)
+		}
+	})
+	t.Run("passing check opens the session", func(t *testing.T) {
+		backend, _ := newBackend(t, modeNormal, acp.WithStartCheck(func() error { return nil }))
+		session, err := backend.Open(t.Context(), openOptions(&eventRecorder{}, &fixedGate{}))
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		t.Cleanup(func() { _ = session.Close(context.Background()) })
+	})
+}

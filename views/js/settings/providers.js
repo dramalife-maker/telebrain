@@ -3,8 +3,8 @@
 // 啟動設定的欄位就是表單狀態：每個 Provider 一個 .provider-item，collectProviders 從畫面組回設定的 providers。
 
 // agents：偵測回應，null 為還沒取得；checks：各 profile 最近一次檢查的結果（state 為 running、passed、failed 或
-// missing）；request 讓過期的偵測回應作廢。
-const providerState = { selected: 'claude-code', agents: null, error: '', checks: {}, request: 0 };
+// missing）；request 讓過期的偵測回應作廢。accounts：claude-code Provider 的帳號狀態（以 provider_id 為鍵），null 為還沒取得，accountsRequest 讓過期的回應作廢。
+const providerState = { selected: 'claude-code', agents: null, error: '', checks: {}, request: 0, accounts: null, accountsRequest: 0 };
 
 function providerInfo(profile) {
   return providerState.agents?.find(agent => agent.profile === profile) || null;
@@ -75,7 +75,7 @@ function providerItem(provider) {
   item.dataset.kind = provider.kind;
   item.dataset.name = provider.name;
   // stored 是載入或上次儲存的值；沒改過的欄位原樣送回
-  item.stored = { command: provider.command || '', args: provider.args ?? null };
+  item.stored = { command: provider.command || '', args: provider.args ?? null, configDir: provider.config_dir || '' };
 
   const command = providerInput('command', 'text', provider.name + ' 的指令', item.stored.command);
   command.dataset.p = 'command';
@@ -121,12 +121,124 @@ function providerItem(provider) {
   const actions = makeEl('div', 'provider-row');
   actions.append(create, makeEl('span', 'setup-hint', '到 Agent 區新增一筆使用這個 Provider 的 Agent，' + assistantName + '不變。'));
 
-  item.append(makeEl('h3', 'provider-item-title', provider.name), providerField('指令', command), providerField('參數', argsBox), providerField('環境變數', envBox), actions);
+  const fields = [makeEl('h3', 'provider-item-title', provider.name), providerField('指令', command), providerField('參數', argsBox), providerField('環境變數', envBox)];
+  if (provider.kind === 'claude-code') fields.push(providerField('帳號資料夾', accountFolderBox(item, provider)));
+  item.append(...fields, actions);
   return item;
 }
 
+// PowerShell 登入指令：帳號資料夾空白時登入這台電腦預設的帳號。
+function claudeLoginCommand(folder) {
+  const dir = folder.trim();
+  if (dir === '') return 'claude';
+  const shown = /^~(?=[\\/]|$)/.test(dir) ? '$HOME' + dir.slice(1) : dir;
+  return '$env:CLAUDE_CONFIG_DIR="' + shown + '"; claude';
+}
+
+// claude-code Provider 的帳號資料夾：輸入框、可複製的登入指令、登入狀態與重新檢查。
+function accountFolderBox(item, provider) {
+  const folder = providerInput('config-dir', 'text', provider.name + ' 的帳號資料夾', item.stored.configDir);
+  folder.dataset.p = 'config-dir';
+  folder.placeholder = '空白＝這台電腦預設的 Claude 登入';
+  const login = makeEl('code');
+  login.dataset.p = 'login-command';
+  const copy = iconButton({ icon: 'copy', label: '複製' });
+  copy.dataset.tipAlign = 'end';
+  copy.dataset.p = 'copy-login';
+  copy.addEventListener('click', () => copyBrainCommand(claudeLoginCommand(folder.value), copy));
+  const line = makeEl('div', 'setup-brain-command');
+  line.append(login, copy);
+  const showLogin = () => {
+    const text = claudeLoginCommand(folder.value);
+    if (login.textContent !== text) login.textContent = text;
+  };
+  folder.addEventListener('input', showLogin);
+  showLogin();
+
+  const state = makeEl('p', 'setup-brain-status');
+  state.dataset.p = 'account-state';
+  state.setAttribute('role', 'status');
+  state.setAttribute('aria-live', 'polite');
+  const recheck = iconButton({ icon: 'refresh', label: '重新檢查' });
+  recheck.classList.add('boxed');
+  recheck.dataset.tipAlign = 'end';
+  recheck.dataset.p = 'recheck-account';
+  recheck.addEventListener('click', loadClaudeAccounts);
+  const stateRow = makeEl('div', 'provider-row');
+  stateRow.append(state, recheck);
+
+  const box = makeEl('div', 'provider-account');
+  box.append(folder, makeEl('p', 'setup-hint', '用這個資料夾登入 Claude Code 的指令（在終端機貼上）：'), line, stateRow);
+  return box;
+}
+
+// 帳號狀態的一行字；account 是 null 時為讀不到。
+function claudeAccountText(account) {
+  if (!account) return { state: 'failed', text: '讀不到帳號狀態，請再按「重新檢查」。' };
+  switch (account.state) {
+    case 'signed_in': return { state: 'passed', text: '已登入 ' + account.email + (account.plan ? '（' + account.plan + '）' : '') };
+    case 'signed_in_no_email': return { state: 'passed', text: '已登入（看不到 email）' };
+    case 'api_key': return { state: 'passed', text: '使用 API key' };
+    default: return { state: 'failed', text: '還沒登入' };
+  }
+}
+
+function renderClaudeAccounts() {
+  for (const item of providerItems()) {
+    const state = item.querySelector('[data-p=account-state]');
+    if (!state) continue;
+    if (providerState.accounts === null) {
+      state.dataset.state = '';
+      state.textContent = '檢查中…';
+      continue;
+    }
+    const shown = claudeAccountText(providerState.accounts[item.dataset.providerId] || null);
+    state.dataset.state = shown.state;
+    state.textContent = shown.text;
+  }
+}
+
+// 讀每個 claude-code Provider 已儲存的帳號資料夾裡的登入狀態；伺服器只回狀態、email 與方案。
+async function loadClaudeAccounts() {
+  const request = ++providerState.accountsRequest;
+  providerState.accounts = null;
+  renderClaudeAccounts();
+  let accounts = {};
+  try {
+    const res = await fetch('/settings/api/setup/claude-accounts');
+    const json = await res.json().catch(() => ({}));
+    if (res.ok && json.ok) accounts = Object.fromEntries((json.accounts || []).map(account => [String(account.provider_id), account]));
+  } catch (_) {}
+  if (request !== providerState.accountsRequest) return;
+  providerState.accounts = accounts;
+  renderClaudeAccounts();
+}
+
+// 存檔會改掉帳號資料夾的 Provider；沒改就是空陣列。
+function changedAccountFolders() {
+  return providerItems().filter(item => {
+    const input = item.querySelector('[data-p=config-dir]');
+    return input && input.value.trim() !== item.stored.configDir;
+  });
+}
+
+// 改帳號資料夾前先問；回 false 代表使用者不改，呼叫端不存檔。
+async function confirmAccountFolderChange() {
+  if (changedAccountFolders().length === 0) return true;
+  // 讓確認框的上一個按鈕處理完（它會在回呼後關閉對話框），再開這一個
+  await Promise.resolve();
+  return new Promise(resolve => openConfirmDialog({
+    title: '改帳號資料夾？',
+    body: '改了帳號資料夾，用這個 Provider 的對話都會重新開始。要繼續嗎？',
+    confirmLabel: '繼續',
+    cancelLabel: '先不要',
+    onConfirm: () => resolve(true),
+    onCancel: () => resolve(false),
+  }));
+}
 function renderProviderLaunch(providers) {
   el('provider-launch').replaceChildren(...providers.map(providerItem));
+  if (providerState.accounts !== null) renderClaudeAccounts();
   renderProviderPanel();
 }
 
@@ -152,6 +264,7 @@ function collectProviders() {
     command: item.querySelector('[data-p=command]').value.trim(),
     args: collectProviderArgs(item),
     env: Object.fromEntries(providerEnvEntries(item).map(entry => [entry.name, entry.value])),
+    config_dir: item.querySelector('[data-p=config-dir]')?.value.trim() ?? '',
   }));
 }
 
@@ -182,9 +295,10 @@ function markProvidersSaved(submitted) {
   for (const item of providerItems()) {
     const saved = submitted.providers.find(provider => provider.id === Number(item.dataset.providerId));
     if (!saved) continue;
-    item.stored = { command: saved.command, args: saved.args };
+    item.stored = { command: saved.command, args: saved.args, configDir: saved.config_dir };
     for (const entry of providerEnvEntries(item)) entry.row.querySelector('[data-e=value]').value = PROVIDER_SECRET_MASK;
   }
+  loadClaudeAccounts();
 }
 
 function renderProviderPanel() {
@@ -268,6 +382,7 @@ function showProviderTab(profile) {
 function openProviderSection() {
   renderProviderPanel();
   detectProviders();
+  loadClaudeAccounts();
 }
 
 // unusedAgentName 是 base，已被使用時依序為 base-2、base-3…。

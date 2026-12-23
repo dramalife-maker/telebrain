@@ -341,6 +341,7 @@ func (console *Console) Register(app *fiber.App) {
 		settings.Put("/agents/:id/skills/:root/:folder", handler.BodyHandler(console.extras.Agents.SaveSkill, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 		settings.Delete("/agents/:id/skills/:root/:folder", handler.ResponseHandler(console.extras.Agents.DeleteSkill))
 		settings.Get("/setup/agents", handler.ResponseHandler(console.extras.Setup.List))
+		settings.Get("/setup/claude-accounts", handler.ResponseHandler(console.extras.Setup.ClaudeAccounts))
 		settings.Post("/setup/agents/check", handler.BodyHandler(console.extras.Setup.Check, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 		settings.Post("/setup/start", handler.BodyHandler(console.settings.Start, handler.WithUnmarshalMessage("設定內容無法解析")))
 		settings.Post("/setup/detect", handler.BodyHandler(console.extras.Setup.Detect, handler.WithUnmarshalMessage(requestUnparsableMessage)))

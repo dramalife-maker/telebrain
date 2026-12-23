@@ -30,6 +30,8 @@ type SaveConfig struct {
 	runtime    Runtime
 	// onFirstSave, when set, runs after a first-start save is stored.
 	onFirstSave func()
+	// onFolderChanged, when set, runs after a save that changed the account folder of providers, with their ids.
+	onFolderChanged func(ctx context.Context, providerIDs map[int64]bool)
 }
 
 // NewSaveConfig creates the command.
@@ -40,6 +42,12 @@ func NewSaveConfig(repository settingsdomain.Repository, runtime Runtime) *SaveC
 // OnFirstSave sets what runs after a first-start save is stored and returns the command.
 func (command *SaveConfig) OnFirstSave(hook func()) *SaveConfig {
 	command.onFirstSave = hook
+	return command
+}
+
+// OnAccountFolderChanged sets what runs after a save changed the account folder of providers and returns the command.
+func (command *SaveConfig) OnAccountFolderChanged(hook func(ctx context.Context, providerIDs map[int64]bool)) *SaveConfig {
+	command.onFolderChanged = hook
 	return command
 }
 
@@ -173,6 +181,9 @@ func (command *SaveConfig) commit(ctx context.Context, pending pendingSave) erro
 	}
 	if pending.isFirst && command.onFirstSave != nil {
 		command.onFirstSave()
+	}
+	if changed := settingsdomain.ChangedConfigDirs(pending.stored.Providers, pending.config.Providers); len(changed) > 0 && !pending.isFirst && command.onFolderChanged != nil {
+		command.onFolderChanged(ctx, changed)
 	}
 	return nil
 }

@@ -40,7 +40,7 @@ func Test_Controller_Providers_AreMaskedAndKept(t *testing.T) {
 	if putStatus != http.StatusOK || getStatus != http.StatusOK || backStatus != http.StatusOK {
 		t.Fatalf("statuses %d %d %d", putStatus, getStatus, backStatus)
 	}
-	wantProviders := `[{"id":1,"kind":"claude-code","name":"Claude Code","command":"","args":null,"env":{"ANTHROPIC_API_KEY":"__KEEP__"}}]`
+	wantProviders := `[{"id":1,"kind":"claude-code","name":"Claude Code","command":"","args":null,"env":{"ANTHROPIC_API_KEY":"__KEEP__"},"config_dir":""}]`
 	wantAgents := `{"claude-code":{"provider_id":1,"model":null,"effort":null,"good_at":"","enabled":true}}`
 	if string(config["providers"]) != wantProviders || string(config["agents"]) != wantAgents {
 		t.Fatalf("providers %s agents %s", config["providers"], config["agents"])

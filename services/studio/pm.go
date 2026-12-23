@@ -525,6 +525,29 @@ func (manager *Manager) RestartPM(ctx context.Context, studioID int64) (bool, er
 	return stopped, nil
 }
 
+// RestartPMsOfProviders stops the PM of each studio that runs on one of the AI Providers, as RestartPM does; the workers
+// keep running and the next need opens a new PM from the notes. It returns the ids of the studios whose PM was stopped.
+func (manager *Manager) RestartPMsOfProviders(ctx context.Context, providerIDs map[int64]bool) ([]int64, error) {
+	studios, err := manager.deps.Repo.Studios(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var restarted []int64
+	for _, config := range studios {
+		if config.ProviderID == nil || !providerIDs[*config.ProviderID] {
+			continue
+		}
+		stopped, err := manager.RestartPM(ctx, config.ID)
+		if err != nil {
+			return restarted, err
+		}
+		if stopped {
+			restarted = append(restarted, config.ID)
+		}
+	}
+	return restarted, nil
+}
+
 // ownTask is a task of the studio of a session; the refusal is the text the agent reads.
 func (manager *Manager) ownTask(ctx context.Context, session *live, taskID int64) (studio.Task, string) {
 	task, err := manager.deps.Repo.Task(ctx, taskID)
