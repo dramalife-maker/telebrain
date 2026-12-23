@@ -14,6 +14,6 @@
 - [x] 3.1 `POST /api/studio-tasks/{id}/complete`；任務 JSON 的 `status` 用 `review`、加 `completed_at`。驗證：controller 與 routes 測試。
 - [x] 3.2 控制台：`可以標完成` 狀態名稱與圖示、放進 `需要你`、任務頁 `標為完成` 按鈕、輸入框提示。驗證：`scripts/test-views.cjs` 的 studios 案例。
 - [x] 3.3 `docs/subsystems/studios.md`、`CHANGELOG.md`。
-- [ ] 3.4 在有 Chromium 的機器跑 `TZ=Asia/Taipei UI_TEST_FILTER=studios node scripts/test-views.cjs`。
-- [ ] 3.5 dev:dba 看 migration 1798600000。
+- [x] 3.4 在有 Chromium 的機器跑 `TZ=Asia/Taipei UI_TEST_FILTER=studios node scripts/test-views.cjs`。
+- [x] 3.5 dev:dba 看 migration 1798600000。
 - [ ] 3.6 擁有者在自己的工作室實際試：標完成、接著做。
