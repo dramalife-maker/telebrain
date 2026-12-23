@@ -115,8 +115,10 @@ func AskedPrompt(task Task) string {
 		"請用 studio_say 帶這件任務的 task_ids 跟擁有者說明。\n%s", TaskLine(task), untrusted.LinesBlock(eventBlock, strings.Join(lines, "\n")))
 }
 
-// AnswerPrompt gives a worker the option the owner chose.
-func AnswerPrompt(label string) string { return "擁有者選了「" + label + "」" }
+// AnswerPrompt gives a worker the option the owner chose; the label, which the worker wrote, is sanitized.
+func AnswerPrompt(label string) string {
+	return "擁有者選了「" + untrusted.Sanitize(label) + "」"
+}
 
 // AnsweredNotice tells the PM the owner answered a task's question; the label came from the worker.
 func AnsweredNotice(task Task, label string) string {

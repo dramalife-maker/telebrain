@@ -27,7 +27,6 @@ func injectedTask(payload string) studio.Task {
 // leaking are the prompts that still show a forged marker.
 var leaking = map[string]bool{
 	"WorkerPrompt": true, "SubWorkerPrompt": true, "ResumedWorkerPrompt": true, "ReopenedWorkerPrompt": true, "PMWordsPrompt": true,
-	"AnswerPrompt": true,
 }
 
 // toWorker are the prompts that give a worker what the PM or a worker wrote as its instructions, outside any block.
