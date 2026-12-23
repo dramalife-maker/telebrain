@@ -669,12 +669,12 @@ func Test_Tasks_PMWordsDoNotAnswerTheOwnersQuestion(t *testing.T) {
 
 // Feature: 回報
 //
-//	Scenario: worker 還在跑時 PM 交回報被拒；worker 結束後 PM 收到 done 事件、交回報，任務 done、通知協調者；再交一次被拒
+//	Scenario: worker 還在跑時 PM 交回報被拒；worker 結束後 PM 收到 done 事件、交回報，任務等擁有者標完成、通知協調者；再交一次被拒
 //	  Given 一件任務，worker 第一個回合等著
 //	  When PM 先交回報，worker 推 done 後結束，PM 在 done 事件的回合交回報，再交一次
 //	  Then 第一次「還沒結束」；任務 done、有結果事件、協調者被叫；第二次「已經交過」
 //
-// spectra-scenario: studios / Report finishes a task
+// spectra-scenario: studios / Report hands the task to the owner
 // spectra-scenario: studios / Report while the worker runs is refused
 func Test_Tasks_ReportFinishesATask(t *testing.T) {
 	h := newHarness(t)
@@ -711,7 +711,7 @@ func Test_Tasks_ReportFinishesATask(t *testing.T) {
 	if !strings.Contains(got.all()[0], "還沒結束") || !strings.Contains(got.all()[1], "回報已收到") || !strings.Contains(got.all()[2], "已經交過") {
 		t.Fatalf("answers %q", got.all())
 	}
-	if task.Status != studiodomain.TaskDone || task.ResultEventID == nil {
+	if !task.Reviewing() || task.ResultEventID == nil {
 		t.Fatalf("task %+v", task)
 	}
 	h.waitFor("the coordinator to be told", func() bool { return h.notifier.calls.Load() > 1 })

@@ -64,6 +64,20 @@ func (repo *PublishingRepository) ResumeTask(ctx context.Context, taskID int64, 
 	return task, err
 }
 
+// CompleteTask implements studio.Repository.
+func (repo *PublishingRepository) CompleteTask(ctx context.Context, taskID int64, now time.Time) (studio.Task, bool, error) {
+	task, changed, err := repo.Repository.CompleteTask(ctx, taskID, now)
+	repo.after(err, changed)
+	return task, changed, err
+}
+
+// ReopenTask implements studio.Repository.
+func (repo *PublishingRepository) ReopenTask(ctx context.Context, taskID int64, summary string, now time.Time) (studio.Task, error) {
+	task, err := repo.Repository.ReopenTask(ctx, taskID, summary, now)
+	repo.after(err, true)
+	return task, err
+}
+
 // MarkRead implements studio.Repository.
 func (repo *PublishingRepository) MarkRead(ctx context.Context, taskID int64, now time.Time) (bool, error) {
 	changed, err := repo.Repository.MarkRead(ctx, taskID, now)

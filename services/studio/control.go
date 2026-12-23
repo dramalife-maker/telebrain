@@ -49,7 +49,8 @@ func (manager *Manager) Answer(ctx context.Context, taskID int64, choice int) (s
 }
 
 // OwnerToTask sends what the owner said on the task page to the task's worker as the owner's own words, keeps it in the
-// worker output and tells the PM; to a task that waits for the owner it counts as the answer. The errors are
+// worker output and tells the PM; to a task that waits for the owner it counts as the answer, and a task that waits to
+// be marked complete goes back to the queue with it (reopen). The errors are
 // studio.ErrOwnerToTask, *studio.TaskStatusError for a task that is not running or waiting for the owner, and
 // studio.ErrWorkerEnded.
 func (manager *Manager) OwnerToTask(ctx context.Context, taskID int64, text string) (studio.Task, error) {
@@ -64,6 +65,9 @@ func (manager *Manager) OwnerToTask(ctx context.Context, taskID int64, text stri
 	if err != nil {
 		return studio.Task{}, err
 	}
+	if task.Reviewing() {
+		return manager.reopen(ctx, task, message)
+	}
 	updated, worker, err := manager.toWorker(ctx, task, studio.OwnerToWorkerPrompt(message), "擁有者在任務頁回答")
 	if err != nil {
 		return studio.Task{}, err
@@ -76,6 +80,44 @@ func (manager *Manager) OwnerToTask(ctx context.Context, taskID int64, text stri
 	}
 	manager.enqueue(task.StudioID, item{text: studio.OwnerSpokeNotice(updated, message)})
 	return updated, nil
+}
+
+// reopen puts a task that waits for the owner to mark it complete back in the queue because the owner wants more:
+// message is kept in the output of the task's last worker as the owner's, the PM is told, and the task starts when the
+// studio has room and is not paused. *studio.TaskStatusError when the task no longer waits.
+func (manager *Manager) reopen(ctx context.Context, task studio.Task, message string) (studio.Task, error) {
+	reopened, err := manager.deps.Repo.ReopenTask(ctx, task.ID, "擁有者要接著做："+message, manager.now())
+	if err != nil {
+		return studio.Task{}, err
+	}
+	sessions, err := manager.deps.Repo.TaskSessions(ctx, task.ID)
+	if err != nil {
+		slog.WarnContext(ctx, "could not read the workers of a reopened studio task", "task", task.ID, "error", err)
+	} else if last := mainWorker(sessions, 0); last != nil && !last.Running() {
+		if _, err := manager.deps.Repo.AppendLog(manager.store(), studio.LogEntry{SessionID: last.ID, Kind: studio.LogOwner, Body: studio.CutLog(message), CreatedAt: manager.now()}); err != nil {
+			slog.WarnContext(ctx, "could not keep an owner message for a reopened studio task", "task", task.ID, "error", err)
+		}
+	}
+	manager.enqueue(task.StudioID, item{text: studio.ReopenedNotice(reopened, message)})
+	manager.startQueued(task.StudioID)
+	return manager.deps.Repo.Task(ctx, task.ID)
+}
+
+// CompleteTask marks a task that waits for the owner complete, marks its report read and tells the PM without a turn
+// of its own; a task marked already is returned as it is. *studio.TaskStatusError for a task in another status.
+func (manager *Manager) CompleteTask(ctx context.Context, taskID int64) (studio.Task, error) {
+	if _, err := manager.baseContext(); err != nil {
+		return studio.Task{}, err
+	}
+	task, changed, err := manager.deps.Repo.CompleteTask(ctx, taskID, manager.now())
+	if err != nil || !changed {
+		return task, err
+	}
+	if _, err := manager.deps.Repo.MarkRead(manager.store(), taskID, manager.now()); err != nil {
+		slog.WarnContext(ctx, "could not mark the report of a completed studio task read", "task", taskID, "error", err)
+	}
+	manager.enqueue(task.StudioID, item{text: studio.CompletedNotice(task), passive: true})
+	return task, nil
 }
 
 // answerResumed answers a resumed task that waits for the owner and has no worker yet: given, what the worker is to be

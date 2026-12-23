@@ -100,6 +100,11 @@ func (service *Service) ResumeTask(ctx context.Context, taskID int64) (studio.Ta
 	return manager.ResumeTask(ctx, taskID)
 }
 
+// CompleteTask is Manager.CompleteTask of the manager that runs; ErrNotRunning when there is none.
+func (service *Service) CompleteTask(ctx context.Context, taskID int64) (studio.Task, error) {
+	return withManager(service, func(manager *Manager) (studio.Task, error) { return manager.CompleteTask(ctx, taskID) })
+}
+
 // StopTask is Manager.StopTask of the manager that runs; ErrNotRunning when there is none.
 func (service *Service) StopTask(ctx context.Context, taskID int64) (bool, error) {
 	return withManager(service, func(manager *Manager) (bool, error) { return manager.StopTask(ctx, taskID) })

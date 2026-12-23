@@ -80,8 +80,8 @@ func (manager *Manager) StudioList(ctx context.Context) string {
 		if purpose == "" {
 			purpose = "（沒寫用途）"
 		}
-		line := fmt.Sprintf("%s %s｜%s｜進行中 %d、排隊 %d、需要你 %d", studioRef(config.ID), untrusted.Sanitize(config.Name), purpose,
-			count[studio.TaskRunning], count[studio.TaskQueued], count[studio.TaskNeedsYou])
+		line := fmt.Sprintf("%s %s｜%s｜進行中 %d、排隊 %d、需要你 %d、可以標完成 %d", studioRef(config.ID), untrusted.Sanitize(config.Name), purpose,
+			count[studio.TaskRunning], count[studio.TaskQueued], count[studio.TaskNeedsYou], count[studio.TaskReview])
 		if config.Status == studio.StatusPaused {
 			line += "｜暫停中"
 		}
@@ -104,6 +104,7 @@ func (manager *Manager) pmFailing(studioID int64) bool {
 // statusNames are the task statuses as the coordinator reads them.
 var statusNames = map[studio.TaskStatus]string{
 	studio.TaskQueued: "排隊中", studio.TaskRunning: "進行中", studio.TaskNeedsYou: "需要你", studio.TaskDone: "已完成", studio.TaskFailed: "失敗", studio.TaskStopped: "已停止",
+	studio.TaskReview: "可以標完成",
 }
 
 func sourceText(task studio.Task) string {
@@ -137,7 +138,7 @@ func (manager *Manager) StudioTasks(ctx context.Context, arguments mcp.StudioTas
 	}
 	lines := make([]string, 0, len(tasks))
 	for _, task := range tasks {
-		lines = append(lines, fmt.Sprintf("#%d %s｜%s｜%s｜來源：%s", task.ID, studioRef(task.StudioID), statusNames[task.Status], untrusted.Sanitize(task.Title), sourceText(task)))
+		lines = append(lines, fmt.Sprintf("#%d %s｜%s｜%s｜來源：%s", task.ID, studioRef(task.StudioID), statusNames[task.Shown()], untrusted.Sanitize(task.Title), sourceText(task)))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -159,7 +160,7 @@ func (manager *Manager) taskDetail(ctx context.Context, studioID, taskID int64) 
 		return "錯誤：讀不到工作室：" + err.Error()
 	}
 	head := []string{
-		fmt.Sprintf("任務 #%d「%s」｜工作室 %s「%s」｜%s｜來源：%s", task.ID, untrusted.Sanitize(task.Title), studioRef(task.StudioID), untrusted.Sanitize(config.Name), statusNames[task.Status], sourceText(task)),
+		fmt.Sprintf("任務 #%d「%s」｜工作室 %s「%s」｜%s｜來源：%s", task.ID, untrusted.Sanitize(task.Title), studioRef(task.StudioID), untrusted.Sanitize(config.Name), statusNames[task.Shown()], sourceText(task)),
 		"建立：" + studio.SaidTime(task.CreatedAt),
 	}
 	if task.StartedAt != nil {
