@@ -8385,7 +8385,7 @@ async function check(name, body) {
       const { context, page, errors } = await fixture(browser, { projects: studioProjectsFixture });
       await server.routes(context);
       await page.goto('http://telebrain.test/?view=studios');
-      await page.locator('#studio-empty').waitFor();
+      await page.locator('#studio-empty').filter({ hasText: '還沒有工作室' }).waitFor();
       assert.equal(await page.locator('#studio-empty').textContent(), '還沒有工作室。按「新增工作室」開一個，再跟它的 PM 說要做什麼。');
       assert.equal(await page.locator('#studio-new-open use').getAttribute('href'), '#i-plus');
       assert.equal(await page.locator('#studio-new-open').evaluate(node => getComputedStyle(node).borderTopWidth), '0px', 'the add button has no border');
