@@ -26,11 +26,6 @@ function inboxSetupStale(request) {
   return request !== inboxSetup.request || !inboxSetupShown();
 }
 
-function showInboxError(text) {
-  el('inbox-setup-error').hidden = !text;
-  setText('inbox-setup-error', text || '');
-}
-
 // 小步驟列：取得 API 金鑰、驗證碼（含兩步驟驗證密碼）、選對話；重新登入沒有金鑰與選對話這兩步。
 function renderInboxSubsteps(name) {
   const relogin = inboxSetup.shell === 'dialog' && inboxSetup.mode === 'relogin';
@@ -76,8 +71,8 @@ function inboxChoice(id, pick) {
   box.value = id;
   box.checked = pick.checked;
   box.addEventListener('change', () => { pick.checked = box.checked; });
-  const text = brainElement('span', 'setup-option-text');
-  text.append(brainElement('span', 'setup-option-name', pick.name), brainElement('span', 'setup-option-desc', 'ID ' + id));
+  const text = makeEl('span', 'setup-option-text');
+  text.append(makeEl('span', 'setup-option-name', pick.name), makeEl('span', 'setup-option-desc', 'ID ' + id));
   label.append(box, text);
   return label;
 }
@@ -85,7 +80,7 @@ function inboxChoice(id, pick) {
 function renderInboxChoices() {
   for (const [kind, slot] of [['dm', 'inbox-setup-dms'], ['group', 'inbox-setup-groups']]) {
     const choices = [...inboxSetup.picks].filter(([, pick]) => pick.kind === kind).map(([id, pick]) => inboxChoice(id, pick));
-    el(slot).replaceChildren(...(choices.length ? choices : [brainElement('p', 'setup-hint', '沒有可選的對話。')]));
+    el(slot).replaceChildren(...(choices.length ? choices : [makeEl('p', 'setup-hint', '沒有可選的對話。')]));
   }
 }
 
@@ -211,7 +206,7 @@ async function openInboxSetup({ origin, fromPort = null }) {
   el('inbox-setup-dms').replaceChildren();
   el('inbox-setup-groups').replaceChildren();
   el('inbox-setup-advice-row').hidden = true;
-  showInboxError('');
+  setMessage('inbox-setup-error', '');
   showInboxScreen('');
   const fromWizard = origin === 'wizard';
   el('inbox-setup-steps').hidden = !fromWizard;
@@ -265,7 +260,7 @@ async function openInboxConnect(mode, { showKey = false } = {}) {
   el('inbox-setup-dms').replaceChildren();
   el('inbox-setup-groups').replaceChildren();
   el('inbox-setup-advice-row').hidden = true;
-  showInboxError('');
+  setMessage('inbox-setup-error', '');
   setInboxKeyVisible(mode === 'connect' || showKey);
   showInboxScreen('');
   const [prepared, connected] = await Promise.all([prepareInboxSetup(request), userClientConnected()]);
@@ -309,7 +304,7 @@ async function sendInboxLogin(step, body) {
   if (inboxSetup.busy) return null;
   inboxSetup.busy = true;
   const request = inboxSetup.request;
-  showInboxError('');
+  setMessage('inbox-setup-error', '');
   const buttons = ['inbox-setup-send', 'inbox-setup-sign-in', 'inbox-setup-unlock'].map(el);
   for (const button of buttons) button.disabled = true;
   let answer = null;
@@ -317,9 +312,9 @@ async function sendInboxLogin(step, body) {
     const res = await fetch('/settings/api/user-client/' + step, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     const json = await res.json().catch(() => ({}));
     if (res.ok && json.ok) answer = json;
-    else showInboxError(json.error || '登入失敗，請稍後再試');
+    else setMessage('inbox-setup-error', json.error || '登入失敗，請稍後再試');
   } catch (_) {
-    showInboxError(SETUP_OFFLINE);
+    setMessage('inbox-setup-error', SETUP_OFFLINE);
   }
   inboxSetup.busy = false;
   for (const button of buttons) button.disabled = false;
@@ -353,7 +348,7 @@ async function saveInboxSetup() {
   };
   inboxSetup.busy = true;
   el('inbox-setup-save').disabled = true;
-  showInboxError('');
+  setMessage('inbox-setup-error', '');
   let failure = '';
   try {
     const res = await fetch('/settings/api/setup/inbox', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -365,7 +360,7 @@ async function saveInboxSetup() {
   inboxSetup.busy = false;
   if (failure) {
     el('inbox-setup-save').disabled = false;
-    showInboxError(failure);
+    setMessage('inbox-setup-error', failure);
     return;
   }
   if (inboxSetup.shell === 'dialog') {
@@ -385,7 +380,7 @@ el('inbox-setup-send').addEventListener('click', async () => continueInboxLogin(
 el('inbox-setup-sign-in').addEventListener('click', async () => continueInboxLogin(await sendInboxLogin('code', { code: el('inbox-setup-code').value.trim() })));
 el('inbox-setup-unlock').addEventListener('click', async () => continueInboxLogin(await sendInboxLogin('password', { password: el('inbox-setup-password').value })));
 el('inbox-setup-restart').addEventListener('click', () => {
-  showInboxError('');
+  setMessage('inbox-setup-error', '');
   showInboxScreen('login');
 });
 el('inbox-setup-retry').addEventListener('click', loadInboxDialogs);

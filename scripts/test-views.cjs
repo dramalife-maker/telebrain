@@ -13382,9 +13382,9 @@ async function check(name, body) {
       await page.locator('#schedule-nav, nav.tools').first().waitFor();
       const order = await page.evaluate(() => [...document.scripts].map(script => new URL(script.src).pathname).filter(Boolean));
       const shared = order.filter(name => name.startsWith('/static/js/shared/'));
-      assert.deepEqual(shared, ['timezone', 'date', 'icons', 'todo-store', 'draft-diff', 'entity-ref', 'advice-memo', 'advice-send', 'todo-params', 'markdown'].map(name => `/static/js/shared/${name}.js`));
+      assert.deepEqual(shared, ['element', 'timezone', 'date', 'icons', 'todo-store', 'draft-diff', 'entity-ref', 'advice-memo', 'advice-send', 'todo-params', 'markdown'].map(name => `/static/js/shared/${name}.js`));
       assert.deepEqual(order.slice(0, shared.length), shared, 'the shared files come first');
-      const missing = await page.evaluate(() => ['scheduleTimeText', 'ymd', 'parseYmd', 'monthGridWeeks', 'monthRange', 'weekDays', 'memoryToday', 'memoryExtended', 'iconSvg', 'decorateButton', 'todoRecord', 'todoStoreSet', 'todoStoreReload', 'diffDraftProposal', 'memoDraftOf', 'adviceKindLabel', 'isInformationalAdvice', 'advicePlaceholderCount', 'adviceSendProblem', 'adviceThreadEntries']
+      const missing = await page.evaluate(() => ['makeEl', 'scheduleTimeText', 'ymd', 'parseYmd', 'monthGridWeeks', 'monthRange', 'weekDays', 'memoryToday', 'memoryExtended', 'iconSvg', 'decorateButton', 'todoRecord', 'todoStoreSet', 'todoStoreReload', 'diffDraftProposal', 'memoDraftOf', 'adviceKindLabel', 'isInformationalAdvice', 'advicePlaceholderCount', 'adviceSendProblem', 'adviceThreadEntries', 'adviceGroups', 'adviceProposalChanges', 'adviceTrackingRequest', 'memoryExpiryLabel', 'adviceSendDestinationNodes', 'adviceOutboundMeta']
         .filter(name => typeof window[name] !== 'function').concat(typeof TAIWAN_TIMEZONE === 'string' && TAIWAN_TIMEZONE === 'Asia/Taipei' ? [] : ['TAIWAN_TIMEZONE']));
       assert.deepEqual(missing, []);
       assert.deepEqual(errors, []);

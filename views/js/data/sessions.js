@@ -25,38 +25,38 @@ function buildSessionRow(row) {
     [row.summary || '', 'ctx-cell-summary'],
     [formatSessionTime(row.updated_at), 'ctx-cell-time'],
   ];
-  for (const [text, className] of cells) tr.appendChild(ctxEl('td', className, text));
+  for (const [text, className] of cells) tr.appendChild(makeEl('td', className, text));
   return tr;
 }
 
 function buildSessionSection(key) {
-  const section = ctxEl('section', 'ctx-section');
+  const section = makeEl('section', 'ctx-section');
   section.id = 'context-sessions';
   section.setAttribute('aria-label', '對話紀錄');
   const overview = key === 'sessions';
   const rows = contextSessions(key);
   const error = contextStore.errors.sessions;
-  const title = ctxEl('h3', 'ctx-section-title', overview ? '全部對話' : '相關對話紀錄');
-  title.append(ctxEl('span', 'ctx-count', String(rows.length)), ctxEl('span', 'ctx-readonly', '唯讀'));
+  const title = makeEl('h3', 'ctx-section-title', overview ? '全部對話' : '相關對話紀錄');
+  title.append(makeEl('span', 'ctx-count', String(rows.length)), makeEl('span', 'ctx-readonly', '唯讀'));
   section.appendChild(title);
   if (error) {
-    section.appendChild(ctxEl('p', 'ctx-notice', error));
+    section.appendChild(makeEl('p', 'ctx-notice', error));
     return section;
   }
   if (rows.length === 0) {
-    section.appendChild(ctxEl('p', 'ctx-empty', overview
+    section.appendChild(makeEl('p', 'ctx-empty', overview
       ? '尚無對話紀錄。從 Telegram 開始對話後，摘要會出現在這裡。'
       : '這裡還沒有對話紀錄。'));
     return section;
   }
-  const wrap = ctxEl('div', 'ctx-table-wrap');
+  const wrap = makeEl('div', 'ctx-table-wrap');
   wrap.setAttribute('role', 'region');
   wrap.setAttribute('aria-label', '對話紀錄清單');
   wrap.tabIndex = 0;
   const table = document.createElement('table');
   const headRow = document.createElement('tr');
   for (const name of sessionColumns) {
-    const th = ctxEl('th', null, name);
+    const th = makeEl('th', null, name);
     th.scope = 'col';
     headRow.appendChild(th);
   }

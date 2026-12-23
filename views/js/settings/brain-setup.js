@@ -56,20 +56,13 @@ function brainLimitText(agent) {
   return BRAIN_GUIDES[agent.profile]?.limit || (agent.inbox_supported ? '' : BRAIN_LIMITED_TEXT);
 }
 
-function brainElement(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
-
 function renderBrainList() {
   const list = el('setup-brain-list');
   list.replaceChildren();
   for (const agent of brainSetup.agents) {
     const guide = BRAIN_GUIDES[agent.profile];
     if (!guide) continue;
-    const label = brainElement('label', 'setup-option');
+    const label = makeEl('label', 'setup-option');
     label.dataset.brain = agent.profile;
     const radio = document.createElement('input');
     radio.type = 'radio';
@@ -81,14 +74,14 @@ function renderBrainList() {
       showBrain(agent.profile);
       saveSetupProgress();
     });
-    const text = brainElement('span', 'setup-option-text');
-    const title = brainElement('span', 'setup-option-name', guide.name);
-    const state = brainElement('span', 'setup-brain-state', agent.installed ? '已安裝' : '未安裝');
+    const text = makeEl('span', 'setup-option-text');
+    const title = makeEl('span', 'setup-option-name', guide.name);
+    const state = makeEl('span', 'setup-brain-state', agent.installed ? '已安裝' : '未安裝');
     state.dataset.installed = agent.installed ? 'true' : 'false';
     title.append(' ', state);
     text.appendChild(title);
     const limit = brainLimitText(agent);
-    if (limit) text.appendChild(brainElement('span', 'setup-option-desc setup-brain-limit', limit));
+    if (limit) text.appendChild(makeEl('span', 'setup-option-desc setup-brain-limit', limit));
     label.append(radio, text);
     list.appendChild(label);
   }
@@ -109,15 +102,15 @@ async function copyBrainCommand(command, button) {
 }
 
 function brainStepList(steps) {
-  const list = brainElement('ol', 'setup-brain-steps');
+  const list = makeEl('ol', 'setup-brain-steps');
   for (const step of steps) {
-    const item = brainElement('li', '', step.text);
+    const item = makeEl('li', '', step.text);
     if (step.command) {
-      const line = brainElement('div', 'setup-brain-command');
+      const line = makeEl('div', 'setup-brain-command');
       const button = iconButton({ icon: 'copy', label: '複製' });
       button.dataset.tipAlign = 'end';
       button.addEventListener('click', () => copyBrainCommand(step.command, button));
-      line.append(brainElement('code', '', step.command), button);
+      line.append(makeEl('code', '', step.command), button);
       item.appendChild(line);
     }
     list.appendChild(item);
@@ -130,18 +123,18 @@ function brainGuideNodes(profile, { install = true, loginCollapsed = false } = {
   const guide = BRAIN_GUIDES[profile];
   const nodes = [];
   if (install) {
-    const part = brainElement('div', 'setup-brain-part');
+    const part = makeEl('div', 'setup-brain-part');
     part.dataset.guide = 'install';
-    part.append(brainElement('h3', '', '安裝'), brainStepList(guide.install));
+    part.append(makeEl('h3', '', '安裝'), brainStepList(guide.install));
     nodes.push(part);
   }
-  const login = brainElement(loginCollapsed ? 'details' : 'div', 'setup-brain-part');
+  const login = makeEl(loginCollapsed ? 'details' : 'div', 'setup-brain-part');
   login.dataset.guide = 'login';
-  login.append(brainElement(loginCollapsed ? 'summary' : 'h3', '', loginCollapsed ? '登入說明' : '登入'), brainStepList(guide.login));
+  login.append(makeEl(loginCollapsed ? 'summary' : 'h3', '', loginCollapsed ? '登入說明' : '登入'), brainStepList(guide.login));
   nodes.push(login);
-  const links = brainElement('p', 'setup-brain-links', '官方說明：');
+  const links = makeEl('p', 'setup-brain-links', '官方說明：');
   guide.links.forEach((link, index) => {
-    const anchor = brainElement('a', '', link.label);
+    const anchor = makeEl('a', '', link.label);
     anchor.href = link.url;
     anchor.target = '_blank';
     anchor.rel = 'noopener noreferrer';
@@ -162,7 +155,7 @@ function renderBrainGuide(show) {
   }
   if (slot.dataset.profile === profile) return;
   slot.dataset.profile = profile;
-  slot.replaceChildren(...brainGuideNodes(profile), brainElement('p', 'setup-hint', BRAIN_RESTART_HINT));
+  slot.replaceChildren(...brainGuideNodes(profile), makeEl('p', 'setup-hint', BRAIN_RESTART_HINT));
 }
 
 function brainStatusText(info) {

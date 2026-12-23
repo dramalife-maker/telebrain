@@ -77,13 +77,13 @@ async function reloadMemories(focusSelector) {
 }
 
 function memoryField(label, control) {
-  const field = ctxEl('label', 'ctx-memory-field');
-  field.append(ctxEl('span', null, label), control);
+  const field = makeEl('label', 'ctx-memory-field');
+  field.append(makeEl('span', null, label), control);
   return field;
 }
 
 function memoryTextInput(className, value) {
-  const input = ctxEl('input', 'ctx-input ' + className);
+  const input = makeEl('input', 'ctx-input ' + className);
   input.type = 'text';
   input.value = value || '';
   return input;
@@ -98,25 +98,25 @@ function memoryHabitScope(row) {
 
 // 標題、標籤、內容、有效期四個欄位；values() 讀目前輸入。
 function buildMemoryFields(row) {
-  const box = ctxEl('div', 'ctx-memory-fields');
+  const box = makeEl('div', 'ctx-memory-fields');
   const title = memoryTextInput('ctx-memory-title', row.title);
   const tag = memoryTextInput('ctx-memory-tag', row.tag);
-  const suggestions = ctxEl('datalist');
+  const suggestions = makeEl('datalist');
   suggestions.id = 'context-memory-tags';
   for (const name of memoryTags(contextStore.memories)) {
-    const option = ctxEl('option');
+    const option = makeEl('option');
     option.value = name;
     suggestions.appendChild(option);
   }
   tag.setAttribute('list', suggestions.id);
-  const content = ctxEl('textarea', 'ctx-memory-input');
+  const content = makeEl('textarea', 'ctx-memory-input');
   content.rows = 4;
   content.value = row.content || '';
   content.setAttribute('aria-label', '記憶內容');
-  const expires = ctxEl('input', 'ctx-input ctx-memory-expires');
+  const expires = makeEl('input', 'ctx-input ctx-memory-expires');
   expires.type = 'date';
   expires.value = row.expires_at || '';
-  const shortcuts = ctxEl('div', 'ctx-memory-shortcuts');
+  const shortcuts = makeEl('div', 'ctx-memory-shortcuts');
   for (const [label, next] of [
     ['+1 週', () => memoryExtended(expires.value, 7, 0)],
     ['+1 月', () => memoryExtended(expires.value, 0, 1)],
@@ -129,12 +129,12 @@ function buildMemoryFields(row) {
     });
     shortcuts.appendChild(button);
   }
-  const names = ctxEl('div', 'ctx-memory-pair');
+  const names = makeEl('div', 'ctx-memory-pair');
   names.append(memoryField('標題', title), memoryField('標籤', tag));
-  const expiry = ctxEl('div', 'ctx-memory-expiry-field');
+  const expiry = makeEl('div', 'ctx-memory-expiry-field');
   expiry.append(memoryField('有效到', expires), shortcuts);
   const body = memoryField('內容', content);
-  body.appendChild(ctxEl('span', 'ctx-memory-count'));
+  body.appendChild(makeEl('span', 'ctx-memory-count'));
   box.append(names, expiry, body, suggestions);
   const values = () => ({ title: title.value.trim(), tag: tag.value.trim(), content: content.value, expires_at: expires.value });
   return { box, content, values };
@@ -142,19 +142,19 @@ function buildMemoryFields(row) {
 
 // 新增記憶的範圍選擇，只出現在總覽。
 function buildMemoryScope() {
-  const scope = ctxEl('div', 'ctx-scope');
-  const globalLabel = ctxEl('label', 'ctx-scope-option');
-  const globalBox = ctxEl('input', 'ctx-scope-global');
+  const scope = makeEl('div', 'ctx-scope');
+  const globalLabel = makeEl('label', 'ctx-scope-option');
+  const globalBox = makeEl('input', 'ctx-scope-global');
   globalBox.type = 'checkbox';
   globalBox.checked = true;
   globalLabel.append(globalBox, ' 全域');
-  const chatLabel = ctxEl('label', 'ctx-scope-option');
-  const chatInput = ctxEl('input', 'ctx-scope-chat');
+  const chatLabel = makeEl('label', 'ctx-scope-option');
+  const chatInput = makeEl('input', 'ctx-scope-chat');
   chatInput.type = 'text';
   chatInput.disabled = true;
   chatLabel.append('chat_id ', chatInput);
-  const threadLabel = ctxEl('label', 'ctx-scope-option');
-  const threadInput = ctxEl('input', 'ctx-scope-thread');
+  const threadLabel = makeEl('label', 'ctx-scope-option');
+  const threadInput = makeEl('input', 'ctx-scope-thread');
   threadInput.type = 'text';
   threadInput.disabled = true;
   threadLabel.append('thread_id ', threadInput);
@@ -196,8 +196,8 @@ function openMemoryDrawer(row, key) {
   if (row) {
     // 限定聊天的習慣只能改回全部適用
     if (row.habit_chat_id != null && memoryHabitScope(row)) {
-      const label = ctxEl('label', 'ctx-scope-option');
-      const clearHabit = ctxEl('input', 'ctx-habit-clear');
+      const label = makeEl('label', 'ctx-scope-option');
+      const clearHabit = makeEl('input', 'ctx-habit-clear');
       clearHabit.type = 'checkbox';
       label.append(clearHabit, ' 改為適用全部聊天（目前：' + memoryHabitScope(row) + '）');
       body.appendChild(label);
@@ -330,12 +330,12 @@ window.addEventListener('beforeunload', event => {
   if (memoryDirty()) { event.preventDefault(); event.returnValue = ''; }
 });
 function buildMemoryCard(row, key) {
-  const card = ctxEl('div', 'ctx-memory');
+  const card = makeEl('div', 'ctx-memory');
   card.dataset.id = String(row.id);
   if (row.expired) card.classList.add('ctx-memory-old');
-  const main = ctxEl('div', 'ctx-memory-main');
-  main.append(ctxEl('span', 'ctx-memory-id', formatEntityRef('memory', row.id)), ctxEl('p', 'ctx-memory-body', row.display_title || row.content || ''));
-  const meta = ctxEl('div', 'ctx-memory-meta');
+  const main = makeEl('div', 'ctx-memory-main');
+  main.append(makeEl('span', 'ctx-memory-id', formatEntityRef('memory', row.id)), makeEl('p', 'ctx-memory-body', row.display_title || row.content || ''));
+  const meta = makeEl('div', 'ctx-memory-meta');
   if (key === 'memories') {
     const link = ctxButton(contextIsGlobal(row) ? '全域' : '聊天 · ' + contextChatName(row.chat_id), 'ctx-scope-link');
     link.dataset.context = contextIsGlobal(row) ? 'global' : 'chat-' + row.chat_id;
@@ -346,15 +346,15 @@ function buildMemoryCard(row, key) {
     });
     meta.appendChild(link);
   }
-  if (memoryHasThread(row)) meta.appendChild(ctxEl('span', 'ctx-thread', 'thread ' + row.message_thread_id));
+  if (memoryHasThread(row)) meta.appendChild(makeEl('span', 'ctx-thread', 'thread ' + row.message_thread_id));
   if (meta.childNodes.length) main.appendChild(meta);
   const habitScope = memoryHabitScope(row);
-  if (habitScope) main.appendChild(ctxEl('span', 'ctx-memory-habit', '適用：' + habitScope));
+  if (habitScope) main.appendChild(makeEl('span', 'ctx-memory-habit', '適用：' + habitScope));
   const expiry = !row.expires_at ? '永久'
     : row.expired ? memoryDayLabel(row.expires_at) + ' 已過期'
     : '到 ' + memoryDayLabel(row.expires_at);
-  main.appendChild(ctxEl('span', row.expires_at ? 'ctx-memory-expiry ctx-memory-dated' : 'ctx-memory-expiry', expiry));
-  const actions = ctxEl('div', 'ctx-memory-actions');
+  main.appendChild(makeEl('span', row.expires_at ? 'ctx-memory-expiry ctx-memory-dated' : 'ctx-memory-expiry', expiry));
+  const actions = makeEl('div', 'ctx-memory-actions');
   // 建議還在收件匣清單裡才給連結
   if (row.source_advice_id != null && contextStore.advice.some(advice => advice.id === row.source_advice_id)) {
     const source = ctxButton('建議 ' + formatEntityRef('advice', row.source_advice_id), 'ctx-memory-source');
@@ -381,41 +381,41 @@ function renderMemoryList(list, key) {
   for (const tag of groups) {
     const members = active.filter(row => (row.tag || '') === tag);
     if (members.length === 0) continue;
-    const group = ctxEl('div', 'ctx-memory-group');
+    const group = makeEl('div', 'ctx-memory-group');
     group.dataset.tag = tag;
-    const head = ctxEl('h4', 'ctx-memory-group-head', tag || '（無標籤）');
-    head.appendChild(ctxEl('span', null, members.length + ' 筆'));
+    const head = makeEl('h4', 'ctx-memory-group-head', tag || '（無標籤）');
+    head.appendChild(makeEl('span', null, members.length + ' 筆'));
     group.append(head, ...members.map(row => buildMemoryCard(row, key)));
     list.appendChild(group);
   }
   const expired = rows.filter(row => row.expired);
   if (expired.length) {
-    const details = ctxEl('details', 'ctx-memory-expired');
+    const details = makeEl('details', 'ctx-memory-expired');
     details.open = memoryUi.expiredOpen || !!memoryUi.query.trim();
-    const summary = ctxEl('summary', null, '已過期 · ' + expired.length);
-    setNamedText(summary.appendChild(ctxEl('span')), '（不會給{assistant}看，可延期或刪除）');
+    const summary = makeEl('summary', null, '已過期 · ' + expired.length);
+    setNamedText(summary.appendChild(makeEl('span')), '（不會給{assistant}看，可延期或刪除）');
     summary.addEventListener('click', () => { memoryUi.expiredOpen = !details.open; });
     details.append(summary, ...expired.map(row => buildMemoryCard(row, key)));
     list.appendChild(details);
   }
-  if (rows.length === 0 && contextMemories(key).length > 0) list.appendChild(ctxEl('p', 'ctx-empty', '沒有符合的記憶。'));
+  if (rows.length === 0 && contextMemories(key).length > 0) list.appendChild(makeEl('p', 'ctx-empty', '沒有符合的記憶。'));
 }
 
 function buildMemoryToolbar(key, list) {
-  const bar = ctxEl('div', 'ctx-memory-toolbar');
-  const search = ctxEl('input', 'list-search');
+  const bar = makeEl('div', 'ctx-memory-toolbar');
+  const search = makeEl('input', 'list-search');
   search.id = 'context-memory-search';
   search.type = 'search';
   search.placeholder = '搜尋標題或內容…';
   search.setAttribute('aria-label', '搜尋記憶');
   search.value = memoryUi.query;
-  const filter = ctxEl('select', 'ctx-memory-filter');
+  const filter = makeEl('select', 'ctx-memory-filter');
   filter.id = 'context-memory-tag';
   filter.setAttribute('aria-label', '依標籤篩選');
   const options = [['', '全部標籤'], ...memoryTags(contextMemories(key)).map(tag => ['tag:' + tag, tag]), ['none', '（無標籤）']];
   if (!options.some(([value]) => value === memoryUi.tag)) memoryUi.tag = '';
   for (const [value, label] of options) {
-    const option = ctxEl('option', null, label);
+    const option = makeEl('option', null, label);
     option.value = value;
     filter.appendChild(option);
   }
@@ -444,15 +444,15 @@ async function deleteMemory(row) {
 
 function buildMemorySection(key) {
   if (memoryUi.key !== key) memoryUi = { key, query: '', tag: '', expiredOpen: false };
-  const section = ctxEl('section', 'ctx-section');
+  const section = makeEl('section', 'ctx-section');
   section.id = 'context-memories';
   section.setAttribute('aria-label', '記憶');
   const overview = key === 'memories';
   const rows = contextMemories(key);
   const error = contextStore.errors.memories;
-  const head = ctxEl('div', 'ctx-section-head');
-  const title = ctxEl('h3', 'ctx-section-title', overview ? '全部記憶' : '這裡的記憶');
-  title.append(ctxEl('span', 'ctx-count', String(rows.length)), ctxEl('span', 'ctx-live', '立即生效'));
+  const head = makeEl('div', 'ctx-section-head');
+  const title = makeEl('h3', 'ctx-section-title', overview ? '全部記憶' : '這裡的記憶');
+  title.append(makeEl('span', 'ctx-count', String(rows.length)), makeEl('span', 'ctx-live', '立即生效'));
   head.appendChild(title);
   if (!error) {
     const add = ctxButton(overview ? '新增記憶' : '新增記憶到這裡', '', { icon: 'plus' });
@@ -463,13 +463,13 @@ function buildMemorySection(key) {
   }
   section.appendChild(head);
   if (error) {
-    section.appendChild(ctxEl('p', 'ctx-notice', error));
+    section.appendChild(makeEl('p', 'ctx-notice', error));
     return section;
   }
-  const list = ctxEl('div', 'ctx-memory-list');
+  const list = makeEl('div', 'ctx-memory-list');
   if (rows.length > 0) section.appendChild(buildMemoryToolbar(key, list));
   if (rows.length === 0) {
-    section.appendChild(ctxEl('p', 'ctx-empty', overview || key === 'global'
+    section.appendChild(makeEl('p', 'ctx-empty', overview || key === 'global'
       ? '尚無記憶。新增一則需要長期保留的資訊。'
       : '還沒有記憶。在 Telegram 這個情境裡說「記住…」，或按「新增記憶到這裡」。'));
   }

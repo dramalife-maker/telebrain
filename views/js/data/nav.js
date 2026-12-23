@@ -16,16 +16,9 @@ let contextLoadToken = 0;
 let contextSelectSerial = 0;
 let contextChatCache = null;
 
-function ctxEl(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text != null) node.textContent = text;
-  return node;
-}
-
 // icon 是 decorateButton 的選項（label 以第一個參數為準）；不給就是文字按鈕。
 function ctxButton(label, className, icon) {
-  const button = ctxEl('button', className, label);
+  const button = makeEl('button', className, label);
   button.type = 'button';
   if (icon) decorateButton(button, { ...icon, label });
   return button;
@@ -53,7 +46,7 @@ function ctxSetError(container, message) {
   const old = container.querySelector(':scope > .ctx-error');
   if (old) old.remove();
   if (!message) return;
-  const box = ctxEl('p', 'ctx-error', message);
+  const box = makeEl('p', 'ctx-error', message);
   box.setAttribute('role', 'alert');
   container.appendChild(box);
 }
@@ -134,10 +127,10 @@ function contextInfo(key) {
 function contextItem(key, name, options = {}) {
   const button = ctxButton('', 'context-item');
   button.dataset.context = key;
-  button.appendChild(ctxEl('span', 'context-name', name));
-  if (options.writable) button.appendChild(ctxEl('span', 'context-badge context-badge-writable', '可寫'));
-  if (options.off) button.appendChild(ctxEl('span', 'context-badge context-badge-off', '停用'));
-  if (options.meta) button.appendChild(ctxEl('span', 'context-meta', options.meta));
+  button.appendChild(makeEl('span', 'context-name', name));
+  if (options.writable) button.appendChild(makeEl('span', 'context-badge context-badge-writable', '可寫'));
+  if (options.off) button.appendChild(makeEl('span', 'context-badge context-badge-off', '停用'));
+  if (options.meta) button.appendChild(makeEl('span', 'context-meta', options.meta));
   if (options.stacked) button.classList.add('context-item-stacked');
   return button;
 }
@@ -173,12 +166,12 @@ function renderContextList() {
   ];
   root.replaceChildren();
   for (const group of groups) {
-    const section = ctxEl('div', 'context-group');
+    const section = makeEl('div', 'context-group');
     section.dataset.group = group.key;
     section.setAttribute('role', 'group');
     section.setAttribute('aria-label', group.title);
-    const title = ctxEl('div', 'context-group-title');
-    title.appendChild(ctxEl('span', 'context-group-name', group.title));
+    const title = makeEl('div', 'context-group-title');
+    title.appendChild(makeEl('span', 'context-group-name', group.title));
     if (group.canAdd) {
       const add = ctxButton('新增', 'context-add', { icon: 'plus' });
       add.dataset.tipAlign = 'end';
@@ -189,7 +182,7 @@ function renderContextList() {
     for (const item of group.items) section.appendChild(item);
     if (group.empty !== undefined && group.items.length === 0) {
       const text = query && !(group.key === 'projects' && contextStore.errors.projects) ? '沒有符合「' + query + '」的項目。' : group.empty;
-      section.appendChild(ctxEl('p', 'context-empty', text));
+      section.appendChild(makeEl('p', 'context-empty', text));
     }
     root.appendChild(section);
   }
@@ -197,14 +190,14 @@ function renderContextList() {
 }
 
 function buildContextHeader(info) {
-  const header = ctxEl('header', 'ctx-header');
-  const text = ctxEl('div', 'ctx-header-text');
-  text.appendChild(ctxEl('span', 'ctx-kind', info.kind));
-  const title = ctxEl('h2', null, info.title);
+  const header = makeEl('header', 'ctx-header');
+  const text = makeEl('div', 'ctx-header-text');
+  text.appendChild(makeEl('span', 'ctx-kind', info.kind));
+  const title = makeEl('h2', null, info.title);
   title.id = 'context-title';
   title.tabIndex = -1;
   text.appendChild(title);
-  const sub = ctxEl('span', info.project ? 'ctx-sub ctx-mono' : 'ctx-sub', info.sub);
+  const sub = makeEl('span', info.project ? 'ctx-sub ctx-mono' : 'ctx-sub', info.sub);
   sub.id = 'context-sub';
   sub.hidden = !info.sub;
   text.appendChild(sub);

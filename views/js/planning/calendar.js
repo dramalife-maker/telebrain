@@ -411,26 +411,10 @@ function renderCalendarTodoRow(todo) {
   cycleBtn.setAttribute('aria-label', todoDisplayTitle(todo) + '：' + statusLabel + '，點一下切換狀態');
   cycleBtn.textContent = mark + ' ' + statusLabel;
 
-  cycleBtn.addEventListener('click', async () => {
-    const prevStatus = todoRecord(todoId).status || 'open';
-    let nextStatus = 'doing';
-    if (prevStatus === 'open') nextStatus = 'doing';
-    else if (prevStatus === 'doing') nextStatus = 'done';
-    else if (prevStatus === 'done') nextStatus = 'open';
-
-    try {
-      const changed = await changeTodoStatus(todoId, nextStatus);
-      clearPlanningError(el('calendar-error'));
-      await renderCalendarAfterChange();
-      if (nextStatus === 'done') {
-        showTodoToast(`已完成「${todoDisplayTitle(changed)}」`, async () => {
-          await changeTodoStatus(todoId, prevStatus);
-          await renderCalendarAfterChange();
-        });
-      }
-    } catch (err) {
-      showPlanningError(el('calendar-error'), err.message || '更新待辦狀態失敗');
-    }
+  cycleBtn.addEventListener('click', () => {
+    const prevStatus = (todoRecord(todoId) || todo).status || 'open';
+    const nextStatus = prevStatus === 'doing' ? 'done' : prevStatus === 'done' ? 'open' : 'doing';
+    setTodoStatusWithUndo(todo, nextStatus, { rerender: renderCalendarAfterChange, errorNode: el('calendar-error'), failText: '更新待辦狀態失敗' });
   });
   row.appendChild(cycleBtn);
 
@@ -453,26 +437,7 @@ function renderCalendarTodoRow(todo) {
 
   const actions = document.createElement('span');
   actions.className = 'item-actions';
-  const cancelBtn = document.createElement('button');
-  cancelBtn.type = 'button';
-  cancelBtn.className = 'todo-cancel-btn';
-  decorateButton(cancelBtn, { icon: 'x', label: '取消', tone: 'danger' });
-  cancelBtn.dataset.tipAlign = 'end';
-  cancelBtn.addEventListener('click', async () => {
-    const prevStatus = todoRecord(todoId).status || 'open';
-    try {
-      const changed = await changeTodoStatus(todoId, 'cancelled');
-      clearPlanningError(el('calendar-error'));
-      await renderCalendarAfterChange();
-      showTodoToast(`已取消「${todoDisplayTitle(changed)}」`, async () => {
-        await changeTodoStatus(todoId, prevStatus);
-        await renderCalendarAfterChange();
-      });
-    } catch (err) {
-      showPlanningError(el('calendar-error'), err.message || '取消待辦失敗');
-    }
-  });
-  actions.appendChild(cancelBtn);
+  actions.appendChild(todoCancelButton(todo, { rerender: renderCalendarAfterChange, errorNode: el('calendar-error'), failText: '取消待辦失敗' }));
   row.appendChild(actions);
 
   return row;
@@ -740,24 +705,10 @@ if (el('calendar-inline-add')) {
       const due_at = planningSelectedDate || planningToday;
       input.disabled = true;
       try {
-        const res = await fetch('/api/todos', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ title, due_at: due_at || undefined })
-        });
-        const body = await res.json().catch(() => ({}));
-        if (!res.ok || !body.ok) throw new Error(body.error || '新增失敗');
+        const newId = await postTodo({ title, due_at: due_at || undefined }, '新增失敗');
         input.value = '';
         clearPlanningError(el('calendar-error'));
-        const newId = body.id;
-        await reloadCreatedTodo(newId);
-        await refreshCalendarTool();
-        showTodoToast(`已新增「${title}」`, async () => {
-          if (newId) {
-            await changeTodoStatus(newId, 'cancelled');
-            await refreshCalendarTool();
-          }
-        });
+        await announceCreatedTodo(newId, title, refreshCalendarTool);
       } catch (err) {
         showPlanningError(el('calendar-error'), err.message || '新增待辦失敗');
       } finally {

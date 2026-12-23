@@ -24,18 +24,19 @@ views/
 │   └── app.js          # 入口：頁籤、hash 路由、主題、回到前景時重抓
 └── js/
     ├── shared/         # 控制台與手機版共用的純邏輯：不讀頁面狀態，函式名稱與行為不變，最先載入
+    │   ├── element.js  # makeEl(tag, className, text)：建元素並設 class 與文字，兩邊的 DOM 建構都用它
     │   ├── timezone.js # TAIWAN_TIMEZONE、scheduleTimeText（API 時間文字換成台灣時間「YYYY-MM-DD HH:MM」）
     │   ├── date.js     # ymd、parseYmd、月曆格（monthGridStart、monthGridWeeks、monthRange）、週（weekMonday、weekDays）、台灣時區的今天與記憶有效期加減（memoryToday、memoryDayLabel、memoryExtended）
     │   ├── icons.js    # 按鈕圖示：iconSvg、decorateButton、iconButton、setButtonLabel、setButtonIcon、setButtonTone；圖示集是頁面自己的 <symbol id="i-…">
     │   ├── todo-store.js # 待辦資料層：記錄、清單與日曆項目（todoRecord、todoStoreSet、todoStoreFillCalendar…）；不含讀 API 的 todoStoreReload（控制台在 planning/todo-store.js）
     │   ├── draft-diff.js # diffDraftProposal：兩段草稿的差異
     │   ├── entity-ref.js # 實體編號的顯示：formatEntityRef(kind, id) → T-42（待辦 T、排程 S、建議 A、followup F、記憶 M、專案 P）；表與 Go 的 domain/entityref 一致，entityRefTableText 與 entityref.Table() 比對
-    │   ├── advice-memo.js # isInformationalAdvice、isTrackedAdvice、adviceKindLabel、ADVICE_KINDS／adviceOtherKinds（類型選單）、adviceDueLabel／adviceWaitedDays／adviceTrackingLine（追蹤中的第二行）、memoDraftOf（建議的記憶草稿預填）、adviceTodoIds／adviceHasTodo／adviceTodoLabel（建議連著的全部待辦，	odo_ids 優先、退回 	odo_ref）
-    │   ├── advice-send.js # 建議一鍵代發的共用邏輯：advicePlaceholderCount、adviceSendProblem（空白、超過 4096 字、還有 [請填入…]）、newAdviceSendKey、adviceThreadEntries（討論與代發紀錄依時間合併）、adviceOutboundLabel、adviceSendTargetParts、adviceSendFailureText
+    │   ├── advice-memo.js # isInformationalAdvice、isTrackedAdvice、adviceKindLabel、ADVICE_KINDS／adviceOtherKinds（類型選單）、adviceDueLabel／adviceWaitedDays／adviceTrackingLine（追蹤中的第二行）、memoDraftOf（建議的記憶草稿預填）、adviceGroups（清單的待處理、追蹤中、已轉待辦、已過期）、ADVICE_PROPOSAL_FIELDS／adviceProposalText／adviceProposalChanges（討論提議與目前內容的差異欄位）、adviceTrackingRequest（追蹤區輸入整理與空白檢查）、memoryExpiryLabel、adviceMemoSavedNotice、adviceAutoAskLabel、adviceTodoIds／adviceHasTodo／adviceTodoLabel（建議連著的全部待辦，	odo_ids 優先、退回 	odo_ref）
+    │   ├── advice-send.js # 建議一鍵代發的共用邏輯：advicePlaceholderCount、adviceSendProblem（空白、超過 4096 字、還有 [請填入…]）、newAdviceSendKey、adviceThreadEntries（討論與代發紀錄依時間合併）、adviceOutboundLabel、adviceSendTargetParts、adviceSendDestinationNodes（確認框的目的地說明）、adviceSendFailureText、ADVICE_SEND_UNSURE_TEXT、adviceOutboundMeta（代發紀錄的時間行）、ADVICE_THREAD_COMMANDS（討論輸入框的指令；控制台另配各指令的 API）
     │   ├── todo-params.js # 待辦的參數表格（key／value）：控制台的待辦編輯與手機版共用。renderTodoParamTable 畫表格（連接器定義的 key 固定、其他 key 可改名／刪除／新增、看 JSON），todoParamRows／todoParamValues／todoParamError（空白與重複的 key）／todoParamPatch（只含變更的 key，刪除或清空送空字串）讀 DOM 狀態
     │   └── markdown.js # 有限的 Markdown（粗體、斜體、清單、行內與區塊程式碼、引言、http／https 連結）：renderMarkdown 把原文轉成 DOM 節點，原文一律當文字，工作室 PM 對話與任務頁用
     ├── core/           # 基礎 DOM 工具、跨檔全域狀態、全域 banner、即時事件
-    │   ├── dom.js      # el, setText, val, setVal, num, optStr, optNum, parseIdList, parseThreadList, formatThreadList, escapeHtml
+    │   ├── dom.js      # el, setText, setMessage（寫入錯誤／提示列，空白時藏起來）, val, setVal, num, optStr, optNum, parseIdList, parseThreadList, formatThreadList, escapeHtml
     │   ├── assistant-name.js # 助理顯示名稱：applyAssistantName（讀設定與儲存後呼叫，就地重填標記節點）、setNamedText、setNamedAttribute、assistantNameNode、withAssistantName。畫面上指稱助理的文字一律用它，不寫死
     │   ├── state.js    # 頂層跨工具全域狀態（form, banner, simpleMode, activeTool, settingsDefaults 等）
     │   ├── date-placeholder.js # 日期／時間欄位（date、time、datetime-local）空白時設 data-empty，shell.css 據此顯示中文提示（年/月/日、年/月/日 --:--、--:--）；含程式寫入 value 與動態加入的欄位
@@ -51,7 +52,7 @@ views/
     │   └── drilldown.js # 640px 以下清單／詳情單欄點進去與返回控制（drilldownOpen, drilldownBack, isDrilldownViewport）
     ├── planning/       # 規劃工具
     │   ├── todo-store.js # 控制台讀回單筆待辦（todoStoreReload，GET /api/todos/{id}）；待辦資料層本身在 shared/todo-store.js：每個待辦 id 只有一份完整記錄（todoRecord）、清單與月曆只留 id、寫入後 todoStoreReload 讀回
-    │   ├── todos.js    # 待辦狀態、待辦列渲染、快速新增卡片、復原提示（Toast）、右鍵選單、編輯器（打開時一律先 GET /api/todos/{id}；右欄參數表格先藏起來、連接器定義到齊才一次顯示；來源是收件匣建議時讀 GET /api/inbox/advice/{id} 取標題與連著的待辦）
+    │   ├── todos.js    # 待辦狀態、改狀態與新增的共用流程（setTodoStatusWithUndo、todoCancelButton、postTodo、announceCreatedTodo：寫入、讀回、重畫、可復原的提示）、待辦列渲染、快速新增卡片、復原提示（Toast）、右鍵選單、編輯器（打開時一律先 GET /api/todos/{id}；右欄參數表格先藏起來、連接器定義到齊才一次顯示；來源是收件匣建議時讀 GET /api/inbox/advice/{id} 取標題與連著的待辦）
     │   ├── overview.js # 總覽週列、分欄待辦清單（逾期、選定日、未排日期）、頁內新增、進行中工作渲染
     │   └── calendar.js # 行事曆網格、狀態色條與圖例、日明細狀態循環、頁內新增、規劃資料載入
     ├── schedule/       # 自動化工具（URL `view=schedule`；內含排程、追蹤事項、外部同步三個區塊）
@@ -69,7 +70,7 @@ views/
     │   ├── thread.js   # 建議討論面板（和大腦討論）、輸入與送出、思考中狀態、草稿提議差異與採用/保留、已回答標示連動；討論裡併入代發紀錄（你代發、未送出：原因）
     │   └── send.js     # 建議一鍵代發：討論串帶 `send` 才在回覆草稿旁畫「送出」、每題旁畫「代問」；確認框（#advice-send-overlay，在 .shell 外）寫明聊天名稱與 chat id、話題與被回覆那句，可改字；送出前讀 `GET /api/inbox/send-token`，帶 `X-Telebrain-Send-Token` 與每次打開確認框換新的 idempotency_key
     ├── data/           # 情境工具（URL `view=data`）
-    │   ├── nav.js      # 情境狀態與載入、左欄（總覽、全域、專案、聊天）與搜尋、標題區、情境選取（showDataSection, selectContext）、共用 DOM 與請求工具（ctxEl, ctxSend）
+    │   ├── nav.js      # 情境狀態與載入、左欄（總覽、全域、專案、聊天）與搜尋、標題區、情境選取（showDataSection, selectContext）、共用請求工具（ctxSend）
     │   ├── memory.js   # 全域／聊天／總覽的記憶清單、新增（範圍即目前情境）、先讀後改編輯與刪除確認
     │   ├── projects.js # 專案設定（啟用、可寫確認、先讀後改欄位，立即 PUT）、新增專案表單與刪除確認
     │   └── sessions.js # 依情境篩選的對話紀錄表格與本地時區時間
@@ -115,7 +116,7 @@ views/
 - **不使用模組語法**：所有腳本不得使用 `import`、`export` 陳述式。
 - **不使用非同步屬性**：所有 `<script>` 標籤一律置於 `</body>` 之前，不得加上 `async`、`defer` 或 `type="module"` 屬性。
 - **依賴順序載入**：瀏覽器依 HTML 標籤順序同步解析並執行。
-  1. `js/shared/` 最先載入：控制台與手機版共用的純邏輯，只依賴同在 `shared/` 的檔案（`timezone.js → date.js → icons.js → todo-store.js → draft-diff.js → entity-ref.js → advice-memo.js → advice-send.js → todo-params.js → markdown.js`），不讀頁面狀態，也不呼叫 API；新增共用函式必須符合這一條。
+  1. `js/shared/` 最先載入：控制台與手機版共用的純邏輯，只依賴同在 `shared/` 的檔案（`element.js → timezone.js → date.js → icons.js → todo-store.js → draft-diff.js → entity-ref.js → advice-memo.js → advice-send.js → todo-params.js → markdown.js`），不讀頁面狀態，也不呼叫 API；新增共用函式必須符合這一條。
   2. `js/core/` 緊接在後：包含基礎工具（`el()`）、頂層狀態宣告與 `events.js`（`onLiveEvent`／`startLiveEvents`）。
   3. 各功能工具腳本：頂層程式碼僅能存取 `shared/`、`core/` 與所屬檔案內的識別字；跨工具呼叫必須延遲至函式或事件回呼中。其中自動化工具腳本依 `rule.js → list.js → automation.js → rule-editor.js → detail.js → create.js` 依序載入；收件匣工具依 `list.js → photos.js → detail.js → memo.js → thread.js → send.js` 依序載入。
   4. `js/app.js` 必須最後載入：註冊頁首／日誌等即時事件、呼叫 `startLiveEvents()`、初次 `refreshShell` 以及初始資料載入。

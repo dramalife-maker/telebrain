@@ -105,22 +105,9 @@ function renderOverviewTodoRow(todo, opts = {}) {
   checkbox.id = 'overview-todo-' + todoId;
   checkbox.checked = (curStatus === 'done');
   checkbox.addEventListener('change', async () => {
-    const prevStatus = todoRecord(todoId).status || 'open';
     const nextStatus = checkbox.checked ? 'done' : todoReopenStatus(todoRecord(todoId) || todo);
-    try {
-      const changed = await changeTodoStatus(todoId, nextStatus);
-      clearPlanningError(el('overview-todos-error'));
-      renderOverviewViews();
-      if (nextStatus === 'done') {
-        showTodoToast(`已完成「${todoDisplayTitle(changed)}」`, async () => {
-          await changeTodoStatus(todoId, prevStatus);
-          renderOverviewViews();
-        });
-      }
-    } catch (err) {
-      checkbox.checked = !checkbox.checked;
-      showPlanningError(el('overview-todos-error'), err.message || '更新失敗');
-    }
+    const options = { rerender: renderOverviewViews, errorNode: el('overview-todos-error'), failText: '更新失敗' };
+    if (!await setTodoStatusWithUndo(todo, nextStatus, options)) checkbox.checked = !checkbox.checked;
   });
   row.appendChild(checkbox);
 
@@ -150,26 +137,7 @@ function renderOverviewTodoRow(todo, opts = {}) {
 
   row.appendChild(main);
 
-  const cancelBtn = document.createElement('button');
-  cancelBtn.type = 'button';
-  cancelBtn.className = 'todo-cancel-btn';
-  decorateButton(cancelBtn, { icon: 'x', label: '取消', tone: 'danger' });
-  cancelBtn.dataset.tipAlign = 'end';
-  cancelBtn.addEventListener('click', async () => {
-    const prevStatus = todoRecord(todoId).status || 'open';
-    try {
-      const changed = await changeTodoStatus(todoId, 'cancelled');
-      clearPlanningError(el('overview-todos-error'));
-      renderOverviewViews();
-      showTodoToast(`已取消「${todoDisplayTitle(changed)}」`, async () => {
-        await changeTodoStatus(todoId, prevStatus);
-        renderOverviewViews();
-      });
-    } catch (err) {
-      showPlanningError(el('overview-todos-error'), err.message || '取消失敗');
-    }
-  });
-  row.appendChild(cancelBtn);
+  row.appendChild(todoCancelButton(todo, { rerender: renderOverviewViews, errorNode: el('overview-todos-error'), failText: '取消失敗' }));
 
   return row;
 }
@@ -249,24 +217,10 @@ function renderOverviewTodos() {
           const due_at = planningSelectedDate || planningToday;
           inlineInput.disabled = true;
           try {
-            const res = await fetch('/api/todos', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ title, due_at }),
-            });
-            let body = {};
-            try { body = await res.json(); } catch (_) {}
-            if (!res.ok || !body.ok) throw new Error(body.error || '新增失敗');
+            const id = await postTodo({ title, due_at }, '新增失敗');
             inlineInput.value = '';
             clearPlanningError(el('overview-todos-error'));
-            await reloadCreatedTodo(body.id);
-            await refreshOverviewPlanning();
-            showTodoToast(`已新增「${title}」`, async () => {
-              if (body.id) {
-                await changeTodoStatus(body.id, 'cancelled');
-                await refreshOverviewPlanning();
-              }
-            });
+            await announceCreatedTodo(id, title, refreshOverviewPlanning);
           } catch (err) {
             showPlanningError(el('overview-todos-error'), err.message || '新增失敗');
           } finally {

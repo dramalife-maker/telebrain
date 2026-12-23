@@ -46,25 +46,7 @@ function updateAdviceSendControls(data) {
 }
 
 function adviceSendDestination(send) {
-  const parts = adviceSendTargetParts(send);
-  const box = el('advice-send-dest');
-  const strong = text => {
-    const node = document.createElement('b');
-    node.textContent = text;
-    return node;
-  };
-  const nodes = ['將以', strong('你的帳號'), '傳到 ', strong(parts.chat), '（chat id ' + parts.chatId + '）'];
-  if (parts.topic) nodes.push('的話題 ', strong(parts.topic));
-  if (parts.quote) {
-    nodes.push('，回覆這一句：');
-    const quote = document.createElement('div');
-    quote.className = 'advice-send-quote';
-    quote.textContent = '「' + parts.quote + '」';
-    nodes.push(quote);
-  } else {
-    nodes.push('，沒有可回覆的訊息，會直接發在聊天裡。');
-  }
-  box.replaceChildren(...nodes.map(node => (typeof node === 'string' ? document.createTextNode(node) : node)));
+  el('advice-send-dest').replaceChildren(...adviceSendDestinationNodes(send, 'advice-send-quote'));
 }
 
 // title 給了就取代確認框標題；notice 給了就先顯示在錯誤區（例如催促草稿沒通過自動檢查的原因）。
@@ -132,7 +114,7 @@ async function confirmAdviceSend() {
     body = await response.json().catch(() => ({}));
   } catch (_) {
     // 不確定有沒有送出：沿用同一個識別，再按一次也不會重送
-    fail('網路錯誤，不確定有沒有送出；可以再按一次確認送出');
+    fail(ADVICE_SEND_UNSURE_TEXT);
     return;
   }
   if (response.ok) {

@@ -5,16 +5,9 @@ let isThreadFetching = false;
 let localThinkingAdviceId = null;
 // 送出前討論中最大的訊息資料庫 id；0 表示送出前沒有訊息。
 let sentBaselineMessageId = 0;
-// 討論輸入框的指令清單。整行去前後空白、轉小寫後等於 name 時執行 run，不當訊息送出；run 失敗丟 Error，
-// 成功後面板顯示 notice（可含 {assistant}）。name 必須是小寫、以 / 開頭。
-const THREAD_COMMANDS = [
-  {
-    name: '/reset',
-    description: '重開這則建議的討論 session',
-    run: resetAdviceSession,
-    notice: '已重開討論 session，下一則訊息會開新的對話；建議內容與已回答問題仍會帶給{assistant}',
-  },
-];
+// 討論輸入框的指令（shared/advice-send.js 的 ADVICE_THREAD_COMMANDS）各自要呼叫的 API；run 失敗丟 Error。
+const THREAD_COMMAND_RUNS = { '/reset': resetAdviceSession };
+const THREAD_COMMANDS = ADVICE_THREAD_COMMANDS.map(command => ({ ...command, run: THREAD_COMMAND_RUNS[command.name] }));
 
 async function resetAdviceSession(adviceId) {
   const res = await fetch(`/api/inbox/advice/${adviceId}/session/reset`, { method: 'POST' });
@@ -457,7 +450,7 @@ function outboundThreadMessage(record, tz) {
   const meta = document.createElement('span');
   meta.className = 'inbox-thread-meta';
   const time = (getLocalDateParts(record.created_at, tz) || {}).time || '';
-  meta.textContent = time + (record.status === 'sent' && record.destination ? ' · 已發到 ' + record.destination : record.status === 'pending' ? ' · 送出中' : '');
+  meta.textContent = adviceOutboundMeta(record, time);
 
   msgWrap.append(who, bubble);
   if (record.status === 'failed' || record.status === 'rejected') {

@@ -28,15 +28,15 @@ function formatInboxSource(chatTitle, topicTitle, dateUtc, tz) {
 function partitionInbox(data) {
   const candidates = (data && data.candidates) || [];
   const advice = (data && data.advice) || [];
-  const own = advice.filter(a => !adviceHasTodo(a) && !isTrackedAdvice(a));
+  const groups = adviceGroups(advice);
   return {
     activeCand: candidates.filter(c => !c.expired),
-    activeAdv: own.filter(a => !a.expired),
-    tracked: advice.filter(a => !adviceHasTodo(a) && isTrackedAdvice(a)),
-    followed: advice.filter(a => adviceHasTodo(a)),
+    activeAdv: groups.pending,
+    tracked: groups.tracked,
+    followed: groups.withTodo,
     expItems: [
       ...candidates.filter(c => c.expired).map(c => ({ ...c, kind: 'candidate' })),
-      ...own.filter(a => a.expired).map(a => ({ ...a, kind: 'advice' })),
+      ...groups.expired.map(a => ({ ...a, kind: 'advice' })),
     ],
   };
 }

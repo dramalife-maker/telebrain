@@ -7,13 +7,8 @@ function miniSendTarget() {
 }
 
 function miniSendDestination(send) {
-  const parts = adviceSendTargetParts(send);
-  const strong = text => miniEl('b', null, text);
-  const box = miniEl('div', 'dest');
-  box.append('將以', strong('你的帳號'), '傳到 ', strong(parts.chat), '（chat id ' + parts.chatId + '）');
-  if (parts.topic) box.append('的話題 ', strong(parts.topic));
-  if (parts.quote) box.append('，回覆這一句：', miniEl('div', 'quote', '「' + parts.quote + '」'));
-  else box.append('，沒有可回覆的訊息，會直接發在聊天裡。');
+  const box = makeEl('div', 'dest');
+  box.append(...adviceSendDestinationNodes(send, 'quote'));
   return box;
 }
 
@@ -32,20 +27,20 @@ function miniDraftSendControls(advice, draft, send) {
   button.id = 'mini-send';
   button.disabled = !!problem;
   button.prepend(iconSvg('send'));
-  return { button, hint: problem ? miniEl('p', 'note', problem) : null };
+  return { button, hint: problem ? makeEl('p', 'note', problem) : null };
 }
 
 // title 給了就取代面板標題；notice 給了就先顯示在錯誤區（例如催促草稿沒通過自動檢查的原因）。
 function miniSendSheet({ advice, kind, index, text, send, title, notice }) {
   const state = { key: newAdviceSendKey(), busy: false };
-  const input = miniEl('textarea');
+  const input = makeEl('textarea');
   input.id = 'mini-send-text';
   input.rows = 5;
   input.value = text;
   input.setAttribute('aria-label', '要送出的內容');
-  const problem = miniEl('p', 'note');
+  const problem = makeEl('p', 'note');
   problem.id = 'mini-send-problem';
-  const error = miniEl('p', 'form-error');
+  const error = makeEl('p', 'form-error');
   error.id = 'mini-send-error';
   error.textContent = notice || '';
   error.hidden = !notice;
@@ -64,7 +59,7 @@ function miniSendSheet({ advice, kind, index, text, send, title, notice }) {
       state.busy = false;
       // 沒連上時不確定有沒有送出，沿用同一個識別；伺服器已回結果的，下一次按是新的一次嘗試
       if (failure.status !== 0 && failure.status !== 409) state.key = newAdviceSendKey();
-      error.textContent = failure.status === 0 ? '網路錯誤，不確定有沒有送出；可以再按一次確認送出' : failure.message;
+      error.textContent = failure.status === 0 ? ADVICE_SEND_UNSURE_TEXT : failure.message;
       error.hidden = false;
       sync();
       return;
@@ -84,7 +79,7 @@ function miniSendSheet({ advice, kind, index, text, send, title, notice }) {
   };
   input.addEventListener('input', sync);
 
-  const body = miniEl('div', 'sendbox');
+  const body = makeEl('div', 'sendbox');
   body.append(miniSendDestination(send), input, problem, error, confirm);
   const close = miniOpenSheet(title || (kind === 'question' ? '代問這一題' : '送出回覆'), body);
   sync();

@@ -152,7 +152,7 @@ function resetStudioView() {
   closeStudioTaskPage();
   const message = el('studio-message');
   if (message) message.value = '';
-  setStudioFieldError('studio-compose-error', '');
+  setMessage('studio-compose-error', '');
 }
 
 async function refreshStudioView() {
@@ -611,13 +611,6 @@ async function answerStudioTask(taskId, option, group) {
   await refreshStudios().catch(err => toolLoadFailure('studios', err));
 }
 
-function setStudioFieldError(id, text) {
-  const error = el(id);
-  if (!error) return;
-  error.hidden = !text;
-  error.textContent = text;
-}
-
 async function submitStudioMessage(event) {
   event.preventDefault();
   const id = selectedStudioId;
@@ -626,14 +619,14 @@ async function submitStudioMessage(event) {
   if (id == null || !body) return;
   const button = el('studio-send');
   button.disabled = true;
-  setStudioFieldError('studio-compose-error', '');
+  setMessage('studio-compose-error', '');
   try {
     await studioRequestJSON(`/api/studios/${id}/messages`, studioJSONBody('POST', { body }));
     if (id === selectedStudioId) input.value = '';
     await refreshStudios();
     scrollStudioConversationToBottom();
   } catch (err) {
-    setStudioFieldError('studio-compose-error', err.message);
+    setMessage('studio-compose-error', err.message);
   } finally {
     button.disabled = false;
     renderStudioMain();
@@ -858,7 +851,7 @@ function closeStudioTaskPage() {
   if (log) log.replaceChildren();
   const input = el('studio-task-message');
   if (input) input.value = '';
-  setStudioFieldError('studio-task-compose-error', '');
+  setMessage('studio-task-compose-error', '');
 }
 
 function backToStudioTaskList() {
@@ -1091,13 +1084,13 @@ async function submitStudioTaskMessage(event) {
   const body = input.value.trim();
   if (id == null || !body || input.disabled) return;
   el('studio-task-send').disabled = true;
-  setStudioFieldError('studio-task-compose-error', '');
+  setMessage('studio-task-compose-error', '');
   try {
     await studioRequestJSON(`/api/studio-tasks/${id}/messages`, studioJSONBody('POST', { body }));
     if (id === studioTaskPageId) input.value = '';
     await refreshStudios();
   } catch (err) {
-    setStudioFieldError('studio-task-compose-error', err.message);
+    setMessage('studio-task-compose-error', err.message);
     if (studioTaskDetail) renderStudioTaskPage();
   }
 }
@@ -1158,7 +1151,7 @@ function startStudioTaskRename() {
   if (!studioTaskDetail) return;
   el('studio-task-rename-form').hidden = false;
   el('studio-task-title').hidden = true;
-  setStudioFieldError('studio-task-rename-error', '');
+  setMessage('studio-task-rename-error', '');
   const input = el('studio-task-rename-input');
   input.value = studioTaskDetail.task.title;
   input.focus();
@@ -1168,7 +1161,7 @@ function startStudioTaskRename() {
 function cancelStudioTaskRename() {
   el('studio-task-rename-form').hidden = true;
   el('studio-task-title').hidden = false;
-  setStudioFieldError('studio-task-rename-error', '');
+  setMessage('studio-task-rename-error', '');
 }
 
 async function submitStudioTaskRename(event) {
@@ -1176,7 +1169,7 @@ async function submitStudioTaskRename(event) {
   const id = studioTaskPageId;
   const title = el('studio-task-rename-input').value.trim();
   if (!title) {
-    setStudioFieldError('studio-task-rename-error', '請輸入任務名稱。');
+    setMessage('studio-task-rename-error', '請輸入任務名稱。');
     return;
   }
   try {
@@ -1184,7 +1177,7 @@ async function submitStudioTaskRename(event) {
     cancelStudioTaskRename();
     await refreshStudios();
   } catch (err) {
-    setStudioFieldError('studio-task-rename-error', err.message);
+    setMessage('studio-task-rename-error', err.message);
   }
 }
 

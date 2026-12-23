@@ -3,6 +3,13 @@ function setText(id, text) {
   const node = el(id);
   if (node.textContent !== text) node.textContent = text;
 }
+// setMessage 把 text 寫進 id 的節點，空白時藏起來；節點不存在時不動作。錯誤與提示列用它。
+function setMessage(id, text) {
+  const node = el(id);
+  if (!node) return;
+  node.hidden = !text;
+  if (node.textContent !== (text || '')) node.textContent = text || '';
+}
 function val(id) { return el(id).value; }
 function setVal(id, value) { el(id).value = value == null ? '' : String(value); }
 
