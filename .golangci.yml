@@ -41,6 +41,8 @@ linters:
 issues:
   fix: false
 formatters:
+  enable:
+    - gofmt
   settings:
     gci:
       sections:
