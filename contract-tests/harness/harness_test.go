@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -1397,6 +1398,9 @@ func mustReadAllModels(t *testing.T, dbPath string) string {
 //	  When 換腳本
 //	  Then 換腳本成功，檔案內容是新腳本；等了至少約 300 毫秒
 func Test_FakeAgent_ReplaceScript_WaitsForAReader(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("only Windows refuses to rename over an open file")
+	}
 	directory := t.TempDir()
 	agent := &FakeAgent{ScriptPath: filepath.Join(directory, "agent-script.json")}
 	if err := agent.replaceScript(Script{Rules: []Rule{{Match: "old"}}}); err != nil {
