@@ -2291,6 +2291,7 @@ async function check(name, body) {
       await body.fill('改到一半');
       await page.locator('#agent-drawer-close').click();
       assert.equal(await page.locator('#settings-apply-title').innerText(), '放棄未儲存的修改？');
+      assert.ok(await page.locator('#confirm-settings-apply').evaluate(node => node.classList.contains('danger')), 'the discard button is a danger button');
       await page.locator('#cancel-settings-apply').click();
       assert.equal(await drawer.isVisible(), true);
       assert.equal(await body.inputValue(), '改到一半');
