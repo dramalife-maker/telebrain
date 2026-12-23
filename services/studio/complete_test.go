@@ -134,7 +134,9 @@ func Test_CompleteTask_OwnerAsksForMore(t *testing.T) {
 		t.Errorf("events %+v", stage.taskEvents(1))
 	}
 	logs, _ := stage.repo.Logs(stage.ctx, 1, 0, 100)
-	if !slices.ContainsFunc(logs, func(entry studiodomain.LogEntry) bool { return entry.Kind == studiodomain.LogOwner && entry.Body == "再補上預設值" }) {
+	if !slices.ContainsFunc(logs, func(entry studiodomain.LogEntry) bool {
+		return entry.Kind == studiodomain.LogOwner && entry.Body == "再補上預設值"
+	}) {
 		t.Errorf("logs %+v", logs)
 	}
 }
