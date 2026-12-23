@@ -15,10 +15,10 @@ const ClaimLease = 5 * time.Minute
 // ExpiredAfter is the age after which a pending candidate is shown as expired and no longer counted.
 const ExpiredAfter = 7 * 24 * time.Hour
 
-// maxCandidateText and maxCandidateTitle are the longest candidate text and title in characters.
+// maxCandidateText and MaxCandidateTitle are the longest candidate text and title in characters.
 const (
 	maxCandidateText  = 500
-	maxCandidateTitle = 40
+	MaxCandidateTitle = 40
 )
 
 // CandidateStatus is the processing state of a candidate.
@@ -130,7 +130,7 @@ func cleanCandidateTitle(title *string) *string {
 		}
 		return character
 	}, *title))
-	line = truncateText(line, maxCandidateTitle)
+	line = truncateText(line, MaxCandidateTitle)
 	return nonBlank(&line)
 }
 

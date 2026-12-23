@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"telebrain/domain/memory"
 	"telebrain/domain/untrusted"
 )
 
@@ -33,6 +34,15 @@ const (
 	MaxTitleChars = 20
 	// ProgressSummaryLimit is the rune limit of the summary in a progress reply.
 	ProgressSummaryLimit = 200
+)
+
+// Field lengths the analysis prompt asks for; they guide the model, and only MaxResultChars is checked.
+const (
+	promptSummaryChars    = 150
+	promptFactChars       = 150
+	promptQuestionChars   = 100
+	promptNextStepChars   = 150
+	promptReplyDraftChars = 800
 )
 
 // AdviceDecision is the verdict of an advice analysis.
@@ -494,7 +504,7 @@ const draftPlaceholderRule = "In reply_draft, never guess information the messag
 
 // advicePromptHead is the instruction part of the analysis prompt up to the open suggestion block: role, security,
 // how to decide, field rules, examples and output format, in that order.
-const advicePromptHead = `You are an inbox discussion advisor. Your task is to analyze the following discussion context from a Telegram chat/topic.
+var advicePromptHead = `You are an inbox discussion advisor. Your task is to analyze the following discussion context from a Telegram chat/topic.
 
 ROLE:
 - You decide whether the messages hold something the owner needs to act on or know, and write it up for the owner.
@@ -517,19 +527,19 @@ FIELD RULES:
 - memo.title and memo.content MUST use Traditional Chinese (繁體中文), keeping proper nouns, dates, and links as written.
 - reply_draft MUST follow the original conversation's language. Preserve proper nouns, names, and technical terms in all fields.
 - ` + draftPlaceholderRule + `
-- For "suggest", title is required: a Traditional Chinese (繁體中文) noun phrase of at most 20 characters naming the matter, without a final period.
+- For "suggest", title is required: a Traditional Chinese (繁體中文) noun phrase of at most ` + strconv.Itoa(MaxTitleChars) + ` characters naming the matter, without a final period.
 - For "suggest" of kind "action", summary and next_step must be non-empty, and either questions must have >=1 item or reply_draft must be non-null and non-empty. duplicate_of must be null.
 - A "suggest" of kind "action" may carry a memo only when the messages hold a fact worth remembering long term; otherwise set memo to null.
 - For kind "fyi", summary and memo (title and content) must be non-empty; next_step may be "", questions [] and reply_draft null.
-- For kind "track", summary and tracking (waiting_on and waiting_for) must be non-empty; next_step may be "", questions [] and reply_draft null. tracking.waiting_on is at most 40 characters and tracking.waiting_for at most 100, both in Traditional Chinese (繁體中文) keeping names as written. For any other kind, set tracking to null.
+- For kind "track", summary and tracking (waiting_on and waiting_for) must be non-empty; next_step may be "", questions [] and reply_draft null. tracking.waiting_on is at most ` + strconv.Itoa(MaxWaitingOnChars) + ` characters and tracking.waiting_for at most ` + strconv.Itoa(MaxWaitingForChars) + `, both in Traditional Chinese (繁體中文) keeping names as written. For any other kind, set tracking to null.
 - For "skip" and "duplicate", set title to "".
 - For "skip" and "duplicate", set kind to "action"; kind only matters for "suggest".
 - For "skip", set summary and next_step to "", facts and questions to [], reply_draft to null, and duplicate_of to null.
 - For "duplicate", the discussion is the same matter as one open suggestion. duplicate_of must be that suggestion's id from the open suggestion list, written as a JSON integer, for example 12. Set summary and next_step to "", facts and questions to [], and reply_draft to null.
 - For "skip" and "duplicate", set memo and tracking to null.
-- memo.title must be at most 60 characters, memo.content at most 1200 and memo.tag at most 30.
-- Lengths for the other fields: summary at most 150 characters, each fact at most 150, each question at most 100, next_step at most 150, reply_draft at most 800.
-- facts must have at most 5 items and questions must have at most 5 items. If there are more, keep only the 5 most important.
+- memo.title must be at most ` + strconv.Itoa(memory.MaxTitleChars) + ` characters, memo.content at most ` + strconv.Itoa(memory.MaxChars) + ` and memo.tag at most ` + strconv.Itoa(memory.MaxTagChars) + `.
+- Lengths for the other fields: summary at most ` + strconv.Itoa(promptSummaryChars) + ` characters, each fact at most ` + strconv.Itoa(promptFactChars) + `, each question at most ` + strconv.Itoa(promptQuestionChars) + `, next_step at most ` + strconv.Itoa(promptNextStepChars) + `, reply_draft at most ` + strconv.Itoa(promptReplyDraftChars) + `.
+- facts must have at most ` + strconv.Itoa(MaxArrayItems) + ` items and questions must have at most ` + strconv.Itoa(MaxArrayItems) + ` items. If there are more, keep only the ` + strconv.Itoa(MaxArrayItems) + ` most important.
 
 EXAMPLES (invented conversations that only show the shape; never copy their wording or facts):
 - An inbound message only says 「好的，收到，謝謝」:
@@ -549,7 +559,7 @@ OUTPUT FORMAT:
 "memo": {"title": "one sentence stating the point", "content": "what to remember", "tag": "project or topic, or null", "expires_at": "YYYY-MM-DD, or null"},
 "tracking": {"waiting_on": "whom the owner waits on", "waiting_for": "what the owner waits for", "due_date": "YYYY-MM-DD, or null"}, or null,
 "duplicate_of": an id from the open suggestion list as a JSON integer without quotes, or null,
-"title": "short phrase naming the matter, at most 20 characters",
+"title": "short phrase naming the matter, at most ` + strconv.Itoa(MaxTitleChars) + ` characters",
 "summary": "1-2 sentence overview of the discussion/request",
 "facts": ["known fact 1", "known fact 2"],
 "questions": ["clarification question 1"],
