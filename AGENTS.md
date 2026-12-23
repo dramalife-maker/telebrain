@@ -22,6 +22,7 @@ Project-wide rules for agents working in this repo. What each subsystem does now
 - `telebrain.db` is real data: never read its contents. Tests always use a temporary database.
 - Folder layout and layering rules: `docs/design/go-structure.md`. System architecture: `docs/design/architecture.md`. Console front end: `docs/design/frontend.md`. Before writing or changing the console or Mini App front end, read the table of shared components at its top: use what is there instead of writing another copy, and update the table when you add a shared function.
 - Behaviour is specified in `openspec/specs/` and `contract-tests/`.
+- `openspec_tasks_test.go` checks every `tasks.md`: a ticked task's `[after: …]` tasks are ticked too, and a change archived from 2026-12-24 on has every task ticked (finish or remove a task before archiving).
 - Before fixing a bug or opening a change for an existing problem, check `.claude/docs/problems/index.md` and read any matching record first.
 
 ## Subsystems
