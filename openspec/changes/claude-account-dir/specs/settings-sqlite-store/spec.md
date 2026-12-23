@@ -2,7 +2,7 @@
 
 ### Requirement: Claude Providers name their account folder
 
-A provider of kind `claude-code` SHALL have an account folder `config_dir`, stored in `providers.config_dir`; providers of other kinds SHALL have none, and a save that gives one SHALL be refused naming the provider. An empty `config_dir` SHALL mean the default Claude login of the machine and SHALL launch exactly as before. A non-empty `config_dir` SHALL be trimmed, MAY start with `~` for the home folder, and after that expansion SHALL be an absolute path; otherwise the save SHALL be refused naming the provider. Two providers SHALL NOT share a non-empty `config_dir` after expansion and cleaning, compared without regard to case on Windows; this is checked by the application, and the database SHALL only check that a non-empty `config_dir` belongs to a `claude-code` provider. Launching an agent of such a provider SHALL add `CLAUDE_CONFIG_DIR=<expanded config_dir>` to its process environment, after the provider's environment variables. A provider environment variable named `CLAUDE_CONFIG_DIR`, compared without regard to case, SHALL be refused on save naming the provider. The settings API SHALL return `config_dir` as stored, unmasked. Existing providers SHALL get an empty `config_dir` and launch unchanged.
+A provider of kind `claude-code` SHALL have an account folder `config_dir`, stored in `providers.config_dir`; providers of other kinds SHALL have none, and a save that gives one SHALL be refused naming the provider. An empty `config_dir` SHALL mean the default Claude login of the machine and SHALL launch exactly as before. A non-empty `config_dir` SHALL be trimmed, MAY start with `~` for the home folder, and after that expansion and cleaning SHALL be an absolute path on a local drive (on Windows a drive letter followed by a colon; a UNC or device path such as `\\server\share`, `//server/share` or `\\?\…` SHALL be refused); otherwise the save SHALL be refused naming the provider. A stored value that does not pass this check SHALL NOT be used: the provider SHALL NOT start and no file in it SHALL be read. Two providers SHALL NOT share a non-empty `config_dir` after expansion and cleaning, compared without regard to case on Windows; this is checked by the application, and the database SHALL only check that a non-empty `config_dir` belongs to a `claude-code` provider. Launching an agent of such a provider SHALL add `CLAUDE_CONFIG_DIR=<expanded config_dir>` to its process environment, after the provider's environment variables. A provider environment variable named `CLAUDE_CONFIG_DIR`, compared without regard to case, SHALL be refused on save naming the provider. The settings API SHALL return `config_dir` as stored, unmasked. Existing providers SHALL get an empty `config_dir` and launch unchanged.
 
 #### Scenario: Work account launches with its folder
 
@@ -20,6 +20,11 @@ A provider of kind `claude-code` SHALL have an account folder `config_dir`, stor
 
 - **WHEN** settings are saved with provider `Claude（工作）` holding an environment variable `claude_config_dir`
 - **THEN** the save is refused naming `Claude（工作）` and nothing is stored
+
+#### Scenario: Network folder is refused
+
+- **WHEN** settings are saved with `config_dir` `//server/share`
+- **THEN** the save is refused naming the provider and no network path is opened
 
 #### Scenario: Relative folder is refused
 

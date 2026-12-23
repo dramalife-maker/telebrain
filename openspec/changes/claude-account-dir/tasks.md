@@ -17,6 +17,11 @@
 
 - [x] 3.1 存檔偵測 `config_dir` 改變：結束用該 Provider 的主場與話題 session（主場先摘要），工作室 PM 下次從筆記重開；不停正在跑的 worker 與排程。驗證：「Changing an account folder starts its conversations again」。
 
+## 5. 驗收後的修正（2026-12-24）
+
+- [ ] 5.1 帳號資料夾只接受本機磁碟路徑：先展開、Clean 再檢查，拒絕 UNC 與裝置路徑（`//server/share`、`/\server\share`、`\\server\share`、`\\?\`）；`Launch`、登入檢查與帳號狀態讀取都必須遵守檢查失敗（不啟動、不讀檔）。驗證：「Network folder is refused」與表格測試；變異：拿掉 UNC 檢查要轉紅。
+- [ ] 5.2 契約 harness 的隔離環境補上 `USERPROFILE`、`HOMEDRIVE`、`HOMEPATH`，不讓測試讀到這台電腦真實的家目錄。驗證：契約整輪；在 harness 測試斷言子程序的 `USERPROFILE` 在暫存目錄下。
+
 ## 4. 收尾
 
 - [x] 4.1 `docs/subsystems/`、`CHANGELOG.md`。驗證：`make test`、`make linter`、`make linter-new`、test-views、契約整輪。
