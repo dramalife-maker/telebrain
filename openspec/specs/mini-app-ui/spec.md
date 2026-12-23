@@ -8,57 +8,12 @@ The phone Mini App opened inside Telegram: calendar, todos, and inbox screens on
 
 ### Requirement: Shared front-end logic
 
-Pure front-end logic used by both the desktop console and the Mini App (Taiwan timezone and date formatting, month week calculation, the todo store, icons, draft diffing, memo validation) SHALL live in `views/js/shared/`, loaded first by both; moving it SHALL NOT change desktop behavior. Shared files SHALL NOT read desktop page state.
+Pure front-end logic used by both the desktop console and the Mini App (Taiwan timezone and date formatting, month week calculation, the todo store, icons, draft diffing, memo validation, element creation, and the inbox advice grouping, proposal comparison, tracking input check, send destination text and discussion commands) SHALL live in `views/js/shared/`, loaded first by both; moving it SHALL NOT change desktop behavior. Shared files SHALL NOT read desktop page state.
 
 #### Scenario: Desktop behavior is unchanged after moving shared logic
 
 - **WHEN** the shared logic is moved and the desktop view tests run
 - **THEN** every existing desktop scenario passes
-
-
-<!-- @trace
-source: mini-app-ui
-updated: 2026-12-06
-code:
-  - AGENTS.md
-  - CHANGELOG.md
-  - docs/design/frontend.md
-  - scripts/test-mini.cjs
-  - scripts/test-views.cjs
-  - services/supervisor/menu.go
-  - services/supervisor/supervisor.go
-  - views/css/pages.css
-  - views/index.html
-  - views/js/core/state.js
-  - views/js/data/memory.js
-  - views/js/inbox/detail.js
-  - views/js/inbox/memo.js
-  - views/js/planning/date.js
-  - views/js/planning/todo-store.js
-  - views/js/schedule/rule.js
-  - views/js/shared/advice-memo.js
-  - views/js/shared/date.js
-  - views/js/shared/draft-diff.js
-  - views/js/shared/icons.js
-  - views/js/shared/timezone.js
-  - views/js/shared/todo-store.js
-  - views/js/shell/icons.js
-  - views/mini/api.js
-  - views/mini/app.js
-  - views/mini/calendar.js
-  - views/mini/inbox.js
-  - views/mini/index.html
-  - views/mini/mini.css
-  - views/mini/placeholder.js
-  - views/mini/sheet.js
-  - views/mini/thread.js
-  - views/mini/todos.js
-tests:
-  - contract-tests/miniapp_test.go
-  - services/supervisor/menu_internal_test.go
-  - services/supervisor/miniapp_test.go
-  - views/mini_embed_test.go
--->
 
 ---
 ### Requirement: Mini App start and session
