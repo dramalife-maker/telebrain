@@ -6,3 +6,5 @@
 
 - [ ] 390 寬時待辦的復原提示蓋住「新增待辦」鈕（2026-12-23 pm2 驗收 PR #28 截圖發現，既有問題，低優先）：截圖 `%TEMP%\tb-ui-shots\pr28\todo-undo-390.png`。
 - [ ] Mini App 沒有測到提議的 kind 比對（`adviceProposalChanges` 少比 kind 時 test-mini 仍綠），補一個 test-mini 情境。低優先。
+
+已決定先不做：工作室任務「標為完成」只在控制台操作，不加 Telegram 主場的協調者工具（擁有者 2026-12-23）。
