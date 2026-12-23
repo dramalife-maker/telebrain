@@ -2,7 +2,7 @@
 # 單元測試以隨機順序跑；另有 race job 只在推上 main 後於 Linux 開 race 偵測（同 make test-race），PR 不跑；發版前要確認 main 最近一次 race 成功。SQLite 在 race 下慢約二十倍，所以逾時放寬。errcheck 與 nilerr 只檢查這次新增的程式（同 make linter-new）。
 # ui job 以 Playwright 的 Chromium 跑控制台與 Mini App 的瀏覽器測試（同 npm run test-views、test-mini），截圖一律上傳成 artifact；
 # 推上 main 每次都跑，PR 只在改到 views/、UI 測試腳本、package.json／package-lock.json 或本檔時跑。
-# 契約測試需要建好的執行檔，不在這裡跑。
+# contract job 在 Linux 上建置執行檔後跑契約測試（同 make contract-test），每次推上 main、每個 PR 都跑。
 # action 固定到 commit SHA，後面註明版本；升級時 SHA 與註解一起改，標籤被移動也不會跑到別的程式碼。
 name: test
 
@@ -58,6 +58,23 @@ jobs:
       - name: go test -race (pkg)
         working-directory: pkg
         run: go test -race -shuffle=on -timeout 10m ./...
+
+  contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: "**/go.sum"
+      - name: build telebrain
+        run: go build -o telebrain .
+      - name: contract tests
+        run: make contract-run
 
   lint:
     strategy:
