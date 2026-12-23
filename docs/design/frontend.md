@@ -229,7 +229,7 @@ views/
   2. `js/core/` 緊接在後：包含基礎工具（`el()`、`requestJSON()`）、頂層狀態宣告與 `events.js`（`onLiveEvent`／`startLiveEvents`）。
   3. 各功能工具腳本：頂層程式碼僅能存取 `shared/`、`core/` 與所屬檔案內的識別字；跨工具呼叫必須延遲至函式或事件回呼中。其中自動化工具腳本依 `rule.js → list.js → automation.js → rule-editor.js → detail.js → create.js` 依序載入；收件匣工具依 `list.js → photos.js → detail.js → memo.js → thread.js → send.js` 依序載入。
   4. `js/app.js` 必須最後載入：註冊頁首／日誌等即時事件、呼叫 `startLiveEvents()`、初次 `refreshShell` 以及初始資料載入。
-- **按鈕圖示**：圖示一律取自 `index.html` 開頭的圖示集；腳本用 `iconButton`／`decorateButton`，靜態 HTML 寫同樣的 class（`btn-icon` 或 `btn-icon-text`＋`btn-label`、`tone-*`）與 `<use href="#i-…">`。
+- **按鈕圖示**：圖示一律取自 `index.html` 開頭的圖示集；腳本用 `iconButton`／`decorateButton`，靜態 HTML 寫同樣的 class（`btn-icon` 或 `btn-icon-text`＋`btn-label`、`tone-*`）與 `<use href="#i-…">`。名稱以「刪除」「移除」「取消」「放棄」「停用」開頭的動作鈕是紅色：控制台帶 `tone-danger`（或腳本以 `tone: 'danger'`、`setButtonTone(…, 'danger')` 設定），Mini App 帶 `danger`；狀態選項、選單項目與確認框的確認鈕除外。
 - **無行內程式**：`index.html` 不得包含行內 `<style>` 或不含 `src` 的 `<script>` 區塊。
 
 ## 3. 內嵌與建置
@@ -239,5 +239,7 @@ views/
 - 修改 HTML、CSS 或 JS 後必須重新建置（`go run .` 或 `make build`）才會生效；執行中的執行檔不受檔案變更影響。
 - 執行檔自帶前端檔案，可以複製到任何機器獨立執行，不依賴原始碼目錄。
 - 新增頂層資料夾或檔案時，要同步更新 `views/views.go` 的 `//go:embed` 清單。
+
+載入順序（第 2 節）、共用元件表與原始碼是否一致、`shared/` 只依賴 `shared/`、紅色動作鈕由 `views/frontend_rules_test.go` 檢查，跟著 `go test ./...` 跑，不需要瀏覽器。
 
 前端的瀏覽器回歸測試是 `scripts/test-views.cjs`（需要可解析的 Playwright 套件；`PLAYWRIGHT_MODULE`、`CHROMIUM_EXECUTABLE`、`UI_REVIEW_DIR` 可指定套件、Chromium 與截圖目錄）。手機 Mini App 的畫面測試是 `scripts/test-mini.cjs`（同樣的工具與環境變數，以假的 `Telegram.WebApp` 與假的 `/mini/api` 跑真正的 `views/mini` 與 `views/js/shared`）。
