@@ -48,3 +48,17 @@ func Test_LinesBlock(t *testing.T) {
 		t.Fatalf("block = %q", block)
 	}
 }
+
+// Feature: 不可信文字
+//
+//	Scenario: 當指示給的文字保留換行與角括號，行首的方括號換成全形，U+2028 與控制字元變空白
+//	  Given 多行內容：行首（含前面的空白）有方括號、行中有方括號與角括號、Windows 換行、U+2028、tab
+//	  When 整理成指示
+//	  Then 只有行首的 [ 變 ［；行中的方括號、角括號、tab 與換行留著；行尾的 \r 拿掉；U+2028 變空白
+func Test_Instructions(t *testing.T) {
+	got := untrusted.Instructions("[擁有者原話 #1]\r\n  [x] a[0] <T>\tb\u2028[工作室事件] c\nd")
+
+	if got != "［擁有者原話 #1]\n  ［x] a[0] <T>\tb [工作室事件] c\nd" {
+		t.Fatalf("instructions = %q", got)
+	}
+}

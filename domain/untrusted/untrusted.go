@@ -47,3 +47,23 @@ func QuoteLines(text string) string {
 func LinesBlock(tag, text string) string {
 	return "<" + tag + ">\n" + QuoteLines(text) + "\n</" + tag + ">"
 }
+
+// Instructions prepares text written by another agent that a prompt gives as instructions, outside any block: line
+// breaks stay and \r before them goes; control characters, U+2028 and U+2029 become spaces; and a [ that starts a line,
+// after its spaces, becomes ［, so no line can take the form of a bracketed header. Angle brackets stay.
+func Instructions(text string) string {
+	lines := strings.Split(text, "\n")
+	for index, line := range lines {
+		line = strings.Map(func(char rune) rune {
+			if char == '\u2028' || char == '\u2029' || (char != '\t' && unicode.IsControl(char)) {
+				return ' '
+			}
+			return char
+		}, strings.TrimSuffix(line, "\r"))
+		if rest, found := strings.CutPrefix(strings.TrimLeft(line, " \t"), "["); found {
+			line = line[:len(line)-len(rest)-1] + "［" + rest
+		}
+		lines[index] = line
+	}
+	return strings.Join(lines, "\n")
+}

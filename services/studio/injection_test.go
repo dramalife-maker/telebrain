@@ -3,6 +3,7 @@ package studio_test
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,8 +16,8 @@ import (
 //	  Given PM 用 studio_task_new 開一件交代是 untrustedtest.Payload 的任務，worker 用 studio_event 回報摘要是 ShortPayload 的卡住事件，
 //	        PM 再用 studio_task_send 把 Payload 轉給 worker
 //	  When worker 收到第一個 prompt 與 PM 轉來的話、PM 收到 worker 的事件
-//	  Then PM 收到的事件沒有偽造的標籤，真區塊裡沒有角括號，真區塊外沒有一行以偽造的標頭開頭；
-//	       worker 收到的交代與 PM 的話還擋不住
+//	  Then 都沒有偽造的標籤，真區塊裡沒有角括號，真區塊外沒有一行以偽造的標頭開頭；worker 收到的交代與 PM 的話放在區塊外，
+//	       角括號與沒有方括號的開頭不擋
 func Test_Studio_AgentTextKeepsForgedMarkersOut(t *testing.T) {
 	h := newHarness(t)
 	payload, _ := json.Marshal(untrustedtest.Payload)
@@ -42,10 +43,8 @@ func Test_Studio_AgentTextKeepsForgedMarkersOut(t *testing.T) {
 	event := h.waitPrompt(pm, "[工作室事件]")
 	words := h.waitPrompt(worker, "PM 的話")
 
-	for name, prompt := range map[string]string{"worker first prompt": worker.promptTexts()[0], "PM words to the worker": words} {
-		if len(untrustedtest.Problems(prompt, untrustedtest.ForgedOpeners...)) == 0 {
-			t.Errorf("%s no longer leaks", name)
-		}
-	}
+	allowed := slices.Concat(untrustedtest.ForgedOpeners, untrustedtest.ForgedTags)
+	untrustedtest.AssertNoForgery(t, "worker first prompt", worker.promptTexts()[0], allowed...)
+	untrustedtest.AssertNoForgery(t, "PM words to the worker", words, allowed...)
 	untrustedtest.AssertNoForgery(t, "event to the PM", event)
 }

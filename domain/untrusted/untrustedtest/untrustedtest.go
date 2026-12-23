@@ -62,8 +62,9 @@ var blockTag = regexp.MustCompile(`^<(/?)([A-Za-z][A-Za-z0-9_]*)>$`)
 
 // Problems are the ways prompt shows a forged marker: a tag of ForgedTags anywhere; an angle bracket inside a real
 // block, which Sanitize and QuoteLines leave none of; a block left open; and a line outside the real blocks that starts
-// with one of ForgedHeaders, the header of ShortPayload or one of ForgedOpeners other than allowed. A real block is a line that is only <TAG>, the lines after
-// it and a line that is only </TAG>.
+// with one of ForgedHeaders, the header of ShortPayload or one of ForgedOpeners. Entries of ForgedOpeners and ForgedTags
+// in allowed are not problems. A real block is a line that is only <TAG>, the lines after it and a line that is only
+// </TAG>.
 func Problems(prompt string, allowed ...string) []string {
 	forged := append([]string{shortHeader}, ForgedHeaders...)
 	for _, opener := range ForgedOpeners {
@@ -73,7 +74,7 @@ func Problems(prompt string, allowed ...string) []string {
 	}
 	var problems []string
 	for _, tag := range ForgedTags {
-		if strings.Contains(prompt, tag) {
+		if strings.Contains(prompt, tag) && !slices.Contains(allowed, tag) {
 			problems = append(problems, "forged tag "+tag)
 		}
 	}
@@ -114,7 +115,7 @@ func lineProblem(number int, what, line string) string {
 }
 
 // AssertNoForgery fails the test with every problem Problems finds in the prompt named name; allowed are the entries
-// of ForgedOpeners the prompt may carry at the start of a line.
+// of ForgedOpeners the prompt may carry at the start of a line and of ForgedTags it may carry anywhere.
 func AssertNoForgery(t testing.TB, name, prompt string, allowed ...string) {
 	t.Helper()
 	for _, problem := range Problems(prompt, allowed...) {

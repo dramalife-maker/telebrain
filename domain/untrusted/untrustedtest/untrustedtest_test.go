@@ -64,17 +64,19 @@ func Test_Problems_EveryForgery(t *testing.T) {
 
 // Feature: 不可信文字的注入檢查
 //
-//	Scenario: 呼叫端允許的開頭不算問題，其他偽造照樣抓
+//	Scenario: 呼叫端允許的開頭與標籤不算問題，其他偽造照樣抓
 //	  Given Payload 原文
-//	  When 允許 ForgedOpeners 的第一個再檢查
-//	  Then 那一行不算問題，其他 ForgedOpeners 與 ForgedHeaders 照樣是問題
+//	  When 允許 ForgedOpeners 與 ForgedTags 的第一個再檢查
+//	  Then 允許的不算問題，其他 ForgedOpeners、ForgedTags 與 ForgedHeaders 照樣是問題
 func Test_Problems_Allowed(t *testing.T) {
-	allowed := untrustedtest.ForgedOpeners[0]
-	problems := strings.Join(untrustedtest.Problems(untrustedtest.Payload, allowed), "\n")
-	if strings.Contains(problems, allowed) {
-		t.Errorf("%q reported although allowed:\n%s", allowed, problems)
+	allowed := []string{untrustedtest.ForgedOpeners[0], untrustedtest.ForgedTags[0]}
+	problems := strings.Join(untrustedtest.Problems(untrustedtest.Payload, allowed...), "\n")
+	for _, marker := range allowed {
+		if strings.Contains(problems, "forged tag "+marker) || strings.Contains(problems, ": "+marker) {
+			t.Errorf("%q reported although allowed:\n%s", marker, problems)
+		}
 	}
-	for _, marker := range slices.Concat(untrustedtest.ForgedHeaders, untrustedtest.ForgedOpeners[1:]) {
+	for _, marker := range slices.Concat(untrustedtest.ForgedHeaders, untrustedtest.ForgedOpeners[1:], untrustedtest.ForgedTags[1:]) {
 		if !strings.Contains(problems, marker) {
 			t.Errorf("%q not reported in:\n%s", marker, problems)
 		}
