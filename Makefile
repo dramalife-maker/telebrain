@@ -15,7 +15,7 @@ WINRES_OUT ?= rsrc
 # 沒有 .git 又沒帶 VERSION 時的版號。
 WINRES_VERSION = $(or $(VERSION),0.0.0)
 
-.PHONY: init linter icon winres build build-desktop wire test test-race contract-test contract-run
+.PHONY: init linter linter-new icon winres build build-desktop wire test test-race contract-test contract-run
 
 init: ## Init project
 	@echo "init project..."
@@ -25,6 +25,13 @@ linter: ## Linter
 	@echo "linter..."
 	"$(GOLANGCI_LINT)" run --timeout 5m ./...
 	cd pkg && "$(GOLANGCI_LINT)" run --timeout 5m ./...
+
+# errcheck 與 nilerr 只報與 NEW_FROM 共同祖先之後新增的問題，舊的問題不報。
+NEW_FROM ?= origin/main
+linter-new: ## errcheck and nilerr on code added since the merge base with NEW_FROM
+	@echo "linter (new code)..."
+	"$(GOLANGCI_LINT)" run --timeout 5m --enable-only errcheck,nilerr --new-from-merge-base=$(NEW_FROM) ./...
+	cd pkg && "$(GOLANGCI_LINT)" run --timeout 5m --enable-only errcheck,nilerr --new-from-merge-base=$(NEW_FROM) ./...
 
 # 由 assets/icon.svg 與 assets/icon-small.svg 重新產生 assets/icon.ico 與 assets/icon-build.json；
 # 需要 Playwright 與 Chromium（同 scripts/test-views.cjs，PLAYWRIGHT_MODULE 可指定套件路徑）。

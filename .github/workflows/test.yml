@@ -1,5 +1,5 @@
 # 每次推上 main、每個 PR 都在 Linux 與 Windows 上跑單元測試和 linter（同 make test 與 make linter）。
-# 單元測試以隨機順序跑；另有 race job 只在 Linux 開 race 偵測（同 make test-race），SQLite 在 race 下慢約二十倍，所以逾時放寬。
+# 單元測試以隨機順序跑；另有 race job 只在 Linux 開 race 偵測（同 make test-race），SQLite 在 race 下慢約二十倍，所以逾時放寬。errcheck 與 nilerr 只檢查這次新增的程式（同 make linter-new）。
 # 契約測試與 Playwright 需要建好的執行檔與瀏覽器，不在這裡跑。
 # action 固定到 commit SHA，後面註明版本；升級時 SHA 與註解一起改，標籤被移動也不會跑到別的程式碼。
 name: test
@@ -62,8 +62,13 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    env:
+      # PR 比對與目標分支的共同祖先；推上 main 比對推送前的 commit。
+      NEW_FROM: ${{ github.event_name == 'pull_request' && format('--new-from-merge-base=origin/{0}', github.base_ref) || format('--new-from-rev={0}', github.event.before) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -79,3 +84,14 @@ jobs:
           version: v2.14
           working-directory: pkg
           args: --timeout 5m
+      - name: errcheck and nilerr on new code (root)
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.14
+          args: --timeout 5m --enable-only errcheck,nilerr ${{ env.NEW_FROM }}
+      - name: errcheck and nilerr on new code (pkg)
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.14
+          working-directory: pkg
+          args: --timeout 5m --enable-only errcheck,nilerr ${{ env.NEW_FROM }}
