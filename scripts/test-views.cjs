@@ -7900,7 +7900,7 @@ async function check(name, body) {
       assert.deepEqual(await titles(5), []);
       assert.deepEqual(await titles(6), ['整理 TODO'], 'a message about other tasks in between restarts the label');
       const first = page.locator('#studio-messages [data-message="1"] .studio-label');
-      assert.deepEqual(await first.locator('.studio-label-status use').evaluateAll(nodes => nodes.map(node => node.getAttribute('href'))), ['#i-check', '#i-clock']);
+      assert.deepEqual(await first.locator('.studio-label-status use').evaluateAll(nodes => nodes.map(node => node.getAttribute('href'))), ['#i-check-all', '#i-clock']);
       assert.deepEqual(await first.evaluateAll(nodes => nodes.map(node => node.querySelectorAll('.studio-unread').length)), [1, 0], 'the unread dot is on the label of the unread task');
       await first.nth(1).click();
       await page.locator('#studio-task-page').waitFor();
