@@ -39,10 +39,15 @@ type Launch struct {
 	// Name is the name of the provider; ConfigDir is its expanded account folder, "" for none.
 	Name      string
 	ConfigDir string
+	// ConfigDirRefused is set when the account folder is not a local absolute path; ConfigDir then holds it as given and
+	// the process must not start.
+	ConfigDirRefused bool
 }
 
 // ExpandConfigDir is an account folder with a leading ~ replaced by the home folder and cleaned; ok is false unless
-// the result is an absolute path (a path that starts with a backslash is not).
+// the cleaned result is a local absolute path. On Windows that is a path that starts with a drive letter and a colon; a
+// network path (UNC, also written with forward slashes) or a device path is refused, so no program is started in or reads
+// a file from a share.
 func ExpandConfigDir(dir string) (expanded string, ok bool) {
 	dir = strings.TrimSpace(dir)
 	if dir == "~" || strings.HasPrefix(dir, "~/") || strings.HasPrefix(dir, `~\`) {
@@ -52,10 +57,24 @@ func ExpandConfigDir(dir string) (expanded string, ok bool) {
 		}
 		dir = filepath.Join(home, dir[1:])
 	}
-	if dir == "" || !filepath.IsAbs(dir) || strings.HasPrefix(dir, `\`) {
+	if dir == "" || !filepath.IsAbs(dir) {
 		return dir, false
 	}
-	return filepath.Clean(dir), true
+	dir = filepath.Clean(dir)
+	return dir, isLocalPath(dir)
+}
+
+// isLocalPath is whether the cleaned absolute path is on a local disk.
+func isLocalPath(path string) bool {
+	if runtime.GOOS != "windows" {
+		return true
+	}
+	volume := filepath.VolumeName(path)
+	letter := len(volume) == 2 && (volume[0] >= 'A' && volume[0] <= 'Z' || volume[0] >= 'a' && volume[0] <= 'z')
+	if !letter || volume[1] != ':' {
+		return false
+	}
+	return len(path) > 2 && (path[2] == '\\' || path[2] == '/')
 }
 
 // configDirKey is what two account folders are compared by: expanded and cleaned, without case on Windows.
@@ -120,8 +139,11 @@ func (provider ProviderConfig) Launch() Launch {
 	}
 	launch.Name = provider.Name
 	if dir := strings.TrimSpace(provider.ConfigDir); dir != "" && provider.Kind == ProfileClaudeCode {
-		launch.ConfigDir, _ = ExpandConfigDir(dir)
-		launch.Env = append(launch.Env, ConfigDirVariable+"="+launch.ConfigDir)
+		expanded, ok := ExpandConfigDir(dir)
+		launch.ConfigDir, launch.ConfigDirRefused = expanded, !ok
+		if ok {
+			launch.Env = append(launch.Env, ConfigDirVariable+"="+launch.ConfigDir)
+		}
 	}
 	return launch
 }
@@ -212,7 +234,7 @@ func (provider ProviderConfig) configDirProblem(name string, folders map[string]
 		return fmt.Sprintf("AI Provider %q 的類型是 %s，只有 claude-code 可以指定帳號資料夾", name, provider.Kind)
 	}
 	if _, ok := ExpandConfigDir(dir); !ok {
-		return fmt.Sprintf("AI Provider %q 的帳號資料夾必須是絕對路徑（可用 ~ 代表家目錄）", name)
+		return fmt.Sprintf("AI Provider %q 的帳號資料夾必須是本機磁碟的絕對路徑（可用 ~ 代表家目錄，不能是網路路徑）", name)
 	}
 	key := configDirKey(dir)
 	if other, taken := folders[key]; taken {

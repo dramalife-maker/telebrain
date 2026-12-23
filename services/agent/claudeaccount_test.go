@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -133,5 +134,26 @@ func Test_ClaudeLoginCheck(t *testing.T) {
 	writeAccountFile(t, dir, ".credentials.json", fakeCredentials)
 	if err := claudeLoginCheck(launch)(); err != nil {
 		t.Fatalf("check with a login = %v", err)
+	}
+}
+
+// Feature: Claude 帳號資料夾
+//
+//	Scenario: 網路路徑的帳號資料夾不啟動也不讀檔（claude-account-dir: Network folder is refused）
+//	  Given Windows 上資料夾是網路路徑的 Provider（即使有 API key 環境變數）
+//	  When 啟動前檢查、讀帳號狀態
+//	  Then 檢查回錯誤、狀態是還沒登入（狀態讀取不碰這個路徑）
+func Test_ClaudeAccount_NetworkFolderIsRefused(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("network paths are a Windows form")
+	}
+	provider := settingsdomain.ProviderConfig{ID: 1, Kind: settingsdomain.ProfileClaudeCode, Name: "網路", ConfigDir: `//server/share`, Env: settingsdomain.EnvVars{"ANTHROPIC_API_KEY": "fake-key"}}
+	err := claudeLoginCheck(provider.Launch())()
+	if err == nil || !strings.Contains(err.Error(), "網路") || !strings.Contains(err.Error(), "不是本機磁碟") {
+		t.Fatalf("check = %v", err)
+	}
+	provider.Env = nil
+	if account := readClaudeAccount(provider, t.TempDir()); account.State != settingsdomain.ClaudeNotSignedIn {
+		t.Fatalf("account = %+v", account)
 	}
 }

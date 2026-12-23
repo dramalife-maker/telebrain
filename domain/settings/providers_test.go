@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -371,5 +372,41 @@ func Test_Config_ValidateForSave_ConfigDir_Table(t *testing.T) {
 				t.Errorf("the message does not name the provider: %q", errors[0].Message)
 			}
 		})
+	}
+}
+
+// Feature: Claude Provider 的帳號資料夾
+//
+//	Scenario: 網路路徑與裝置路徑不是帳號資料夾（claude-account-dir: Network folder is refused）
+//	  Given Windows 上的各種網路與裝置路徑寫法
+//	  When 展開帳號資料夾
+//	  Then 都不通過；磁碟代號開頭的本機路徑通過；存檔被擋並點名 Provider；Launch 不加 CLAUDE_CONFIG_DIR 並標記拒絕
+//
+// spectra-scenario: settings-sqlite-store / Network folder is refused
+func Test_ExpandConfigDir_RefusesNetworkAndDevicePaths(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("network and device paths are a Windows form")
+	}
+	for _, dir := range []string{`//server/share`, `/\server\share`, `\\server\share`, `\\server\share\claude`, `\\?\C:\x`, `\\.\C:\x`, `//?/C:/x`} {
+		t.Run(dir, func(t *testing.T) {
+			if expanded, ok := ExpandConfigDir(dir); ok {
+				t.Fatalf("ExpandConfigDir(%q) = %q, true", dir, expanded)
+			}
+			config := buildValidConfig()
+			config.Providers[0].ConfigDir = dir
+			errors := config.ValidateForSave(SaveOptions{IsPortAvailable: func(uint16) bool { return true }})
+			if len(errors) != 1 || errors[0].Field != "providers" || !strings.Contains(errors[0].Message, "Claude Code") || !strings.Contains(errors[0].Message, "網路路徑") {
+				t.Fatalf("errors = %+v", errors)
+			}
+			launch := config.Providers[0].Launch()
+			if !launch.ConfigDirRefused || slices.ContainsFunc(launch.Env, func(entry string) bool { return strings.HasPrefix(entry, ConfigDirVariable+"=") }) {
+				t.Fatalf("launch = %+v", launch)
+			}
+		})
+	}
+	for _, dir := range []string{`C:\claude`, `d:/claude/work`, `C:\`} {
+		if _, ok := ExpandConfigDir(dir); !ok {
+			t.Errorf("ExpandConfigDir(%q) refused a local path", dir)
+		}
 	}
 }

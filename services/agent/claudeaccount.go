@@ -37,7 +37,11 @@ func readClaudeAccount(provider settingsdomain.ProviderConfig, home string) sett
 		return account
 	}
 	accountFile, credentialsFile := filepath.Join(home, claudeAccountFile), filepath.Join(home, ".claude", claudeCredentialsFile)
-	if dir, _ := settingsdomain.ExpandConfigDir(provider.ConfigDir); strings.TrimSpace(provider.ConfigDir) != "" {
+	if strings.TrimSpace(provider.ConfigDir) != "" {
+		dir, local := settingsdomain.ExpandConfigDir(provider.ConfigDir)
+		if !local {
+			return account
+		}
 		accountFile, credentialsFile = filepath.Join(dir, claudeAccountFile), filepath.Join(dir, claudeCredentialsFile)
 	}
 	var credentials struct {
@@ -77,6 +81,9 @@ func readJSONFile(path string, into any) error {
 // .credentials.json, or the provider an API key. Nothing else is read.
 func claudeLoginCheck(launch settingsdomain.Launch) func() error {
 	return func() error {
+		if launch.ConfigDirRefused {
+			return fmt.Errorf("AI Provider「%s」的帳號資料夾 %s 不是本機磁碟的絕對路徑，不會啟動", launch.Name, launch.ConfigDir)
+		}
 		for _, entry := range launch.Env {
 			if name, value, _ := strings.Cut(entry, "="); hasClaudeAPIKey(settingsdomain.EnvVars{name: value}) {
 				return nil

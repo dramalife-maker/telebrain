@@ -452,6 +452,7 @@ func buildIsolatedEnv(homeDirectory, botURL, feedURL string) []string {
 	dropped := map[string]bool{
 		"HTTP_PROXY": true, "HTTPS_PROXY": true, "ALL_PROXY": true, "NO_PROXY": true,
 		"APPDATA": true, "LOCALAPPDATA": true, "HOME": true, "XDG_CONFIG_HOME": true, "XDG_DATA_HOME": true,
+		"USERPROFILE": true, "HOMEDRIVE": true, "HOMEPATH": true,
 	}
 	var environment []string
 	for _, entry := range os.Environ() {
@@ -465,10 +466,14 @@ func buildIsolatedEnv(homeDirectory, botURL, feedURL string) []string {
 	environment = append(environment,
 		"APPDATA="+homeDirectory, "LOCALAPPDATA="+homeDirectory, "HOME="+homeDirectory,
 		"XDG_CONFIG_HOME="+homeDirectory, "XDG_DATA_HOME="+homeDirectory,
+		"USERPROFILE="+homeDirectory,
 		"NO_PROXY=127.0.0.1,localhost",
 		EnvTelegramAPI+"="+botURL,
 		EnvTestTickTriggers+"=1",
 	)
+	if volume := filepath.VolumeName(homeDirectory); volume != "" {
+		environment = append(environment, "HOMEDRIVE="+volume, "HOMEPATH="+homeDirectory[len(volume):])
+	}
 	if feedURL != "" {
 		environment = append(environment, EnvInboxFeed+"="+feedURL)
 	}
