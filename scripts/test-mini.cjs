@@ -5,6 +5,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 
+// 測試固定在台灣時區與繁體中文語系：Node 端的 Date 以 TEST_TIMEZONE 計算，瀏覽器 context 預設同一時區（openMini 可換）。
+const TEST_TIMEZONE = 'Asia/Taipei';
+process.env.TZ = TEST_TIMEZONE;
+
 const viewsDir = path.join(__dirname, '../views');
 const ORIGIN = 'http://mini.test';
 const NOW = new Date('2026-12-07T10:00:00+08:00');
@@ -195,10 +199,10 @@ async function fakeApi(state, route) {
   return json(route, { ok: false, error: '找不到' }, 404);
 }
 
-// openMini 開一個新頁面：假的 Telegram.WebApp（initData 空字串＝不是從 Telegram 打開）、假的 API、凍結在 2026-12-07 的時鐘；options.now 與 options.timezoneId 換時鐘與裝置時區（環境變數 MINI_TZ 讓整套測試跑在指定的裝置時區）。
+// openMini 開一個新頁面：假的 Telegram.WebApp（initData 空字串＝不是從 Telegram 打開）、假的 API、凍結在 2026-12-07 的時鐘；options.now 與 options.timezoneId 換時鐘與裝置時區（預設 TEST_TIMEZONE；環境變數 MINI_TZ 讓整套測試跑在指定的裝置時區）。
 async function openMini(browser, options = {}) {
   const state = { ...initialState(), ...(options.state || {}) };
-  const context = await browser.newContext({ viewport: { width: 390, height: 780 }, ...(options.timezoneId || process.env.MINI_TZ ? { timezoneId: options.timezoneId || process.env.MINI_TZ } : {}) });
+  const context = await browser.newContext({ viewport: { width: 390, height: 780 }, locale: 'zh-TW', timezoneId: options.timezoneId || process.env.MINI_TZ || TEST_TIMEZONE });
   const page = await context.newPage();
   const errors = [];
   const external = [];

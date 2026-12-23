@@ -242,4 +242,4 @@ views/
 
 載入順序（第 2 節）、共用元件表與原始碼是否一致、`shared/` 只依賴 `shared/`、紅色動作鈕由 `views/frontend_rules_test.go` 檢查，跟著 `go test ./...` 跑，不需要瀏覽器。
 
-前端的瀏覽器回歸測試是 `scripts/test-views.cjs`（需要可解析的 Playwright 套件；`PLAYWRIGHT_MODULE`、`CHROMIUM_EXECUTABLE`、`UI_REVIEW_DIR` 可指定套件、Chromium 與截圖目錄）。手機 Mini App 的畫面測試是 `scripts/test-mini.cjs`（同樣的工具與環境變數，以假的 `Telegram.WebApp` 與假的 `/mini/api` 跑真正的 `views/mini` 與 `views/js/shared`）。
+前端的瀏覽器回歸測試是 `scripts/test-views.cjs`（`npm run test-views`；Playwright 版本固定在根目錄的 `package.json` 與 `package-lock.json`，`npm ci` 後再 `npx playwright install chromium`；`PLAYWRIGHT_MODULE`、`CHROMIUM_EXECUTABLE`、`UI_REVIEW_DIR` 可指定套件、Chromium 與截圖目錄）。手機 Mini App 的畫面測試是 `scripts/test-mini.cjs`（`npm run test-mini`，同樣的工具與環境變數，以假的 `Telegram.WebApp` 與假的 `/mini/api` 跑真正的 `views/mini` 與 `views/js/shared`）。兩者的瀏覽器 context 預設時區 `Asia/Taipei`、語系 `zh-TW`，Node 端也設 `TZ=Asia/Taipei`，結果不受本機時區影響；要測其他時區的情境在該測試自己指定 `timezoneId`。

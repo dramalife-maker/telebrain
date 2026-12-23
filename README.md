@@ -126,11 +126,15 @@ go run . --tray telebrain.db
 介面回歸測試使用隔離的模擬 API，不會連線 Telegram 或寫入實際設定：
 
 ```bash
-node scripts/test-views.cjs
+npm ci
+npx playwright install chromium
+npm run test-views
+npm run test-mini
 ```
 
-需可解析的 Playwright 套件及其 Chromium；`PLAYWRIGHT_MODULE` 可指定套件路徑，
+Playwright 的版本固定在 `package.json` 與 `package-lock.json`；`PLAYWRIGHT_MODULE` 可改用其他位置的套件，
 `CHROMIUM_EXECUTABLE` 可指定 Chromium 執行檔，`UI_REVIEW_DIR` 可指定截圖目錄。
+測試一律以台灣時區（Asia/Taipei）與 zh-TW 語系執行，不受本機時區影響。
 
 同一台機器只跑一個 telebrain（不要同時開前景模式與系統匣模式，或兩個都指向同一顆資料庫）。
 ## Telegram 這邊要做的事

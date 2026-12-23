@@ -4,6 +4,11 @@ const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 
+// 測試固定在台灣時區與繁體中文語系：瀏覽器 context 預設用 contextDefaults，Node 端的 Date 也以 TEST_TIMEZONE 計算。
+const TEST_TIMEZONE = 'Asia/Taipei';
+process.env.TZ = TEST_TIMEZONE;
+const contextDefaults = { timezoneId: TEST_TIMEZONE, locale: 'zh-TW' };
+
 const staticDir = path.join(__dirname, '../views');
 const source = fs.readFileSync(path.join(staticDir, 'index.html'), 'utf8');
 const output = process.env.UI_REVIEW_DIR || fs.mkdtempSync(path.join(os.tmpdir(), 'telebrain-ui-'));
@@ -370,7 +375,7 @@ function fulfillTodoDetail(route, todos) {
 }
 
 async function fixture(browser, options = {}) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, ...(options.reducedMotion ? { reducedMotion: options.reducedMotion } : {}), ...(options.timezoneId ? { timezoneId: options.timezoneId } : {}) });
+  const context = await browser.newContext({ ...contextDefaults, viewport: { width: 1280, height: 800 }, ...(options.reducedMotion ? { reducedMotion: options.reducedMotion } : {}), ...(options.timezoneId ? { timezoneId: options.timezoneId } : {}) });
   const page = await context.newPage();
   const calls = [];
   const errors = [];
@@ -5362,7 +5367,7 @@ async function check(name, body) {
       await page.locator('#overview-week-days button.week-day').first().waitFor({ state: 'visible' });
       const renderedX = (await page.locator('#overview-goto-calendar').boundingBox()).x;
 
-      const staticContext = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 1440, height: 900 } });
+      const staticContext = await browser.newContext({ ...contextDefaults, javaScriptEnabled: false, viewport: { width: 1440, height: 900 } });
       await staticContext.route('http://telebrain.test/**', async route => {
         const url = new URL(route.request().url());
         if (url.pathname === '/') return route.fulfill({ contentType: 'text/html', body: source.replace('data-tool-panel="overview" hidden>', 'data-tool-panel="overview">') });
