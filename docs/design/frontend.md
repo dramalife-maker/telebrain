@@ -88,6 +88,15 @@
 | `miniConfirm(text)`、`miniOpenSheet(title, body, onClose)`、`miniHaptic()` | Mini 的確認框、下方面板、觸覺回饋 | `mini/sheet.js` | Mini |
 | `miniApi`、`miniFetch` | 帶通行證的 API 請求 | `mini/api.js` | Mini |
 
+### API 請求與右側抽屜
+
+| 函式 | 用途 | 檔案 | 用在 |
+| --- | --- | --- | --- |
+| `requestJSON(url, { method, body, headers, fallback })` | 對自家 API 的 JSON 請求：body 以 JSON 送出；非 2xx 或本文 `ok` 為 false 時丟 `RequestError`，訊息取 `errors[0].message` 或 `error`；各工具的請求一律用它或包它 | `core/request.js` | 控制台 |
+| `RequestError`（`message`、`status`、`body`） | `requestJSON` 丟出的錯誤；`status` 是 HTTP 狀態，連不上時是 0 | `core/request.js` | 控制台 |
+| `setupDrawer(name, { isOpen, isBusy, isDirty, close })` | 右側抽屜（`#<name>-drawer-overlay`）的遮罩、關閉鈕、Escape、未儲存確認、離開頁面提醒與 `.shell` inert；回傳 `show`、`hide`、`requestClose` | `shell/drawer.js` | 控制台 |
+| `confirmDiscardChanges(onDiscard, title)` | 用共用確認框問要不要放棄未儲存的修改（確認鈕是 danger 的「放棄」） | `shell/drawer.js` | 控制台 |
+
 ### 即時事件
 
 | 函式 | 用途 | 檔案 | 用在 |
