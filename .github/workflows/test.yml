@@ -1,5 +1,5 @@
 # 每次推上 main、每個 PR 都在 Linux 與 Windows 上跑單元測試和 linter（同 make test 與 make linter）。
-# 單元測試以隨機順序跑；另有 race job 只在 Linux 開 race 偵測（同 make test-race），SQLite 在 race 下慢約二十倍，所以逾時放寬。errcheck 與 nilerr 只檢查這次新增的程式（同 make linter-new）。
+# 單元測試以隨機順序跑；另有 race job 只在推上 main 後於 Linux 開 race 偵測（同 make test-race），PR 不跑；發版前要確認 main 最近一次 race 成功。SQLite 在 race 下慢約二十倍，所以逾時放寬。errcheck 與 nilerr 只檢查這次新增的程式（同 make linter-new）。
 # 契約測試與 Playwright 需要建好的執行檔與瀏覽器，不在這裡跑。
 # action 固定到 commit SHA，後面註明版本；升級時 SHA 與註解一起改，標籤被移動也不會跑到別的程式碼。
 name: test
@@ -12,10 +12,10 @@ on:
 permissions:
   contents: read
 
-# 同一個分支再推一次時，取消還在跑的上一輪
+# PR 再推一次時取消還在跑的上一輪；main 的推送排隊跑完，race 結果不會被下一次推送取消
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -40,6 +40,7 @@ jobs:
         run: go test -shuffle=on ./...
 
   race:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     defaults:
       run:
