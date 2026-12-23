@@ -101,7 +101,8 @@ type Repository interface {
 	Task(ctx context.Context, id int64) (Task, error)
 	// Tasks are the tasks of a studio, oldest first.
 	Tasks(ctx context.Context, studioID int64) ([]Task, error)
-	// OpenTasks are the running and waiting tasks of all studios.
+	// OpenTasks are the running and waiting tasks of all studios, and those that wait for the owner to mark them
+	// complete.
 	OpenTasks(ctx context.Context) ([]Task, error)
 	// QueuedStudios are the studios that have a queued task.
 	QueuedStudios(ctx context.Context) ([]int64, error)
@@ -116,9 +117,15 @@ type Repository interface {
 	Rename(ctx context.Context, taskID int64, title string, now time.Time) (Task, error)
 	// EndTask moves a task that has not ended to an ended status with its last event; false when it had ended.
 	EndTask(ctx context.Context, taskID int64, status TaskStatus, last Event, now time.Time) (bool, error)
-	// ReportTask stores the report event of a task, marks the task done and keeps the event as its result; false when
-	// the task has a result.
+	// ReportTask stores the report event of a task, marks the task done without a completion time (it then waits for
+	// the owner) and keeps the event as its result; false when the task has a result.
 	ReportTask(ctx context.Context, taskID int64, report Event, now time.Time) (bool, error)
+	// CompleteTask sets the completion time of a task that waits for the owner to mark it complete; false when it was
+	// marked already. ErrNotFound, or *TaskStatusError for a task in any other status.
+	CompleteTask(ctx context.Context, taskID int64, now time.Time) (Task, bool, error)
+	// ReopenTask puts a task that waits for the owner to mark it complete back in the queue: status queued, no start,
+	// end, wait, answer or result, with a queued event of summary. ErrNotFound, or *TaskStatusError for any other task.
+	ReopenTask(ctx context.Context, taskID int64, summary string, now time.Time) (Task, error)
 	// DeleteTask deletes a task whose sessions all ended, with its sessions, events and logs.
 	DeleteTask(ctx context.Context, taskID int64) error
 
@@ -141,10 +148,12 @@ type Repository interface {
 	// ErrHandoverOwner, ErrMessage for an owner text that cannot be copied, or ErrNotFound for a studio that does not
 	// exist.
 	Handover(ctx context.Context, draft HandoverDraft, now time.Time) (Handover, error)
-	// CoordinatorTasks are the tasks of a studio (0 for all) that have not ended or ended at or after endedSince,
-	// needs_you first, then running and queued oldest first, then the ended ones newest first, at most limit.
+	// CoordinatorTasks are the tasks of a studio (0 for all) that have not ended, wait for the owner to mark them
+	// complete or ended at or after endedSince: needs_you first, then those waiting to be marked complete, then running
+	// and queued oldest first, then the ended ones newest first, at most limit.
 	CoordinatorTasks(ctx context.Context, studioID int64, endedSince time.Time, limit int) ([]Task, error)
-	// TaskCounts are how many tasks of each studio are queued, running and waiting for the owner.
+	// TaskCounts are how many tasks of each studio are queued, running, waiting for the owner (TaskNeedsYou) and
+	// waiting to be marked complete (TaskReview).
 	TaskCounts(ctx context.Context) (map[int64]map[TaskStatus]int, error)
 	// AppendLogs stores lines of workers and sub-workers in one transaction, leaving out blank ones, and keeps the
 	// newest MaxLogLines lines of each task.
@@ -165,7 +174,7 @@ type Repository interface {
 	// waiting tasks failed, and writes one system line and one notice per studio, in one write.
 	InterruptRunning(ctx context.Context, now time.Time) (Interrupted, error)
 	// Prune deletes log lines written before logsBefore, and events, PM lines, ended tasks and ended sessions older than
-	// before, in one write.
+	// before, in one write; a task that waits for the owner to mark it complete and its sessions are kept.
 	Prune(ctx context.Context, logsBefore, before time.Time) (Pruned, error)
 	// Unread lists the reports the owner has not opened, oldest first, with the task and studio of each.
 	Unread(ctx context.Context) ([]Unread, error)

@@ -40,7 +40,8 @@ var (
 // TaskStatus is where a task stands.
 type TaskStatus string
 
-// Statuses of a task. Running and needs-you tasks hold a slot of their studio.
+// Statuses of a task. Running and needs-you tasks hold a slot of their studio. TaskReview is never stored: it is how a
+// done task that the owner has not marked complete is shown (Task.Shown).
 const (
 	TaskQueued   TaskStatus = "queued"
 	TaskRunning  TaskStatus = "running"
@@ -48,9 +49,10 @@ const (
 	TaskDone     TaskStatus = "done"
 	TaskFailed   TaskStatus = "failed"
 	TaskStopped  TaskStatus = "stopped"
+	TaskReview   TaskStatus = "review"
 )
 
-// Valid reports whether the status is one of the six.
+// Valid reports whether the status is one of the six that are stored.
 func (status TaskStatus) Valid() bool {
 	switch status {
 	case TaskQueued, TaskRunning, TaskNeedsYou, TaskDone, TaskFailed, TaskStopped:
@@ -114,6 +116,19 @@ type Task struct {
 	CreatedAt       time.Time
 	StartedAt       *time.Time
 	EndedAt         *time.Time
+	// CompletedAt is when the owner marked a done task complete, nil while it waits for that and for any other status.
+	CompletedAt *time.Time
+}
+
+// Reviewing reports whether the task is done and waits for the owner to mark it complete.
+func (task Task) Reviewing() bool { return task.Status == TaskDone && task.CompletedAt == nil }
+
+// Shown is the status the console and the coordinator show: TaskReview for a reviewing task, else Status.
+func (task Task) Shown() TaskStatus {
+	if task.Reviewing() {
+		return TaskReview
+	}
+	return task.Status
 }
 
 // FromCoordinator reports whether the task was opened for a handover of the coordinator.

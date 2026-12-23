@@ -36,6 +36,7 @@ type studioTaskRow struct {
 	CreatedAt       models.Time
 	StartedAt       *models.Time
 	EndedAt         *models.Time
+	CompletedAt     *models.Time
 }
 
 func (row studioTaskRow) task() studio.Task {
@@ -54,6 +55,7 @@ func (row studioTaskRow) task() studio.Task {
 	task.AskedAt = timeOf(row.AskedAt)
 	task.StartedAt = timeOf(row.StartedAt)
 	task.EndedAt = timeOf(row.EndedAt)
+	task.CompletedAt = timeOf(row.CompletedAt)
 	return task
 }
 
@@ -99,7 +101,9 @@ type studioLogRow struct {
 const (
 	taskColumns = `id, studio_id, title, task_text, model, effort, status, steps_json, question, options_json, asked_at, answer, waited_seconds,
 		result_event_id, source_message_id, (SELECT m.role FROM studio_messages m WHERE m.id = studio_tasks.source_message_id) AS source_role,
-		created_at, started_at, ended_at`
+		created_at, started_at, ended_at, completed_at`
+	// reviewing selects the done tasks that wait for the owner to mark them complete.
+	reviewing      = `(status = 'done' AND completed_at IS NULL)`
 	messageColumns = `id, studio_id, role, body, task_ids_json, home_message_id, quoted_json, said_at, created_at`
 	// slotTasks counts the tasks of a studio that hold a slot: running or waiting for the owner, with a worker that runs.
 	slotTasks = `SELECT count(*) FROM studio_tasks t WHERE t.studio_id = ? AND t.status IN ('running','needs_you')
@@ -342,7 +346,7 @@ func (repository *StudioRepository) Tasks(ctx context.Context, studioID int64) (
 
 // OpenTasks implements studio.Repository.
 func (repository *StudioRepository) OpenTasks(ctx context.Context) ([]studio.Task, error) {
-	return repository.tasks(ctx, `SELECT `+taskColumns+` FROM studio_tasks WHERE status IN ('running','needs_you') ORDER BY id`)
+	return repository.tasks(ctx, `SELECT `+taskColumns+` FROM studio_tasks WHERE status IN ('running','needs_you') OR `+reviewing+` ORDER BY id`)
 }
 
 // QueuedStudios implements studio.Repository.
@@ -573,6 +577,63 @@ func (repository *StudioRepository) ReportTask(ctx context.Context, taskID int64
 		return nil
 	})
 	return stored, err
+}
+
+// CompleteTask implements studio.Repository.
+func (repository *StudioRepository) CompleteTask(ctx context.Context, taskID int64, now time.Time) (studio.Task, bool, error) {
+	var completed studio.Task
+	changed := false
+	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		task, err := readTask(tx, taskID)
+		if err != nil {
+			return err
+		}
+		if task.Status != studio.TaskDone {
+			return &studio.TaskStatusError{Status: task.Shown()}
+		}
+		result := tx.Exec(`UPDATE studio_tasks SET completed_at = ? WHERE id = ? AND `+reviewing, stamp(now), taskID)
+		if result.Error != nil {
+			return fmt.Errorf("complete studio task %d: %w", taskID, result.Error)
+		}
+		changed = result.RowsAffected == 1
+		completed, err = readTask(tx, taskID)
+		return err
+	})
+	if err != nil {
+		return studio.Task{}, false, err
+	}
+	return completed, changed, nil
+}
+
+// ReopenTask implements studio.Repository.
+func (repository *StudioRepository) ReopenTask(ctx context.Context, taskID int64, summary string, now time.Time) (studio.Task, error) {
+	var reopened studio.Task
+	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		task, err := readTask(tx, taskID)
+		if err != nil {
+			return err
+		}
+		if !task.Reviewing() {
+			return &studio.TaskStatusError{Status: task.Shown()}
+		}
+		result := tx.Exec(`UPDATE studio_tasks SET status = 'queued', started_at = NULL, ended_at = NULL, waited_seconds = 0, answer = NULL, result_event_id = NULL
+			WHERE id = ? AND `+reviewing, taskID)
+		if result.Error != nil {
+			return fmt.Errorf("reopen studio task %d: %w", taskID, result.Error)
+		}
+		if result.RowsAffected != 1 {
+			return &studio.TaskStatusError{Status: task.Shown()}
+		}
+		if _, err := insertEvent(tx, studio.Event{StudioID: task.StudioID, TaskID: &taskID, Kind: studio.EventQueued, Summary: cutSummary(summary, "擁有者要接著做"), CreatedAt: now}); err != nil {
+			return err
+		}
+		reopened, err = readTask(tx, taskID)
+		return err
+	})
+	if err != nil {
+		return studio.Task{}, err
+	}
+	return reopened, nil
 }
 
 // deleteTaskSessions deletes the sessions of the tasks the condition selects, sub-workers before workers, whose ended_at
@@ -960,7 +1021,7 @@ func (repository *StudioRepository) Prune(ctx context.Context, logsBefore, befor
 			*target += result.RowsAffected
 			return nil
 		}
-		ended := `SELECT id FROM studio_tasks WHERE ended_at < ?
+		ended := `SELECT id FROM studio_tasks WHERE ended_at < ? AND NOT ` + reviewing + `
 			AND NOT EXISTS (SELECT 1 FROM studio_sessions s WHERE s.task_id = studio_tasks.id AND s.ended_at IS NULL)`
 		steps := []error{
 			deleted(&pruned.Logs, "studio logs", `DELETE FROM studio_logs WHERE created_at < ?`, stamp(logsBefore)),

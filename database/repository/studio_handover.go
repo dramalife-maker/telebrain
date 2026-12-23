@@ -82,8 +82,8 @@ func copyOwner(tx *gorm.DB, studioID int64, owner studio.HomeWords, now time.Tim
 // CoordinatorTasks implements studio.Repository.
 func (repository *StudioRepository) CoordinatorTasks(ctx context.Context, studioID int64, endedSince time.Time, limit int) ([]studio.Task, error) {
 	return repository.tasks(ctx, `SELECT `+taskColumns+` FROM studio_tasks
-		WHERE (? = 0 OR studio_id = ?) AND (ended_at IS NULL OR ended_at >= ?)
-		ORDER BY CASE status WHEN 'needs_you' THEN 0 WHEN 'running' THEN 1 WHEN 'queued' THEN 2 ELSE 3 END,
+		WHERE (? = 0 OR studio_id = ?) AND (ended_at IS NULL OR ended_at >= ? OR `+reviewing+`)
+		ORDER BY CASE WHEN status = 'needs_you' THEN 0 WHEN `+reviewing+` THEN 1 WHEN status = 'running' THEN 2 WHEN status = 'queued' THEN 3 ELSE 4 END,
 			CASE WHEN ended_at IS NULL THEN id END, ended_at DESC, id DESC
 		LIMIT ?`, studioID, studioID, stamp(endedSince), limit)
 }
@@ -95,7 +95,8 @@ func (repository *StudioRepository) TaskCounts(ctx context.Context) (map[int64]m
 		Status   string
 		Count    int
 	}
-	if err := repository.db.WithContext(ctx).Raw(`SELECT studio_id, status, count(*) AS count FROM studio_tasks WHERE status IN ('queued','running','needs_you') GROUP BY studio_id, status`).Scan(&rows).Error; err != nil {
+	if err := repository.db.WithContext(ctx).Raw(`SELECT studio_id, CASE WHEN ` + reviewing + ` THEN 'review' ELSE status END AS status, count(*) AS count
+		FROM studio_tasks WHERE status IN ('queued','running','needs_you') OR ` + reviewing + ` GROUP BY 1, 2`).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("count the open studio tasks: %w", err)
 	}
 	counts := map[int64]map[studio.TaskStatus]int{}
