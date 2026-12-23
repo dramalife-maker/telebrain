@@ -73,6 +73,7 @@ func Test_HomeGate_FileEdits(t *testing.T) {
 		"home shorthand":           {ask: edit("~/x")},
 		"no path":                  {ask: edit()},
 		"malformed target":         {ask: agent.PermissionAsk{Kind: "edit", Title: "Edit", Paths: []string{inside(f.home, "a")}, TargetsMalformed: true}},
+
 		"code that looks like a path in the content": {ask: agent.PermissionAsk{Kind: "edit", Title: "Edit", Paths: []string{inside(f.home, "a")}, PathsUnsafe: true}, want: true},
 		"move with another path field":               {ask: agent.PermissionAsk{Kind: "move", Title: "mv", Paths: []string{inside(f.home, "a")}, PathsUnsafe: true}},
 		"delete outside":                             {ask: agent.PermissionAsk{Kind: "delete", Title: "rm", Paths: []string{inside(f.readOnly, "a")}}},
