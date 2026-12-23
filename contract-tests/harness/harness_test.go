@@ -1242,8 +1242,8 @@ func Test_ForceFollowupDue_UpdatesNextRun(t *testing.T) {
 INSERT INTO followups (id, title, prompt, chat_id, agent_type, next_run, interval_seconds)
 VALUES (1, 't', 'p', '1001', 'fake', '2099-01-01 00:00:00', 60),
        (2, 't', 'p', '1001', 'fake', '2099-01-01 08:00:00+08:00', 60);`
-	if out, err := exec.Command("sqlite3", dbPath, schema).CombinedOutput(); err != nil {
-		t.Fatalf("sqlite3 create: %v\n%s", err, out)
+	if _, err := RunSQL(dbPath, schema); err != nil {
+		t.Fatalf("create: %v", err)
 	}
 	inst := &Instance{DBPath: dbPath}
 	if got := FollowupNextRun(t, inst, 1); got != "2099-01-01 00:00:00" {
@@ -1363,8 +1363,8 @@ func Test_SeedCLIModels_WritesRows(t *testing.T) {
   source TEXT NOT NULL, fetched_at TEXT NOT NULL DEFAULT (datetime('now')),
   enabled INTEGER NOT NULL DEFAULT 1, PRIMARY KEY (profile, model_id)
 );`
-	if out, err := exec.Command("sqlite3", dbPath, schema).CombinedOutput(); err != nil {
-		t.Fatalf("sqlite3 create: %v\n%s", err, out)
+	if _, err := RunSQL(dbPath, schema); err != nil {
+		t.Fatalf("create: %v", err)
 	}
 	inst := &Instance{DBPath: dbPath}
 	inst.SeedCLIModels(t, "agy", []ModelSeed{
@@ -1383,11 +1383,11 @@ func Test_SeedCLIModels_WritesRows(t *testing.T) {
 
 func mustReadAllModels(t *testing.T, dbPath string) string {
 	t.Helper()
-	out, err := exec.Command("sqlite3", dbPath, `SELECT group_concat(model_id||'|'||label||'|'||enabled||'|'||source, ';') FROM agent_models;`).CombinedOutput()
+	lines, err := RunSQL(dbPath, `SELECT group_concat(model_id||'|'||label||'|'||enabled||'|'||source, ';') FROM agent_models;`)
 	if err != nil {
-		t.Fatalf("read models: %v\n%s", err, out)
+		t.Fatalf("read models: %v", err)
 	}
-	return string(out)
+	return strings.Join(lines, "\n")
 }
 
 // Feature: 假 agent 的腳本檔
