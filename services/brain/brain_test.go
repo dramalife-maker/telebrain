@@ -136,11 +136,14 @@ func (backend *fakeBackend) snapshotPrompts() []string {
 }
 
 type fixedResolver struct {
+	mutex   sync.Mutex
 	backend *fakeBackend
 	names   []string
 }
 
 func (resolver *fixedResolver) Resolve(_ context.Context, name string) (agent.Resolved, error) {
+	resolver.mutex.Lock()
+	defer resolver.mutex.Unlock()
 	resolver.names = append(resolver.names, name)
 	return agent.Resolved{Backend: resolver.backend}, nil
 }

@@ -396,7 +396,7 @@ func Test_Coordinator_AQuestionOnAHandedOverTaskIsOfferedAtOnce(t *testing.T) {
 		return session.hold(ctx, nil)
 	}, nil)
 	var sawQuestion atomic.Bool
-	h.notifier.deliver = func(ctx context.Context) {
+	deliver := func(ctx context.Context) {
 		pending, _ := h.notices.Pending(ctx)
 		for _, notice := range pending {
 			if notice.Event.Kind == studiodomain.EventAsked {
@@ -404,6 +404,7 @@ func Test_Coordinator_AQuestionOnAHandedOverTaskIsOfferedAtOnce(t *testing.T) {
 			}
 		}
 	}
+	h.notifier.deliver.Store(&deliver)
 	created := h.newStudio("整理")
 
 	h.send(created.ID, "", h.homeSaid("800", "先開任務", 2*time.Minute))

@@ -305,13 +305,13 @@ func (fakeModels) Check(_ context.Context, model, effort *string) error {
 // fakeNotifier counts the deliveries asked for and runs deliver, when set, each time.
 type fakeNotifier struct {
 	calls   atomic.Int64
-	deliver func(ctx context.Context)
+	deliver atomic.Pointer[func(ctx context.Context)]
 }
 
 func (notifier *fakeNotifier) DeliverStudio(ctx context.Context) {
 	notifier.calls.Add(1)
-	if notifier.deliver != nil {
-		notifier.deliver(ctx)
+	if deliver := notifier.deliver.Load(); deliver != nil {
+		(*deliver)(ctx)
 	}
 }
 
