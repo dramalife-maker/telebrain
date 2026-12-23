@@ -2,6 +2,103 @@
 
 控制台前端靜態資源位於 `views/`，以 Go 的 `embed` 內嵌（`views/views.go`），由 `controllers/views` 提供，路徑為 `/static/*`，根路徑 `/` 與 `/settings` 回傳 `index.html`。
 
+## 寫前端前先看：可直接用的共用元件
+
+寫或改控制台（`views/js`）、手機 Mini App（`views/mini`）前，先找這張表：有現成的就用，不要另寫一份。「用在」欄：兩邊＝控制台與 Mini App 都載入（`shared/`）、控制台＝只有控制台載入、Mini＝只有 Mini App 載入。函式名與檔案都核對過原始碼。
+
+### 建元素與讀寫欄位
+
+| 函式 | 用途 | 檔案 | 用在 |
+| --- | --- | --- | --- |
+| `makeEl(tag, className, text)` | 建元素並設 class 與文字 | `shared/element.js` | 兩邊 |
+| `el(id)`、`setText(id, text)` | 取節點；文字有變才寫入 | `core/dom.js` | 控制台 |
+| `val`、`setVal`、`num`、`optStr`、`optNum` | 讀寫表單欄位（字串、數字、可空值） | `core/dom.js` | 控制台 |
+| `parseIdList`、`parseThreadList`、`formatThreadList` | 逗號分隔的編號與話題清單轉換 | `core/dom.js` | 控制台 |
+| `escapeHtml(text)` | 跳脫要放進 HTML 字串的文字（一般用 `makeEl`／`textContent`，不要拼 HTML） | `core/dom.js` | 控制台 |
+| `miniField(label, control)`、`miniButton(text, className, onClick)` | 面板裡的欄位與按鈕 | `mini/sheet.js` | Mini |
+
+### 錯誤與提示列
+
+| 函式 | 用途 | 檔案 | 用在 |
+| --- | --- | --- | --- |
+| `setMessage(id, text)` | 把文字寫進節點，空白時藏起來；錯誤與提示列用它 | `core/dom.js` | 控制台 |
+| `showBanner(kind, text)`、`clearBanner()` | 設定頁的全域橫幅（工作室頁看不到它，別在工作室用） | `core/banner.js` | 控制台 |
+| `showStudioResult(kind, text)`、`clearStudioResult()` | 工作室頁自己的訊息列：失敗 alert、成功 status，留到關掉、做下一個動作或換工作室 | `studios/studios.js` | 控制台（工作室） |
+| `showPlanningError`、`clearPlanningError` | 規劃工具（總覽、行事曆）的錯誤列 | `planning/todos.js` | 控制台（規劃） |
+| `withToolLoading`、`showToolError`、`clearToolError` | 工具載入中、讀取失敗重試 | `shell/page-state.js` | 控制台 |
+| `miniToast(text, undo, isError)`、`miniError(error)` | 提示列（可帶「復原」）；錯誤轉成提示 | `mini/sheet.js` | Mini |
+
+### 圖示按鈕
+
+| 函式 | 用途 | 檔案 | 用在 |
+| --- | --- | --- | --- |
+| `iconButton`、`decorateButton` | 圖示按鈕（`btn-icon`／`btn-icon-text`、`tone-*`）；圖示取自頁面自己的 `<symbol id="i-…">` | `shared/icons.js` | 兩邊 |
+| `iconSvg`、`setButtonLabel`、`setButtonIcon`、`setButtonTone` | 單獨做圖示，或改已做好按鈕的文字、圖示、色調 | `shared/icons.js` | 兩邊 |
+
+### 日期與時間
+
+| 函式 | 用途 | 檔案 | 用在 |
+| --- | --- | --- | --- |
+| `TAIWAN_TIMEZONE`、`scheduleTimeText(text)` | 台灣時區；API 時間文字轉成「YYYY-MM-DD HH:MM」 | `shared/timezone.js` | 兩邊 |
+| `ymd`、`parseYmd`、`daysBetween`、`shiftMonth` | 日期字串與月份加減 | `shared/date.js` | 兩邊 |
+| `monthGridStart`、`monthGridWeeks`、`monthRange`、`weekMonday`、`weekDays` | 月曆格與週 | `shared/date.js` | 兩邊 |
+| `memoryToday`、`memoryDayLabel`、`memoryExtended` | 台灣時區的今天與記憶有效期 | `shared/date.js` | 兩邊 |
+| （自動）日期／時間欄位空白提示 | `type=date｜time｜datetime-local` 欄位自動加 `data-empty`，不必另外寫 | `core/date-placeholder.js` | 控制台 |
+
+### 實體編號與助理名稱
+
+| 函式 | 用途 | 檔案 | 用在 |
+| --- | --- | --- | --- |
+| `formatEntityRef(kind, id)` | 顯示編號 T-42、S-、A-、F-、M-、P-、W-、H-；畫面上不要自己拼前綴 | `shared/entity-ref.js` | 兩邊 |
+| `withAssistantName`、`setNamedText`、`setNamedAttribute`、`assistantNameNode`、`applyAssistantName` | 畫面上指稱助理的文字一律用它們，不寫死名稱 | `core/assistant-name.js` | 控制台 |
+
+### Markdown
+
+| 函式 | 用途 | 檔案 | 用在 |
+| --- | --- | --- | --- |
+| `renderMarkdown(text)` | 有限的 Markdown 轉 DOM 節點，原文一律當文字（不是 HTML） | `shared/markdown.js` | 控制台（Mini 沒載入它） |
+
+### 待辦：資料、改狀態、新增、參數表
+
+| 函式 | 用途 | 檔案 | 用在 |
+| --- | --- | --- | --- |
+| `todoRecord(id)`、`todoStoreSet`、`todoStoreForget`… | 待辦資料層：每個 id 只存一份，畫面一律從這裡取欄位 | `shared/todo-store.js` | 兩邊 |
+| `todoStoreReload(id)` | 控制台讀回單筆待辦（寫入後呼叫） | `planning/todo-store.js` | 控制台 |
+| `setTodoStatusWithUndo(todo, nextStatus, options)` | 改待辦狀態；完成或取消時顯示可復原的提示 | `planning/todos.js` | 控制台 |
+| `todoCancelButton(todo, options)` | 待辦列的取消鈕 | `planning/todos.js` | 控制台 |
+| `postTodo(payload, failText)`、`announceCreatedTodo(id, title, rerender)` | 新增待辦、讀回、重畫、可復原的提示 | `planning/todos.js` | 控制台 |
+| `renderTodoParamTable`、`todoParamValues`、`todoParamError`、`todoParamPatch` | 待辦的參數表格與其讀值、驗證、差異 | `shared/todo-params.js` | 兩邊 |
+
+### 收件匣建議的共用邏輯
+
+| 函式 | 用途 | 檔案 | 用在 |
+| --- | --- | --- | --- |
+| `adviceGroups`、`isTrackedAdvice`、`adviceKindLabel`、`adviceDueLabel`、`adviceTodoIds` | 清單分組、類型、追蹤與待辦連結的判斷與標籤 | `shared/advice-memo.js` | 兩邊 |
+| `memoDraftOf`、`adviceProposalChanges`、`adviceTrackingRequest` | 記憶草稿預填、討論提議的差異欄位、追蹤區輸入整理 | `shared/advice-memo.js` | 兩邊 |
+| `adviceSendProblem`、`newAdviceSendKey`、`adviceSendDestinationNodes` | 一鍵代發：送出前檢查、idempotency key、確認框的目的地說明 | `shared/advice-send.js` | 兩邊 |
+| `adviceThreadEntries`、`adviceOutboundLabel`、`ADVICE_THREAD_COMMANDS` | 討論與代發紀錄合併、代發狀態文字、討論輸入框指令 | `shared/advice-send.js` | 兩邊 |
+| `diffDraftProposal` | 兩段草稿的差異 | `shared/draft-diff.js` | 兩邊 |
+
+### 確認框與 Toast
+
+| 函式 | 用途 | 檔案 | 用在 |
+| --- | --- | --- | --- |
+| `openConfirmDialog({ title, body, confirmLabel, cancelLabel, danger, onConfirm, … })` | 控制台共用的確認框（`#settings-apply-dialog`）；刪除、停止、重開一律用它，不另做對話框 | `settings/readfirst.js` | 控制台 |
+| `showTodoToast(text, onUndo)`、`hideTodoToast()` | 規劃工具的提示（可復原） | `planning/todos.js` | 控制台 |
+| `miniConfirm(text)`、`miniOpenSheet(title, body, onClose)`、`miniHaptic()` | Mini 的確認框、下方面板、觸覺回饋 | `mini/sheet.js` | Mini |
+| `miniApi`、`miniFetch` | 帶通行證的 API 請求 | `mini/api.js` | Mini |
+
+### 即時事件
+
+| 函式 | 用途 | 檔案 | 用在 |
+| --- | --- | --- | --- |
+| `onLiveEvent(topic, handler)` | 註冊即時事件（`/api/events`）的處理函式 | `core/events.js` | 控制台 |
+
+### 放哪裡的規則
+
+1. 新的、兩邊（控制台與 Mini App）都會用的純邏輯放 `shared/`：不讀頁面狀態、不呼叫 API，並遵守第 2 節的載入順序（`views/index.html` 與 `views/mini/index.html` 兩邊都要加 `<script>`，順序相同）。
+2. 只有控制台用的 DOM 工具放 `core/`；只有某一個工具用的放那個工具的資料夾。
+3. 加了共用函式（或改了名稱、搬了檔案），同一個變更裡要更新這張表與第 1 節的檔案說明。
 ## 1. 檔案結構
 
 ```text
