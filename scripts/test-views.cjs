@@ -2290,7 +2290,7 @@ async function check(name, body) {
       const body = page.locator('#agent-drawer-body');
       await body.fill('改到一半');
       await page.locator('#agent-drawer-close').click();
-      assert.equal(await page.locator('#settings-apply-title').innerText(), '放棄未儲存的變更？');
+      assert.equal(await page.locator('#settings-apply-title').innerText(), '放棄未儲存的修改？');
       await page.locator('#cancel-settings-apply').click();
       assert.equal(await drawer.isVisible(), true);
       assert.equal(await body.inputValue(), '改到一半');
@@ -16691,7 +16691,7 @@ async function check(name, body) {
       await page.locator('#todo-sync-url').fill('https://example.test/mcp');
       await page.keyboard.press('Escape');
       assert.equal(await page.locator('#settings-apply-overlay').isVisible(), true);
-      assert.match(await page.locator('#settings-apply-description').textContent(), /放棄未儲存的變更？/);
+      assert.equal(await page.locator('#settings-apply-title').textContent(), '放棄未儲存的變更？');
       await page.locator('#cancel-settings-apply').click();
       assert.equal(await page.locator('#todo-sync-editor').isVisible(), true);
       assert.equal(await page.locator('#todo-sync-url').inputValue(), 'https://example.test/mcp');

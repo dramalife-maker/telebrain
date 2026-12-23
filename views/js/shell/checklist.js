@@ -110,9 +110,7 @@ async function dismissChecklist() {
   button.disabled = true;
   setMessage('overview-checklist-error', '');
   try {
-    const res = await fetch('/api/onboarding/dismiss', { method: 'POST' });
-    const json = await res.json();
-    if (!res.ok || !json.ok) throw new Error(json.error || 'HTTP ' + res.status);
+    await requestJSON('/api/onboarding/dismiss', { method: 'POST' });
     // 收起前送出的查詢，回應一律作廢
     checklistState.request++;
     checklistState.data = { ...checklistState.data, dismissed: true };

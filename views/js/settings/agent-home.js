@@ -12,15 +12,12 @@ function agentHomeState(name, agent, isNew) {
   };
 }
 
-// agentRequest 回 {json}，失敗回 {error: 給使用者看的訊息}。
+// agentRequest 回 {json}，失敗回 {error: 給使用者看的訊息}；options 同 requestJSON。
 async function agentRequest(url, options) {
   try {
-    const res = await fetch(url, options);
-    const json = await res.json();
-    if (!res.ok || json.ok === false) return { error: json.errors?.[0]?.message || json.error || '操作失敗' };
-    return { json };
-  } catch {
-    return { error: '連線失敗，請稍後再試' };
+    return { json: await requestJSON(url, options) };
+  } catch (err) {
+    return { error: err.message };
   }
 }
 

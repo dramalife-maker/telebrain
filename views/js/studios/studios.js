@@ -74,22 +74,6 @@ function studioTimeText(text) {
   return typeof scheduleTimeText === 'function' ? scheduleTimeText(text) : text;
 }
 
-function studioJSONBody(method, body) {
-  return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
-}
-
-async function studioRequestJSON(url, options) {
-  const res = await fetch(url, options);
-  let body = {};
-  try { body = await res.json(); } catch (_) {}
-  if (!res.ok) {
-    const failure = new Error(body.error || `HTTP ${res.status}`);
-    failure.status = res.status;
-    throw failure;
-  }
-  return body;
-}
-
 function studioStorageGet(key) {
   try { return localStorage.getItem(key); } catch (_) { return null; }
 }
@@ -123,7 +107,7 @@ function showStudios(section) {
 // refreshStudios 讀清單；沒有選取的工作室或它已不存在時選第一個。
 async function refreshStudios() {
   const request = ++studiosRequest;
-  const body = await studioRequestJSON('/api/studios');
+  const body = await requestJSON('/api/studios');
   if (request !== studiosRequest) return;
   studiosList = body.studios || [];
   if (!studiosList.some(row => row.id === selectedStudioId)) {
@@ -163,8 +147,8 @@ async function refreshStudioView() {
     return;
   }
   const [messages, tasks] = await Promise.all([
-    studioRequestJSON(`/api/studios/${id}/messages`),
-    studioRequestJSON(`/api/studios/${id}/tasks`),
+    requestJSON(`/api/studios/${id}/messages`),
+    requestJSON(`/api/studios/${id}/tasks`),
   ]);
   if (request !== studioViewRequest || id !== selectedStudioId) return;
   const page = messages.messages || [];
@@ -194,7 +178,7 @@ async function loadOlderStudioMessages() {
   button.disabled = true;
   clearStudioResult();
   try {
-    const body = await studioRequestJSON(`/api/studios/${id}/messages?before=${studioMessages[0].id}`);
+    const body = await requestJSON(`/api/studios/${id}/messages?before=${studioMessages[0].id}`);
     if (id !== selectedStudioId) return;
     const page = body.messages || [];
     studioHasOlder = page.length >= STUDIO_MESSAGE_PAGE;
@@ -369,7 +353,7 @@ async function toggleStudioPause() {
   clearStudioResult();
   const paused = row.status === 'paused';
   try {
-    const body = await studioRequestJSON(`/api/studios/${row.id}/${paused ? 'resume' : 'pause'}`, { method: 'POST' });
+    const body = await requestJSON(`/api/studios/${row.id}/${paused ? 'resume' : 'pause'}`, { method: 'POST' });
     if (body.studio) Object.assign(row, body.studio);
     renderStudioHead();
     showStudioResult('info', paused ? '工作室繼續了，排著的訊息和任務會接著做。' : '工作室已暫停，正在跑的 worker 會做完手上這一輪。');
@@ -387,7 +371,7 @@ async function markAllStudioTasksRead() {
   if (!row) return;
   clearStudioResult();
   try {
-    await studioRequestJSON(`/api/studios/${row.id}/read`, { method: 'POST' });
+    await requestJSON(`/api/studios/${row.id}/read`, { method: 'POST' });
   } catch (err) {
     showStudioResult('error', `全部標為已讀失敗：${err.message}`);
     return;
@@ -603,7 +587,7 @@ async function answerStudioTask(taskId, option, group) {
   clearStudioResult();
   for (const button of group.querySelectorAll('button')) button.disabled = true;
   try {
-    await studioRequestJSON(`/api/studio-tasks/${taskId}/answer`, studioJSONBody('POST', { option }));
+    await requestJSON(`/api/studio-tasks/${taskId}/answer`, { method: 'POST', body: { option } });
   } catch (err) {
     showStudioResult('error', `回答失敗：${err.message}`);
     for (const button of group.querySelectorAll('button')) button.disabled = false;
@@ -621,7 +605,7 @@ async function submitStudioMessage(event) {
   button.disabled = true;
   setMessage('studio-compose-error', '');
   try {
-    await studioRequestJSON(`/api/studios/${id}/messages`, studioJSONBody('POST', { body }));
+    await requestJSON(`/api/studios/${id}/messages`, { method: 'POST', body: { body } });
     if (id === selectedStudioId) input.value = '';
     await refreshStudios();
     scrollStudioConversationToBottom();
@@ -866,7 +850,7 @@ async function refreshStudioTaskPage() {
   const request = ++studioTaskRequest;
   let body;
   try {
-    body = await studioRequestJSON(`/api/studio-tasks/${id}`);
+    body = await requestJSON(`/api/studio-tasks/${id}`);
   } catch (err) {
     if (err.status === 404 && id === studioTaskPageId) {
       backToStudioTaskList();
@@ -890,7 +874,7 @@ function markStudioTaskRead() {
   if (activeTool !== 'studios' || !studioPanelOpen || studioTaskPageId !== id || document.visibilityState !== 'visible') return;
   if (studioReadRequested.has(id)) return;
   studioReadRequested.add(id);
-  studioRequestJSON(`/api/studio-tasks/${id}/read`, { method: 'POST' })
+  requestJSON(`/api/studio-tasks/${id}/read`, { method: 'POST' })
     .then(() => refreshStudios())
     .catch(() => studioReadRequested.delete(id));
 }
@@ -900,7 +884,7 @@ async function loadStudioTaskLog(id) {
   studioTaskLogLoading = true;
   try {
     for (;;) {
-      const body = await studioRequestJSON(`/api/studio-tasks/${id}/log?after=${studioTaskLogAfter}`);
+      const body = await requestJSON(`/api/studio-tasks/${id}/log?after=${studioTaskLogAfter}`);
       if (id !== studioTaskPageId) return;
       const entries = body.entries || [];
       for (const entry of entries) {
@@ -1086,7 +1070,7 @@ async function submitStudioTaskMessage(event) {
   el('studio-task-send').disabled = true;
   setMessage('studio-task-compose-error', '');
   try {
-    await studioRequestJSON(`/api/studio-tasks/${id}/messages`, studioJSONBody('POST', { body }));
+    await requestJSON(`/api/studio-tasks/${id}/messages`, { method: 'POST', body: { body } });
     if (id === studioTaskPageId) input.value = '';
     await refreshStudios();
   } catch (err) {
@@ -1108,7 +1092,7 @@ function confirmStopStudioTask() {
     onConfirm: async () => {
       clearStudioResult();
       try {
-        await studioRequestJSON(`/api/studio-tasks/${id}/stop`, { method: 'POST' });
+        await requestJSON(`/api/studio-tasks/${id}/stop`, { method: 'POST' });
       } catch (err) {
         showStudioResult('error', `停止失敗：${err.message}`);
       }
@@ -1124,7 +1108,7 @@ async function resumeStudioTask() {
   el('studio-task-resume').disabled = true;
   clearStudioResult();
   try {
-    await studioRequestJSON(`/api/studio-tasks/${data.task.id}/resume`, { method: 'POST' });
+    await requestJSON(`/api/studio-tasks/${data.task.id}/resume`, { method: 'POST' });
   } catch (err) {
     showStudioResult('error', `接續失敗：${err.message}`);
   }
@@ -1173,7 +1157,7 @@ async function submitStudioTaskRename(event) {
     return;
   }
   try {
-    await studioRequestJSON(`/api/studio-tasks/${id}`, studioJSONBody('PATCH', { title }));
+    await requestJSON(`/api/studio-tasks/${id}`, { method: 'PATCH', body: { title } });
     cancelStudioTaskRename();
     await refreshStudios();
   } catch (err) {
@@ -1196,7 +1180,7 @@ function confirmDeleteStudioTask() {
     onConfirm: async () => {
       clearStudioResult();
       try {
-        await studioRequestJSON(`/api/studio-tasks/${task.id}`, { method: 'DELETE' });
+        await requestJSON(`/api/studio-tasks/${task.id}`, { method: 'DELETE' });
         if (studioTaskPageId === task.id) backToStudioTaskList();
       } catch (err) {
         showStudioResult('error', `刪除失敗：${err.message}`);
@@ -1216,8 +1200,8 @@ function toggleStudioSteps() {
 // 設定裡 claude-code 類的 AI Provider 與專案清單；表單、標題列的名稱都由它查。讀不到就留上一份。
 async function loadStudioReferences() {
   const [config, projects] = await Promise.all([
-    studioRequestJSON('/settings/api/config').catch(() => null),
-    studioRequestJSON('/api/projects').catch(() => null),
+    requestJSON('/settings/api/config').catch(() => null),
+    requestJSON('/api/projects').catch(() => null),
   ]);
   if (config && config.config) {
     studioProviders = (config.config.providers || []).filter(provider => provider.kind === 'claude-code');
@@ -1271,7 +1255,7 @@ async function openStudioForm(row) {
   const select = el('studio-form-model');
   select.replaceChildren(new Option('（全域設定）', ''));
   try {
-    const body = await studioRequestJSON('/api/models?profile=claude-code');
+    const body = await requestJSON('/api/models?profile=claude-code');
     for (const model of (body.models || []).filter(entry => entry.enabled)) select.appendChild(new Option(model.label || model.id, model.id));
   } catch (_) {
     // 讀不到清單時只能用全域設定
@@ -1306,9 +1290,10 @@ async function submitStudioForm(event) {
   };
   const editing = studioFormTarget;
   try {
-    const body = await studioRequestJSON(editing ? '/api/studios/' + editing.id : '/api/studios', studioJSONBody(
-      editing ? 'PATCH' : 'POST', editing ? fields : { name: el('studio-form-name').value, ...fields },
-    ));
+    const body = await requestJSON(editing ? '/api/studios/' + editing.id : '/api/studios', {
+      method: editing ? 'PATCH' : 'POST',
+      body: editing ? fields : { name: el('studio-form-name').value, ...fields },
+    });
     closeStudioForm();
     if (body.studio.id !== selectedStudioId) resetStudioView();
     selectedStudioId = body.studio.id;
@@ -1330,7 +1315,7 @@ function confirmRestartStudioPm() {
     onConfirm: async () => {
       clearStudioResult();
       try {
-        await studioRequestJSON(`/api/studios/${row.id}/restart-pm`, { method: 'POST' });
+        await requestJSON(`/api/studios/${row.id}/restart-pm`, { method: 'POST' });
         closeStudioForm();
         showStudioResult('info', 'PM 已重開，下次傳訊息時會從筆記接著做。');
       } catch (err) {

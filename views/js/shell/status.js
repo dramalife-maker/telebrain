@@ -87,13 +87,8 @@ function updatePillText(status) {
 }
 
 // /settings/api/update 的請求；設定的「更新」區與頂端膠囊共用。
-async function updateRequest(path, method, payload) {
-  const options = method ? { method } : undefined;
-  if (payload) Object.assign(options, { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-  const response = await fetch('/settings/api/update' + path, options);
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.error || '更新動作失敗');
-  return body;
+function updateRequest(path, method, payload) {
+  return requestJSON('/settings/api/update' + path, { method, body: payload || undefined, fallback: '更新動作失敗' });
 }
 
 const UPDATE_PILL_DOWNLOADING_HINT = '下載中，完成後按一下重新啟動';

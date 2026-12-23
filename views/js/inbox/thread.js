@@ -10,9 +10,7 @@ const THREAD_COMMAND_RUNS = { '/reset': resetAdviceSession };
 const THREAD_COMMANDS = ADVICE_THREAD_COMMANDS.map(command => ({ ...command, run: THREAD_COMMAND_RUNS[command.name] }));
 
 async function resetAdviceSession(adviceId) {
-  const res = await fetch(`/api/inbox/advice/${adviceId}/session/reset`, { method: 'POST' });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `重開失敗 (HTTP ${res.status})`);
+  await requestJSON(`/api/inbox/advice/${adviceId}/session/reset`, { method: 'POST', fallback: '重開失敗' });
 }
 
 // 指令選單：輸入框開頭是 / 時列出名稱以輸入內容開頭的指令。

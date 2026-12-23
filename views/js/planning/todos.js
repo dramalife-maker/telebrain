@@ -67,14 +67,7 @@ function appendTodoRowDetails(main, todo) {
 }
 
 async function patchTodoStatus(id, status) {
-  const res = await fetch('/api/todos/' + encodeURIComponent(id), {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ status }),
-  });
-  let body = {};
-  try { body = await res.json(); } catch (_) {}
-  if (!res.ok || !body.ok) throw new Error(body.error || '更新失敗');
+  await requestJSON('/api/todos/' + encodeURIComponent(id), { method: 'PATCH', body: { status }, fallback: '更新失敗' });
 }
 
 // 改狀態並讀回最新資料（伺服器可能補開始時間等欄位）；回傳讀回的待辦，已不存在時丟出錯誤。
@@ -137,14 +130,7 @@ function todoCancelButton(todo, options) {
 
 // postTodo 送出 POST /api/todos，回新待辦的 id；失敗丟 Error（伺服器沒給訊息時用 failText）。
 async function postTodo(payload, failText) {
-  const res = await fetch('/api/todos', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok || !body.ok) throw new Error(body.error || failText);
-  return body.id;
+  return (await requestJSON('/api/todos', { method: 'POST', body: payload, fallback: failText })).id;
 }
 
 // announceCreatedTodo 讀回剛新增的待辦、呼叫 rerender（可為 async），再顯示可復原的提示；復原把它改成取消。
@@ -625,9 +611,7 @@ async function resumeTodoAdviceSync(id) {
   const button = el('todo-editor-advice-resume');
   button.disabled = true;
   try {
-    const res = await fetch('/api/todos/' + encodeURIComponent(id) + '/advice-sync/resume', { method: 'POST' });
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok || body.ok === false) throw new Error(body.error || '恢復自動更新失敗');
+    await requestJSON('/api/todos/' + encodeURIComponent(id) + '/advice-sync/resume', { method: 'POST', fallback: '恢復自動更新失敗' });
     const todo = await todoStoreReload(id);
     if (!todo || seq !== todoEditorSeq) return;
     todoEditorTodo = todo;
@@ -740,18 +724,12 @@ function requestCloseTodoEditor() {
   }
   const btn = todoEditorReturn;
   const id = todoEditorTodo.id;
-  openConfirmDialog({
-    title: '放棄修改？',
-    body: '關閉後這次的修改不會儲存。',
-    confirmLabel: '放棄',
-    cancelLabel: '繼續編輯',
-    onConfirm: () => {
-      hideTodoEditor();
-      todoEditorTodo = null;
-      todoEditorReturn = null;
-      setTimeout(() => focusTodoTitle(id, btn), 0);
-    },
-  });
+  confirmDiscardChanges(() => {
+    hideTodoEditor();
+    todoEditorTodo = null;
+    todoEditorReturn = null;
+    setTimeout(() => focusTodoTitle(id, btn), 0);
+  }, '放棄修改？');
 }
 
 async function fillTodoEditorTypes(seq, selected) {
@@ -1131,14 +1109,7 @@ async function applyTodoStatus(todo, nextStatus) {
 async function applyTodoType(todo, typeId) {
   closeTodoContextMenu();
   try {
-    const res = await fetch('/api/todos/' + encodeURIComponent(todo.id), {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ type_id: typeId }),
-    });
-    let body = {};
-    try { body = await res.json(); } catch (_) {}
-    if (!res.ok || !body.ok) throw new Error(body.error || '更新類型失敗');
+    await requestJSON('/api/todos/' + encodeURIComponent(todo.id), { method: 'PATCH', body: { type_id: typeId }, fallback: '更新類型失敗' });
     await todoStoreReload(todo.id);
     refreshActivePlanningView();
   } catch (err) {

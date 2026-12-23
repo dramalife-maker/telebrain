@@ -112,12 +112,7 @@ async function loadExternalClients() {
 
 // externalSend 送出一個變更；回 { json } 或 { error }。
 function externalSend(path, method, body) {
-  const options = { method };
-  if (body !== undefined) {
-    options.headers = { 'content-type': 'application/json' };
-    options.body = JSON.stringify(body);
-  }
-  return agentRequest('/settings/api/mcp-clients' + path, options);
+  return agentRequest('/settings/api/mcp-clients' + path, { method, body });
 }
 
 function externalKind(name) {
