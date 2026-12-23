@@ -42,7 +42,7 @@ var (
 )
 
 // ErrHandoverOwner is a handover that carries no owner message or more than MaxHandoverOwner.
-var ErrHandoverOwner = errors.New("轉交要附 1 到 3 則擁有者在主場說的話")
+var ErrHandoverOwner = fmt.Errorf("轉交要附 %d 到 %d 則擁有者在主場說的話", MinHandoverOwner, MaxHandoverOwner)
 
 // HomeWords is an owner message of the main conversation a handover carries: its id there, its text as copied and
 // when the owner said it.

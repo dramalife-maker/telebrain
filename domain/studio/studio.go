@@ -6,6 +6,7 @@ package studio
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -25,11 +26,11 @@ const (
 
 var (
 	// ErrName is a studio name that is blank or longer than MaxNameChars.
-	ErrName = errors.New("工作室名稱必須是 1 到 40 字")
+	ErrName = fmt.Errorf("工作室名稱必須是 1 到 %d 字", MaxNameChars)
 	// ErrPurpose is a purpose longer than MaxPurposeChars.
-	ErrPurpose = errors.New("工作室用途最多 200 字")
+	ErrPurpose = fmt.Errorf("工作室用途最多 %d 字", MaxPurposeChars)
 	// ErrTask is a task that is blank or longer than MaxTaskChars.
-	ErrTask = errors.New("任務必須是 1 到 2000 字")
+	ErrTask = fmt.Errorf("任務必須是 1 到 %d 字", MaxTaskChars)
 	// ErrNameTaken is a studio name another studio has, whatever the letter case.
 	ErrNameTaken = errors.New("已有同名的工作室")
 	// ErrNotFound is a studio or session id nothing has.

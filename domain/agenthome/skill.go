@@ -4,6 +4,7 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -59,7 +60,10 @@ var (
 	ErrSkillOutside = errors.New("the skill is outside the home")
 )
 
-var skillName = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
+// MaxSkillNameChars is the longest skill name.
+const MaxSkillNameChars = 64
+
+var skillName = regexp.MustCompile(`^[a-z0-9-]{1,` + strconv.Itoa(MaxSkillNameChars) + `}$`)
 
 // deviceNames cannot be folder names on Windows.
 var deviceNames = []string{"con", "prn", "aux", "nul", "com0", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",

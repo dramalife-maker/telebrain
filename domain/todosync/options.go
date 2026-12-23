@@ -115,7 +115,7 @@ func NormalizeOptionsSource(value any) (*OptionsSource, error) {
 	tool, _ := object["tool"].(string)
 	tool = strings.TrimSpace(tool)
 	if length := utf8.RuneCountInString(tool); length < 1 || length > OptionsToolMaxChars {
-		return nil, invalid("選項來源的工具名稱需為 1 到 100 個字")
+		return nil, invalid(fmt.Sprintf("選項來源的工具名稱需為 1 到 %d 個字", OptionsToolMaxChars))
 	}
 	args := map[string]any{}
 	if raw, found := object["args"]; found && raw != nil {

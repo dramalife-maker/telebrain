@@ -45,19 +45,19 @@ func (report Report) Clean() (Report, error) {
 	report.Blocker = strings.TrimSpace(report.Blocker)
 	switch {
 	case !inRange(report.Conclusion, 1, MaxConclusionChars) || strings.ContainsAny(report.Conclusion, "\r\n"):
-		return Report{}, &ReportError{Field: "conclusion", Reason: "必須是 1 行、1 到 60 字"}
+		return Report{}, &ReportError{Field: "conclusion", Reason: fmt.Sprintf("必須是 1 行、1 到 %d 字", MaxConclusionChars)}
 	case !inRange(report.Summary, 1, MaxReportSummaryChars):
-		return Report{}, &ReportError{Field: "summary", Reason: "必須是 1 到 300 字"}
+		return Report{}, &ReportError{Field: "summary", Reason: fmt.Sprintf("必須是 1 到 %d 字", MaxReportSummaryChars)}
 	case utf8.RuneCountInString(report.Blocker) > MaxBlockerChars:
-		return Report{}, &ReportError{Field: "blocker", Reason: "最多 100 字"}
+		return Report{}, &ReportError{Field: "blocker", Reason: fmt.Sprintf("最多 %d 字", MaxBlockerChars)}
 	case len(report.Evidence) > MaxEvidenceItems:
-		return Report{}, &ReportError{Field: "evidence", Reason: "最多 5 個"}
+		return Report{}, &ReportError{Field: "evidence", Reason: fmt.Sprintf("最多 %d 個", MaxEvidenceItems)}
 	}
 	evidence := make([]string, 0, len(report.Evidence))
 	for _, item := range report.Evidence {
 		item = strings.TrimSpace(item)
 		if !inRange(item, 1, MaxEvidenceChars) {
-			return Report{}, &ReportError{Field: "evidence", Reason: "每個必須是 1 到 200 字"}
+			return Report{}, &ReportError{Field: "evidence", Reason: fmt.Sprintf("每個必須是 1 到 %d 字", MaxEvidenceChars)}
 		}
 		evidence = append(evidence, item)
 	}

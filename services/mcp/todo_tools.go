@@ -406,7 +406,7 @@ func writeMessage(err error, adviceID *int64, todoID int64) string {
 	case errors.Is(err, todo.ErrBlankTitle):
 		return blankTitleMessage
 	case errors.Is(err, todo.ErrTitleTooLong):
-		return "錯誤：標題不可超過 200 字。"
+		return fmt.Sprintf("錯誤：標題不可超過 %d 字。", todo.TitleMaxChars)
 	case errors.Is(err, todo.ErrBadDate):
 		return "錯誤：日期格式須為 YYYY-MM-DD 或 YYYY-MM-DD HH:MM。"
 	case errors.Is(err, todo.ErrStartAfterDue):
