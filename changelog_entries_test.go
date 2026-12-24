@@ -20,6 +20,10 @@ var changelogRelease = regexp.MustCompile(`^## \[([^\]]+)\]`)
 // changelogProductNames are product names written in CamelCase that an entry may use.
 var changelogProductNames = []string{"GitHub", "GitLab", "PowerShell", "OpenAI", "ChatGPT", "JavaScript", "TypeScript", "WebView2", "YouTube", "iPhone", "iPad", "macOS", "MarkdownV2"}
 
+// changelogEnvironmentVariable matches an all-caps environment variable name with an underscore, such as CODEX_HOME, that
+// an entry may use; a single all-caps word such as TZ is not flagged by any check.
+var changelogEnvironmentVariable = regexp.MustCompile(`\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b`)
+
 // changelogImplementationText lists what an entry for the owner does not carry, with what it is called.
 var changelogImplementationText = []struct {
 	name    string
@@ -82,6 +86,7 @@ func changelogProblems(entry string) []string {
 	for _, name := range changelogProductNames {
 		text = strings.ReplaceAll(text, name, "")
 	}
+	text = changelogEnvironmentVariable.ReplaceAllString(text, "")
 	var problems []string
 	for _, check := range changelogImplementationText {
 		if found := check.pattern.FindString(text); found != "" {
@@ -96,7 +101,7 @@ func changelogProblems(entry string) []string {
 //	Scenario: 新的更新紀錄不寫程式細節
 //	  Given CHANGELOG.md 的 [Unreleased] 與比 changelogCheckedAfter 新的版本
 //	  When 逐條讀出
-//	  Then 沒有反引號、API 或程式路徑、底線或駝峰名稱、函式與測試名稱；這些寫在 commit 訊息
+//	  Then 沒有反引號、API 或程式路徑、底線或駝峰名稱（全大寫的環境變數名稱除外）、函式與測試名稱；這些寫在 commit 訊息
 func Test_Changelog_NewEntriesCarryNoImplementationDetails(t *testing.T) {
 	content, err := os.ReadFile("CHANGELOG.md")
 	if err != nil {
@@ -118,7 +123,7 @@ func Test_Changelog_NewEntriesCarryNoImplementationDetails(t *testing.T) {
 //	Scenario: 判斷哪些寫法是程式細節
 //	  Given 幾則更新紀錄與一段 CHANGELOG
 //	  When 檢查與挑出要檢查的條目
-//	  Then 反引號、API 路徑、底線與駝峰名稱、函式與測試名稱算；Telegram 指令、設定檔名、產品名稱與一般的「A/B」不算；只挑 [Unreleased] 與較新版本的條目
+//	  Then 反引號、API 路徑、底線與駝峰名稱、函式與測試名稱算；Telegram 指令、設定檔名、產品名稱、全大寫的環境變數名稱與一般的「A/B」不算；只挑 [Unreleased] 與較新版本的條目
 func Test_Changelog_Problems(t *testing.T) {
 	for entry, want := range map[string]int{
 		"可在設定 → 實驗功能打開外部同步。":                        0,
@@ -132,7 +137,11 @@ func Test_Changelog_Problems(t *testing.T) {
 		"新增 CompleteTask 方法。":                       1,
 		"呼叫 refreshShell() 重畫。":                     2,
 		"Test_Foo_Bar 改名。":                          2,
-		"環境變數 CODEX_HOME 也讀得到。":                     1,
+		"環境變數 CODEX_HOME 也讀得到。":                     0,
+		"設好 TELEBRAIN_DATA_DIR2 或 TZ 後重新啟動。":        0,
+		"環境變數 Codex_Home 也讀得到。":                     1,
+		"環境變數 codex_home 也讀得到。":                     1,
+		"讀 CODEX_HOME/sessions/x 的紀錄。":              1,
 	} {
 		if got := changelogProblems(entry); len(got) != want {
 			t.Errorf("changelogProblems(%q) = %v, want %d problems", entry, got, want)
