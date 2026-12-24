@@ -23,6 +23,7 @@ cd contract-tests
 $env:GOWORK = "off"
 $env:TELEBRAIN_BIN = "<repo 根目錄>\telebrain.exe"
 go test -count=1 ./...
+Remove-Item Env:GOWORK, Env:TELEBRAIN_BIN   # 同一個視窗之後還要 make build 時，GOWORK=off 會讓建置失敗
 ```
 
 要驗證某個 commit 的乾淨建置，可 `git archive` 匯出後在匯出目錄以 `go build -o telebrain.exe .` 建置（匯出內含 `go.work`），再把 `TELEBRAIN_BIN` 指向它。

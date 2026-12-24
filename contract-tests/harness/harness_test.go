@@ -1411,7 +1411,11 @@ func Test_FakeAgent_ReplaceScript_WaitsForAReader(t *testing.T) {
 		t.Fatal(err)
 	}
 	released := time.AfterFunc(300*time.Millisecond, func() { _ = reader.Close() })
-	defer released.Stop()
+	// a reader still open when the test fails early would make the removal of the temporary directory fail on Windows
+	t.Cleanup(func() {
+		released.Stop()
+		_ = reader.Close()
+	})
 	started := time.Now()
 
 	replaceErr := agent.replaceScript(Script{Rules: []Rule{{Match: "new"}}})
