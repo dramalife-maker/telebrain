@@ -29,4 +29,4 @@
 ## 4. 收尾
 
 - [x] 4.1 `docs/subsystems/`、`CHANGELOG.md`。驗證：`make test`、`make linter`、`make linter-new`、test-views、契約整輪。
-- [ ] 4.2 擁有者實測：新增「Claude（工作）」並在終端機登入，設定頁看到工作帳號 email；工作室改用它跑一件任務。
+- [x] 4.2 擁有者實測：新增「Claude（工作）」並在終端機登入，設定頁看到工作帳號 email；工作室改用它跑一件任務。

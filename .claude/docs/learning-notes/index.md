@@ -8,6 +8,7 @@
 |------|------|----------|
 | 2026-08-20 | [typo: view-project panel missing CSS](./2026-08-20/typo.md) | `#view-project` 面板漏加共用 CSS 規則，視窗縮放時版面跑掉 |
 | 2026-11-21 | [typo: ignored source directory left out of commit](./2026-11-21/typo.md) | `logs/` 忽略規則吃掉 `controllers/logs`；commit 後要從 `git archive HEAD` 建置驗證 |
+| 2026-12-24 | [typo: stale commit message file](./2026-12-24/typo.md) | 前置步驟中止後沿用舊訊息檔 commit；寫訊息檔與 `git commit -F` 同一步，commit 後看 `git log -1` |
 
 ## 知識缺口 (Knowledge Gap)
 
@@ -26,6 +27,8 @@
 | 2026-12-14 | [knowledge-gap: new link table needs event topics](./2026-12-14/knowledge-gap.md) | 新增會同步寫入既有資料的表時，事件對應要涵蓋所有受影響畫面的主題；逐條拿掉主題跑測試 |
 | 2026-12-16 | [knowledge-gap: safety-check default must be pinned by test](./2026-12-16/knowledge-gap.md) | 安全檢查的預設值（如釘住的公鑰）要有測試直接斷言；變異要含清空設定、預設來源不帶設定、忽略錯誤 |
 | 2026-12-21 | [knowledge-gap: frontend first-load value and layered guards](./2026-12-21/knowledge-gap.md) | 假 API 畫面測試擋不到前後端參數不合（首次載入的 after=0）；多層條件每層都要有只靠它擋下的測試 |
+| 2026-12-24 | [knowledge-gap: validate after normalising UNC paths](./2026-12-24/knowledge-gap.md) | 使用者路徑先正規化再驗證；Windows 正斜線 UNC 會連 SMB；呼叫端必須處理 ok=false |
+| 2026-12-24 | [knowledge-gap: USERPROFILE for test home isolation](./2026-12-24/knowledge-gap.md) | Windows 測試隔離家目錄要同時設 USERPROFILE／HOMEDRIVE／HOMEPATH，harness 測試斷言之 |
 
 ## 架構缺陷 (Architecture Defect)
 
@@ -51,6 +54,7 @@
 | 2026-12-07 | [home-thread-fallback-every-exit](./2026-12-07/home-thread-fallback-every-exit.md) | 家用群組無話題改送主場話題：domain 單一解析、執行開頭解析一次，followup 完成與通知路徑也要套用；0 與 NULL 同義 |
 | 2026-12-15 | [requirement-misunderstanding: advice-dismiss-reason](./2026-12-15/requirement-misunderstanding.md) | 「略過」分「已處理／不需要」兩種原因；狀態由略過／復原／記憶最新一筆決定，只有最新是略過才回傳原因 |
 | 2026-12-16 | [requirement-misunderstanding: first digest window skipped prior day](./2026-12-16/requirement-misunderstanding.md) | 首次執行的排程視窗遇時段外延後，會漏掉前一天的時刻；首次執行分支要測跨日，視窗測試要連續跑 |
+| 2026-12-24 | [requirement-misunderstanding: per-instance setting without add flow](./2026-12-24/requirement-misunderstanding.md) | 每實例一組的設定要寫完整操作情境（建立第二個實例），驗收從 UI 端到端跑一次 |
 
 ## 競態條件 (Race Condition)
 
