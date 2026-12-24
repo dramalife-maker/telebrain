@@ -43,6 +43,7 @@
 | `ymd`、`parseYmd`、`daysBetween`、`shiftMonth` | 日期字串與月份加減 | `shared/date.js` | 兩邊 |
 | `monthGridStart`、`monthGridWeeks`、`monthRange`、`weekMonday`、`weekDays` | 月曆格與週 | `shared/date.js` | 兩邊 |
 | `memoryToday`、`memoryDayLabel`、`memoryExtended` | 台灣時區的今天與記憶有效期 | `shared/date.js` | 兩邊 |
+| `calendarSpanCovers(item, date)`、`calendarIsSpan(item)` | 月曆項目的期間是否包含某天、是否跨兩天以上 | `shared/date.js` | 兩邊 |
 | （自動）日期／時間欄位空白提示 | `type=date｜time｜datetime-local` 欄位自動加 `data-empty`，不必另外寫 | `core/date-placeholder.js` | 控制台 |
 
 ### 實體編號與助理名稱
@@ -132,14 +133,14 @@ views/
     ├── shared/         # 控制台與手機版共用的純邏輯：不讀頁面狀態，函式名稱與行為不變，最先載入
     │   ├── element.js  # makeEl(tag, className, text)：建元素並設 class 與文字，兩邊的 DOM 建構都用它
     │   ├── timezone.js # TAIWAN_TIMEZONE、scheduleTimeText（API 時間文字換成台灣時間「YYYY-MM-DD HH:MM」）
-    │   ├── date.js     # ymd、parseYmd、月曆格（monthGridStart、monthGridWeeks、monthRange）、週（weekMonday、weekDays）、台灣時區的今天與記憶有效期加減（memoryToday、memoryDayLabel、memoryExtended）
+    │   ├── date.js     # ymd、parseYmd、月曆格（monthGridStart、monthGridWeeks、monthRange）、週（weekMonday、weekDays）、月曆項目的期間（calendarSpanCovers、calendarIsSpan）、台灣時區的今天與記憶有效期加減（memoryToday、memoryDayLabel、memoryExtended）
     │   ├── icons.js    # 按鈕圖示：iconSvg、decorateButton、iconButton、setButtonLabel、setButtonIcon、setButtonTone；圖示集是頁面自己的 <symbol id="i-…">
-    │   ├── todo-store.js # 待辦資料層：記錄、清單與日曆項目（todoRecord、todoStoreSet、todoStoreFillCalendar…）；不含讀 API 的 todoStoreReload（控制台在 planning/todo-store.js）
+    │   ├── todo-store.js # 待辦資料層：記錄、清單與日曆項目（todoStore、todoRecord、todoStoreRecords、todoStoreSet、todoStoreFill、todoStoreForget、todoStoreReplaceListed、todoStoreReplaceCompleted、todoStoreListed、todoStoreActive、todoStoreDueOn、todoStoreCompletedOn、todoStoreFillCalendar、todoCalendarPosition）；不含讀 API 的 todoStoreReload（控制台在 planning/todo-store.js）
     │   ├── draft-diff.js # diffDraftProposal：兩段草稿的差異
     │   ├── entity-ref.js # 實體編號的顯示：formatEntityRef(kind, id) → T-42（待辦 T、排程 S、建議 A、followup F、記憶 M、專案 P）；表與 Go 的 domain/entityref 一致，entityRefTableText 與 entityref.Table() 比對
-    │   ├── advice-memo.js # isInformationalAdvice、isTrackedAdvice、adviceKindLabel、ADVICE_KINDS／adviceOtherKinds（類型選單）、adviceDueLabel／adviceWaitedDays／adviceTrackingLine（追蹤中的第二行）、memoDraftOf（建議的記憶草稿預填）、adviceGroups（清單的待處理、追蹤中、已轉待辦、已過期）、ADVICE_PROPOSAL_FIELDS／adviceProposalText／adviceProposalChanges（討論提議與目前內容的差異欄位）、adviceTrackingRequest（追蹤區輸入整理與空白檢查）、memoryExpiryLabel、adviceMemoSavedNotice、adviceAutoAskLabel、adviceTodoIds／adviceHasTodo／adviceTodoLabel（建議連著的全部待辦，	odo_ids 優先、退回 	odo_ref）
-    │   ├── advice-send.js # 建議一鍵代發的共用邏輯：advicePlaceholderCount、adviceSendProblem（空白、超過 4096 字、還有 [請填入…]）、newAdviceSendKey、adviceThreadEntries（討論與代發紀錄依時間合併）、adviceOutboundLabel、adviceSendTargetParts、adviceSendDestinationNodes（確認框的目的地說明）、adviceSendFailureText、ADVICE_SEND_UNSURE_TEXT、adviceOutboundMeta（代發紀錄的時間行）、ADVICE_THREAD_COMMANDS（討論輸入框的指令；控制台另配各指令的 API）
-    │   ├── todo-params.js # 待辦的參數表格（key／value）：控制台的待辦編輯與手機版共用。renderTodoParamTable 畫表格（連接器定義的 key 固定、其他 key 可改名／刪除／新增、看 JSON），todoParamRows／todoParamValues／todoParamError（空白與重複的 key）／todoParamPatch（只含變更的 key，刪除或清空送空字串）讀 DOM 狀態
+    │   ├── advice-memo.js # isInformationalAdvice、isTrackedAdvice、adviceHeading（建議的顯示標題）、adoptedAdviceTitle（採用提議後的標題）、adviceKindLabel、ADVICE_KINDS／adviceOtherKinds（類型選單）、adviceDueLabel／adviceWaitedDays／adviceTrackingLine（追蹤中的第二行）、memoDraftOf（建議的記憶草稿預填）、adviceGroups（清單的待處理、追蹤中、已轉待辦、已過期）、ADVICE_PROPOSAL_FIELDS／adviceProposalText／adviceProposalChanges（討論提議與目前內容的差異欄位）、adviceTrackingRequest（追蹤區輸入整理與空白檢查）、memoryExpiryLabel、adviceMemoSavedNotice、adviceAutoAskLabel、adviceTodoIds／adviceHasTodo／adviceTodoLabel（建議連著的全部待辦，todo_ids 優先、退回 todo_ref）
+    │   ├── advice-send.js # 建議一鍵代發的共用邏輯：advicePlaceholderCount、adviceQuestionAnswered（這一題已有答案就不顯示「代問」）、adviceSendProblem（空白、超過 4096 字、還有 [請填入…]）、newAdviceSendKey、adviceThreadEntries（討論與代發紀錄依時間合併）、adviceOutboundLabel、adviceOutboundFailure（失敗那一則的原因行）、ADVICE_WAITING_LABEL（對方已回覆、等你確認的字樣）、adviceSendTargetParts、adviceSendDestinationNodes（確認框的目的地說明）、adviceSendFailureText、ADVICE_SEND_UNSURE_TEXT、adviceOutboundMeta（代發紀錄的時間行）、ADVICE_THREAD_COMMANDS（討論輸入框的指令；控制台另配各指令的 API）
+    │   ├── todo-params.js # 待辦的參數表格（key／value）：控制台的待辦編輯與手機版共用。renderTodoParamTable 畫表格（連接器定義的 key 固定、其他 key 可改名／刪除／新增、看 JSON），todoParamRows／todoParamValues／todoParamError（空白與重複的 key）／todoParamPatch（只含變更的 key，刪除或清空送空字串）讀 DOM 狀態，todoParamShowError 在表格下顯示錯誤
     │   └── markdown.js # 有限的 Markdown（粗體、斜體、清單、行內與區塊程式碼、引言、http／https 連結）：renderMarkdown 把原文轉成 DOM 節點，原文一律當文字，工作室 PM 對話與任務頁用
     ├── core/           # 基礎 DOM 工具、跨檔全域狀態、全域 banner、即時事件
     │   ├── dom.js      # el, setText, setMessage（寫入錯誤／提示列，空白時藏起來）, val, setVal, num, optStr, optNum, parseIdList, parseThreadList, formatThreadList, escapeHtml
@@ -228,7 +229,7 @@ views/
   2. `js/core/` 緊接在後：包含基礎工具（`el()`、`requestJSON()`）、頂層狀態宣告與 `events.js`（`onLiveEvent`／`startLiveEvents`）。
   3. 各功能工具腳本：頂層程式碼僅能存取 `shared/`、`core/` 與所屬檔案內的識別字；跨工具呼叫必須延遲至函式或事件回呼中。其中自動化工具腳本依 `rule.js → list.js → automation.js → rule-editor.js → detail.js → create.js` 依序載入；收件匣工具依 `list.js → photos.js → detail.js → memo.js → thread.js → send.js` 依序載入。
   4. `js/app.js` 必須最後載入：註冊頁首／日誌等即時事件、呼叫 `startLiveEvents()`、初次 `refreshShell` 以及初始資料載入。
-- **按鈕圖示**：圖示一律取自 `index.html` 開頭的圖示集；腳本用 `iconButton`／`decorateButton`，靜態 HTML 寫同樣的 class（`btn-icon` 或 `btn-icon-text`＋`btn-label`、`tone-*`）與 `<use href="#i-…">`。
+- **按鈕圖示**：圖示一律取自 `index.html` 開頭的圖示集；腳本用 `iconButton`／`decorateButton`，靜態 HTML 寫同樣的 class（`btn-icon` 或 `btn-icon-text`＋`btn-label`、`tone-*`）與 `<use href="#i-…">`。名稱以「刪除」「移除」「取消」「放棄」「停用」開頭的動作鈕是紅色：控制台帶 `tone-danger`（或腳本以 `tone: 'danger'`、`setButtonTone(…, 'danger')` 設定），Mini App 帶 `danger`；狀態選項、選單項目與確認框的確認鈕除外。
 - **無行內程式**：`index.html` 不得包含行內 `<style>` 或不含 `src` 的 `<script>` 區塊。
 
 ## 3. 內嵌與建置
@@ -238,5 +239,7 @@ views/
 - 修改 HTML、CSS 或 JS 後必須重新建置（`go run .` 或 `make build`）才會生效；執行中的執行檔不受檔案變更影響。
 - 執行檔自帶前端檔案，可以複製到任何機器獨立執行，不依賴原始碼目錄。
 - 新增頂層資料夾或檔案時，要同步更新 `views/views.go` 的 `//go:embed` 清單。
+
+載入順序（第 2 節）、共用元件表與原始碼是否一致、`shared/` 只依賴 `shared/`、紅色動作鈕由 `views/frontend_rules_test.go` 檢查，跟著 `go test ./...` 跑，不需要瀏覽器。
 
 前端的瀏覽器回歸測試是 `scripts/test-views.cjs`（需要可解析的 Playwright 套件；`PLAYWRIGHT_MODULE`、`CHROMIUM_EXECUTABLE`、`UI_REVIEW_DIR` 可指定套件、Chromium 與截圖目錄）。手機 Mini App 的畫面測試是 `scripts/test-mini.cjs`（同樣的工具與環境變數，以假的 `Telegram.WebApp` 與假的 `/mini/api` 跑真正的 `views/mini` 與 `views/js/shared`）。

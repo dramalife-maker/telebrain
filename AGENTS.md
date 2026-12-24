@@ -12,7 +12,7 @@ Project-wide rules for agents working in this repo. What each subsystem does now
 - Prefer Fiber console `Group` route registrations wrapped in `{ }` blocks (same style as settings).
 - Prefer reusing Claude Code user-scope MCP credentials over duplicating the same secrets in project `config.yaml` when telebrain can resolve them.
 - For Cursor ACP support: enable Cursor as a worker first; keep brain on Claude Code until auth and session MCP injection are proven.
-- `CHANGELOG.md` entries are read by the owner in the console's 更新紀錄 dialog: one short sentence per entry in 繁體中文, saying what the user can now do or what changed for them (e.g. 「外部同步改為實驗功能，預設關閉，可在設定 → 實驗功能打開」). No API paths, field names, function names, test names or implementation details; those belong in the commit message. Existing entries are not rewritten.
+- `CHANGELOG.md` entries are read by the owner in the console's 更新紀錄 dialog: one short sentence per entry in 繁體中文, saying what the user can now do or what changed for them (e.g. 「外部同步改為實驗功能，預設關閉，可在設定 → 實驗功能打開」). No API paths, field names, function names, test names or implementation details; those belong in the commit message. Existing entries are not rewritten. `changelog_entries_test.go` checks entries under `[Unreleased]` and releases after 0.42.0 for backticks, API or code paths, snake_case or CamelCase names, and function or test names.
 
 ## Project
 
@@ -22,6 +22,7 @@ Project-wide rules for agents working in this repo. What each subsystem does now
 - `telebrain.db` is real data: never read its contents. Tests always use a temporary database.
 - Folder layout and layering rules: `docs/design/go-structure.md`. System architecture: `docs/design/architecture.md`. Console front end: `docs/design/frontend.md`. Before writing or changing the console or Mini App front end, read the table of shared components at its top: use what is there instead of writing another copy, and update the table when you add a shared function.
 - Behaviour is specified in `openspec/specs/` and `contract-tests/`.
+- `openspec_tasks_test.go` checks every `tasks.md`: a ticked task's `[after: …]` tasks are ticked too, and a change archived from 2026-12-24 on has every task ticked (finish or remove a task before archiving).
 - Before fixing a bug or opening a change for an existing problem, check `.claude/docs/problems/index.md` and read any matching record first.
 
 ## Subsystems
