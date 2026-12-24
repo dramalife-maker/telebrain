@@ -4,6 +4,19 @@
 // UI_TEST_FAIL_FAST=1 在第一個失敗後停止。
 const path = require('node:path');
 
+// pinTimezone 把 Node 端的本地時區設成 timeZone（IANA 名稱），並確認 Date 真的照它算：Node 端以本地時間組出的日期
+// 要和瀏覽器 context 的 timezoneId 一致。Windows 上 Node 16.2 起執行中改 process.env.TZ 才生效；沒生效時直接丟錯，
+// 不讓測試以本機時區算出錯的日期。
+function pinTimezone(timeZone) {
+  process.env.TZ = timeZone;
+  const probe = new Date(Date.UTC(2026, 0, 1, 12));
+  const expected = Number(new Intl.DateTimeFormat('en-US', { timeZone, hour: 'numeric', hourCycle: 'h23' }).format(probe));
+  if (probe.getHours() !== expected) {
+    const actual = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    throw new Error(`Node 沒有套用 TZ=${timeZone}（目前時區 ${actual}）；請改用 Node 20 以上`);
+  }
+}
+
 const filter = process.env.UI_TEST_FILTER || '';
 const listOnly = process.env.UI_TEST_LIST === '1';
 const failFast = process.env.UI_TEST_FAIL_FAST === '1';
@@ -83,4 +96,4 @@ function createRunner(file) {
   return { check, start, finish };
 }
 
-module.exports = { createRunner };
+module.exports = { createRunner, pinTimezone };

@@ -4,11 +4,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const { createRunner } = require('./ui-check.cjs');
+const { createRunner, pinTimezone } = require('./ui-check.cjs');
 
 // 測試固定在台灣時區與繁體中文語系：Node 端的 Date 以 TEST_TIMEZONE 計算，瀏覽器 context 預設同一時區（openMini 可換）。
 const TEST_TIMEZONE = 'Asia/Taipei';
-process.env.TZ = TEST_TIMEZONE;
+pinTimezone(TEST_TIMEZONE);
 
 const viewsDir = path.join(__dirname, '../views');
 const ORIGIN = 'http://mini.test';
