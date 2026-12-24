@@ -138,7 +138,7 @@ var lifecycleFixtures = []lifecycleFixture{
 		task.endWorker(t, studio.SessionFailed)
 		task.end(t, studio.TaskFailed, "逾時")
 	}},
-	{"failed by a restart while awaiting its report", studio.TaskStateFailed, func(t *testing.T, task *lifecycleTask) {
+	{"awaiting_report after a restart", studio.TaskStateAwaitingReport, func(t *testing.T, task *lifecycleTask) {
 		task.start(t)
 		task.endWorker(t, studio.SessionDone)
 		task.restart(t)
@@ -224,7 +224,8 @@ var lifecycleWrites = []lifecycleWrite{
 	}},
 	{"InterruptRunning", []studio.TaskEvent{studio.TaskEventRestart}, func(task *lifecycleTask) (bool, error) {
 		interrupted, err := task.repository.InterruptRunning(task.ctx, lifecycleAt)
-		return slices.ContainsFunc(interrupted.Tasks, func(ended studio.Task) bool { return ended.ID == task.task.ID }), err
+		this := func(other studio.Task) bool { return other.ID == task.task.ID }
+		return slices.ContainsFunc(interrupted.Tasks, this) || slices.ContainsFunc(interrupted.AwaitingReport, this), err
 	}},
 	{"ResumeTask", []studio.TaskEvent{studio.TaskEventResume}, func(task *lifecycleTask) (bool, error) {
 		_, err := task.repository.ResumeTask(task.ctx, task.task.ID, lifecycleAt)
@@ -244,20 +245,13 @@ type repositoryOutcome struct {
 // repositoryTakes are the writes the repository takes from a fixture although the table has no move for them; every
 // other such write is refused and leaves the task as it was.
 var repositoryTakes = map[string]repositoryOutcome{
-	"queued / EndTask(failed)":                                   {true, studio.TaskStateFailed, "failTask 只在 StartNext 之後；afterPMTurn 只看 worker 結束過的任務"},
-	"queued / ReportTask":                                        {true, studio.TaskStateReview, "Manager.report 拒絕 StartedAt 為 nil 的任務"},
-	"running / ReportTask":                                       {true, studio.TaskStateReview, "Manager.report 拒絕 worker 還在跑的任務"},
-	"needs_you / EndTask(failed)":                                {true, studio.TaskStateFailed, "afterPMTurn 只看 worker 已結束的任務；failTask 只在 StartNext 之後"},
-	"needs_you / EndSession(done)":                               {true, studio.TaskStateWaitingNoWorker, "Manager.event 在有問題等擁有者時拒絕 done；settle 不結束等擁有者的 worker"},
-	"needs_you / ReportTask":                                     {true, studio.TaskStateReview, "Manager.report 拒絕 worker 還在跑的任務"},
-	"awaiting_report / Ask":                                      {true, studio.TaskStateWaitingNoWorker, "studio_ask 只有還在跑的 worker 叫得到（Manager.workerClosed）"},
-	"waiting_no_worker / EndTask(failed)":                        {true, studio.TaskStateInterrupted, "沒有呼叫端：沒有 worker 就不會逾時或失敗，也不在 awaiting 裡"},
-	"waiting_no_worker / ReportTask":                             {true, studio.TaskStateReview, "沒有擋：Manager.report 只看 ResultEventID、StartedAt 與有沒有 session 在跑"},
-	"failed by its worker / ReportTask":                          {true, studio.TaskStateFailed, "沒有擋：回報存下並送協調者，任務仍是失敗"},
-	"stopped / ReportTask":                                       {true, studio.TaskStateStopped, "沒有擋：回報存下並送協調者，任務仍是停止"},
-	"interrupted while running / ReportTask":                     {true, studio.TaskStateInterrupted, "沒有擋：回報存下並送協調者；之後接續時 result_event_id 不清"},
-	"interrupted while waiting for the owner / ReportTask":       {true, studio.TaskStateInterrupted, "沒有擋：同上"},
-	"failed by a restart while awaiting its report / ReportTask": {true, studio.TaskStateFailed, "沒有擋：重啟前排給 PM 的 done 通知留在 studio_pm_queue，PM 重開後照樣交回報"},
+	"queued / EndTask(failed)":              {true, studio.TaskStateFailed, "failTask 只在 StartNext 之後；afterPMTurn 只看 worker 結束過的任務"},
+	"running / ReportTask":                  {true, studio.TaskStateReview, "Manager.report 拒絕 worker 還在跑的任務"},
+	"needs_you / EndTask(failed)":           {true, studio.TaskStateFailed, "afterPMTurn 只看 worker 已結束的任務；failTask 只在 StartNext 之後"},
+	"needs_you / EndSession(done)":          {true, studio.TaskStateWaitingNoWorker, "Manager.event 在有問題等擁有者時拒絕 done；settle 不結束等擁有者的 worker"},
+	"awaiting_report / Ask":                 {true, studio.TaskStateWaitingNoWorker, "studio_ask 只有還在跑的 worker 叫得到（Manager.workerClosed）"},
+	"awaiting_report after a restart / Ask": {true, studio.TaskStateWaitingNoWorker, "studio_ask 只有還在跑的 worker 叫得到（Manager.workerClosed）"},
+	"waiting_no_worker / EndTask(failed)":   {true, studio.TaskStateInterrupted, "沒有呼叫端：沒有 worker 就不會逾時或失敗，也不在 awaiting 裡"},
 }
 
 // lifecycleStateOf is the lifecycle state of the task, studio.TaskStateDeleted when it is gone.

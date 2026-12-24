@@ -313,14 +313,14 @@ func (repository *StudioRepository) ResumeTask(ctx context.Context, taskID int64
 			return err
 		}
 		if waiting {
-			err = tx.Exec(`UPDATE studio_tasks SET status = 'needs_you', question = ?, options_json = ?, asked_at = ?, started_at = ?, ended_at = NULL, waited_seconds = 0, answer = NULL WHERE id = ?`,
+			err = tx.Exec(`UPDATE studio_tasks SET status = 'needs_you', question = ?, options_json = ?, asked_at = ?, started_at = ?, ended_at = NULL, waited_seconds = 0, answer = NULL, result_event_id = NULL WHERE id = ?`,
 				asked.Question, mustJSON(asked.Options), stamp(askedAt), stamp(now), taskID).Error
 			if err == nil {
 				// no worker opens, so the resume is recorded here
 				_, err = insertEvent(tx, studio.Event{StudioID: task.StudioID, TaskID: &taskID, Kind: studio.EventStarted, Summary: "接續（等擁有者回答）", CreatedAt: now})
 			}
 		} else {
-			err = tx.Exec(`UPDATE studio_tasks SET status = 'queued', started_at = NULL, ended_at = NULL, waited_seconds = 0, answer = NULL WHERE id = ?`, taskID).Error
+			err = tx.Exec(`UPDATE studio_tasks SET status = 'queued', started_at = NULL, ended_at = NULL, waited_seconds = 0, answer = NULL, result_event_id = NULL WHERE id = ?`, taskID).Error
 		}
 		if err != nil {
 			return fmt.Errorf("resume studio task %d: %w", taskID, err)
@@ -560,7 +560,8 @@ func (repository *StudioRepository) ReportTask(ctx context.Context, taskID int64
 		if err != nil {
 			return err
 		}
-		if task.ResultEventID != nil {
+		// only a task whose worker has ended and that waits for its report takes one
+		if task.ResultEventID != nil || task.Status != studio.TaskRunning {
 			return nil
 		}
 		eventID, err := insertEvent(tx, report)
@@ -965,8 +966,12 @@ func (repository *StudioRepository) InterruptRunning(ctx context.Context, now ti
 		}
 		for _, row := range open {
 			task := row.task()
-			// a resumed task that waits for the owner has no worker to interrupt
-			if task.Status == studio.TaskNeedsYou && !hadSession[task.ID] {
+			// a resumed task that waits for the owner has no worker to interrupt, and a task whose worker has ended
+			// still waits for the PM's report
+			if !hadSession[task.ID] {
+				if task.Status == studio.TaskRunning && task.ResultEventID == nil {
+					interrupted.AwaitingReport = append(interrupted.AwaitingReport, task)
+				}
 				continue
 			}
 			if _, err := endTask(tx, task.ID, studio.TaskFailed, now); err != nil {

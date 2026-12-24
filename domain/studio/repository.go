@@ -40,10 +40,13 @@ type Started struct {
 	Worker Session
 }
 
-// Interrupted is what a restart ended: how many sessions, and the tasks marked failed.
+// Interrupted is what a restart ended: how many sessions, and the tasks marked failed. AwaitingReport are the tasks
+// whose worker had ended before the restart and that still wait for the PM's report; the restart leaves them as they
+// are.
 type Interrupted struct {
-	Sessions int
-	Tasks    []Task
+	Sessions       int
+	Tasks          []Task
+	AwaitingReport []Task
 }
 
 // Pruned counts the rows Prune deleted.
@@ -118,7 +121,8 @@ type Repository interface {
 	// EndTask moves a task that has not ended to an ended status with its last event; false when it had ended.
 	EndTask(ctx context.Context, taskID int64, status TaskStatus, last Event, now time.Time) (bool, error)
 	// ReportTask stores the report event of a task, marks the task done without a completion time (it then waits for
-	// the owner) and keeps the event as its result; false when the task has a result.
+	// the owner) and keeps the event as its result; false when the task has a result or is not running, so a task that
+	// waits for the owner or has ended takes no report.
 	ReportTask(ctx context.Context, taskID int64, report Event, now time.Time) (bool, error)
 	// CompleteTask sets the completion time of a task that waits for the owner to mark it complete; false when it was
 	// marked already. ErrNotFound, or *TaskStatusError for a task in any other status.
