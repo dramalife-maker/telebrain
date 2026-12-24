@@ -18,6 +18,7 @@ import (
 	"telebrain/domain/homemessage"
 	"telebrain/domain/project"
 	"telebrain/domain/studio"
+	"telebrain/domain/untrusted"
 	"telebrain/services/mcp"
 	"telebrain/services/scheduler"
 )
@@ -185,7 +186,8 @@ func (manager *Manager) Start(parent context.Context) (stop func()) {
 	manager.mutex.Lock()
 	manager.base = ctx
 	manager.mutex.Unlock()
-	if err := manager.Recover(ctx); err != nil {
+	interrupted, err := manager.recover(ctx)
+	if err != nil {
 		slog.ErrorContext(ctx, "studio sessions of the last run were not ended", "error", err)
 	}
 	studios, err := manager.deps.Repo.Studios(ctx)
@@ -196,6 +198,7 @@ func (manager *Manager) Start(parent context.Context) (stop func()) {
 	if err != nil {
 		slog.WarnContext(ctx, "could not read the prompts that wait for the studio PMs", "error", err)
 	}
+	again := manager.doneAgain(ctx, interrupted.AwaitingReport, waiting)
 	manager.mutex.Lock()
 	for _, config := range studios {
 		manager.runOf(config.ID).paused = config.Status == studio.StatusPaused
@@ -205,6 +208,10 @@ func (manager *Manager) Start(parent context.Context) (stop func()) {
 		run.queue = append(run.queue, item{
 			id: stored.ID, text: stored.Body, doneTask: stored.DoneTask, reminderTask: stored.ReminderTask, source: stored.SourceMessageID, handover: stored.Handover,
 		})
+	}
+	for _, next := range again {
+		run := manager.runOf(next.studioID)
+		run.queue = append(run.queue, next.item)
 	}
 	manager.accepting = true
 	for _, run := range manager.studios {
@@ -259,18 +266,65 @@ func (manager *Manager) loop(ctx context.Context) {
 	}
 }
 
-// Recover marks every session that had not ended as failed with an interrupted event and the open tasks as failed,
-// and offers the notices that were not delivered.
+// Recover marks every session that had not ended as failed with an interrupted event and the tasks whose worker it
+// interrupted as failed, and offers the notices that were not delivered. A task whose worker had ended and that waits
+// for its report stays as it is.
 func (manager *Manager) Recover(ctx context.Context) error {
+	_, err := manager.recover(ctx)
+	return err
+}
+
+func (manager *Manager) recover(ctx context.Context) (studio.Interrupted, error) {
 	interrupted, err := manager.deps.Repo.InterruptRunning(ctx, manager.now())
 	if err != nil {
-		return fmt.Errorf("end the studio sessions of the last run: %w", err)
+		return studio.Interrupted{}, fmt.Errorf("end the studio sessions of the last run: %w", err)
 	}
 	if interrupted.Sessions > 0 || len(interrupted.Tasks) > 0 {
 		slog.InfoContext(ctx, "studio sessions interrupted by the restart", "sessions", interrupted.Sessions, "tasks", len(interrupted.Tasks))
 	}
 	manager.notify()
-	return nil
+	return interrupted, nil
+}
+
+// pmItem is an item for the PM of a studio.
+type pmItem struct {
+	studioID int64
+	item     item
+}
+
+// doneAgain are the done events, kept for a restart, of the tasks that wait for their report and for which no done
+// event or reminder waits for the PM: the PM had them before the restart, and the reminder and the failure of a task
+// without a report go by them, so after a restart the PM gets each once more.
+func (manager *Manager) doneAgain(ctx context.Context, awaiting []studio.Task, waiting []studio.PMItem) []pmItem {
+	given := map[int64]bool{}
+	for _, stored := range waiting {
+		given[stored.DoneTask] = true
+		given[stored.ReminderTask] = true
+	}
+	var again []pmItem
+	for _, task := range awaiting {
+		if given[task.ID] {
+			continue
+		}
+		next := pmItem{studioID: task.StudioID, item: item{text: studio.TaskEventPrompt(task, studio.EventDone, untrusted.Of(manager.doneSummary(ctx, task.ID))), doneTask: task.ID}}
+		manager.persist(task.StudioID, &next.item)
+		again = append(again, next)
+	}
+	return again
+}
+
+// doneSummary is the summary of the last done event of a task, 完成 when it has none.
+func (manager *Manager) doneSummary(ctx context.Context, taskID int64) string {
+	events, err := manager.deps.Repo.TaskEvents(ctx, taskID)
+	if err != nil {
+		slog.WarnContext(ctx, "could not read the events of a studio task that waits for its report", "task", taskID, "error", err)
+	}
+	for index := len(events) - 1; index >= 0; index-- {
+		if events[index].Kind == studio.EventDone {
+			return events[index].Summary
+		}
+	}
+	return "完成"
 }
 
 // startQueuedStudios starts the queued tasks of every studio.

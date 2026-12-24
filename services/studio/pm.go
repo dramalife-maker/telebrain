@@ -699,6 +699,9 @@ func (manager *Manager) report(ctx context.Context, pm *live, arguments mcp.Stud
 	if task.StartedAt == nil || running {
 		return fmt.Sprintf("錯誤：任務 #%d 的 worker 還沒結束，等它推 done 事件再交回報。", task.ID)
 	}
+	if refusal := reportRefusal(task); refusal != "" {
+		return refusal
+	}
 	cleaned, err := studio.Report{
 		Conclusion: arguments.Conclusion, Summary: arguments.Summary, Blocker: arguments.Blocker, NeedsDecision: arguments.NeedsDecision, Evidence: arguments.Evidence,
 	}.Clean()
@@ -722,6 +725,22 @@ func (manager *Manager) report(ctx context.Context, pm *live, arguments mcp.Stud
 	manager.mutex.Unlock()
 	manager.notify()
 	return fmt.Sprintf("任務 #%d 的回報已收到，已轉給協調者；任務等擁有者看過後標完成。", task.ID)
+}
+
+// reportRefusal is why a task whose worker is not running takes no report, empty when it waits for one: a task that
+// waits for the owner's answer, and a task that has ended (failed, stopped or interrupted by a restart).
+func reportRefusal(task studio.Task) string {
+	switch {
+	case task.Status == studio.TaskNeedsYou:
+		return fmt.Sprintf("錯誤：任務 #%d 在等擁有者回答，不收回報；等擁有者回答、worker 做完推 done 之後再交。", task.ID)
+	case task.Status == studio.TaskStopped:
+		return fmt.Sprintf("錯誤：任務 #%d 已經結束（被停止），不收回報。", task.ID)
+	case task.Status.Ended():
+		return fmt.Sprintf("錯誤：任務 #%d 已經結束（失敗或被程式重啟中斷），不收回報；擁有者接續後，等新的 worker 做完再交。", task.ID)
+	case task.Status != studio.TaskRunning:
+		return fmt.Sprintf("錯誤：任務 #%d 現在不收回報。", task.ID)
+	}
+	return ""
 }
 
 // workerRunning tells whether the worker of a task has not ended.

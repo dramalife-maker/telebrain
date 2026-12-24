@@ -159,6 +159,7 @@ const (
 	codeStop       = "Repository.EndTask(stopped) ← Manager.StopTask"
 	codeDelete     = "Repository.DeleteTask ← Manager.DeleteTask（stopSessions 先停）"
 	codeRestart    = "Repository.InterruptRunning ← Manager.Recover"
+	codeRestartPM  = "Repository.InterruptRunning ← Manager.Recover；Manager.Start → doneAgain"
 	codeResume     = "Repository.ResumeTask ← Manager.ResumeTask"
 )
 
@@ -185,7 +186,7 @@ var TaskTransitions = []Transition{
 	{TaskStateAwaitingReport, TaskEventReport, TaskStateReview, "", codeReport},
 	{TaskStateAwaitingReport, TaskEventNoReport, TaskStateFailed, "", codeNoReport},
 	{TaskStateAwaitingReport, TaskEventStop, TaskStateStopped, "", codeStop},
-	{TaskStateAwaitingReport, TaskEventRestart, TaskStateFailed, "", codeRestart},
+	{TaskStateAwaitingReport, TaskEventRestart, TaskStateAwaitingReport, "PM 再收到一次 done 事件", codeRestartPM},
 
 	{TaskStateWaitingNoWorker, TaskEventAnswer, TaskStateQueued, "", codeAnswerNone},
 	{TaskStateWaitingNoWorker, TaskEventStop, TaskStateStopped, "", codeStop},
