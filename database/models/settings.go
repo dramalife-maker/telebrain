@@ -45,6 +45,8 @@ type Provider struct {
 	Command string                  // 指令；空白為 kind 預設
 	Args    *JSON[[]string]         `gorm:"column:args_json"` // 啟動參數；NULL 為 kind 預設
 	Env     JSON[map[string]string] `gorm:"column:env_json"`  // 附加的環境變數；值是秘密
+	// ConfigDir 是 claude-code 的帳號資料夾（CLAUDE_CONFIG_DIR）；空白是這台電腦預設的登入
+	ConfigDir string
 }
 
 // TableName returns the table name.

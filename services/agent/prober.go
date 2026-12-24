@@ -31,6 +31,8 @@ type ProberOptions struct {
 	Timeout time.Duration
 	// Providers reads the stored providers; nil probes the default providers.
 	Providers settingsdomain.ProviderSource
+	// Home is the home folder the account of a blank account folder is read in; nil is os.UserHomeDir.
+	Home func() (string, error)
 }
 
 // Prober tells which brain CLIs are installed and whether they initialize.
@@ -39,6 +41,7 @@ type Prober struct {
 	lookPath  func(string) (string, error)
 	timeout   time.Duration
 	providers settingsdomain.ProviderSource
+	home      func() (string, error)
 }
 
 var _ settingsdomain.BrainProbe = (*Prober)(nil)
@@ -51,7 +54,10 @@ func NewProber(options ProberOptions) *Prober {
 	if options.Timeout <= 0 {
 		options.Timeout = DefaultHandshakeTimeout
 	}
-	return &Prober{registry: newRegistry(), lookPath: options.LookPath, timeout: options.Timeout, providers: options.Providers}
+	if options.Home == nil {
+		options.Home = os.UserHomeDir
+	}
+	return &Prober{registry: newRegistry(), lookPath: options.LookPath, timeout: options.Timeout, providers: options.Providers, home: options.Home}
 }
 
 // stored returns the configuration holding the providers to probe.

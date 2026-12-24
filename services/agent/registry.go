@@ -25,6 +25,10 @@ func newRegistry() map[settingsdomain.ProfileName]backendFactory {
 
 func acpBackend(profile acp.Profile) backendFactory {
 	return func(launch settingsdomain.Launch) domain.Backend {
-		return acp.NewBackend(launch.Command, launch.Args, profile, acp.WithEnv(launch.Env))
+		options := []acp.Option{acp.WithEnv(launch.Env)}
+		if launch.ConfigDir != "" {
+			options = append(options, acp.WithStartCheck(claudeLoginCheck(launch)))
+		}
+		return acp.NewBackend(launch.Command, launch.Args, profile, options...)
 	}
 }

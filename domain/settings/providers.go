@@ -3,6 +3,9 @@ package settings
 import (
 	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 )
@@ -18,14 +21,85 @@ type ProviderConfig struct {
 	Command string      `json:"command"`
 	Args    []string    `json:"args"`
 	Env     EnvVars     `json:"env"`
+	// ConfigDir is the account folder of a claude-code provider, given to the agent as CLAUDE_CONFIG_DIR; blank is the
+	// default Claude login of the machine. It may start with ~ for the home folder.
+	ConfigDir string `json:"config_dir"`
 }
+
+// ConfigDirVariable is the environment variable that names the account folder of Claude Code.
+const ConfigDirVariable = "CLAUDE_CONFIG_DIR"
 
 // Launch is the process a provider starts.
 type Launch struct {
 	Command string
 	Args    []string
-	// Env are the "name=value" entries added to the process environment, sorted by name; nil when there are none.
+	// Env are the "name=value" entries added to the process environment, sorted by name, then CLAUDE_CONFIG_DIR of a
+	// provider with an account folder; nil when there are none.
 	Env []string
+	// Name is the name of the provider; ConfigDir is its expanded account folder, "" for none.
+	Name      string
+	ConfigDir string
+	// ConfigDirRefused is set when the account folder is not a local absolute path; ConfigDir then holds it as given and
+	// the process must not start.
+	ConfigDirRefused bool
+}
+
+// ExpandConfigDir is an account folder with a leading ~ replaced by the home folder and cleaned; ok is false unless
+// the cleaned result is a local absolute path. On Windows that is a path that starts with a drive letter and a colon; a
+// network path (UNC, also written with forward slashes) or a device path is refused, so no program is started in or reads
+// a file from a share.
+func ExpandConfigDir(dir string) (expanded string, ok bool) {
+	dir = strings.TrimSpace(dir)
+	if dir == "~" || strings.HasPrefix(dir, "~/") || strings.HasPrefix(dir, `~\`) {
+		home, err := os.UserHomeDir()
+		if err != nil || home == "" {
+			return dir, false
+		}
+		dir = filepath.Join(home, dir[1:])
+	}
+	if dir == "" || !filepath.IsAbs(dir) {
+		return dir, false
+	}
+	dir = filepath.Clean(dir)
+	return dir, isLocalPath(dir)
+}
+
+// isLocalPath is whether the cleaned absolute path is on a local disk.
+func isLocalPath(path string) bool {
+	if runtime.GOOS != "windows" {
+		return true
+	}
+	volume := filepath.VolumeName(path)
+	letter := len(volume) == 2 && (volume[0] >= 'A' && volume[0] <= 'Z' || volume[0] >= 'a' && volume[0] <= 'z')
+	if !letter || volume[1] != ':' {
+		return false
+	}
+	return len(path) > 2 && (path[2] == '\\' || path[2] == '/')
+}
+
+// configDirKey is what two account folders are compared by: expanded and cleaned, without case on Windows.
+func configDirKey(dir string) string {
+	expanded, _ := ExpandConfigDir(dir)
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(expanded)
+	}
+	return expanded
+}
+
+// ChangedConfigDirs is the ids of the stored providers whose account folder differs in after; a provider that is not in
+// before is not counted.
+func ChangedConfigDirs(before, after []ProviderConfig) map[int64]bool {
+	stored := make(map[int64]string, len(before))
+	for _, provider := range before {
+		stored[provider.ID] = configDirKey(provider.ConfigDir)
+	}
+	changed := map[int64]bool{}
+	for _, provider := range after {
+		if key, found := stored[provider.ID]; found && key != configDirKey(provider.ConfigDir) {
+			changed[provider.ID] = true
+		}
+	}
+	return changed
 }
 
 // defaultProviderKinds are the default providers in the order of their ids, with the ids the database seeds and their
@@ -62,6 +136,14 @@ func (provider ProviderConfig) Launch() Launch {
 	}
 	for _, name := range slices.Sorted(maps.Keys(provider.Env)) {
 		launch.Env = append(launch.Env, name+"="+provider.Env[name])
+	}
+	launch.Name = provider.Name
+	if dir := strings.TrimSpace(provider.ConfigDir); dir != "" && provider.Kind == ProfileClaudeCode {
+		expanded, ok := ExpandConfigDir(dir)
+		launch.ConfigDir, launch.ConfigDirRefused = expanded, !ok
+		if ok {
+			launch.Env = append(launch.Env, ConfigDirVariable+"="+launch.ConfigDir)
+		}
 	}
 	return launch
 }
@@ -102,7 +184,7 @@ func (config Config) AgentKind(name string) ProfileName {
 // never carries the value of an environment variable.
 func (config Config) checkProviders() []FieldError {
 	var errors []FieldError
-	ids, names := map[int64]bool{}, map[string]bool{}
+	ids, names, folders := map[int64]bool{}, map[string]bool{}, map[string]string{}
 	for _, provider := range config.Providers {
 		name := strings.TrimSpace(provider.Name)
 		message := ""
@@ -119,6 +201,9 @@ func (config Config) checkProviders() []FieldError {
 			message = fmt.Sprintf("AI Provider %q 的 kind %q 不支援", name, provider.Kind)
 		default:
 			message = provider.Env.problem(name)
+			if message == "" {
+				message = provider.configDirProblem(name, folders)
+			}
 		}
 		ids[provider.ID], names[name] = true, true
 		if message != "" {
@@ -131,6 +216,32 @@ func (config Config) checkProviders() []FieldError {
 		}
 	}
 	return errors
+}
+
+// configDirProblem describes what is wrong with the account folder of the provider or with a variable that would set it,
+// or returns ""; folders are the folders of the providers checked before, by comparison key, with their names.
+func (provider ProviderConfig) configDirProblem(name string, folders map[string]string) string {
+	for variable := range provider.Env {
+		if strings.EqualFold(variable, ConfigDirVariable) {
+			return fmt.Sprintf("AI Provider %q 的環境變數不能設 %s，請改填「帳號資料夾」", name, ConfigDirVariable)
+		}
+	}
+	dir := strings.TrimSpace(provider.ConfigDir)
+	if dir == "" {
+		return ""
+	}
+	if provider.Kind != ProfileClaudeCode {
+		return fmt.Sprintf("AI Provider %q 的類型是 %s，只有 claude-code 可以指定帳號資料夾", name, provider.Kind)
+	}
+	if _, ok := ExpandConfigDir(dir); !ok {
+		return fmt.Sprintf("AI Provider %q 的帳號資料夾必須是本機磁碟的絕對路徑（可用 ~ 代表家目錄，不能是網路路徑）", name)
+	}
+	key := configDirKey(dir)
+	if other, taken := folders[key]; taken {
+		return fmt.Sprintf("AI Provider %q 與 %q 的帳號資料夾重複", name, other)
+	}
+	folders[key] = name
+	return ""
 }
 
 // problem describes the first variable of the provider that cannot be given to a process, or returns "". Names are

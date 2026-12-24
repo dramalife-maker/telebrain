@@ -251,7 +251,7 @@ func assembleProvider(provider models.Provider) settingsdomain.ProviderConfig {
 	}
 	return settingsdomain.ProviderConfig{
 		ID: provider.ID, Kind: settingsdomain.ProfileName(provider.Kind), Name: provider.Name,
-		Command: provider.Command, Args: args, Env: env,
+		Command: provider.Command, Args: args, Env: env, ConfigDir: provider.ConfigDir,
 	}
 }
 
@@ -317,6 +317,7 @@ func buildProviders(config settingsdomain.Config) []models.Provider {
 		providers = append(providers, models.Provider{
 			ID: provider.ID, Kind: string(provider.Kind), Name: strings.TrimSpace(provider.Name),
 			Command: strings.TrimSpace(provider.Command), Args: args, Env: models.JSON[map[string]string]{Data: env},
+			ConfigDir: strings.TrimSpace(provider.ConfigDir),
 		})
 	}
 	return providers

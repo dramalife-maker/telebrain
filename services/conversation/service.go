@@ -184,6 +184,14 @@ func (service *Service) Working() (conversation, advice bool) {
 	return running.Working()
 }
 
+// EndProviderSessions ends the live sessions of the conversations whose agent runs on one of the AI Providers; nothing
+// happens while no brain runs.
+func (service *Service) EndProviderSessions(ctx context.Context, providerIDs map[int64]bool) {
+	if running := service.current.Load(); running != nil {
+		running.EndProviderSessions(ctx, providerIDs)
+	}
+}
+
 // adviceDiscussion is how the brain finds the advice a reply belongs to, or nil without the advice discussion.
 func (service *Service) adviceDiscussion() brain.AdviceDiscussion {
 	if service.discussion == nil || service.discussion.Advice == nil {

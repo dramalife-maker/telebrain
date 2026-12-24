@@ -499,3 +499,34 @@ func Test_SaveConfig_Handle_KeepsTheMCPGatewayBlock_WhenOmitted(t *testing.T) {
 		t.Fatalf("omitted %+v, given %+v (errors %v %v)", omitted, given, omittedErr, givenErr)
 	}
 }
+
+// Feature: 儲存設定
+//
+//	Scenario: 帳號資料夾改變時通知（claude-account-dir: Changing an account folder starts its conversations again）
+//	  Given 已儲存的 claude-code Provider，資料夾空白
+//	  When 儲存把 Provider 的帳號資料夾改成一個絕對路徑；再儲存同樣的設定一次
+//	  Then 第一次通知該 Provider 的 id，第二次沒有通知
+func Test_SaveConfig_Handle_ReportsChangedAccountFolders(t *testing.T) {
+	stored := buildValidConfig()
+	repository := &memoryRepository{result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: stored}}
+	var reported []map[int64]bool
+	handler := command.NewSaveConfig(repository, &fakeRuntime{isPortFree: true}).OnAccountFolderChanged(func(_ context.Context, ids map[int64]bool) { reported = append(reported, ids) })
+	folder := t.TempDir()
+	next := buildValidConfig()
+	claude := next.Providers[0]
+	for index, provider := range next.Providers {
+		if provider.Kind == settingsdomain.ProfileClaudeCode {
+			claude = provider
+			next.Providers[index].ConfigDir = folder
+			break
+		}
+	}
+
+	first := handler.Handle(context.Background(), dto.SaveConfigInput{Config: next})
+	repository.result = settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: *repository.saved}
+	second := handler.Handle(context.Background(), dto.SaveConfigInput{Config: next})
+
+	if first != nil || second != nil || len(reported) != 1 || !reported[0][claude.ID] || len(reported[0]) != 1 {
+		t.Fatalf("errors %v %v, reported %v", first, second, reported)
+	}
+}
