@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"slices"
+	"strings"
 
 	"telebrain/domain/studio"
 	"telebrain/domain/untrusted"
@@ -27,7 +28,7 @@ func (manager *Manager) Answer(ctx context.Context, taskID int64, choice int) (s
 		return studio.Task{}, studio.ErrChoice
 	}
 	label := task.Options[choice].Label
-	summary := oneLine("擁有者選了「"+label+"」", studio.MaxSummaryChars)
+	summary := answeredSummary(label)
 	var answered studio.Task
 	switch worker := manager.workerOf(taskID); {
 	case worker != nil:
@@ -87,7 +88,7 @@ func (manager *Manager) OwnerToTask(ctx context.Context, taskID int64, text stri
 // message is kept in the output of the task's last worker as the owner's, the PM is told, and the task starts when the
 // studio has room and is not paused. *studio.TaskStatusError when the task no longer waits.
 func (manager *Manager) reopen(ctx context.Context, task studio.Task, message string) (studio.Task, error) {
-	reopened, err := manager.deps.Repo.ReopenTask(ctx, task.ID, "擁有者要接著做："+message, manager.now())
+	reopened, err := manager.deps.Repo.ReopenTask(ctx, task.ID, reopenedSummary(message), manager.now())
 	if err != nil {
 		return studio.Task{}, err
 	}
@@ -294,4 +295,41 @@ func (manager *Manager) SetPaused(ctx context.Context, studioID int64, paused bo
 		manager.startQueued(studioID)
 	}
 	return updated, nil
+}
+
+// Summary openings of the events that hold the owner's own choice or words: answeredOpen and answeredClose enclose the
+// label of the option the owner chose in its answered event, reopenedOpen comes before the owner's words in the queued
+// event of a task the owner wants more of.
+const (
+	answeredOpen  = "擁有者選了「"
+	answeredClose = "」"
+	reopenedOpen  = "擁有者要接著做："
+)
+
+// answeredSummary is the summary of the answered event of the option label.
+func answeredSummary(label string) string {
+	return oneLine(answeredOpen+label+answeredClose, studio.MaxSummaryChars)
+}
+
+// reopenedSummary is the summary of the queued event of a task the owner wants more of, with the owner's words.
+func reopenedSummary(message string) string { return reopenedOpen + message }
+
+// answerOfSummary is what a worker is told of an answer from the summary of its answered event: studio.AnswerPrompt of
+// the label for an option the owner chose, otherwise the summary as it is.
+func answerOfSummary(summary string) string {
+	if label, found := strings.CutPrefix(summary, answeredOpen); found {
+		if label, found = strings.CutSuffix(label, answeredClose); found {
+			return studio.AnswerPrompt(untrusted.Of(label))
+		}
+	}
+	return summary
+}
+
+// ownerWordsOfSummary is what a worker is told of the owner's words from the summary of the queued event of a task the
+// owner wants more of: studio.OwnerToWorkerPrompt of the words, otherwise the summary as it is.
+func ownerWordsOfSummary(summary string) string {
+	if words, found := strings.CutPrefix(summary, reopenedOpen); found {
+		return studio.OwnerToWorkerPrompt(words)
+	}
+	return summary
 }

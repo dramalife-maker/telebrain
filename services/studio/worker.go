@@ -84,10 +84,10 @@ func (manager *Manager) firstPrompt(started studio.Started) (func(studio.Access)
 
 // reopenedPrompt is firstPrompt for a task the owner wants more of after its worker earlier ended done: the agent session
 // of that worker is resumed with studio.ReopenedPrompt, or a new one gets studio.ReopenedWorkerPrompt; either ends with
-// the owner's words, the newest owner line kept in the output of that worker after it ended, or the summary of the
-// queued event once the output is pruned.
+// the owner's words, the newest owner line kept in the output of that worker after it ended, or ownerWordsOfSummary of
+// the summary of the queued event once the output is pruned.
 func (manager *Manager) reopenedPrompt(ctx context.Context, task studio.Task, earlier studio.Session, history interruption) (func(studio.Access) string, *resumption) {
-	words := history.reopened
+	words := ownerWordsOfSummary(history.reopened)
 	if line, ok := manager.ownerLineAfter(ctx, task.ID, earlier); ok {
 		words = studio.OwnerToWorkerPrompt(line)
 	}
@@ -178,7 +178,7 @@ func mainWorker(sessions []studio.Session, except int64) *studio.Session {
 }
 
 // keptAnswer is what the worker is to be told of an answer given after the worker session was interrupted, as the end of
-// a prompt: the newest owner line in the output of that session, or summary once the output is pruned.
+// a prompt: the newest owner line in the output of that session, or answerOfSummary of summary once the output is pruned.
 func (manager *Manager) keptAnswer(ctx context.Context, taskID, sessionID int64, summary string) string {
 	entries, err := manager.deps.Repo.Logs(ctx, taskID, 0, studio.MaxLogLines)
 	if err != nil {
@@ -189,7 +189,7 @@ func (manager *Manager) keptAnswer(ctx context.Context, taskID, sessionID int64,
 			return "\n\n" + entries[index].Body
 		}
 	}
-	return "\n\n" + summary
+	return "\n\n" + answerOfSummary(summary)
 }
 
 // ResumeTask puts a task a restart interrupted back in the queue, tells the PM and starts it when the studio has room
