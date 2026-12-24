@@ -1,0 +1,17 @@
+{
+  "name": "telebrain-ui-tests",
+  "version": "0.0.0",
+  "private": true,
+  "description": "控制台與 Mini App 的瀏覽器測試（Playwright）；不含應用程式碼",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test-views": "node scripts/test-views.cjs",
+    "test-mini": "node scripts/test-mini.cjs"
+  },
+  "devDependencies": {
+    "playwright": "1.66.1"
+  }
+}

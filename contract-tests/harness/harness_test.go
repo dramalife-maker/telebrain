@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -1242,8 +1243,8 @@ func Test_ForceFollowupDue_UpdatesNextRun(t *testing.T) {
 INSERT INTO followups (id, title, prompt, chat_id, agent_type, next_run, interval_seconds)
 VALUES (1, 't', 'p', '1001', 'fake', '2099-01-01 00:00:00', 60),
        (2, 't', 'p', '1001', 'fake', '2099-01-01 08:00:00+08:00', 60);`
-	if out, err := exec.Command("sqlite3", dbPath, schema).CombinedOutput(); err != nil {
-		t.Fatalf("sqlite3 create: %v\n%s", err, out)
+	if _, err := RunSQL(dbPath, schema); err != nil {
+		t.Fatalf("create: %v", err)
 	}
 	inst := &Instance{DBPath: dbPath}
 	if got := FollowupNextRun(t, inst, 1); got != "2099-01-01 00:00:00" {
@@ -1363,8 +1364,8 @@ func Test_SeedCLIModels_WritesRows(t *testing.T) {
   source TEXT NOT NULL, fetched_at TEXT NOT NULL DEFAULT (datetime('now')),
   enabled INTEGER NOT NULL DEFAULT 1, PRIMARY KEY (profile, model_id)
 );`
-	if out, err := exec.Command("sqlite3", dbPath, schema).CombinedOutput(); err != nil {
-		t.Fatalf("sqlite3 create: %v\n%s", err, out)
+	if _, err := RunSQL(dbPath, schema); err != nil {
+		t.Fatalf("create: %v", err)
 	}
 	inst := &Instance{DBPath: dbPath}
 	inst.SeedCLIModels(t, "agy", []ModelSeed{
@@ -1383,11 +1384,11 @@ func Test_SeedCLIModels_WritesRows(t *testing.T) {
 
 func mustReadAllModels(t *testing.T, dbPath string) string {
 	t.Helper()
-	out, err := exec.Command("sqlite3", dbPath, `SELECT group_concat(model_id||'|'||label||'|'||enabled||'|'||source, ';') FROM agent_models;`).CombinedOutput()
+	lines, err := RunSQL(dbPath, `SELECT group_concat(model_id||'|'||label||'|'||enabled||'|'||source, ';') FROM agent_models;`)
 	if err != nil {
-		t.Fatalf("read models: %v\n%s", err, out)
+		t.Fatalf("read models: %v", err)
 	}
-	return string(out)
+	return strings.Join(lines, "\n")
 }
 
 // Feature: 假 agent 的腳本檔
@@ -1397,6 +1398,9 @@ func mustReadAllModels(t *testing.T, dbPath string) string {
 //	  When 換腳本
 //	  Then 換腳本成功，檔案內容是新腳本；等了至少約 300 毫秒
 func Test_FakeAgent_ReplaceScript_WaitsForAReader(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("only Windows refuses to rename over an open file")
+	}
 	directory := t.TempDir()
 	agent := &FakeAgent{ScriptPath: filepath.Join(directory, "agent-script.json")}
 	if err := agent.replaceScript(Script{Rules: []Rule{{Match: "old"}}}); err != nil {
@@ -1407,7 +1411,11 @@ func Test_FakeAgent_ReplaceScript_WaitsForAReader(t *testing.T) {
 		t.Fatal(err)
 	}
 	released := time.AfterFunc(300*time.Millisecond, func() { _ = reader.Close() })
-	defer released.Stop()
+	// a reader still open when the test fails early would make the removal of the temporary directory fail on Windows
+	t.Cleanup(func() {
+		released.Stop()
+		_ = reader.Close()
+	})
 	started := time.Now()
 
 	replaceErr := agent.replaceScript(Script{Rules: []Rule{{Match: "new"}}})

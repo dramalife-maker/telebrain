@@ -3,7 +3,6 @@ package harness
 import (
 	"encoding/json"
 	"fmt"
-	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -16,14 +15,18 @@ type ModelSeed struct {
 	Enabled bool
 }
 
-// ExecSQL runs sql against the instance database with sqlite3 (WAL busy_timeout).
+// ExecSQL runs sql against the instance database with RunSQL and returns the last row of its last statement, "" when
+// it has none.
 func ExecSQL(t testing.TB, instance *Instance, sql string) string {
 	t.Helper()
-	out, err := exec.Command("sqlite3", "-cmd", "PRAGMA busy_timeout=5000;", instance.DBPath, sql).CombinedOutput()
+	lines, err := RunSQL(instance.DBPath, sql)
 	if err != nil {
-		t.Fatalf("sqlite3: %v\n%s\nsql=%s", err, out, sql)
+		t.Fatalf("sql: %v\nsql=%s", err, sql)
 	}
-	return lastNonEmptyLine(string(out))
+	if len(lines) == 0 {
+		return ""
+	}
+	return lines[len(lines)-1]
 }
 
 // SetUserClientConfigured sets the state flag the login of the user account writes: the settings API ignores
