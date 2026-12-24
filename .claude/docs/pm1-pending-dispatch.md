@@ -8,10 +8,3 @@
 - [ ] Mini App 沒有測到提議的 kind 比對（`adviceProposalChanges` 少比 kind 時 test-mini 仍綠），補一個 test-mini 情境。低優先。
 
 已決定先不做：工作室任務「標為完成」只在控制台操作，不加 Telegram 主場的協調者工具（擁有者 2026-12-23）。
-
-- [ ] 工作室任務狀態的 5 個不一致（PR #37 對照狀態表時發現，等 #37 合併後開規格修，先問擁有者）：
-  1. 重啟把「worker 已做完、只等 PM 回報」的任務標失敗且不能接續，PM 之後交的回報不會改狀態。
-  2. `studio_report` 在失敗、停止、被中斷的任務上照樣收。
-  3. 接續被中斷、已有回報的任務時 `ResumeTask` 不清 `result_event_id`，新回報被拒，任務卡在進行中沒有 worker。
-  4. 接續後在等擁有者回答、沒有 worker 的任務，PM 可直接交回報變成「可以標完成」。
-  5. 規格「Restart ends running studio sessions」與程式行為（接續後等回答的任務重啟不動）不一致。
