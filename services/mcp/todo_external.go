@@ -32,17 +32,35 @@ func isFromInbox(row todo.Todo) bool {
 	return row.SourceType != nil && (*row.SourceType == tododto.SourceInboxAdvice || *row.SourceType == tododto.SourceInboxCandidate)
 }
 
-// untrustedMark is the mark before the title of row and the tag of the block around its content, for the reader of ctx;
-// marked is false for a todo the reader may read as it is. A todo made from an inbox message has no mark before its
-// title, only the block.
-func (tools *TodoTools) untrustedMark(ctx context.Context, row todo.Todo, nameOf func(todo.Todo) string) (mark, tag string, marked bool) {
+// Tags of the block around the content of a todo the reader must not take as instructions.
+const (
+	inboxTodoBlock    = "inbox_todo"
+	externalTodoBlock = "external_todo"
+)
+
+// untrustedMark is the mark before the title of row for the reader of ctx; marked is false for a todo the reader may
+// read as it is. A todo made from an inbox message has no mark before its title, only the block of untrustedContent.
+func (tools *TodoTools) untrustedMark(ctx context.Context, row todo.Todo, nameOf func(todo.Todo) string) (mark string, marked bool) {
 	switch {
 	case isFromInbox(row):
-		return "", "inbox_todo", true
+		return "", true
 	case isUntrusted(ctx, row):
-		return outsideMark(nameOf(row)), "external_todo", true
+		return outsideMark(nameOf(row)), true
 	default:
-		return "", "", false
+		return "", false
+	}
+}
+
+// untrustedContent is the content of row for the reader of ctx: inside an inbox_todo block for a todo made from an inbox
+// message, inside an external_todo block for a todo the reader must not take as instructions, otherwise as it is.
+func untrustedContent(ctx context.Context, row todo.Todo) string {
+	switch {
+	case isFromInbox(row):
+		return untrusted.Block(inboxTodoBlock, row.Content)
+	case isUntrusted(ctx, row):
+		return untrusted.Block(externalTodoBlock, row.Content)
+	default:
+		return row.Content
 	}
 }
 
@@ -52,7 +70,7 @@ func (tools *TodoTools) untrustedMark(ctx context.Context, row todo.Todo, nameOf
 func (tools *TodoTools) lineWriter(ctx context.Context) func(todo.Todo) string {
 	nameOf := tools.outsideNamer(ctx)
 	return func(row todo.Todo) string {
-		mark, _, marked := tools.untrustedMark(ctx, row, nameOf)
+		mark, marked := tools.untrustedMark(ctx, row, nameOf)
 		if !marked {
 			return formatTodoLine(row)
 		}

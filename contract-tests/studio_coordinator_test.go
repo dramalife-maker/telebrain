@@ -13,6 +13,9 @@ import (
 const (
 	handoverMark = "HM-ONE"
 	answerMark   = "ANSWER-MARK"
+	// quotedOwnerHeader heads the copy of the owner's second message (studio message 3) that the PM attaches with
+	// owner_message_ids; the worker's opening instructions name the header with #編號, never with a number
+	quotedOwnerHeader = "[擁有者原話，工作室對話 #3]"
 	// the replies of the coordinator to the notices; the first is never to reach the owner
 	handoverNoticeReply = "NOTICE-HANDOVER 開了任務"
 	questionNoticeReply = "QUESTION-TOLD 要用哪種格式？請回答"
@@ -39,7 +42,7 @@ func coordinatorScript() harness.Script {
 		{Match: "[協調者轉交 #4]", Actions: []harness.Action{
 			{Call: &harness.Call{Tool: "studio_task_send", Args: map[string]any{"task_id": 1, "message": "照擁有者說的做", "owner_message_ids": []int{3}}}},
 		}},
-		{Match: "[擁有者原話", Actions: []harness.Action{
+		{Match: quotedOwnerHeader, Actions: []harness.Action{
 			{Call: &harness.Call{Tool: "studio_event", Args: map[string]any{"kind": "done", "summary": "用表格整理好了"}}},
 			{Reply: "做完了"},
 		}},
@@ -145,7 +148,11 @@ func Test_Studios_HandoverAnswerAndReportThroughTheMainConversation(t *testing.T
 	if results := inst.Agent.ListToolResults("studio_task_send"); len(results) != 1 || results[0].IsError {
 		t.Fatalf("studio_task_send results %+v", results)
 	}
-	if worker := promptWith(inst, "[擁有者原話", answerMark); worker == "" {
+	// the worker ends with done only on the prompt that carries the owner's quoted words
+	if results := inst.Agent.ListToolResults("studio_event"); len(results) != 1 || results[0].IsError {
+		t.Fatalf("studio_event results %+v", results)
+	}
+	if worker := promptWith(inst, quotedOwnerHeader, answerMark); worker == "" {
 		t.Fatalf("the worker was not given the owner's words: %q", inst.Agent.ListPrompts())
 	}
 	task := readObject(t, inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet, "/api/studio-tasks/1", nil).DecodeObject(t), "task")

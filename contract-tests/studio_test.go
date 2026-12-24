@@ -400,7 +400,7 @@ func Test_Studios_OwnerAnswersAWorkerQuestion(t *testing.T) {
 			{Call: &harness.Call{Tool: "studio_say", Args: map[string]any{"body": "worker 想知道要用哪種格式", "task_ids": []int{1}}}},
 			{Reply: "已轉問題"},
 		}},
-		{Match: "擁有者選了", Actions: []harness.Action{
+		{Match: "[擁有者選了] 表格", Actions: []harness.Action{
 			{Call: &harness.Call{Tool: "studio_event", Args: map[string]any{"kind": "done", "summary": "用表格整理好了"}}},
 			{Reply: "做完了"},
 		}},
@@ -445,7 +445,7 @@ func Test_Studios_OwnerAnswersAWorkerQuestion(t *testing.T) {
 	})
 	answered := false
 	for _, prompt := range inst.Agent.ListPrompts() {
-		if strings.Contains(prompt, "擁有者選了「表格」") {
+		if strings.Contains(prompt, "[擁有者選了] 表格") {
 			answered = true
 		}
 	}

@@ -350,7 +350,7 @@ func (stage *resumeStage) promptOfResumed(old *fakeSession) string {
 //	Scenario: 接續後回到等你，問題與選項原樣回來、沒有 worker；再重啟一次仍在等；按按鈕後才開 worker，接回舊 session，送接續提示與答案
 //	  Given 任務 #1 的 worker 問了「要合併嗎」（合併重複的／全部保留）後程式重啟
 //	  When 接續，再重啟一次，之後按「合併重複的」
-//	  Then 接續後 needs_you、同樣的問題與選項、沒有呼叫 Resume；再重啟仍 needs_you；回答後 running、接回舊 session，prompt 是接續提示加「擁有者選了「合併重複的」」
+//	  Then 接續後 needs_you、同樣的問題與選項、沒有呼叫 Resume；再重啟仍 needs_you；回答後 running、接回舊 session，prompt 是接續提示加「[擁有者選了] 合併重複的」
 //
 // spectra-scenario: studios / Buttons come back after a restart
 // spectra-scenario: studios / Answer starts the resumed worker
@@ -376,7 +376,7 @@ func Test_ResumeTask_BringsBackTheQuestion(t *testing.T) {
 		t.Fatalf("answered %+v, %v; resumed before the answer %v", answered, err, before)
 	}
 	prompt := stage.promptOfResumed(old)
-	if !strings.HasPrefix(prompt, continueMark) || !strings.HasSuffix(prompt, "擁有者選了「合併重複的」") {
+	if !strings.HasPrefix(prompt, continueMark) || !strings.HasSuffix(prompt, "[擁有者選了] 合併重複的") {
 		t.Errorf("prompt %q", prompt)
 	}
 	if status := stage.statusOf(1); status != studiodomain.TaskRunning && status != studiodomain.TaskNeedsYou {
@@ -416,7 +416,7 @@ func Test_ResumeTask_KeepsTheAnswerWhileItQueues(t *testing.T) {
 	if err != nil || answered.Status != studiodomain.TaskQueued || paused != studiodomain.TaskQueued || len(while) != 0 {
 		t.Fatalf("answered %v %v, after the restart %v, resumed while paused %v", answered.Status, err, paused, while)
 	}
-	if !strings.Contains(prompt, freshMark) || !strings.HasSuffix(prompt, "擁有者直接跟你說：\n只合併 Windows 那組") || !slices.Equal(stage.backend.resumedIDs(), []string{old.ID()}) {
+	if !strings.Contains(prompt, freshMark) || !strings.HasSuffix(prompt, "[擁有者直接跟你說]\n只合併 Windows 那組") || !slices.Equal(stage.backend.resumedIDs(), []string{old.ID()}) {
 		t.Errorf("resumed %v, prompt %q", stage.backend.resumedIDs(), prompt)
 	}
 }

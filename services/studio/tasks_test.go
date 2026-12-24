@@ -459,7 +459,7 @@ func Test_Tasks_ParentEndsFirst(t *testing.T) {
 //	Scenario: worker 用 studio_ask 問擁有者：任務 needs_you、帶問題與選項，worker 不結束；PM 收到問題；擁有者按第二個選項後 worker 收到答案、任務回 running、PM 對話記下擁有者選的；沒問題時回答被拒
 //	  Given worker 問「重複的要合併還是保留」，選項「合併」「保留」，然後結束回合
 //	  When 擁有者選第 3 個、再選第 2 個、再選一次
-//	  Then 第一次 ErrChoice、第二次成功、第三次 ErrNoQuestion；worker 收到「擁有者選了「保留」」；PM 收到問題與回答的通知
+//	  Then 第一次 ErrChoice、第二次成功、第三次 ErrNoQuestion；worker 收到「[擁有者選了] 保留」；PM 收到問題與回答的通知
 //
 // spectra-scenario: studios / Question shows as buttons under the PM message
 // spectra-scenario: studios / Owner answers by a button
@@ -485,7 +485,7 @@ func Test_Tasks_OwnerAnswersAQuestion(t *testing.T) {
 	answered, answerErr := h.manager.Answer(h.ctx, 1, 1)
 	_, twice := h.manager.Answer(h.ctx, 1, 1)
 	worker := h.waitRole(roleWorker, 1)
-	h.waitPrompt(worker, "擁有者選了「保留」")
+	h.waitPrompt(worker, "[擁有者選了] 保留")
 	h.waitPrompt(pm, "擁有者回答了任務")
 
 	if len(got.all()) != 1 || !strings.Contains(got.all()[0], "問題已送給擁有者") || !strings.Contains(asked, "合併（留一份）") {
@@ -509,7 +509,7 @@ func Test_Tasks_OwnerAnswersAQuestion(t *testing.T) {
 //	Scenario: 擁有者在任務頁跟 worker 說話：worker 下一個 prompt 是那句話、worker 輸出記下擁有者那句、PM 收到通知；任務等擁有者時這句話算回答；排隊與結束的任務拒絕
 //	  Given 任務一的 worker 在跑，任務二的 worker 在問擁有者，任務三排隊
 //	  When 擁有者對三件各說一句，再停掉任務一後對它說
-//	  Then 任務一的 worker 收到「擁有者直接跟你說」；任務二回到 running、事件「擁有者在任務頁回答」；任務三與停掉的任務一回 TaskStatusError
+//	  Then 任務一的 worker 收到「[擁有者直接跟你說]」；任務二回到 running、事件「擁有者在任務頁回答」；任務三與停掉的任務一回 TaskStatusError
 //
 // spectra-scenario: studios / Owner adds a detail on the task page
 // spectra-scenario: studios / Message on a task that needs the owner counts as the answer
@@ -543,7 +543,7 @@ func Test_Tasks_OwnerSpeaksOnTheTaskPage(t *testing.T) {
 	}
 	_, endedErr := h.manager.OwnerToTask(h.ctx, 1, "還在嗎")
 	second := h.waitWorker("任務二")
-	h.waitPrompt(second, "擁有者直接跟你說：\n不要合併，列出來就好")
+	h.waitPrompt(second, "[擁有者直接跟你說]\n不要合併，列出來就好")
 	pm := h.waitRole(rolePM, 1)
 	h.waitPrompt(pm, "也看 docs 資料夾")
 

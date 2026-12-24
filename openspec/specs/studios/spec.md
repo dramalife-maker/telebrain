@@ -857,7 +857,7 @@ tests:
 ---
 ### Requirement: Worker asks the PM a fact
 
-`studio_ask_pm` from a worker SHALL take a question of 1 to 500 characters and queue it for the PM inside an untrusted block with the task id and title; the task's status and clock SHALL NOT change. The PM's opening prompt SHALL tell it to answer such questions only with facts it can look up (its notes, the owner's earlier choices, the conversation, files in the studio folder and projects) through `studio_task_send`, and to send anything that needs the owner's decision (picking an option, merging, sending, paying, deleting, approving) back to the worker to ask with `studio_ask`. The worker's opening prompt SHALL tell it that only the owner's own words count as a decision: a `studio_ask` choice, a message from the task page, or an owner message the PM attached.
+`studio_ask_pm` from a worker SHALL take a question of 1 to 500 characters and queue it for the PM inside an untrusted block with the task id and title; the task's status and clock SHALL NOT change. The PM's opening prompt SHALL tell it to answer such questions only with facts it can look up (its notes, the owner's earlier choices, the conversation, files in the studio folder and projects) through `studio_task_send`, and to send anything that needs the owner's decision (picking an option, merging, sending, paying, deleting, approving) back to the worker to ask with `studio_ask`. The worker's opening prompt SHALL tell it that only the owner's own words count as a decision: a `studio_ask` choice (headed `[擁有者選了]`), a message from the task page (headed `[擁有者直接跟你說]`), or an owner message the PM attached (headed `[擁有者原話，工作室對話 #<n>]`).
 
 #### Scenario: Worker asks the PM a fact
 
@@ -916,7 +916,7 @@ tests:
 ---
 ### Requirement: Worker asks the owner
 
-`studio_ask` SHALL take a question of 1 to 120 characters and 2 to 4 options, each with a label of 1 to 30 characters and a description of 0 to 80 characters, and SHALL fail while the task already has an unanswered question or after the worker wrote its `done` event. While the task has an unanswered question, `studio_event` with kind `done` SHALL fail. Answering SHALL fail with 409 when the task's worker has ended, and the task SHALL keep its question. Clearing the question and queueing the answer for the worker SHALL be one step: a worker that ends meanwhile gets nothing written, and an answer that cannot be stored sends the worker nothing. It SHALL set the task to `needs_you`, start counting the wait, write an `asked` event and queue the question for the PM inside an untrusted block. The option buttons SHALL be shown under the text of the newest PM message about that task, after a line `等你：<question>` (with the task title before the question when the message is about more than one task), with the first option filled, and on the task page; their content SHALL come from the task. `POST /api/studio-tasks/{id}/answer` with an option number SHALL fail with 409 when the task has no open question. On success it SHALL record the answer and the wait, clear the question, set the task to `running`, write an `answered` event, add an owner message with the option label and the task's id to the PM conversation, send the worker `擁有者選了「<label>」` as its next prompt and tell the PM.
+`studio_ask` SHALL take a question of 1 to 120 characters and 2 to 4 options, each with a label of 1 to 30 characters and a description of 0 to 80 characters, and SHALL fail while the task already has an unanswered question or after the worker wrote its `done` event. While the task has an unanswered question, `studio_event` with kind `done` SHALL fail. Answering SHALL fail with 409 when the task's worker has ended, and the task SHALL keep its question. Clearing the question and queueing the answer for the worker SHALL be one step: a worker that ends meanwhile gets nothing written, and an answer that cannot be stored sends the worker nothing. It SHALL set the task to `needs_you`, start counting the wait, write an `asked` event and queue the question for the PM inside an untrusted block. The option buttons SHALL be shown under the text of the newest PM message about that task, after a line `等你：<question>` (with the task title before the question when the message is about more than one task), with the first option filled, and on the task page; their content SHALL come from the task. `POST /api/studio-tasks/{id}/answer` with an option number SHALL fail with 409 when the task has no open question. On success it SHALL record the answer and the wait, clear the question, set the task to `running`, write an `answered` event, add an owner message with the option label and the task's id to the PM conversation, send the worker `[擁有者選了] <label>`, with the label sanitized, as its next prompt and tell the PM.
 
 #### Scenario: Question shows as buttons under the PM message
 
@@ -930,7 +930,7 @@ tests:
 - **GIVEN** task `整理 TODO` has the open question above
 - **WHEN** the owner presses `全部保留`
 - **THEN** the conversation has an owner message `全部保留` labelled with `整理 TODO`, the buttons disappear and the task is `running`
-- **AND** the worker receives `擁有者選了「全部保留」`
+- **AND** the worker receives `[擁有者選了] 全部保留`
 
 #### Scenario: Answer without a question
 
@@ -941,13 +941,13 @@ tests:
 ---
 ### Requirement: Owner talks to a worker from the task page
 
-`POST /api/studio-tasks/{id}/messages` SHALL take an owner message of 1 to 2000 characters for a task that is `running` or `needs_you` and send it to the task's worker as its next prompt, as the owner's own words outside any untrusted block; when the worker is in a turn it SHALL wait in order. The message SHALL be stored in the task's worker output marked as the owner's, and the PM SHALL receive a notice that the owner spoke to that task, with the message. Sent to a `needs_you` task it SHALL count as the answer: the question SHALL be cleared, the wait recorded and the task set to `running`. A task in any other status SHALL fail with 409 naming the status, and the task page SHALL disable the input and say why.
+`POST /api/studio-tasks/{id}/messages` SHALL take an owner message of 1 to 2000 characters for a task that is `running` or `needs_you` and send it to the task's worker as its next prompt, as the owner's own words outside any untrusted block on the lines after a line `[擁有者直接跟你說]`; when the worker is in a turn it SHALL wait in order. The message SHALL be stored in the task's worker output marked as the owner's, and the PM SHALL receive a notice that the owner spoke to that task, with the message. Sent to a `needs_you` task it SHALL count as the answer: the question SHALL be cleared, the wait recorded and the task set to `running`. A task in any other status SHALL fail with 409 naming the status, and the task page SHALL disable the input and say why.
 
 #### Scenario: Owner adds a detail on the task page
 
 - **GIVEN** task `Windows 測試變慢` of `W-1` is running and its worker is idle
 - **WHEN** the owner sends `只看 Windows 就好` from the task page
-- **THEN** the worker receives `只看 Windows 就好` as its next prompt outside any untrusted block
+- **THEN** the worker receives `[擁有者直接跟你說]` and on the next line `只看 Windows 就好` as its next prompt outside any untrusted block
 - **AND** the task's worker output shows the message as the owner's
 - **AND** the PM receives a notice that the owner spoke to `Windows 測試變慢`
 

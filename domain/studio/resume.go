@@ -51,7 +51,7 @@ func ResumedNotice(task Task) string {
 }
 
 // reopenedText is what a worker is told when the owner looked at the result of its task and wants more.
-const reopenedText = "擁有者看過你上次做完的結果，還沒標完成，要你接著做。請照他下面說的話繼續；做完一樣用 studio_event 回報 done。"
+const reopenedText = "擁有者看過你上次做完的結果，還沒標完成，要你接著做。請照下面 " + ownerSaidHeader + " 後面的話繼續；做完一樣用 studio_event 回報 done。"
 
 // ReopenedPrompt is the first prompt of a worker whose agent session was resumed because the owner wants more, with
 // what it may reach now; the owner's words follow it.

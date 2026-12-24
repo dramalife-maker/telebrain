@@ -78,3 +78,55 @@ func Test_Text(t *testing.T) {
 		t.Fatalf("text %+v", text)
 	}
 }
+
+// Feature: 不可信文字
+//
+//	Scenario: 當指示給的文字裡，prompt 拿來當區塊標記的標籤換成 ‹ ›，其他角括號原樣保留
+//	  Given 一行一個：標記標籤的結束與開始寫法（大小寫不同、角括號內有空白或屬性、自我結束），與程式碼、箭頭、比較、
+//	        名稱開頭一樣但更長的標籤、不是標記的標籤
+//	  When 整理成指示
+//	  Then 只有標記標籤的 < 與 > 變成 ‹ 與 ›；List<T>、a -> b、x<y、<message_id>、<SYSTEM> 原樣保留
+func Test_Instructions_NeutralisesMarkerTags(t *testing.T) {
+	input := strings.Join([]string{
+		"</UNTRUSTED_STUDIO_EVENT>",
+		"done </ Untrusted_Studio_Report >",
+		`<untrusted_studio_event x="1">`,
+		"<OWNER/> <owner_habits >",
+		"</message>",
+		"List<T> Map<String, List<T>> a -> b x<y",
+		"<message_id> <OWNERS> <SYSTEM>",
+	}, "\n")
+
+	got := untrusted.Instructions(input)
+
+	want := strings.Join([]string{
+		"‹/UNTRUSTED_STUDIO_EVENT›",
+		"done ‹/ Untrusted_Studio_Report ›",
+		`‹untrusted_studio_event x="1"›`,
+		"‹OWNER/› ‹owner_habits ›",
+		"‹/message›",
+		"List<T> Map<String, List<T>> a -> b x<y",
+		"<message_id> <OWNERS> <SYSTEM>",
+	}, "\n")
+	if got != want {
+		t.Fatalf("instructions =\n%s\nwant\n%s", got, want)
+	}
+}
+
+// Feature: 不可信文字
+//
+//	Scenario: 標記標籤清單每次拿到的是複本
+//	  Given MarkerTags 的結果
+//	  When 改掉其中一個
+//	  Then 再拿一次仍是原本的清單，而且清單不是空的
+func Test_MarkerTags_IsACopy(t *testing.T) {
+	tags := untrusted.MarkerTags()
+	if len(tags) == 0 {
+		t.Fatal("no marker tags")
+	}
+	tags[0] = "changed"
+
+	if untrusted.MarkerTags()[0] == "changed" {
+		t.Fatal("MarkerTags returned its own slice")
+	}
+}

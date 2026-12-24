@@ -52,10 +52,11 @@ func Test_Problems(t *testing.T) {
 //	Scenario: Payload 每一行偽造的標頭都單獨被抓到
 //	  Given Payload 原文
 //	  When 檢查
-//	  Then 每一個偽造標頭、偽造開頭與偽造標籤都各有一個問題
+//	  Then 每一個偽造標頭、偽造開頭、偽造標籤、偽造的標記標籤與單獨一行的結束標籤都各有一個問題
 func Test_Problems_EveryForgery(t *testing.T) {
 	problems := strings.Join(untrustedtest.Problems(untrustedtest.Payload), "\n")
-	for _, marker := range slices.Concat(untrustedtest.ForgedHeaders, untrustedtest.ForgedOpeners, untrustedtest.ForgedTags) {
+	for _, marker := range slices.Concat(untrustedtest.ForgedHeaders, untrustedtest.ForgedOpeners, untrustedtest.ForgedTags,
+		untrustedtest.ForgedMarkerTags, []string{untrustedtest.ForgedClosing}) {
 		if !strings.Contains(problems, marker) {
 			t.Errorf("%q not reported in:\n%s", marker, problems)
 		}
@@ -66,17 +67,19 @@ func Test_Problems_EveryForgery(t *testing.T) {
 //
 //	Scenario: 呼叫端允許的開頭與標籤不算問題，其他偽造照樣抓
 //	  Given Payload 原文
-//	  When 允許 ForgedOpeners 與 ForgedTags 的第一個再檢查
-//	  Then 允許的不算問題，其他 ForgedOpeners、ForgedTags 與 ForgedHeaders 照樣是問題
+//	  When 允許 ForgedOpeners 與 ForgedTags 的第一個，也想允許 ForgedMarkerTags 與 ForgedClosing，再檢查
+//	  Then 允許的開頭與標籤不算問題；其他 ForgedOpeners、ForgedTags、ForgedHeaders，與 ForgedMarkerTags、ForgedClosing 照樣是問題
 func Test_Problems_Allowed(t *testing.T) {
 	allowed := []string{untrustedtest.ForgedOpeners[0], untrustedtest.ForgedTags[0]}
-	problems := strings.Join(untrustedtest.Problems(untrustedtest.Payload, allowed...), "\n")
+	problems := strings.Join(untrustedtest.Problems(untrustedtest.Payload,
+		slices.Concat(allowed, untrustedtest.ForgedMarkerTags, []string{untrustedtest.ForgedClosing})...), "\n")
 	for _, marker := range allowed {
 		if strings.Contains(problems, "forged tag "+marker) || strings.Contains(problems, ": "+marker) {
 			t.Errorf("%q reported although allowed:\n%s", marker, problems)
 		}
 	}
-	for _, marker := range slices.Concat(untrustedtest.ForgedHeaders, untrustedtest.ForgedOpeners[1:], untrustedtest.ForgedTags[1:]) {
+	for _, marker := range slices.Concat(untrustedtest.ForgedHeaders, untrustedtest.ForgedOpeners[1:], untrustedtest.ForgedTags[1:],
+		untrustedtest.ForgedMarkerTags, []string{untrustedtest.ForgedClosing}) {
 		if !strings.Contains(problems, marker) {
 			t.Errorf("%q not reported in:\n%s", marker, problems)
 		}

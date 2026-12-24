@@ -17,7 +17,7 @@ import (
 //	        PM 再用 studio_task_send 把 Payload 轉給 worker
 //	  When worker 收到第一個 prompt 與 PM 轉來的話、PM 收到 worker 的事件
 //	  Then 都沒有偽造的標籤，真區塊裡沒有角括號，真區塊外沒有一行以偽造的標頭開頭；worker 收到的交代與 PM 的話放在區塊外，
-//	       角括號與沒有方括號的開頭不擋
+//	       一般角括號與沒有方括號的開頭不擋，區塊標記標籤的偽造照樣擋
 func Test_Studio_AgentTextKeepsForgedMarkersOut(t *testing.T) {
 	h := newHarness(t)
 	payload, _ := json.Marshal(untrustedtest.Payload)
