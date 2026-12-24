@@ -39,7 +39,7 @@ func coordinatorScript() harness.Script {
 		{Match: "[協調者轉交 #4]", Actions: []harness.Action{
 			{Call: &harness.Call{Tool: "studio_task_send", Args: map[string]any{"task_id": 1, "message": "照擁有者說的做", "owner_message_ids": []int{3}}}},
 		}},
-		{Match: "[擁有者原話", Actions: []harness.Action{
+		{Match: "[擁有者原話，工作室對話 #3]", Actions: []harness.Action{
 			{Call: &harness.Call{Tool: "studio_event", Args: map[string]any{"kind": "done", "summary": "用表格整理好了"}}},
 			{Reply: "做完了"},
 		}},
