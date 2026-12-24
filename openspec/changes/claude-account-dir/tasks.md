@@ -22,6 +22,10 @@
 - [x] 5.1 帳號資料夾只接受本機磁碟路徑：先展開、Clean 再檢查，拒絕 UNC 與裝置路徑（`//server/share`、`/\server\share`、`\\server\share`、`\\?\`）；`Launch`、登入檢查與帳號狀態讀取都必須遵守檢查失敗（不啟動、不讀檔）。驗證：「Network folder is refused」與表格測試；變異：拿掉 UNC 檢查要轉紅。
 - [x] 5.2 契約 harness 的隔離環境補上 `USERPROFILE`、`HOMEDRIVE`、`HOMEPATH`，不讓測試讀到這台電腦真實的家目錄。驗證：契約整輪；在 harness 測試斷言子程序的 `USERPROFILE` 在暫存目錄下。
 
+## 6. 新增與刪除 Provider（2026-12-24 擁有者實測時發現畫面沒有新增按鈕）
+
+- [ ] 6.1 claude-code 分頁加「新增 Provider」與「刪除 Provider」圖示按鈕：新增時輸入名稱、取下一個未用的正整數 id，經既有儲存並套用流程存檔；預設 Provider（id 最小）不能刪；被 Agent 用到的不能刪，訊息列出 Agent 名稱；刪除前用共用確認框。後端已接受新 id 與移除列，若有缺再補。驗證：test-views 三個 Scenario（1440、390）、設定儲存的單元測試（新增一筆 claude-code、刪除未被引用的一筆、刪除被引用的一筆被拒），契約測試照跑。
+
 ## 4. 收尾
 
 - [x] 4.1 `docs/subsystems/`、`CHANGELOG.md`。驗證：`make test`、`make linter`、`make linter-new`、test-views、契約整輪。
