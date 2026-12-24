@@ -32,7 +32,7 @@ var toWorker = map[string]bool{
 }
 
 // assertPrompt checks the prompt named name with untrustedtest; a prompt of toWorker may carry the tags of
-// untrustedtest.ForgedTags and start a line with an opener of untrustedtest.ForgedOpeners.
+// untrustedtest.ForgedTags and start a line with an opener of untrustedtest.ForgedOpeners, never a forged marker tag.
 func assertPrompt(t *testing.T, name, prompt string) {
 	t.Helper()
 	var allowed []string
@@ -99,8 +99,8 @@ func injectedPrompts(payload string) map[string]string {
 //	        回報與轉交細節、工作室資料夾裡的流程 skill 名稱，都是 untrustedtest.Payload
 //	  When 組出每一個工作室 prompt
 //	  Then 每個 prompt 都沒有偽造的標籤；真區塊裡沒有角括號；真區塊外沒有一行以偽造的標頭開頭；
-//	       交給 worker 當指示的 PM 與 worker 文字放在區塊外，角括號（untrustedtest.ForgedTags）與沒有方括號的開頭
-//	       （untrustedtest.ForgedOpeners）不擋
+//	       交給 worker 當指示的 PM 與 worker 文字放在區塊外，一般角括號（untrustedtest.ForgedTags）與沒有方括號的開頭
+//	       （untrustedtest.ForgedOpeners）不擋，區塊標記標籤的偽造（untrustedtest.ForgedMarkerTags、ForgedClosing）照樣擋
 //
 // 擁有者自己的話（OwnerMessagePrompt、PMWordsPrompt 附的擁有者原話、HandoverPrompt 抄的主場原話、OwnerToWorkerPrompt、
 // OwnerSpokeNotice、ReopenedNotice 的擁有者說的話）、工作室名稱與專案清單是擁有者自己設定的，照設計以擁有者的話放在區塊外，
