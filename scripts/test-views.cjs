@@ -3,11 +3,11 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const { createRunner } = require('./ui-check.cjs');
+const { createRunner, pinTimezone } = require('./ui-check.cjs');
 
 // 測試固定在台灣時區與繁體中文語系：瀏覽器 context 預設用 contextDefaults，Node 端的 Date 也以 TEST_TIMEZONE 計算。
 const TEST_TIMEZONE = 'Asia/Taipei';
-process.env.TZ = TEST_TIMEZONE;
+pinTimezone(TEST_TIMEZONE);
 const contextDefaults = { timezoneId: TEST_TIMEZONE, locale: 'zh-TW' };
 
 const staticDir = path.join(__dirname, '../views');

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -170,39 +169,19 @@ func IsFollowupEpoch(next string) bool {
 
 // ForceFollowupDue sets followups.next_run for id to the Unix epoch so the next scheduler poll selects it, in the
 // text format the row has now: +08:00 when it ends with +08:00, UTC text otherwise.
-// Requires sqlite3 on PATH (WAL-safe with busy_timeout).
 func ForceFollowupDue(t testing.TB, instance *Instance, id int64) {
 	t.Helper()
 	epoch := followupEpochUTC
 	if strings.HasSuffix(FollowupNextRun(t, instance, id), "+08:00") {
 		epoch = followupEpochTaiwan
 	}
-	sql := fmt.Sprintf("UPDATE followups SET next_run='%s' WHERE id=%d;", epoch, id)
-	out, err := exec.Command("sqlite3", "-cmd", "PRAGMA busy_timeout=5000;", instance.DBPath, sql).CombinedOutput()
-	if err != nil {
-		t.Fatalf("ForceFollowupDue id=%d: %v\n%s", id, err, out)
-	}
+	ExecSQL(t, instance, fmt.Sprintf("UPDATE followups SET next_run='%s' WHERE id=%d;", epoch, id))
 }
 
 // FollowupNextRun returns next_run for followup id, or "" when missing.
 func FollowupNextRun(t testing.TB, instance *Instance, id int64) string {
 	t.Helper()
-	sql := fmt.Sprintf("SELECT next_run FROM followups WHERE id=%d;", id)
-	out, err := exec.Command("sqlite3", "-cmd", "PRAGMA busy_timeout=5000;", instance.DBPath, sql).CombinedOutput()
-	if err != nil {
-		t.Fatalf("FollowupNextRun id=%d: %v\n%s", id, err, out)
-	}
-	return lastNonEmptyLine(string(out))
-}
-
-func lastNonEmptyLine(text string) string {
-	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		if s := strings.TrimSpace(lines[i]); s != "" {
-			return s
-		}
-	}
-	return ""
+	return ExecSQL(t, instance, fmt.Sprintf("SELECT next_run FROM followups WHERE id=%d;", id))
 }
 
 // ParseFollowupID extracts the numeric id from a followup_add success string.

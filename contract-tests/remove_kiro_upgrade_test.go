@@ -2,7 +2,6 @@ package contracttests
 
 import (
 	"net/http"
-	"os/exec"
 	"strconv"
 	"strings"
 	"testing"
@@ -48,12 +47,9 @@ func Test_Upgrade_RemovesKiro_BrainMovesToClaudeCode(t *testing.T) {
 	verifies(t, "settings-sqlite-store", "Migration removes Kiro data and repoints its references")
 	ctx, inst := startWith(t, harness.Options{AgentNames: []string{"claude-code"}})
 	inst.Stop()
-	// rewriting the schema needs the defensive mode of the shell off; a later connection reads the changed schema
-	allowKiro := `PRAGMA writable_schema=ON;
-UPDATE sqlite_master SET sql = replace(sql, '''agy'', ''codex''', '''agy'', ''kiro'', ''codex''') WHERE type = 'table' AND name = 'providers';`
-	if output, err := exec.Command("sqlite3", "-cmd", ".dbconfig defensive off", inst.DBPath, allowKiro).CombinedOutput(); err != nil {
-		t.Fatalf("allow the kiro kind: %v\n%s", err, output)
-	}
+	// a later connection reads the changed schema
+	harness.ExecSQL(t, inst, `PRAGMA writable_schema=ON;
+UPDATE sqlite_master SET sql = replace(sql, '''agy'', ''codex''', '''agy'', ''kiro'', ''codex''') WHERE type = 'table' AND name = 'providers';`)
 	harness.ExecSQL(t, inst, wideSettings)
 	harness.ExecSQL(t, inst, `INSERT INTO providers (id, kind, name) VALUES (4, 'kiro', 'Kiro');
 INSERT INTO agents (name, provider_id, model) VALUES ('kiro', 4, 'kiro-model');
