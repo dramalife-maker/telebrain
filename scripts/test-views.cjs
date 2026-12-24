@@ -9612,11 +9612,14 @@ const { check, start, finish } = createRunner(__filename);
       assert(await contextReady(page), 'context page renders');
       const edit = page.getByRole('button', { name: '編輯記憶' });
       assert.deepEqual(await edit.evaluate(node => [node.classList.contains('btn-icon'), node.querySelector('use').getAttribute('href'), node.textContent.trim(), node.dataset.tip]), [true, '#i-pencil', '', '編輯記憶']);
-      const height = () => page.locator('#context-memories').evaluate(node => node.scrollHeight);
-      const before = await height();
+      // the rows, not the list's scrollHeight: the tooltip of the hovered edit button can stick out below the last row
+      // until the drawer takes the hover
+      const rows = () => page.locator('#context-memories .ctx-memory').evaluateAll(nodes => nodes.map(node => node.offsetHeight));
+      const before = await rows();
       await edit.click();
       await page.waitForFunction(() => document.activeElement.matches('#memory-drawer .ctx-memory-title'));
-      assert.equal(await height(), before, 'the list stays as it was');
+      assert.deepEqual(await rows(), before, 'the list stays as it was');
+      assert.equal(await page.locator('#context-memories .ctx-memory-input').count(), 0, 'no inline editor in the list');
       const side = await memoryDrawer(page).boundingBox();
       assert.equal(Math.round(side.x + side.width), page.viewportSize().width, 'the drawer sits on the right');
       const button = name => memoryDrawer(page).getByRole('button', { name, exact: true }).evaluate(node => [node.classList.contains('btn-icon') ? 'icon' : 'text', node.querySelector('use').getAttribute('href'), node.textContent.trim()]);
