@@ -526,7 +526,7 @@ function createAgentFromProvider(providerId) {
 }
 
 el('provider-recheck').addEventListener('click', recheckProvider);
-decorateButton(el('provider-add'), { icon: 'plus', label: '新增 Provider', withText: true });
+decorateButton(el('provider-add'), { icon: 'plus', label: '新增 Provider' });
 decorateButton(el('provider-add-confirm'), { icon: 'check', label: '新增', withText: true });
 decorateButton(el('provider-add-cancel'), { icon: 'x', label: '取消', tone: 'danger', withText: true });
 el('provider-add').addEventListener('click', openProviderAddRow);

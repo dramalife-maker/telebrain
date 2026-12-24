@@ -3631,7 +3631,7 @@ const { check, start, finish } = createRunner(__filename);
       await page.locator('[data-tool="settings"]').click();
       await page.locator('#view-settings [data-section="models"]').click();
       const add = page.locator('#provider-add');
-      assert.deepEqual(await add.evaluate(node => [node.innerText.trim(), node.querySelector('use')?.getAttribute('href')]), ['新增 Provider', '#i-plus']);
+      assert.deepEqual(await add.evaluate(node => [node.innerText.trim(), node.getAttribute('aria-label'), node.querySelector('use')?.getAttribute('href')]), ['', '新增 Provider', '#i-plus']);
       for (const other of ['cursor', 'agy', 'codex']) {
         await page.locator(`[data-model-profile-tab="${other}"]`).click();
         assert.equal(await add.isVisible(), false, `${other} cannot add a Claude provider`);
