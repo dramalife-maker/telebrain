@@ -1,7 +1,10 @@
 package servercmd
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	mcpclientcommand "telebrain/application/mcpclient/command"
 
@@ -15,6 +18,7 @@ import (
 	"telebrain/services/conversation"
 	"telebrain/services/mcp"
 	onboardingservice "telebrain/services/onboarding"
+	studioservice "telebrain/services/studio"
 	"telebrain/services/supervisor"
 )
 
@@ -41,7 +45,16 @@ func provideCoworkerSetup(questions *repository.CoworkerQuestionRepository, runs
 	return conversation.CoworkerSetup{Questions: questions, Tokens: runs, Sessions: sessions, Add: add}
 }
 
-// provideSaveConfig saves settings; a first start also forgets the brain turns recorded before it.
-func provideSaveConfig(repository settingsdomain.Repository, runtime settingscommand.Runtime, turns *onboardingservice.TurnLog) *settingscommand.SaveConfig {
-	return settingscommand.NewSaveConfig(repository, runtime).OnFirstSave(turns.Reset)
+// provideSaveConfig saves settings; a first start also forgets the brain turns recorded before it, and a save that
+// changes the account folder of providers ends the conversations and studio PMs that run on them in the background.
+func provideSaveConfig(repository settingsdomain.Repository, runtime settingscommand.Runtime, turns *onboardingservice.TurnLog, conversations *conversation.Service, studios *studioservice.Service) *settingscommand.SaveConfig {
+	return settingscommand.NewSaveConfig(repository, runtime).OnFirstSave(turns.Reset).OnAccountFolderChanged(func(ctx context.Context, providerIDs map[int64]bool) {
+		ctx = context.WithoutCancel(ctx)
+		go func() {
+			conversations.EndProviderSessions(ctx, providerIDs)
+			if _, err := studios.RestartPMsOfProviders(ctx, providerIDs); err != nil && !errors.Is(err, studioservice.ErrNotRunning) {
+				slog.WarnContext(ctx, "could not restart the studio PMs after an account folder changed", "error", err)
+			}
+		}()
+	})
 }

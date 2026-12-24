@@ -30,7 +30,7 @@ func Test_Controller_DisplayName_InTheProfileError(t *testing.T) {
 	config.Brain.DisplayName = "小美"
 	settings := &userclientfake.Settings{Result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: config}}
 	probe := &probeFake{failures: map[settingsdomain.ProfileName]error{"gemini": fmt.Errorf("%w: %q", settingsdomain.ErrUnknownBrainProfile, "gemini")}}
-	controller := setupctrl.NewController(nil, settingsquery.NewGetBrainHandshake(probe), nil, nil, nil, settingsquery.NewGetAssistantName(settings))
+	controller := setupctrl.NewController(nil, settingsquery.NewGetBrainHandshake(probe), nil, nil, nil, settingsquery.NewGetAssistantName(settings), nil)
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 	app.Post("/agents/check", handler.BodyHandler(controller.Check, handler.WithUnmarshalMessage("請求無法解析")))
 	request := httptest.NewRequest(http.MethodPost, "/agents/check", strings.NewReader(`{"profile":"gemini"}`))

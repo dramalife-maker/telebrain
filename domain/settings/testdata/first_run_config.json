@@ -70,10 +70,10 @@
     "allowed_hosts": []
   },
   "providers": [
-    { "id": 1, "kind": "claude-code", "name": "Claude Code", "command": "", "args": null, "env": {} },
-    { "id": 2, "kind": "cursor", "name": "Cursor", "command": "", "args": null, "env": {} },
-    { "id": 3, "kind": "agy", "name": "Antigravity", "command": "", "args": null, "env": {} },
-    { "id": 5, "kind": "codex", "name": "Codex", "command": "", "args": null, "env": {} }
+    { "id": 1, "kind": "claude-code", "name": "Claude Code", "command": "", "args": null, "env": {}, "config_dir": "" },
+    { "id": 2, "kind": "cursor", "name": "Cursor", "command": "", "args": null, "env": {}, "config_dir": "" },
+    { "id": 3, "kind": "agy", "name": "Antigravity", "command": "", "args": null, "env": {}, "config_dir": "" },
+    { "id": 5, "kind": "codex", "name": "Codex", "command": "", "args": null, "env": {}, "config_dir": "" }
   ],
   "agents": {
     "claude-code": { "provider_id": 1, "model": null, "effort": null, "good_at": "", "enabled": true }

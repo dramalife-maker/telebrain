@@ -76,6 +76,11 @@ func (service *Service) RestartPM(ctx context.Context, studioID int64) (bool, er
 	return withManager(service, func(manager *Manager) (bool, error) { return manager.RestartPM(ctx, studioID) })
 }
 
+// RestartPMsOfProviders is Manager.RestartPMsOfProviders of the manager that runs; ErrNotRunning when there is none.
+func (service *Service) RestartPMsOfProviders(ctx context.Context, providerIDs map[int64]bool) ([]int64, error) {
+	return withManager(service, func(manager *Manager) ([]int64, error) { return manager.RestartPMsOfProviders(ctx, providerIDs) })
+}
+
 // Answer is Manager.Answer of the manager that runs; ErrNotRunning when there is none.
 func (service *Service) Answer(ctx context.Context, taskID int64, choice int) (studio.Task, error) {
 	return withManager(service, func(manager *Manager) (studio.Task, error) { return manager.Answer(ctx, taskID, choice) })

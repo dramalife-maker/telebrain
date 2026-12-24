@@ -158,6 +158,7 @@ function settleApplyNotice(wait, status) {
 
 async function runSettingsAction(apply) {
   if (settingsBusy || savedBaseline === null) return;
+  if (!await confirmAccountFolderChange()) return;
   stopApplyWait();
   clearBanner();
   clearFieldErrors();

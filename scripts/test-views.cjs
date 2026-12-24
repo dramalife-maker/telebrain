@@ -17,7 +17,7 @@ fs.mkdirSync(output, { recursive: true });
 // kindProviderIds 是各 kind 預設 Provider 的 id；defaultProviders 是新資料庫的四個 Provider。
 const kindProviderIds = { 'claude-code': 1, cursor: 2, agy: 3, codex: 5 };
 const defaultProviders = () => [['claude-code', 'Claude Code'], ['cursor', 'Cursor'], ['agy', 'Antigravity'], ['codex', 'Codex']]
-  .map(([kind, name]) => ({ id: kindProviderIds[kind], kind, name, command: '', args: null, env: {} }));
+  .map(([kind, name]) => ({ id: kindProviderIds[kind], kind, name, command: '', args: null, env: {}, config_dir: '' }));
 const config = {
   providers: defaultProviders(),
   chat: { platform: 'telegram', token: 'fixture-token', admin_id: 123, group_id: -456 },
@@ -481,6 +481,10 @@ async function fixture(browser, options = {}) {
       body = { config: current, source: isTemplate ? 'template' : 'store', notice: isTemplate ? options.notice : undefined, defaults: { brain_briefing: '預設工作指示' }, secret_hints: { 'chat.token': 'a1B2', 'inbox.user_client_api_hash': 'h1H2' } };
     }
     if (url.pathname === '/api/onboarding') body = { ...pendingChecklist, running: !!options.onboarding, ...(options.onboarding?.() || {}) };
+    if (url.pathname === '/settings/api/setup/claude-accounts') {
+      if (options.claudeAccounts) return options.claudeAccounts(route);
+      body = { ok: true, accounts: [{ provider_id: 1, state: 'signed_in', email: 'default@example.com', plan: 'pro' }] };
+    }
     if (url.pathname === '/settings/api/setup/agents') {
       if (options.brains) return options.brains(route);
       body = { ok: true, agents: brainList(['claude-code']) };
@@ -3437,7 +3441,7 @@ const { check, start, finish } = createRunner(__filename);
       assert.deepEqual(errors, []);
       await context.close();
     });
-    // spectra-scenario: setup-wizard / Add a config folder variable
+    // spectra-scenario: setup-wizard / Add an environment variable
     await check('AI Provider tab edits environment variables and keeps their values masked', async () => {
       const providers = defaultProviders();
       providers[0].env = { ANTHROPIC_API_KEY: '__KEEP__', OLD_FLAG: '__KEEP__' };
@@ -3461,8 +3465,8 @@ const { check, start, finish } = createRunner(__filename);
       await block.locator('[data-p=add-env]').click();
       const added = block.locator('.provider-env-row').nth(1);
       assert.equal(await added.locator('[data-e=name]').evaluate(e => e === document.activeElement), true);
-      await added.locator('[data-e=name]').fill('CLAUDE_CONFIG_DIR');
-      await added.locator('[data-e=value]').fill('D:\\claude-work');
+      await added.locator('[data-e=name]').fill('HTTPS_PROXY');
+      await added.locator('[data-e=value]').fill('http://127.0.0.1:8080');
       assert.equal(await page.locator('#settings-badge-models').isVisible(), true);
       for (const width of [1440, 390]) {
         await page.setViewportSize({ width, height: 900 });
@@ -3474,11 +3478,148 @@ const { check, start, finish } = createRunner(__filename);
 
       await saveAndApply(page);
       const saved = calls.filter(c => c.path === '/settings/api/config').at(-1).body;
-      assert.deepEqual(saved.providers[0], { id: 1, kind: 'claude-code', name: 'Claude Code', command: '', args: null, env: { ANTHROPIC_API_KEY: '__KEEP__', CLAUDE_CONFIG_DIR: 'D:\\claude-work' } });
+      assert.deepEqual(saved.providers[0], { id: 1, kind: 'claude-code', name: 'Claude Code', command: '', args: null, env: { ANTHROPIC_API_KEY: '__KEEP__', HTTPS_PROXY: 'http://127.0.0.1:8080' }, config_dir: '' });
       assert.deepEqual(saved.providers.slice(1), providers.slice(1));
-      assert.deepEqual(await rows(), [['ANTHROPIC_API_KEY', '__KEEP__', 'password'], ['CLAUDE_CONFIG_DIR', '__KEEP__', 'password']], 'a saved value is shown masked');
+      assert.deepEqual(await rows(), [['ANTHROPIC_API_KEY', '__KEEP__', 'password'], ['HTTPS_PROXY', '__KEEP__', 'password']], 'a saved value is shown masked');
       assert.equal(await page.locator('#settings-save-bar').isVisible(), false);
       assert.equal(await page.locator('#settings-badge-models').isHidden(), true, 'the saved change is applied');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: setup-wizard / Work account shows its email
+    await check('Claude provider shows the account folder, a login line and who is logged in', async () => {
+      const providers = defaultProviders();
+      providers[0].config_dir = 'D:\\claude-work';
+      const stored = { ...config, chat: { ...config.chat, allowed: { 123: { user_ids: [123] } } }, providers, agents: namedAgents('claude-code') };
+      let account = { provider_id: 1, state: 'signed_in', email: 'work@example.com', plan: 'max' };
+      const claudeAccounts = route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, accounts: [account] }) });
+      const { context, page, reads, errors } = await fixture(browser, { config: stored, claudeAccounts });
+      await page.locator('[data-tool="settings"]').click();
+      await page.locator('#view-settings [data-section="models"]').click();
+      const block = page.locator('#provider-launch .provider-item:not([hidden])');
+      const state = block.locator('[data-p=account-state]');
+      await state.filter({ hasText: '已登入' }).waitFor();
+      assert.equal(await block.locator('[data-p=config-dir]').inputValue(), 'D:\\claude-work');
+      assert.equal(await state.innerText(), '已登入 work@example.com（max）');
+      assert.equal(await block.locator('[data-p=login-command]').innerText(), '$env:CLAUDE_CONFIG_DIR="D:\\claude-work"; claude');
+      assert.deepEqual(await block.locator('[data-p=copy-login], [data-p=recheck-account]').evaluateAll(nodes => nodes.map(node => [node.getAttribute('aria-label'), node.querySelector('use')?.getAttribute('href'), node.classList.contains('btn-icon')])),
+        [['複製', '#i-copy', true], ['重新檢查', '#i-refresh', true]]);
+      assert.equal(await page.locator('#settings-save-bar').isVisible(), false, 'showing the account is not a change');
+      for (const other of ['cursor', 'agy', 'codex']) {
+        await page.locator(`[data-model-profile-tab="${other}"]`).click();
+        assert.equal(await page.locator('#provider-launch [data-p=config-dir]:visible').count(), 0, `${other} has no account folder`);
+      }
+      await page.locator('[data-model-profile-tab="claude-code"]').click();
+
+      // 空白資料夾：登入指令只有 claude；改字會同步
+      await block.locator('[data-p=config-dir]').fill('');
+      assert.equal(await block.locator('[data-p=login-command]').innerText(), 'claude');
+      await block.locator('[data-p=config-dir]').fill('~/claude-home');
+      assert.equal(await block.locator('[data-p=login-command]').innerText(), '$env:CLAUDE_CONFIG_DIR="$HOME/claude-home"; claude');
+      await page.locator('#discard-settings').click();
+      assert.equal(await block.locator('[data-p=config-dir]').inputValue(), 'D:\\claude-work');
+
+      // 重新檢查重讀狀態：看不到 email、API key
+      const loads = () => reads.filter(read => read === '/settings/api/setup/claude-accounts').length;
+      const before = loads();
+      account = { provider_id: 1, state: 'signed_in_no_email', email: '', plan: 'pro' };
+      await block.locator('[data-p=recheck-account]').click();
+      await state.filter({ hasText: '已登入（看不到 email）' }).waitFor();
+      assert.equal(loads(), before + 1);
+      account = { provider_id: 1, state: 'api_key', email: '', plan: '' };
+      await block.locator('[data-p=recheck-account]').click();
+      await state.filter({ hasText: '使用 API key' }).waitFor();
+
+      // 下拉只顯示 Provider 名稱，不顯示 email
+      account = { provider_id: 1, state: 'signed_in', email: 'work@example.com', plan: 'max' };
+      await block.locator('[data-p=recheck-account]').click();
+      await state.filter({ hasText: 'work@example.com' }).waitFor();
+      await page.locator('#view-settings [data-section="agents"]').click();
+      assert.doesNotMatch(await page.locator('[data-section-panel="agents"]').innerText(), /work@example\.com/);
+      await page.locator('#view-settings [data-section="models"]').click();
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        await settleLayout(page);
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `account folder overflows at ${width}`);
+        await page.screenshot({ path: path.join(output, `provider-account-${width}.png`), fullPage: true });
+      }
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: setup-wizard / Folder without a login
+    await check('Claude provider whose folder holds no login says so and still shows the login line', async () => {
+      const providers = defaultProviders();
+      providers[0].config_dir = 'D:\\claude-new';
+      const stored = { ...config, chat: { ...config.chat, allowed: { 123: { user_ids: [123] } } }, providers, agents: namedAgents('claude-code') };
+      const claudeAccounts = route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, accounts: [{ provider_id: 1, state: 'not_signed_in', email: '', plan: '' }] }) });
+      const { context, page, errors } = await fixture(browser, { config: stored, claudeAccounts });
+      await page.locator('[data-tool="settings"]').click();
+      await page.locator('#view-settings [data-section="models"]').click();
+      const block = page.locator('#provider-launch .provider-item:not([hidden])');
+      await block.locator('[data-p=account-state]').filter({ hasText: '還沒登入' }).waitFor();
+      assert.equal(await block.locator('[data-p=account-state]').getAttribute('data-state'), 'failed');
+      assert.equal(await block.locator('[data-p=login-command]').isVisible(), true);
+      assert.equal(await block.locator('[data-p=login-command]').innerText(), '$env:CLAUDE_CONFIG_DIR="D:\\claude-new"; claude');
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        await settleLayout(page);
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `not-logged-in folder overflows at ${width}`);
+        await page.screenshot({ path: path.join(output, `provider-account-missing-${width}.png`), fullPage: true });
+      }
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: setup-wizard / Changing the folder asks first
+    await check('changing the account folder asks before saving and cancelling saves nothing', async () => {
+      const providers = defaultProviders();
+      providers[0].config_dir = 'D:\\claude-work';
+      const stored = { ...config, chat: { ...config.chat, allowed: { 123: { user_ids: [123] } } }, providers, agents: namedAgents('claude-code') };
+      const { context, page, calls, reads, errors } = await fixture(browser, { config: stored });
+      await page.locator('[data-tool="settings"]').click();
+      await page.locator('#view-settings [data-section="models"]').click();
+      const block = page.locator('#provider-launch .provider-item:not([hidden])');
+      await block.locator('[data-p=account-state]').filter({ hasText: '已登入' }).waitFor();
+      const saved = () => calls.filter(c => c.path === '/settings/api/config');
+
+      await block.locator('[data-p=config-dir]').fill('D:\\claude-other');
+      await page.locator('#save-only').click();
+      const dialog = page.locator('#settings-apply-overlay');
+      await dialog.waitFor();
+      assert.equal(await page.locator('#settings-apply-description').innerText(), '改了帳號資料夾，用這個 Provider 的對話都會重新開始。要繼續嗎？');
+      assert.deepEqual(saved(), [], 'nothing is sent before the answer');
+      await page.locator('#cancel-settings-apply').click();
+      await dialog.waitFor({ state: 'hidden' });
+      assert.deepEqual(saved(), [], 'cancelling saves nothing');
+      assert.equal(await block.locator('[data-p=config-dir]').inputValue(), 'D:\\claude-other', 'the form keeps what was typed');
+      assert.equal(await page.locator('#settings-save-bar').isVisible(), true);
+
+      // 「儲存並套用」先問是否套用，再問帳號資料夾
+      await page.locator('#save').click();
+      await page.locator('#confirm-settings-apply').click();
+      await page.locator('#settings-apply-description').filter({ hasText: '改了帳號資料夾' }).waitFor();
+      await page.locator('#cancel-settings-apply').click();
+      await dialog.waitFor({ state: 'hidden' });
+      assert.deepEqual(saved(), [], 'cancelling the second question saves nothing and applies nothing');
+      assert.equal(calls.filter(c => c.path === '/settings/api/apply').length, 0);
+
+      const loads = () => reads.filter(read => read === '/settings/api/setup/claude-accounts').length;
+      const before = loads();
+      await page.locator('#save-only').click();
+      await page.locator('#confirm-settings-apply').click();
+      await page.locator('#banner.info').waitFor();
+      assert.equal(saved().length, 1);
+      assert.equal(saved()[0].body.providers[0].config_dir, 'D:\\claude-other');
+      await expectCall(() => loads() === before + 1);
+
+      // 沒改資料夾的存檔不問
+      await block.locator('[data-p=command]').fill('claude-x');
+      await page.locator('#save-only').click();
+      await page.locator('#banner.info').waitFor();
+      assert.equal(await dialog.isHidden(), true, 'no question when the folder is unchanged');
+      assert.equal(saved().length, 2);
       assert.deepEqual(errors, []);
       await context.close();
     });
@@ -3537,7 +3678,7 @@ const { check, start, finish } = createRunner(__filename);
 
     // spectra-scenario: setup-wizard / Agent picks a provider
     await check('agent editor chooses a provider by name and each provider of a kind can create an agent', async () => {
-      const providers = [...defaultProviders(), { id: 6, kind: 'claude-code', name: 'Claude Code (2)', command: 'claude-work', args: null, env: {} }];
+      const providers = [...defaultProviders(), { id: 6, kind: 'claude-code', name: 'Claude Code (2)', command: 'claude-work', args: null, env: {}, config_dir: '' }];
       const stored = { ...config, chat: { ...config.chat, allowed: { 123: { user_ids: [123] } } }, providers, agents: namedAgents('claude-code') };
       const { context, page, calls, errors } = await fixture(browser, { config: stored });
       await page.locator('[data-tool="settings"]').click();
@@ -3567,7 +3708,7 @@ const { check, start, finish } = createRunner(__filename);
     });
 
     await check('setup wizard saves the brain on the default provider of the chosen kind', async () => {
-      const providers = [...defaultProviders(), { id: 6, kind: 'claude-code', name: 'Claude Code (2)', command: 'claude-work', args: null, env: {} }];
+      const providers = [...defaultProviders(), { id: 6, kind: 'claude-code', name: 'Claude Code (2)', command: 'claude-work', args: null, env: {}, config_dir: '' }];
       const preset = await openSetup(browser, { config: { ...blankConfig, providers, brain: { agent: 'main' }, agents: { main: { provider_id: 6, model: null, effort: null, enabled: true, good_at: '' } } } });
       await preset.page.locator('#setup-brain-status[data-state="passed"]').waitFor();
       assert.equal(await preset.page.evaluate(() => collect().agents.main.provider_id), 6, 'showing the stored brain changes nothing');

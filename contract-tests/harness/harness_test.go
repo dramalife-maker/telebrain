@@ -1455,3 +1455,32 @@ func Test_FillConfig_RemindsAllDayUnlessTheTestSetsHours(t *testing.T) {
 		t.Fatalf("specified hours = %v", hours)
 	}
 }
+
+// 隔離環境把子程序的家目錄指到暫存資料夾：USERPROFILE、HOME、HOMEDRIVE+HOMEPATH 都不指向這台電腦真實的家目錄。
+func Test_BuildIsolatedEnv_HomeIsTheTemporaryDirectory(t *testing.T) {
+	realHome, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("USERPROFILE", realHome)
+	t.Setenv("HOMEDRIVE", "Z:")
+	t.Setenv("HOMEPATH", `\real`)
+	home := t.TempDir()
+
+	values := map[string][]string{}
+	for _, entry := range buildIsolatedEnv(home, "http://127.0.0.1:1", "") {
+		name, value, _ := strings.Cut(entry, "=")
+		values[strings.ToUpper(name)] = append(values[strings.ToUpper(name)], value)
+	}
+
+	for _, name := range []string{"USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA"} {
+		if got := values[name]; len(got) != 1 || got[0] != home {
+			t.Errorf("%s = %q, want only %q", name, got, home)
+		}
+	}
+	if volume := filepath.VolumeName(home); volume != "" {
+		if drive, path := values["HOMEDRIVE"], values["HOMEPATH"]; len(drive) != 1 || drive[0] != volume || len(path) != 1 || drive[0]+path[0] != home {
+			t.Errorf("HOMEDRIVE = %q, HOMEPATH = %q, want %q", drive, path, home)
+		}
+	}
+}

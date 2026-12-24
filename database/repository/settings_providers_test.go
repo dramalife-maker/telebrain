@@ -215,3 +215,38 @@ func Test_SettingsRepository_Save_FailedRename_KeepsTheNames(t *testing.T) {
 		t.Fatalf("save %v\n%v\n%v", saveErr, before, after)
 	}
 }
+
+// Feature: Claude Provider 的帳號資料夾
+//
+//	Scenario: 帳號資料夾存進 providers.config_dir（去掉前後空白）並原樣讀回；改回空白就清掉；其他種類的 Provider 填了會被資料表擋下
+//	  Given 帶資料夾的 claude-code Provider
+//	  When 儲存、讀回、改成空白再儲存，最後直接在 codex 那列寫資料夾
+//	  Then 讀回的資料夾沒有空白、資料表那欄是同一個值；清掉後是空字串；直接寫 codex 的資料夾被 CHECK 擋下
+//
+// spectra-scenario: settings-sqlite-store / Work account launches with its folder
+func Test_SettingsRepository_Save_Providers_ConfigDir(t *testing.T) {
+	ctx, repository := newTemporaryRepository(t)
+	config := buildStoredConfig()
+	config.Providers = []settingsdomain.ProviderConfig{
+		{ID: 1, Kind: settingsdomain.ProfileClaudeCode, Name: "Claude（工作）", ConfigDir: `  C:\Users\me\.claude-work  `},
+		{ID: 6, Kind: settingsdomain.ProfileCodex, Name: "Codex (2)"},
+	}
+	if err := repository.Save(ctx, config); err != nil {
+		t.Fatal(err)
+	}
+
+	loaded, err := repository.Load(ctx)
+	var stored []string
+	_ = repository.db.Raw(`SELECT config_dir FROM providers ORDER BY id`).Scan(&stored).Error
+	config.Providers[0].ConfigDir = ""
+	saveErr := repository.Save(ctx, config)
+	cleared, _ := repository.Providers(ctx)
+	codexErr := repository.db.Exec(`UPDATE providers SET config_dir = 'C:\x' WHERE id = 6`).Error
+
+	if err != nil || loaded.Config.Providers[0].ConfigDir != `C:\Users\me\.claude-work` || !reflect.DeepEqual(stored, []string{`C:\Users\me\.claude-work`, ""}) {
+		t.Fatalf("loaded %q (%v), stored %q", loaded.Config.Providers[0].ConfigDir, err, stored)
+	}
+	if saveErr != nil || cleared[0].ConfigDir != "" || codexErr == nil {
+		t.Fatalf("clear %v, folder after %q, folder on a codex row refused: %v", saveErr, cleared[0].ConfigDir, codexErr == nil)
+	}
+}

@@ -55,11 +55,17 @@ func WithEnv(env []string) Option {
 	return func(backend *Backend) { backend.env = env }
 }
 
+// WithStartCheck sets a check made before every session starts a process; an error ends the start with it.
+func WithStartCheck(check func() error) Option {
+	return func(backend *Backend) { backend.startCheck = check }
+}
+
 // Backend starts one agent process per session.
 type Backend struct {
 	command       string
 	args          []string
 	env           []string
+	startCheck    func() error
 	profile       Profile
 	initTimeout   time.Duration
 	promptTimeout time.Duration
@@ -109,6 +115,12 @@ func (backend *Backend) start(ctx context.Context, resumeID string, options doma
 	// 1. 要求每個工具都徵詢而做不到時，不啟動行程
 	if (options.AskBeforeEveryTool || options.MCPToolsOnly) && !backend.AsksBeforeEveryTool() {
 		return nil, fmt.Errorf("this agent cannot be told to ask before every tool: %w", domain.ErrUngatedAgent)
+	}
+
+	if backend.startCheck != nil {
+		if err := backend.startCheck(); err != nil {
+			return nil, err
+		}
 	}
 
 	// 2. 啟動 agent 行程

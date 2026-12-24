@@ -20,11 +20,12 @@ type Controller struct {
 	freePort  *settingscommand.UseFreePort
 	inbox     *settingscommand.SaveInboxWatch
 	names     *settingsquery.GetAssistantName
+	accounts  *settingsquery.ListClaudeAccounts
 }
 
 // NewController creates the controller.
-func NewController(profiles *settingsquery.ListBrainProfiles, handshake *settingsquery.GetBrainHandshake, chats *settingsquery.ListSetupChats, freePort *settingscommand.UseFreePort, inbox *settingscommand.SaveInboxWatch, names *settingsquery.GetAssistantName) *Controller {
-	return &Controller{profiles: profiles, handshake: handshake, chats: chats, freePort: freePort, inbox: inbox, names: names}
+func NewController(profiles *settingsquery.ListBrainProfiles, handshake *settingsquery.GetBrainHandshake, chats *settingsquery.ListSetupChats, freePort *settingscommand.UseFreePort, inbox *settingscommand.SaveInboxWatch, names *settingsquery.GetAssistantName, accounts *settingsquery.ListClaudeAccounts) *Controller {
+	return &Controller{profiles: profiles, handshake: handshake, chats: chats, freePort: freePort, inbox: inbox, names: names, accounts: accounts}
 }
 
 // Profile is one brain of the list.
@@ -49,6 +50,22 @@ func (controller *Controller) List(req *handler.EmptyRequest) (ListResponse, err
 		agents = append(agents, Profile{Profile: found.Profile, Command: found.Command, Installed: found.Installed, InboxSupported: found.SupportsInbox})
 	}
 	return ListResponse{OK: true, Agents: agents}, nil
+}
+
+// ClaudeAccountsResponse is the body of GET /settings/api/setup/claude-accounts: the account of each claude-code provider.
+type ClaudeAccountsResponse struct {
+	OK       bool                           `json:"ok"`
+	Accounts []settingsdomain.ClaudeAccount `json:"accounts"`
+}
+
+// ClaudeAccounts reads the state, email and plan of each claude-code provider from its account folder; no process is
+// started and no token is returned.
+func (controller *Controller) ClaudeAccounts(req *handler.EmptyRequest) (ClaudeAccountsResponse, error) {
+	accounts, err := controller.accounts.Handle(req.Ctx.Context())
+	if err != nil {
+		return ClaudeAccountsResponse{}, errorpkg.ErrUnknown.Err().WithMessage("讀不到 Claude 帳號狀態").WithCause(err)
+	}
+	return ClaudeAccountsResponse{OK: true, Accounts: accounts}, nil
 }
 
 // CheckRequest is the body of POST /settings/api/setup/agents/check.
