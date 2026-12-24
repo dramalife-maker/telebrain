@@ -41,6 +41,7 @@
 | 2026-12-08 | [habit-learning-trust-boundaries](./2026-12-08/habit-learning-trust-boundaries.md) | 影響 prompt 的資料寫入路徑要收窄、不受信任來源一律拒絕；用 id 指舊資料要再比 created_at 防 SQLite 重用 id；實驗功能關閉時也不注入 prompt |
 | 2026-12-09 | [coworker-session-isolation](./2026-12-09/coworker-session-isolation.md) | 不受信任者觸發的 AI 回合走獨立路由與最小唯讀 session＋專用閘門；分批上線第一批先完全擋住；每層隔離都要有變異抓得到的測試 |
 | 2026-12-14 | [architecture-defect: untrusted candidate title](./2026-12-14/architecture-defect.md) | 不受信任來源的短標題只在 domain 單一函式清理一次，寫入與顯示都只信任它；上限要有測試綁定 |
+| 2026-12-24 | [architecture-defect: status transitions as one table](./2026-12-24/architecture-defect.md) | 多寫入者的狀態欄位要把所有狀態 × 寫入動作列成單一轉換表，並用測試逐格對照；逐條 review 會漏組合 |
 | 2026-12-21 | [architecture-defect: resolve by user-given name](./2026-12-21/architecture-defect.md) | 工作室以使用者自取的 agent 名稱解析，正式環境失效；改存 provider_id 依種類判斷；測試 agent 名稱不可與種類名稱相同 |
 
 ## 需求誤解 (Requirement Misunderstanding)
@@ -65,6 +66,7 @@
 | 2026-11-23 | [race-condition: reply before delivery is recorded](./2026-11-23/race-condition.md) | 先送後記的通知，回覆可能早於記錄；查回覆對象前要等送達記錄完成 |
 | 2026-11-25 | [race-condition: rename over an open file on Windows](./2026-11-25/race-condition.md) | Windows 上 rename 覆寫被他行程開著的檔案會 Access is denied；要重試並以開著檔案的決定性測試驗證 |
 | 2026-12-14 | [race-condition: AI rewrite vs owner edit](./2026-12-14/race-condition.md) | 動到 AI 會改寫、擁有者也可能編輯的欄位時，寫入要 compare-and-set 比對上次自動寫入值；競態測試注入點要在讀與寫之間 |
+| 2026-12-24 | [race-condition: archive overwrites concurrent main-spec edit](./2026-12-24/race-condition.md) | 歸檔前逐字比對每個 MODIFIED 區塊與主規格現況；他人在變更開著時改過主規格，要併入後再歸檔 |
 | 2026-12-21 | [race-condition: stop before session exists](./2026-12-21/race-condition.md) | 狀態 running 不代表 session 已開；停止前等可觀察事件，用固定延遲重現，不以重跑次數當證據 |
 
 ## 遺留技術債 (Technical Debt)

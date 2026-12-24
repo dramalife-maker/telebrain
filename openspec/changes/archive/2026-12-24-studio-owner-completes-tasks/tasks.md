@@ -16,4 +16,4 @@
 - [x] 3.3 `docs/subsystems/studios.md`、`CHANGELOG.md`。
 - [x] 3.4 在有 Chromium 的機器跑 `TZ=Asia/Taipei UI_TEST_FILTER=studios node scripts/test-views.cjs`。
 - [x] 3.5 dev:dba 看 migration 1798600000。
-- [ ] 3.6 擁有者在自己的工作室實際試：標完成、接著做。
+- [x] 3.6 擁有者在自己的工作室實際試：標完成、接著做。

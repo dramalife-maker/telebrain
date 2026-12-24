@@ -386,7 +386,7 @@ The control panel SHALL have a Studios tool (`view=studios`, `section=W-<n>`) la
 ---
 ### Requirement: Restart ends running studio sessions
 
-When telebrain starts, before it accepts a message or answer, every studio session that had not ended SHALL be marked `failed` with an `interrupted` event whose summary is `程式重啟`. Every task that was `running` or `needs_you` SHALL be marked `failed` with summary `程式重啟`; each studio with such a task SHALL get one system line in its PM conversation and one notice to the home session. Queued tasks SHALL stay queued and start in order after startup. Reports and notices that were not delivered before the restart SHALL be delivered again, oldest first, each carrying its event id. The PM SHALL open again from its notes at the next need.
+When telebrain starts, before it accepts a message or answer, every studio session that had not ended SHALL be marked `failed` with an `interrupted` event whose summary is `程式重啟`. Every task whose worker session that restart ended (status `running` or `needs_you`) SHALL be marked `failed` with summary `程式重啟`; each studio with such a task SHALL get one system line in its PM conversation and one notice to the home session. A `running` task whose worker had already ended and that has no report SHALL stay as it is: the PM SHALL get the worker's `done` event of that task again, unless a `done` event or reminder of that task still waits for the PM, and the reminder and the failure of a task without a report SHALL then go as described in "Task that ends without a report". A resumed task that waits for the owner with no worker SHALL stay as it is. Queued tasks SHALL stay queued and start in order after startup. Reports and notices that were not delivered before the restart SHALL be delivered again, oldest first, each carrying its event id. The PM SHALL open again from its notes at the next need.
 
 #### Scenario: Task interrupted by a restart
 
@@ -396,58 +396,18 @@ When telebrain starts, before it accepts a message or answer, every studio sessi
 - **AND** the PM conversation of `W-1` has one system line about the restart and the home session receives one notice
 - **AND** task `整理 CHANGELOG` starts after startup
 
+#### Scenario: Restart while a task waits for its report
+
+- **GIVEN** the worker of task `整理 TODO` of `W-1` ended with `done` and the PM has not handed in its report
+- **WHEN** telebrain restarts
+- **THEN** task `整理 TODO` is still running with no failure event, and the PM gets its `done` event once
+- **AND** when the PM calls `studio_report` for it, the report is accepted and the task is `可以標完成`
+
 #### Scenario: Undelivered report is sent after a restart
 
 - **GIVEN** a report of `W-1` was stored but not delivered before telebrain stopped
 - **WHEN** telebrain starts
 - **THEN** the home session receives that report once and the event records when it was delivered
-
-
-<!-- @trace
-source: studio-pm-layout
-updated: 2026-12-21
-code:
-  - application/studio/command/studios.go
-  - application/studio/query/studios.go
-  - application/studio/query/tasks.go
-  - controllers/studio/controller.go
-  - database/repository/studio_task.go
-  - docs/subsystems/studios.md
-  - domain/project/project.go
-  - domain/studio/access.go
-  - domain/studio/prompts.go
-  - domain/studio/repository.go
-  - domain/studio/resume.go
-  - domain/studio/state.go
-  - domain/studio/studio.go
-  - routers/console.go
-  - scripts/test-views.cjs
-  - services/brain/gate.go
-  - services/conversation/studio.go
-  - services/studio/manager.go
-  - services/studio/pm.go
-  - services/studio/publishing.go
-  - services/studio/service.go
-  - services/studio/worker.go
-  - telebrain.db-shm.bak-65adac57
-  - telebrain.db-wal.bak-65adac57
-  - views/css/pages.css
-  - views/index.html
-  - views/js/studios/studios.js
-tests:
-  - contract-tests/studio_test.go
-  - controllers/studio/controller_test.go
-  - database/repository/studio_task_test.go
-  - domain/project/project_test.go
-  - domain/studio/access_test.go
-  - domain/studio/report_test.go
-  - domain/studio/resume_test.go
-  - domain/studio/state_test.go
-  - routers/studio_routes_test.go
-  - services/studio/access_test.go
-  - services/studio/harness_test.go
-  - services/studio/resume_test.go
--->
 
 ---
 ### Requirement: Editing a studio
@@ -941,7 +901,7 @@ tests:
 ---
 ### Requirement: Owner talks to a worker from the task page
 
-`POST /api/studio-tasks/{id}/messages` SHALL take an owner message of 1 to 2000 characters for a task that is `running` or `needs_you` and send it to the task's worker as its next prompt, as the owner's own words outside any untrusted block on the lines after a line `[擁有者直接跟你說]`; when the worker is in a turn it SHALL wait in order. The message SHALL be stored in the task's worker output marked as the owner's, and the PM SHALL receive a notice that the owner spoke to that task, with the message. Sent to a `needs_you` task it SHALL count as the answer: the question SHALL be cleared, the wait recorded and the task set to `running`. A task in any other status SHALL fail with 409 naming the status, and the task page SHALL disable the input and say why.
+`POST /api/studio-tasks/{id}/messages` SHALL take an owner message of 1 to 2000 characters for a task that is `running`, `needs_you` or `review` and send it to the task's worker as its next prompt, as the owner's own words outside any untrusted block on the lines after a line `[擁有者直接跟你說]`; when the worker is in a turn it SHALL wait in order. The message SHALL be stored in the task's worker output marked as the owner's, and the PM SHALL receive a notice that the owner spoke to that task, with the message. Sent to a `needs_you` task it SHALL count as the answer: the question SHALL be cleared, the wait recorded and the task set to `running`. Sent to a `review` task it SHALL put the task back in the queue as described in "Owner decides when a task is complete". A task in any other status SHALL fail with 409 naming the status, and the task page SHALL disable the input and say why.
 
 #### Scenario: Owner adds a detail on the task page
 
@@ -963,63 +923,16 @@ tests:
 - **WHEN** the owner sends a message to it from the task page
 - **THEN** the request fails with 409 naming the status `queued`
 
-
-<!-- @trace
-source: studio-pm-layout
-updated: 2026-12-21
-code:
-  - application/studio/command/studios.go
-  - application/studio/query/studios.go
-  - application/studio/query/tasks.go
-  - controllers/studio/controller.go
-  - database/repository/studio_task.go
-  - docs/subsystems/studios.md
-  - domain/project/project.go
-  - domain/studio/access.go
-  - domain/studio/prompts.go
-  - domain/studio/repository.go
-  - domain/studio/resume.go
-  - domain/studio/state.go
-  - domain/studio/studio.go
-  - routers/console.go
-  - scripts/test-views.cjs
-  - services/brain/gate.go
-  - services/conversation/studio.go
-  - services/studio/manager.go
-  - services/studio/pm.go
-  - services/studio/publishing.go
-  - services/studio/service.go
-  - services/studio/worker.go
-  - telebrain.db-shm.bak-65adac57
-  - telebrain.db-wal.bak-65adac57
-  - views/css/pages.css
-  - views/index.html
-  - views/js/studios/studios.js
-tests:
-  - contract-tests/studio_test.go
-  - controllers/studio/controller_test.go
-  - database/repository/studio_task_test.go
-  - domain/project/project_test.go
-  - domain/studio/access_test.go
-  - domain/studio/report_test.go
-  - domain/studio/resume_test.go
-  - domain/studio/state_test.go
-  - routers/studio_routes_test.go
-  - services/studio/access_test.go
-  - services/studio/harness_test.go
-  - services/studio/resume_test.go
--->
-
 ---
 ### Requirement: PM reports each task to the coordinator
 
-`studio_report` SHALL take a task id, a conclusion of one line and 1 to 60 characters, a summary of 1 to 300 characters, a blocker of 0 to 100 characters, a needs-decision flag and 0 to 5 evidence items of at most 200 characters each; a value over its limit SHALL fail the call with an error naming the field, and nothing SHALL be truncated. A report SHALL be accepted only for a task whose worker has ended. A valid report SHALL be stored as a `report` event of that task, the task SHALL become `done` and its page SHALL show the report as its result; the PM SHALL stay open. The report SHALL be delivered to the home session as a system notice with the report inside an untrusted block, telling the coordinator to ask the owner in the main chat when the needs-decision flag is true. Every studio notice to the coordinator (report, failure, interruption, handover, question) SHALL name the studio id `W-<n>` and the task id of each task it is about. Delivery SHALL be retried when the home session cannot take it, and the event SHALL record when it was delivered.
+`studio_report` SHALL take a task id, a conclusion of one line and 1 to 60 characters, a summary of 1 to 300 characters, a blocker of 0 to 100 characters, a needs-decision flag and 0 to 5 evidence items of at most 200 characters each; a value over its limit SHALL fail the call with an error naming the field, and nothing SHALL be truncated. A report SHALL be accepted only for a task whose worker has ended and that has no report since its worker last started. A valid report SHALL be stored as a `report` event of that task, the task SHALL wait for the owner to mark it complete as described in "Owner decides when a task is complete", and its page SHALL show the report as its result; the PM SHALL stay open. The report SHALL be delivered to the home session as a system notice with the report inside an untrusted block, telling the coordinator to ask the owner in the main chat when the needs-decision flag is true. Every studio notice to the coordinator (report, failure, interruption, handover, question) SHALL name the studio id `W-<n>` and the task id of each task it is about. Delivery SHALL be retried when the home session cannot take it, and the event SHALL record when it was delivered.
 
-#### Scenario: Report finishes a task
+#### Scenario: Report hands the task to the owner
 
 - **GIVEN** the worker of task `設定頁說明盤點` has ended with `done`
 - **WHEN** the PM calls `studio_report` for it with conclusion `12 個欄位沒說明`
-- **THEN** the task is `done` and its page shows the report
+- **THEN** the task is `可以標完成` and its page shows the report
 - **AND** the home session receives one notice with the report inside an untrusted block, naming `W-1` and the task id
 - **AND** the PM session is still running
 
@@ -1239,7 +1152,7 @@ tests:
 ---
 ### Requirement: Studio data retention
 
-The system SHALL delete worker output entries older than 7 days, and studio events, PM messages, tasks that ended and sessions that ended more than 90 days ago, one minute after start and every 24 hours after. Sub-workers SHALL be deleted before workers and workers before PM sessions. Studios SHALL NOT be deleted by the cleanup.
+The system SHALL delete worker output entries older than 7 days, and studio events, PM messages, tasks that ended and sessions that ended more than 90 days ago, one minute after start and every 24 hours after. A task that waits for the owner to mark it complete SHALL NOT be deleted, nor its sessions. Sub-workers SHALL be deleted before workers and workers before PM sessions. Studios SHALL NOT be deleted by the cleanup.
 
 #### Scenario: Old output is removed first
 
@@ -1247,52 +1160,11 @@ The system SHALL delete worker output entries older than 7 days, and studio even
 - **WHEN** the daily cleanup runs
 - **THEN** the output entry is gone and the PM message remains
 
+#### Scenario: Task waiting to be marked complete is kept
 
-<!-- @trace
-source: studio-pm-layout
-updated: 2026-12-21
-code:
-  - application/studio/command/studios.go
-  - application/studio/query/studios.go
-  - application/studio/query/tasks.go
-  - controllers/studio/controller.go
-  - database/repository/studio_task.go
-  - docs/subsystems/studios.md
-  - domain/project/project.go
-  - domain/studio/access.go
-  - domain/studio/prompts.go
-  - domain/studio/repository.go
-  - domain/studio/resume.go
-  - domain/studio/state.go
-  - domain/studio/studio.go
-  - routers/console.go
-  - scripts/test-views.cjs
-  - services/brain/gate.go
-  - services/conversation/studio.go
-  - services/studio/manager.go
-  - services/studio/pm.go
-  - services/studio/publishing.go
-  - services/studio/service.go
-  - services/studio/worker.go
-  - telebrain.db-shm.bak-65adac57
-  - telebrain.db-wal.bak-65adac57
-  - views/css/pages.css
-  - views/index.html
-  - views/js/studios/studios.js
-tests:
-  - contract-tests/studio_test.go
-  - controllers/studio/controller_test.go
-  - database/repository/studio_task_test.go
-  - domain/project/project_test.go
-  - domain/studio/access_test.go
-  - domain/studio/report_test.go
-  - domain/studio/resume_test.go
-  - domain/studio/state_test.go
-  - routers/studio_routes_test.go
-  - services/studio/access_test.go
-  - services/studio/harness_test.go
-  - services/studio/resume_test.go
--->
+- **GIVEN** a task whose report came 100 days ago and that the owner has not marked complete
+- **WHEN** the daily cleanup runs
+- **THEN** the task remains
 
 ---
 ### Requirement: Studio messages render limited Markdown
@@ -1843,7 +1715,7 @@ The resident brain sessions (the main conversation and its topics) SHALL be offe
 ---
 ### Requirement: Coordinator lists studios
 
-`studio_list` SHALL answer one line per studio with its id `W-<n>`, name, purpose, the number of its tasks that are `running`, `queued` and `needs_you`, and whether it is paused and whether its PM could not open; names and purposes SHALL pass through the untrusted text sanitizer. With no studio it SHALL say there is none.
+`studio_list` SHALL answer one line per studio with its id `W-<n>`, name, purpose, the number of its tasks that are `running`, `queued`, `needs_you` and `review`, and whether it is paused and whether its PM could not open; names and purposes SHALL pass through the untrusted text sanitizer. With no studio it SHALL say there is none.
 
 #### Scenario: Coordinator sees which studio fits
 
@@ -1889,13 +1761,19 @@ The resident brain sessions (the main conversation and its topics) SHALL be offe
 ---
 ### Requirement: Coordinator reads studio tasks
 
-`studio_tasks` without arguments SHALL list the tasks of every studio; with a studio id it SHALL list that studio's tasks. A list SHALL hold every task that has not ended and the tasks that ended in the last 3 days, at most 30, ordered `needs_you`, `running`, `queued`, then ended ones newest first, one line each with the task id, the studio id, the status, the title and the source (a coordinator handover with its number, or the studio). With a task id it SHALL answer that task's studio, title, status, source, creation, start and end times and waited seconds, and inside an untrusted block its task text, steps, open question with its options, the summaries of its latest 5 events and its report. A task id that does not exist, or that belongs to another studio than a given studio id, SHALL fail the call. Titles outside the block SHALL pass through the untrusted text sanitizer.
+`studio_tasks` without arguments SHALL list the tasks of every studio; with a studio id it SHALL list that studio's tasks. A list SHALL hold every task that has not ended, every task that waits for the owner to mark it complete and the tasks that ended in the last 3 days, at most 30, ordered `needs_you`, `review`, `running`, `queued`, then ended ones newest first, one line each with the task id, the studio id, the status (`可以標完成` for `review`), the title and the source (a coordinator handover with its number, or the studio). With a task id it SHALL answer that task's studio, title, status, source, creation, start and end times and waited seconds, and inside an untrusted block its task text, steps, open question with its options, the summaries of its latest 5 events and its report. A task id that does not exist, or that belongs to another studio than a given studio id, SHALL fail the call. Titles outside the block SHALL pass through the untrusted text sanitizer.
 
 #### Scenario: Coordinator looks up a task
 
 - **GIVEN** task `#12` `整理 TODO` of `W-1` is `needs_you` with question `3 項重複要合併還是保留`
 - **WHEN** the coordinator calls `studio_tasks` with task id `12`
 - **THEN** the answer says `W-1`, `需要你` and, inside an untrusted block, the question and its options
+
+#### Scenario: Task waiting to be marked complete stays listed
+
+- **GIVEN** task `#9` of `W-1` got its report 5 days ago and is not marked complete
+- **WHEN** the coordinator calls `studio_tasks`
+- **THEN** the list has `#9` with the status `可以標完成`
 
 #### Scenario: Task of another studio is refused
 
@@ -1964,3 +1842,60 @@ A PM message with task ids, and an owner message that answers a task's question 
 - **WHEN** the owner opens `W-1`
 - **THEN** the first message shows two labels, `整理 TODO` and `看 CHANGELOG`, the third and the sixth show the label `整理 TODO`, and the others show none
 - **AND** pressing the label `看 CHANGELOG` opens that task's page
+
+---
+### Requirement: Owner decides when a task is complete
+
+A task whose report the PM handed in SHALL wait for the owner to mark it complete: the stored status SHALL be `done` with no completion time, and the API, the task panel, task labels and the coordinator SHALL show it as `review` (`可以標完成`). Such a task SHALL be listed in the `需要你` group of the task panel and counted in the studio's `needs_you`, with the conclusion of its report as its summary. Its worker has ended, so it SHALL NOT hold a slot of the studio, and a restart SHALL leave it as it is.
+
+`POST /api/studio-tasks/{id}/complete` SHALL set the completion time of a `review` task, mark its report read, send the PM a notice that the owner marked the task complete (without starting a PM turn) and answer the task, now `done`. A task already marked complete SHALL answer success without changing anything; a task in any other status SHALL fail with 409 naming the status, and an unknown task SHALL answer 404. The task page of a `review` task SHALL show a `標為完成` button and its input SHALL stay usable.
+
+An owner message on the task page of a `review` task SHALL ask the worker to go on: the message SHALL be kept in the worker output of the task's last worker as the owner's, the task SHALL go back to `queued` with its start, end and result cleared and an event `擁有者要接著做：<message>`, and it SHALL start under the usual limits. Its worker SHALL resume the agent session of the last worker with a prompt that says the owner looked at the result and wants more, followed by the owner's words outside any untrusted block; when that session cannot be resumed, a new session SHALL get the worker prompt, the steps and the last event as data, then the same owner words. The PM SHALL receive a notice with the owner's words that the task goes on and that it reports the task again once the worker ends. Tasks that existed as `done` before this change SHALL count as marked complete at their end time.
+
+#### Scenario: Report waits for the owner
+
+- **GIVEN** the worker of task `設定頁說明盤點` of `W-1` ended with `done`
+- **WHEN** the PM calls `studio_report` for it with conclusion `12 個欄位沒說明`
+- **THEN** the task shows as `可以標完成` under `需要你` with the summary `12 個欄位沒說明`
+- **AND** `W-1` shows `1 件需要你` and the task holds no slot
+
+#### Scenario: Owner marks the task complete
+
+- **GIVEN** task `設定頁說明盤點` is `可以標完成`
+- **WHEN** the owner presses `標為完成` on its task page
+- **THEN** the task moves under `已完成`, its report is read, and the PM gets a notice without a turn of its own
+
+#### Scenario: Owner asks for more
+
+- **GIVEN** task `設定頁說明盤點` is `可以標完成`
+- **WHEN** the owner sends `再補上預設值` from its task page
+- **THEN** the task leaves `需要你`, goes back to the queue and its worker resumes its agent session with `再補上預設值` as the owner's words
+- **AND** the PM is told and hands in a new report after the worker ends, and the task is `可以標完成` again
+
+#### Scenario: Completing a running task is refused
+
+- **WHEN** the owner calls `POST /api/studio-tasks/{id}/complete` for a running task
+- **THEN** the request fails with 409 naming the status `running`
+
+---
+### Requirement: Reports only for a task that waits for one
+
+`studio_report` SHALL be accepted only for a task whose worker has ended and that waits for its report: stored status `running`, no worker session running and no report since its worker last started. A task that waits for the owner's answer, including a resumed task that waits with no worker, SHALL be refused with an answer that it waits for the owner; a `failed` (also interrupted by a restart) or `stopped` task SHALL be refused with an answer that it has ended. A refused report SHALL NOT be stored and SHALL NOT change the task. Resuming a task a restart interrupted SHALL clear its result, so the report after its new worker ends is accepted.
+
+#### Scenario: Report on an ended task is refused
+
+- **GIVEN** task #1 of `W-1` was interrupted by a restart and task #2 was stopped by the owner
+- **WHEN** the PM calls `studio_report` for each
+- **THEN** both calls fail saying the task has ended, no `report` event is written, and the tasks stay `failed` and `stopped`
+
+#### Scenario: Report while the owner is asked is refused
+
+- **GIVEN** task #1 of `W-1` waited for the owner when a restart interrupted it, and the owner resumed it, so it waits for the owner with no worker
+- **WHEN** the PM calls `studio_report` for it
+- **THEN** the call fails saying the task waits for the owner, no `report` event is written, and the task is still `needs_you`
+
+#### Scenario: Resume clears the old report
+
+- **GIVEN** task #1 of `W-1` was interrupted by a restart and has a result stored before this rule
+- **WHEN** the owner resumes it, its new worker ends with `done` and the PM calls `studio_report`
+- **THEN** the resumed task has no result, the report is accepted and the task is `可以標完成`

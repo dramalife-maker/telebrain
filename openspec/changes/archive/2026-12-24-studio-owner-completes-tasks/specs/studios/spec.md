@@ -55,13 +55,13 @@ An owner message on the task page of a `review` task SHALL ask the worker to go 
 
 ### Requirement: Owner talks to a worker from the task page
 
-`POST /api/studio-tasks/{id}/messages` SHALL take an owner message of 1 to 2000 characters for a task that is `running`, `needs_you` or `review` and send it to the task's worker as its next prompt, as the owner's own words outside any untrusted block; when the worker is in a turn it SHALL wait in order. The message SHALL be stored in the task's worker output marked as the owner's, and the PM SHALL receive a notice that the owner spoke to that task, with the message. Sent to a `needs_you` task it SHALL count as the answer: the question SHALL be cleared, the wait recorded and the task set to `running`. Sent to a `review` task it SHALL put the task back in the queue as described in "Owner decides when a task is complete". A task in any other status SHALL fail with 409 naming the status, and the task page SHALL disable the input and say why.
+`POST /api/studio-tasks/{id}/messages` SHALL take an owner message of 1 to 2000 characters for a task that is `running`, `needs_you` or `review` and send it to the task's worker as its next prompt, as the owner's own words outside any untrusted block on the lines after a line `[擁有者直接跟你說]`; when the worker is in a turn it SHALL wait in order. The message SHALL be stored in the task's worker output marked as the owner's, and the PM SHALL receive a notice that the owner spoke to that task, with the message. Sent to a `needs_you` task it SHALL count as the answer: the question SHALL be cleared, the wait recorded and the task set to `running`. Sent to a `review` task it SHALL put the task back in the queue as described in "Owner decides when a task is complete". A task in any other status SHALL fail with 409 naming the status, and the task page SHALL disable the input and say why.
 
 #### Scenario: Owner adds a detail on the task page
 
 - **GIVEN** task `Windows 測試變慢` of `W-1` is running and its worker is idle
 - **WHEN** the owner sends `只看 Windows 就好` from the task page
-- **THEN** the worker receives `只看 Windows 就好` as its next prompt outside any untrusted block
+- **THEN** the worker receives `[擁有者直接跟你說]` and on the next line `只看 Windows 就好` as its next prompt outside any untrusted block
 - **AND** the task's worker output shows the message as the owner's
 - **AND** the PM receives a notice that the owner spoke to `Windows 測試變慢`
 
