@@ -214,7 +214,7 @@ func Test_PM_RestartMidTurnKeepsTheMessage(t *testing.T) {
 //	Scenario: 回答寫不進資料庫時 worker 什麼都沒收到，任務仍等擁有者；再回答一次成功後 worker 收到選項
 //	  Given 任務一的 worker 問了擁有者，資料庫暫時寫不進回答
 //	  When 擁有者回答，資料庫恢復後再回答
-//	  Then 第一次回答失敗、worker 沒有收到選項、任務仍是 needs_you；第二次成功、worker 收到「擁有者選了「要」」
+//	  Then 第一次回答失敗、worker 沒有收到選項、任務仍是 needs_you；第二次成功、worker 收到「[擁有者選了] 要」
 //
 // spectra-scenario: studios / Owner answers by a button
 func Test_Tasks_AnswerThatIsNotStoredSendsNothing(t *testing.T) {
@@ -238,9 +238,9 @@ func Test_Tasks_AnswerThatIsNotStoredSendsNothing(t *testing.T) {
 	if _, err := h.manager.Answer(h.ctx, 1, 0); err != nil {
 		t.Fatal(err)
 	}
-	h.waitPrompt(worker, "擁有者選了「要」")
+	h.waitPrompt(worker, "[擁有者選了] 要")
 
-	if failed == nil || prompts != 1 || status != studiodomain.TaskNeedsYou || promptsWith(worker, "擁有者選了") != 1 {
+	if failed == nil || prompts != 1 || status != studiodomain.TaskNeedsYou || promptsWith(worker, "[擁有者選了] 要") != 1 {
 		t.Errorf("failed answer %v, prompts then %d, status then %s, prompts now %q", failed, prompts, status, worker.promptTexts())
 	}
 	if created.ID == 0 {
@@ -383,7 +383,7 @@ func Test_Tasks_DoneWaitsForTheOwnersAnswer(t *testing.T) {
 		case strings.HasPrefix(prompt, "任務二"):
 			got["任務二"].add(h.call(session, "studio_event", `{"kind":"done","summary":"做完了"}`))
 			got["任務二"].add(h.call(session, "studio_ask", `{"question":"要不要合併","options":[{"label":"要"},{"label":"不要"}]}`))
-		case strings.Contains(prompt, "擁有者選了"):
+		case strings.HasPrefix(prompt, "[擁有者選了]"):
 			got["任務一"].add(h.call(session, "studio_event", `{"kind":"done","summary":"照選的做完了"}`))
 		}
 		return nil
@@ -403,7 +403,7 @@ func Test_Tasks_DoneWaitsForTheOwnersAnswer(t *testing.T) {
 	if _, err := h.manager.Answer(h.ctx, 1, 1); err != nil {
 		t.Fatal(err)
 	}
-	h.waitPrompt(first, "擁有者選了「不要」")
+	h.waitPrompt(first, "[擁有者選了] 不要")
 	h.waitFor("task 1's worker to end", func() bool { return first.closed.Load() })
 	if done := got["任務一"].all(); len(done) != 3 || strings.Contains(done[2], "錯誤") {
 		t.Errorf("task 1 answers %q", done)
