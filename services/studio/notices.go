@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"telebrain/domain/studio"
+	"telebrain/domain/untrusted"
 )
 
 // Notices are the events the coordinator has not been told of, for the brain to read and mark.
@@ -40,7 +41,7 @@ func (notices *Notices) Pending(ctx context.Context) ([]studio.Notice, error) {
 			task, err := notices.repo.Task(ctx, *event.TaskID)
 			switch {
 			case err == nil:
-				notice.TaskTitle = task.Title
+				notice.TaskTitle = untrusted.Of(task.Title)
 			case !errors.Is(err, studio.ErrNotFound):
 				return nil, fmt.Errorf("read the task of notice %d: %w", event.ID, err)
 			}

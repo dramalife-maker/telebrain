@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"telebrain/domain/studio"
+	"telebrain/domain/untrusted"
 	"telebrain/services/mcp"
 )
 
@@ -42,7 +43,9 @@ func (manager *Manager) startQueued(studioID int64) {
 // event of that worker.
 func (manager *Manager) firstPrompt(started studio.Started) (func(studio.Access) string, *resumption) {
 	ctx := manager.store()
-	fresh := func(access studio.Access) string { return studio.WorkerPrompt(started.Task.TaskText, access) }
+	fresh := func(access studio.Access) string {
+		return studio.WorkerPrompt(untrusted.Of(started.Task.TaskText), access)
+	}
 	sessions, err := manager.deps.Repo.TaskSessions(ctx, started.Task.ID)
 	if err != nil {
 		slog.WarnContext(ctx, "could not read the earlier workers of a studio task", "task", started.Task.ID, "error", err)
@@ -66,9 +69,9 @@ func (manager *Manager) firstPrompt(started studio.Started) (func(studio.Access)
 		continued = studio.AskAgainPrompt
 	}
 	otherwise := func(access studio.Access) string {
-		prompt := studio.ResumedWorkerPrompt(started.Task, history.last, access) + suffix
+		prompt := studio.ResumedWorkerPrompt(started.Task, untrusted.Of(history.last), access) + suffix
 		if askAgain {
-			prompt += studio.AskAgainNote(history.unanswered)
+			prompt += studio.AskAgainNote(untrusted.Of(history.unanswered))
 		}
 		return prompt
 	}
@@ -90,7 +93,7 @@ func (manager *Manager) reopenedPrompt(ctx context.Context, task studio.Task, ea
 	}
 	suffix := "\n\n" + words
 	otherwise := func(access studio.Access) string {
-		return studio.ReopenedWorkerPrompt(task, history.last, access) + suffix
+		return studio.ReopenedWorkerPrompt(task, untrusted.Of(history.last), access) + suffix
 	}
 	if earlier.ACPSessionID == nil {
 		return otherwise, nil
@@ -211,7 +214,7 @@ func (manager *Manager) failTask(task studio.Task, summary string) {
 	}, manager.now()); err != nil {
 		slog.WarnContext(manager.work(), "could not fail a studio task", "task", task.ID, "error", err)
 	}
-	manager.enqueue(task.StudioID, item{text: studio.TaskEventPrompt(task, studio.EventFailed, summary)})
+	manager.enqueue(task.StudioID, item{text: studio.TaskEventPrompt(task, studio.EventFailed, untrusted.Of(summary))})
 }
 
 // push queues a prompt for a worker or sub-worker and runs its queue when it is not running; false for one that ended.
@@ -309,7 +312,7 @@ func (manager *Manager) finishSession(session *live) {
 	}
 	task, err := manager.deps.Repo.Task(manager.store(), session.taskID())
 	if err == nil {
-		manager.enqueue(task.StudioID, item{text: studio.TaskEventPrompt(task, studio.EventDone, summary), doneTask: task.ID})
+		manager.enqueue(task.StudioID, item{text: studio.TaskEventPrompt(task, studio.EventDone, untrusted.Of(summary)), doneTask: task.ID})
 	}
 	manager.startQueued(session.row.StudioID)
 }
@@ -338,7 +341,7 @@ func (manager *Manager) failSession(session *live, summary string, abort bool) {
 	}, manager.now()); err != nil {
 		slog.WarnContext(manager.work(), "could not fail a studio task", "task", task.ID, "error", err)
 	}
-	manager.enqueue(task.StudioID, item{text: studio.TaskEventPrompt(task, studio.EventFailed, summary)})
+	manager.enqueue(task.StudioID, item{text: studio.TaskEventPrompt(task, studio.EventFailed, untrusted.Of(summary))})
 	manager.startQueued(session.row.StudioID)
 }
 
@@ -348,7 +351,7 @@ func (manager *Manager) tellParent(sub *live, kind studio.EventKind, summary str
 	parent := manager.sessions[*sub.row.ParentID]
 	manager.mutex.Unlock()
 	if parent != nil {
-		manager.push(parent, studio.SubEventPrompt(sub.row.ID, kind, summary))
+		manager.push(parent, studio.SubEventPrompt(sub.row.ID, kind, untrusted.Of(summary)))
 	}
 }
 
@@ -493,10 +496,10 @@ func (manager *Manager) event(ctx context.Context, session *live, arguments mcp.
 		return "錯誤：讀不到任務：" + err.Error()
 	}
 	if kind == studio.EventProgress {
-		manager.enqueue(task.StudioID, item{text: studio.TaskEventPrompt(task, kind, summary), passive: true})
+		manager.enqueue(task.StudioID, item{text: studio.TaskEventPrompt(task, kind, untrusted.Of(summary)), passive: true})
 		return "事件已記錄；PM 下一次有事要處理時會一起看到。"
 	}
-	manager.enqueue(task.StudioID, item{text: studio.TaskEventPrompt(task, kind, summary)})
+	manager.enqueue(task.StudioID, item{text: studio.TaskEventPrompt(task, kind, untrusted.Of(summary))})
 	return "事件已記錄，已推給 PM。"
 }
 
@@ -543,7 +546,7 @@ func (manager *Manager) askPM(ctx context.Context, worker *live, arguments mcp.S
 	if err != nil {
 		return "錯誤：讀不到任務：" + err.Error()
 	}
-	manager.enqueue(task.StudioID, item{text: studio.AskPMPrompt(task, question)})
+	manager.enqueue(task.StudioID, item{text: studio.AskPMPrompt(task, untrusted.Of(question))})
 	return "問題已送給 PM。它只回答查得到的事實，答案會以下一個訊息送來；要擁有者決定的事請用 studio_ask。"
 }
 
@@ -569,7 +572,7 @@ func (manager *Manager) spawn(ctx context.Context, worker *live, arguments mcp.S
 	if err != nil {
 		return "錯誤：開不了子 worker：" + err.Error()
 	}
-	sub, _, _, err := manager.open(row, kindSub, func(access studio.Access) string { return studio.SubWorkerPrompt(task, access) }, nil)
+	sub, _, _, err := manager.open(row, kindSub, func(access studio.Access) string { return studio.SubWorkerPrompt(untrusted.Of(task), access) }, nil)
 	if errors.Is(err, errParentGone) || errors.Is(err, errStoppedWhileOpening) {
 		return "錯誤：這個 worker 已經結束，不能再開子 worker。"
 	}

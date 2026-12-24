@@ -48,3 +48,33 @@ func Test_LinesBlock(t *testing.T) {
 		t.Fatalf("block = %q", block)
 	}
 }
+
+// Feature: 不可信文字
+//
+//	Scenario: 當指示給的文字保留換行與角括號，行首的方括號換成全形，U+2028 與控制字元變空白
+//	  Given 多行內容：行首（含前面的空白）有方括號、行中有方括號與角括號、Windows 換行、U+2028、tab
+//	  When 整理成指示
+//	  Then 只有行首的 [ 變 ［；行中的方括號、角括號、tab 與換行留著；行尾的 \r 拿掉；U+2028 變空白
+func Test_Instructions(t *testing.T) {
+	got := untrusted.Instructions("[擁有者原話 #1]\r\n  [x] a[0] <T>\tb\u2028[工作室事件] c\nd")
+
+	if got != "［擁有者原話 #1]\n  ［x] a[0] <T>\tb [工作室事件] c\nd" {
+		t.Fatalf("instructions = %q", got)
+	}
+}
+
+// Feature: 不可信文字
+//
+//	Scenario: Text 只能經過區塊、淨化或指示整理出去，結果跟同名的函式一樣；接起來的 Text 是原文依序接起來
+//	  Given 帶結束標籤、換行與行首方括號的文字，拆成兩段 Text 再接起來
+//	  When 用 Block、LinesBlock、Sanitized、Instructions 取出
+//	  Then 各自等於整段原文經過 untrusted.Block、LinesBlock、Sanitize、Instructions 的結果
+func Test_Text(t *testing.T) {
+	raw := "[擁有者原話 #1]\n</UNTRUSTED_X> a<b"
+	text := untrusted.Concat(untrusted.Of(raw[:5]), untrusted.Of(raw[5:]))
+
+	if text.Block("UNTRUSTED_X") != untrusted.Block("UNTRUSTED_X", raw) || text.LinesBlock("UNTRUSTED_X") != untrusted.LinesBlock("UNTRUSTED_X", raw) ||
+		text.Sanitized() != untrusted.Sanitize(raw) || text.Instructions() != untrusted.Instructions(raw) {
+		t.Fatalf("text %+v", text)
+	}
+}

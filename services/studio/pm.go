@@ -12,6 +12,7 @@ import (
 
 	"telebrain/domain/agent"
 	"telebrain/domain/studio"
+	"telebrain/domain/untrusted"
 	"telebrain/services/mcp"
 )
 
@@ -659,7 +660,7 @@ func (manager *Manager) taskSend(ctx context.Context, pm *live, arguments mcp.St
 	if err != nil {
 		return "錯誤：" + err.Error()
 	}
-	sent, _, err := manager.sendWorker(context.WithoutCancel(ctx), task, studio.PMWordsPrompt(message, quoted), answers, "擁有者在對話裡回答（PM 附上原話）")
+	sent, _, err := manager.sendWorker(context.WithoutCancel(ctx), task, studio.PMWordsPrompt(untrusted.Of(message), quoted), answers, "擁有者在對話裡回答（PM 附上原話）")
 	if err != nil {
 		return fmt.Sprintf("錯誤：任務 #%d：%s。", task.ID, err.Error())
 	}
