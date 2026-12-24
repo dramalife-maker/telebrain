@@ -250,3 +250,38 @@ func Test_SettingsRepository_Save_Providers_ConfigDir(t *testing.T) {
 		t.Fatalf("clear %v, folder after %q, folder on a codex row refused: %v", saveErr, cleared[0].ConfigDir, codexErr == nil)
 	}
 }
+
+// Feature: AI Provider 儲存
+//
+//	Scenario: 新增一筆 claude-code Provider 後再刪掉（claude-account-dir: Owner adds and removes Claude Providers）
+//	  Given 已儲存設定
+//	  When 儲存多一筆 id 7 帶帳號資料夾的 claude-code Provider，再存回沒有它的設定
+//	  Then 先多一列並保留資料夾，之後那一列被刪掉，其餘 Provider 不動
+//
+// spectra-scenario: setup-wizard / Owner adds and removes Claude Providers
+func Test_SettingsRepository_Save_Providers_AddAndRemoveOne(t *testing.T) {
+	ctx, repository := newTemporaryRepository(t)
+	config := buildStoredConfig()
+	if err := repository.Save(ctx, config); err != nil {
+		t.Fatal(err)
+	}
+	before := storedProviders(t, repository)
+	folder := t.TempDir()
+	withWork := config
+	withWork.Providers = append(append([]settingsdomain.ProviderConfig{}, config.Providers...), settingsdomain.ProviderConfig{ID: 7, Kind: settingsdomain.ProfileClaudeCode, Name: "Claude（工作）", ConfigDir: folder})
+
+	if err := repository.Save(ctx, withWork); err != nil {
+		t.Fatal(err)
+	}
+	added, err := repository.Providers(ctx)
+	if err != nil || len(added) != len(before)+1 || added[len(added)-1].ID != 7 || added[len(added)-1].ConfigDir != folder {
+		t.Fatalf("after adding: %+v %v", added, err)
+	}
+
+	if err := repository.Save(ctx, config); err != nil {
+		t.Fatal(err)
+	}
+	if after := storedProviders(t, repository); !reflect.DeepEqual(after, before) {
+		t.Fatalf("after removing: %v, want %v", after, before)
+	}
+}

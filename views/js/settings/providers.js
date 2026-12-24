@@ -121,7 +121,21 @@ function providerItem(provider) {
   const actions = makeEl('div', 'provider-row');
   actions.append(create, makeEl('span', 'setup-hint', '到 Agent 區新增一筆使用這個 Provider 的 Agent，' + assistantName + '不變。'));
 
-  const fields = [makeEl('h3', 'provider-item-title', provider.name), providerField('指令', command), providerField('參數', argsBox), providerField('環境變數', envBox)];
+  const head = makeEl('div', 'provider-item-head');
+  head.append(makeEl('h3', 'provider-item-title', provider.name));
+  const note = makeEl('p', 'setup-hint provider-delete-note');
+  note.dataset.state = 'bad';
+  note.dataset.p = 'delete-note';
+  note.setAttribute('role', 'alert');
+  note.hidden = true;
+  if (provider.kind === 'claude-code') {
+    const remove = iconButton({ icon: 'trash', label: '刪除 Provider', tone: 'danger' });
+    remove.dataset.tipAlign = 'end';
+    remove.dataset.p = 'delete-provider';
+    remove.addEventListener('click', () => deleteProviderItem(item));
+    head.append(remove);
+  }
+  const fields = [head, note, providerField('指令', command), providerField('參數', argsBox), providerField('環境變數', envBox)];
   if (provider.kind === 'claude-code') fields.push(providerField('帳號資料夾', accountFolderBox(item, provider)));
   item.append(...fields, actions);
   return item;
@@ -168,7 +182,7 @@ function accountFolderBox(item, provider) {
   stateRow.append(state, recheck);
 
   const box = makeEl('div', 'provider-account');
-  box.append(folder, makeEl('p', 'setup-hint', '用這個資料夾登入 Claude Code 的指令（在終端機貼上）：'), line, stateRow);
+  box.append(folder, makeEl('p', 'setup-hint', '用這個資料夾登入 Claude Code：在終端機貼上這行，進入後輸入 /login。'), line, stateRow);
   return box;
 }
 
@@ -190,6 +204,11 @@ function renderClaudeAccounts() {
     if (providerState.accounts === null) {
       state.dataset.state = '';
       state.textContent = '檢查中…';
+      continue;
+    }
+    if (item.dataset.unsaved) {
+      state.dataset.state = '';
+      state.textContent = '還沒儲存，存檔後才會檢查登入狀態。';
       continue;
     }
     const shown = claudeAccountText(providerState.accounts[item.dataset.providerId] || null);
@@ -214,11 +233,11 @@ async function loadClaudeAccounts() {
   renderClaudeAccounts();
 }
 
-// 存檔會改掉帳號資料夾的 Provider；沒改就是空陣列。
+// 存檔會改掉帳號資料夾的已存 Provider；沒改就是空陣列，新增還沒存的不算。
 function changedAccountFolders() {
   return providerItems().filter(item => {
     const input = item.querySelector('[data-p=config-dir]');
-    return input && input.value.trim() !== item.stored.configDir;
+    return input && !item.dataset.unsaved && input.value.trim() !== item.stored.configDir;
   });
 }
 
@@ -235,6 +254,92 @@ async function confirmAccountFolderChange() {
     onConfirm: () => resolve(true),
     onCancel: () => resolve(false),
   }));
+}
+const PROVIDER_NAME_MAX = 40;
+
+// 新 Provider 的名稱有問題時回說明，沒問題回空字串；比對不分大小寫。
+function providerNameProblem(name) {
+  const trimmed = name.trim();
+  const length = [...trimmed].length;
+  if (length < 1 || length > PROVIDER_NAME_MAX) return 'Provider 名稱要 1 到 ' + PROVIDER_NAME_MAX + ' 個字。';
+  if (providerList().some(provider => provider.name.trim().toLowerCase() === trimmed.toLowerCase())) return '已經有叫「' + trimmed + '」的 Provider（名稱不分大小寫）。';
+  return '';
+}
+
+function closeProviderAddRow() {
+  el('provider-add-row').hidden = true;
+  el('provider-add-name').value = '';
+  setMessage('provider-add-error', '');
+}
+
+function openProviderAddRow() {
+  el('provider-add-row').hidden = false;
+  setMessage('provider-add-error', '');
+  el('provider-add-name').focus();
+}
+
+// 新增一個 claude-code Provider：id 是現有最大的 id 加 1，存檔走一般的儲存並套用。
+function addClaudeProvider() {
+  const name = el('provider-add-name').value.trim();
+  const problem = providerNameProblem(name);
+  if (problem) {
+    setMessage('provider-add-error', problem);
+    el('provider-add-name').focus();
+    return;
+  }
+  const id = Math.max(0, ...providerList().map(provider => provider.id)) + 1;
+  const item = providerItem({ id, kind: 'claude-code', name, command: '', args: null, env: {}, config_dir: '' });
+  item.dataset.unsaved = '1';
+  el('provider-launch').append(item);
+  closeProviderAddRow();
+  refreshAgentProviderOptions();
+  renderClaudeAccounts();
+  renderProviderPanel();
+  updateSettingsState();
+  item.querySelector('[data-p=config-dir]').focus();
+}
+
+// 用 id 這個 Provider 的工作室編號（W-n）；讀不到清單時回 null。
+async function studioRefsOfProvider(id) {
+  try {
+    const res = await fetch('/api/studios');
+    const json = await res.json();
+    if (!res.ok) return null;
+    return (json.studios || []).filter(studio => String(studio.provider_id) === id).map(studio => formatEntityRef('studio', studio.id));
+  } catch (_) {
+    return null;
+  }
+}
+
+// 刪除一個 Provider；有 Agent 或工作室在用時不刪，在該 Provider 上列出 Agent 名稱與工作室編號。
+async function deleteProviderItem(item) {
+  const id = item.dataset.providerId;
+  const agents = agentRows()
+    .filter(row => row.querySelector('[data-f=provider]').value === id)
+    .map(row => '「' + (row.querySelector('[data-f=name]').value.trim() || '未命名') + '」');
+  const studios = await studioRefsOfProvider(id);
+  const note = item.querySelector('[data-p=delete-note]');
+  const users = [];
+  if (agents.length > 0) users.push('Agent ' + agents.join('、'));
+  if (studios?.length > 0) users.push('工作室 ' + studios.join('、'));
+  const problem = studios === null ? '讀不到工作室清單，無法確認有沒有工作室在用 ' + item.dataset.name + '，請再按一次。'
+    : users.length > 0 ? '不能刪除 ' + item.dataset.name + '：' + users.join('，') + ' 還在用它。先把它們改用別的 Provider。' : '';
+  note.hidden = problem === '';
+  note.textContent = problem;
+  if (problem !== '') return;
+  openConfirmDialog({
+    title: '刪除 Provider「' + item.dataset.name + '」？',
+    body: '按「儲存並套用」後才會真的刪除。',
+    confirmLabel: '刪除',
+    cancelLabel: '先不要',
+    danger: true,
+    onConfirm: () => {
+      item.remove();
+      refreshAgentProviderOptions();
+      renderProviderPanel();
+      updateSettingsState();
+    },
+  });
 }
 function renderProviderLaunch(providers) {
   el('provider-launch').replaceChildren(...providers.map(providerItem));
@@ -295,6 +400,7 @@ function markProvidersSaved(submitted) {
   for (const item of providerItems()) {
     const saved = submitted.providers.find(provider => provider.id === Number(item.dataset.providerId));
     if (!saved) continue;
+    delete item.dataset.unsaved;
     item.stored = { command: saved.command, args: saved.args, configDir: saved.config_dir };
     for (const entry of providerEnvEntries(item)) entry.row.querySelector('[data-e=value]').value = PROVIDER_SECRET_MASK;
   }
@@ -317,10 +423,15 @@ function renderProviderPanel() {
   el('provider-recheck').disabled = check?.state === 'running';
 
   let ofKind = 0;
+  const defaultId = defaultProviderId(profile);
   for (const item of providerItems()) {
     item.hidden = item.dataset.kind !== profile;
     if (!item.hidden) ofKind++;
+    const remove = item.querySelector('[data-p=delete-provider]');
+    if (remove) remove.hidden = Number(item.dataset.providerId) === defaultId;
   }
+  el('provider-add').hidden = profile !== 'claude-code';
+  if (profile !== 'claude-code') closeProviderAddRow();
   const fallback = providerById(defaultProviderId(profile));
   el('provider-default-note').hidden = ofKind < 2;
   setText('provider-default-note', ofKind < 2 ? '' : '安裝狀態與握手以「' + fallback.name + '」為準，用的是已儲存的啟動設定。');
@@ -415,3 +526,13 @@ function createAgentFromProvider(providerId) {
 }
 
 el('provider-recheck').addEventListener('click', recheckProvider);
+decorateButton(el('provider-add'), { icon: 'plus', label: '新增 Provider', withText: true });
+decorateButton(el('provider-add-confirm'), { icon: 'check', label: '新增', withText: true });
+decorateButton(el('provider-add-cancel'), { icon: 'x', label: '取消', tone: 'danger', withText: true });
+el('provider-add').addEventListener('click', openProviderAddRow);
+el('provider-add-confirm').addEventListener('click', addClaudeProvider);
+el('provider-add-cancel').addEventListener('click', closeProviderAddRow);
+el('provider-add-name').addEventListener('keydown', event => {
+  if (event.key === 'Enter') { event.preventDefault(); addClaudeProvider(); }
+  if (event.key === 'Escape') { event.preventDefault(); closeProviderAddRow(); }
+});

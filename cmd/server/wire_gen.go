@@ -247,7 +247,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	homeMessageRepository := repository.NewHomeMessageRepository(db)
 	studioDependencies := provideStudioDependencies(publishingRepository, resolver, runRegistry, files, modelCatalogRepository, addAuditLog, homeMessageRepository, v)
 	studioService := studio.NewService(studioDependencies)
-	saveConfig := provideSaveConfig(settingsRepository, state, turnLog, conversationService, studioService)
+	saveConfig := provideSaveConfig(settingsRepository, state, turnLog, conversationService, studioService, publishingRepository)
 	applyConfig := command10.NewApplyConfig(applyGate)
 	startSetup := command10.NewStartSetup(saveConfig, applyGate)
 	controller := settings.NewController(getConfig, saveConfig, applyConfig, startSetup)

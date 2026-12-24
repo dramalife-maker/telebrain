@@ -14,6 +14,7 @@ import (
 	"telebrain/database/repository"
 	"telebrain/domain/chat"
 	settingsdomain "telebrain/domain/settings"
+	studiodomain "telebrain/domain/studio"
 	"telebrain/environment"
 	"telebrain/services/conversation"
 	"telebrain/services/mcp"
@@ -47,8 +48,8 @@ func provideCoworkerSetup(questions *repository.CoworkerQuestionRepository, runs
 
 // provideSaveConfig saves settings; a first start also forgets the brain turns recorded before it, and a save that
 // changes the account folder of providers ends the conversations and studio PMs that run on them in the background.
-func provideSaveConfig(repository settingsdomain.Repository, runtime settingscommand.Runtime, turns *onboardingservice.TurnLog, conversations *conversation.Service, studios *studioservice.Service) *settingscommand.SaveConfig {
-	return settingscommand.NewSaveConfig(repository, runtime).OnFirstSave(turns.Reset).OnAccountFolderChanged(func(ctx context.Context, providerIDs map[int64]bool) {
+func provideSaveConfig(repository settingsdomain.Repository, runtime settingscommand.Runtime, turns *onboardingservice.TurnLog, conversations *conversation.Service, studios *studioservice.Service, studioRepository studiodomain.Repository) *settingscommand.SaveConfig {
+	return settingscommand.NewSaveConfig(repository, runtime).OnFirstSave(turns.Reset).RefuseRemovingProvidersOfStudios(studiosOfProviders(studioRepository)).OnAccountFolderChanged(func(ctx context.Context, providerIDs map[int64]bool) {
 		ctx = context.WithoutCancel(ctx)
 		go func() {
 			conversations.EndProviderSessions(ctx, providerIDs)
@@ -57,4 +58,21 @@ func provideSaveConfig(repository settingsdomain.Repository, runtime settingscom
 			}
 		}()
 	})
+}
+
+// studiosOfProviders lists the ids of the studios by the AI Provider they run on; a studio without one is left out.
+func studiosOfProviders(repository studiodomain.Repository) func(ctx context.Context) (map[int64][]int64, error) {
+	return func(ctx context.Context) (map[int64][]int64, error) {
+		studios, err := repository.Studios(ctx)
+		if err != nil {
+			return nil, err
+		}
+		byProvider := map[int64][]int64{}
+		for _, config := range studios {
+			if config.ProviderID != nil {
+				byProvider[*config.ProviderID] = append(byProvider[*config.ProviderID], config.ID)
+			}
+		}
+		return byProvider, nil
+	}
 }

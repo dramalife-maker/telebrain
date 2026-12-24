@@ -7,8 +7,11 @@ import (
 	"encoding/hex"
 	"fmt"
 	"reflect"
+	"slices"
+	"strings"
 
 	"telebrain/application/settings/dto"
+	"telebrain/domain/entityref"
 	settingsdomain "telebrain/domain/settings"
 )
 
@@ -32,6 +35,8 @@ type SaveConfig struct {
 	onFirstSave func()
 	// onFolderChanged, when set, runs after a save that changed the account folder of providers, with their ids.
 	onFolderChanged func(ctx context.Context, providerIDs map[int64]bool)
+	// studiosOf, when set, lists the ids of the studios that run on each AI Provider; a provider they use cannot be removed.
+	studiosOf func(ctx context.Context) (map[int64][]int64, error)
 }
 
 // NewSaveConfig creates the command.
@@ -48,6 +53,13 @@ func (command *SaveConfig) OnFirstSave(hook func()) *SaveConfig {
 // OnAccountFolderChanged sets what runs after a save changed the account folder of providers and returns the command.
 func (command *SaveConfig) OnAccountFolderChanged(hook func(ctx context.Context, providerIDs map[int64]bool)) *SaveConfig {
 	command.onFolderChanged = hook
+	return command
+}
+
+// RefuseRemovingProvidersOfStudios sets how a save finds the studios of each AI Provider (provider id to studio ids) and
+// returns the command; a save that removes a provider a studio runs on is refused, naming the studios.
+func (command *SaveConfig) RefuseRemovingProvidersOfStudios(studiosOf func(ctx context.Context) (map[int64][]int64, error)) *SaveConfig {
+	command.studiosOf = studiosOf
 	return command
 }
 
@@ -168,7 +180,46 @@ func (command *SaveConfig) prepare(ctx context.Context, input dto.SaveConfigInpu
 	}); len(fieldErrors) > 0 {
 		return pendingSave{}, &dto.ValidationError{Fields: fieldErrors}
 	}
+	if err := command.checkRemovedProviders(ctx, stored, config); err != nil {
+		return pendingSave{}, err
+	}
 	return pendingSave{config: config, isFirst: stored.State != settingsdomain.LoadStateLoaded, stored: stored.Config}, nil
+}
+
+// checkRemovedProviders refuses a save that removes a provider a studio runs on, naming the studios by their W- number.
+func (command *SaveConfig) checkRemovedProviders(ctx context.Context, stored settingsdomain.LoadResult, config settingsdomain.Config) error {
+	if command.studiosOf == nil || stored.State != settingsdomain.LoadStateLoaded {
+		return nil
+	}
+	var removed []settingsdomain.ProviderConfig
+	for _, provider := range stored.Config.Providers {
+		if _, kept := config.Provider(provider.ID); !kept {
+			removed = append(removed, provider)
+		}
+	}
+	if len(removed) == 0 {
+		return nil
+	}
+	studios, err := command.studiosOf(ctx)
+	if err != nil {
+		return fmt.Errorf("list the studios of the providers: %w", err)
+	}
+	var fields []settingsdomain.FieldError
+	for _, provider := range removed {
+		ids := slices.Sorted(slices.Values(studios[provider.ID]))
+		if len(ids) == 0 {
+			continue
+		}
+		refs := make([]string, 0, len(ids))
+		for _, id := range ids {
+			refs = append(refs, entityref.Format(entityref.Studio, id))
+		}
+		fields = append(fields, settingsdomain.FieldError{Field: "providers", Message: fmt.Sprintf("不能刪除 AI Provider「%s」：工作室 %s 還在用它", provider.Name, strings.Join(refs, "、"))})
+	}
+	if len(fields) > 0 {
+		return &dto.ValidationError{Fields: fields}
+	}
+	return nil
 }
 
 // commit stores a prepared configuration and marks it pending apply, unless it changed only what takes effect at once.

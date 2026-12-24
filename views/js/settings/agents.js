@@ -33,6 +33,18 @@ function agentRows() {
   return [...el('agent-rows').querySelectorAll('.agent-item-row')];
 }
 
+// Provider 新增或刪除後，每一列的 Provider 下拉照現有的 Provider 重建，選中的值不變；已被刪掉的顯示為不存在。
+function refreshAgentProviderOptions() {
+  for (const row of agentRows()) {
+    const select = row.querySelector('[data-f=provider]');
+    const current = select.value;
+    select.replaceChildren(...providerList().map(provider => new Option(provider.name, String(provider.id))));
+    if (!providerById(current)) select.append(new Option('（不存在的 Provider）', current));
+    select.value = current;
+    if (row.syncSummary) row.syncSummary();
+  }
+}
+
 function openAgentField(field) {
   if (!field) return;
   field.querySelector('.agent-value').hidden = true;

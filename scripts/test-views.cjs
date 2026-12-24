@@ -3624,6 +3624,152 @@ const { check, start, finish } = createRunner(__filename);
       await context.close();
     });
 
+    // spectra-scenario: setup-wizard / Owner adds and removes Claude Providers
+    await check('Claude tab adds a provider with its own folder and login line, and saves it', async () => {
+      const stored = { ...config, chat: { ...config.chat, allowed: { 123: { user_ids: [123] } } }, agents: namedAgents('claude-code') };
+      const { context, page, calls, errors } = await fixture(browser, { config: stored });
+      await page.locator('[data-tool="settings"]').click();
+      await page.locator('#view-settings [data-section="models"]').click();
+      const add = page.locator('#provider-add');
+      assert.deepEqual(await add.evaluate(node => [node.innerText.trim(), node.querySelector('use')?.getAttribute('href')]), ['新增 Provider', '#i-plus']);
+      for (const other of ['cursor', 'agy', 'codex']) {
+        await page.locator(`[data-model-profile-tab="${other}"]`).click();
+        assert.equal(await add.isVisible(), false, `${other} cannot add a Claude provider`);
+      }
+      await page.locator('[data-model-profile-tab="claude-code"]').click();
+      assert.equal(await page.locator('#provider-launch [data-p=delete-provider]:visible').count(), 0, 'the default provider has no delete button');
+
+      await add.click();
+      const nameInput = page.locator('#provider-add-name');
+      assert.equal(await nameInput.evaluate(e => e === document.activeElement), true);
+      // 名稱：空白、重複（不分大小寫）、超過 40 字都被擋
+      const error = page.locator('#provider-add-error');
+      await page.locator('#provider-add-confirm').click();
+      assert.match(await error.innerText(), /1 到 40 個字/);
+      await nameInput.fill('claude CODE');
+      await page.locator('#provider-add-confirm').click();
+      assert.match(await error.innerText(), /已經有叫「claude CODE」的 Provider/);
+      await nameInput.fill('長'.repeat(41));
+      await nameInput.press('Enter');
+      assert.match(await error.innerText(), /1 到 40 個字/);
+      assert.equal(await page.locator('#provider-launch .provider-item').count(), 4, 'a refused name adds nothing');
+      assert.equal(await page.locator('#settings-save-bar').isVisible(), false);
+
+      await nameInput.fill('Claude（工作）');
+      await nameInput.press('Enter');
+      const items = page.locator('#provider-launch .provider-item:not([hidden])');
+      assert.deepEqual(await items.locator('.provider-item-title').allInnerTexts(), ['Claude Code', 'Claude（工作）']);
+      const added = items.nth(1);
+      assert.equal(await page.locator('#provider-add-row').isHidden(), true);
+      assert.equal(await added.locator('[data-p=config-dir]').evaluate(e => e === document.activeElement), true, 'the folder field is focused');
+      assert.equal(await added.locator('[data-p=login-command]').innerText(), 'claude');
+      assert.equal(await added.locator('[data-p=account-state]').innerText(), '還沒儲存，存檔後才會檢查登入狀態。');
+      assert.equal(await added.locator('[data-p=delete-provider]').isVisible(), true);
+      assert.equal(await page.locator('#settings-save-bar').isVisible(), true);
+      await added.locator('[data-p=config-dir]').fill('D:\\claude-work');
+      assert.equal(await added.locator('[data-p=login-command]').innerText(), '$env:CLAUDE_CONFIG_DIR="D:\\claude-work"; claude');
+      // 新的 Provider 出現在 Agent 的下拉，既有 Agent 的選擇不變
+      await page.locator('#view-settings [data-section="agents"]').click();
+      const select = page.locator('#agent-rows .agent-item-row').first().locator('[data-f=provider]');
+      assert.deepEqual(await select.locator('option').evaluateAll(nodes => nodes.map(o => [o.value, o.textContent])),
+        [['1', 'Claude Code'], ['2', 'Cursor'], ['3', 'Antigravity'], ['5', 'Codex'], ['6', 'Claude（工作）']]);
+      assert.equal(await select.inputValue(), '1');
+      await page.locator('#view-settings [data-section="models"]').click();
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        await settleLayout(page);
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `added provider overflows at ${width}`);
+        await page.screenshot({ path: path.join(output, `provider-add-${width}.png`), fullPage: true });
+      }
+      await page.setViewportSize({ width: 1280, height: 800 });
+
+      await saveAndApply(page);
+      const saved = calls.filter(c => c.path === '/settings/api/config').at(-1).body.providers;
+      assert.deepEqual(saved.at(-1), { id: 6, kind: 'claude-code', name: 'Claude（工作）', command: '', args: null, env: {}, config_dir: 'D:\\claude-work' });
+      assert.equal(saved.length, 5);
+      await page.locator('#view-settings [data-section="models"]').click();
+      assert.equal(await items.nth(1).locator('[data-p=account-state]').innerText() !== '還沒儲存，存檔後才會檢查登入狀態。', true, 'the saved provider is checked');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: setup-wizard / Owner adds and removes Claude Providers
+    await check('Claude tab deletes an unused provider after asking, and keeps the default one', async () => {
+      const providers = [...defaultProviders(), { id: 6, kind: 'claude-code', name: 'Claude（工作）', command: '', args: null, env: {}, config_dir: 'D:\\claude-work' }];
+      const stored = { ...config, chat: { ...config.chat, allowed: { 123: { user_ids: [123] } } }, providers, agents: namedAgents('claude-code') };
+      const { context, page, calls, errors } = await fixture(browser, { config: stored });
+      await page.locator('[data-tool="settings"]').click();
+      await page.locator('#view-settings [data-section="models"]').click();
+      const items = page.locator('#provider-launch .provider-item:not([hidden])');
+      assert.equal(await items.count(), 2);
+      assert.equal(await items.nth(0).locator('[data-p=delete-provider]').isVisible(), false, 'the default provider has no delete button');
+      const remove = items.nth(1).locator('[data-p=delete-provider]');
+      assert.deepEqual(await remove.evaluate(node => [node.getAttribute('aria-label'), node.querySelector('use')?.getAttribute('href')]), ['刪除 Provider', '#i-trash']);
+
+      await remove.click();
+      const dialog = page.locator('#settings-apply-overlay');
+      await dialog.waitFor();
+      assert.equal(await page.locator('#settings-apply-title').innerText(), '刪除 Provider「Claude（工作）」？');
+      await page.locator('#cancel-settings-apply').click();
+      await dialog.waitFor({ state: 'hidden' });
+      assert.equal(await items.count(), 2, 'cancelling keeps the provider');
+      assert.equal(await page.locator('#settings-save-bar').isVisible(), false);
+
+      await remove.click();
+      await page.locator('#confirm-settings-apply').click();
+      await dialog.waitFor({ state: 'hidden' });
+      assert.equal(await items.count(), 1);
+      assert.equal(await page.locator('#settings-save-bar').isVisible(), true);
+      await saveAndApply(page);
+      const saved = calls.filter(c => c.path === '/settings/api/config').at(-1).body.providers;
+      assert.deepEqual(saved.map(provider => provider.id), [1, 2, 3, 5]);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: setup-wizard / Owner adds and removes Claude Providers
+    await check('Claude tab refuses to delete a provider an agent or a studio uses and names them', async () => {
+      const providers = [...defaultProviders(), { id: 6, kind: 'claude-code', name: 'Claude（工作）', command: '', args: null, env: {}, config_dir: '' }, { id: 7, kind: 'claude-code', name: 'Claude（個人）', command: '', args: null, env: {}, config_dir: '' }];
+      const agents = {
+        ...namedAgents('claude-code'),
+        writer: { provider_id: 6, model: null, effort: null, enabled: true, good_at: '' },
+        reviewer: { provider_id: 6, model: null, effort: null, enabled: true, good_at: '' },
+      };
+      const stored = { ...config, chat: { ...config.chat, allowed: { 123: { user_ids: [123] } } }, providers, agents };
+      const { context, page, calls, errors } = await fixture(browser, { config: stored });
+      await context.route('**/api/studios', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ studios: [{ id: 2, name: '客服', provider_id: 6 }, { id: 5, name: '企劃', provider_id: 7 }, { id: 9, name: '其他', provider_id: 1 }] }) }));
+      await page.locator('[data-tool="settings"]').click();
+      await page.locator('#view-settings [data-section="models"]').click();
+      const item = page.locator('#provider-launch .provider-item:not([hidden])').nth(1);
+      await item.locator('[data-p=delete-provider]').click();
+      const note = item.locator('[data-p=delete-note]');
+      await note.waitFor();
+      const text = await note.innerText();
+      assert.match(text, /不能刪除 Claude（工作）/);
+      assert.match(text, /「writer」/);
+      assert.match(text, /「reviewer」/);
+      assert.match(text, /工作室 W-2 還在用它/);
+      assert.doesNotMatch(text, /W-5|W-9/, 'only the studios of this provider are named');
+      assert.equal(await page.locator('#settings-apply-overlay').isHidden(), true, 'no confirmation is asked');
+      assert.equal(await page.locator('#provider-launch .provider-item:not([hidden])').count(), 3);
+      // 只有工作室在用（沒有 Agent）也不能刪
+      const studioOnly = page.locator('#provider-launch .provider-item:not([hidden])').nth(2);
+      await studioOnly.locator('[data-p=delete-provider]').click();
+      await studioOnly.locator('[data-p=delete-note]').waitFor();
+      assert.equal(await studioOnly.locator('[data-p=delete-note]').innerText(), '不能刪除 Claude（個人）：工作室 W-5 還在用它。先把它們改用別的 Provider。');
+      assert.equal(await page.locator('#settings-apply-overlay').isHidden(), true);
+      assert.equal(await page.locator('#settings-save-bar').isVisible(), false);
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        await settleLayout(page);
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `delete refusal overflows at ${width}`);
+        await page.screenshot({ path: path.join(output, `provider-delete-refused-${width}.png`), fullPage: true });
+      }
+      assert.deepEqual(calls.filter(c => c.path === '/settings/api/config'), []);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
     await check('AI Provider launch settings keep default, empty and custom args apart', async () => {
       const providers = defaultProviders();
       providers[1].args = [];

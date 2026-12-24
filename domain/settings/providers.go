@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // EnvVars are the environment variables of a provider by name; every value is a secret.
@@ -25,6 +26,9 @@ type ProviderConfig struct {
 	// default Claude login of the machine. It may start with ~ for the home folder.
 	ConfigDir string `json:"config_dir"`
 }
+
+// MaxProviderNameRunes is the longest name of a provider, in characters.
+const MaxProviderNameRunes = 40
 
 // ConfigDirVariable is the environment variable that names the account folder of Claude Code.
 const ConfigDirVariable = "CLAUDE_CONFIG_DIR"
@@ -187,6 +191,7 @@ func (config Config) checkProviders() []FieldError {
 	ids, names, folders := map[int64]bool{}, map[string]bool{}, map[string]string{}
 	for _, provider := range config.Providers {
 		name := strings.TrimSpace(provider.Name)
+		nameKey := strings.ToLower(name)
 		message := ""
 		switch {
 		case provider.ID <= 0:
@@ -195,8 +200,10 @@ func (config Config) checkProviders() []FieldError {
 			message = fmt.Sprintf("AI Provider 的 id %d 重複", provider.ID)
 		case name == "":
 			message = fmt.Sprintf("AI Provider（id %d）的名稱不得空白", provider.ID)
-		case names[name]:
-			message = fmt.Sprintf("AI Provider 的名稱 %q 重複", name)
+		case utf8.RuneCountInString(name) > MaxProviderNameRunes:
+			message = fmt.Sprintf("AI Provider（id %d）的名稱不得超過 %d 個字", provider.ID, MaxProviderNameRunes)
+		case names[nameKey]:
+			message = fmt.Sprintf("AI Provider 的名稱 %q 重複（不分大小寫）", name)
 		case !slices.ContainsFunc(DefaultProviders(), func(known ProviderConfig) bool { return known.Kind == provider.Kind }):
 			message = fmt.Sprintf("AI Provider %q 的 kind %q 不支援", name, provider.Kind)
 		default:
@@ -205,7 +212,7 @@ func (config Config) checkProviders() []FieldError {
 				message = provider.configDirProblem(name, folders)
 			}
 		}
-		ids[provider.ID], names[name] = true, true
+		ids[provider.ID], names[nameKey] = true, true
 		if message != "" {
 			errors = append(errors, FieldError{Field: "providers", Message: message})
 		}

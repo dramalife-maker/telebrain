@@ -862,7 +862,14 @@
               <div class="provider-row">
                 <span id="provider-installed" class="setup-brain-state"></span>
                 <button type="button" id="provider-recheck" class="btn-icon boxed" aria-label="重新檢查" data-tip="重新檢查"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-refresh"/></svg></button>
+                <button type="button" id="provider-add" class="secondary small" hidden>新增 Provider</button>
               </div>
+              <div id="provider-add-row" class="provider-row" hidden>
+                <input id="provider-add-name" type="text" autocomplete="off" spellcheck="false" aria-label="新 Provider 的名稱" placeholder="名稱，例如 Claude（工作）">
+                <button type="button" id="provider-add-confirm">新增</button>
+                <button type="button" id="provider-add-cancel" class="tone-danger">取消</button>
+              </div>
+              <p id="provider-add-error" class="setup-hint" data-state="bad" role="alert" hidden></p>
               <p id="provider-check" class="setup-brain-status" role="status" aria-live="polite" hidden></p>
               <p id="provider-default-note" class="setup-hint" hidden></p>
               <div id="provider-launch" class="provider-launch"></div>

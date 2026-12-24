@@ -3462,7 +3462,13 @@
     .row .provider-env-row { flex-wrap: wrap; }
     .row .provider-env-row input { flex: 1 1 100%; width: 100%; }
   }
-  #provider-installed[hidden], #provider-check[hidden], #provider-missing-note[hidden] { display: none; }
+  #provider-installed[hidden], #provider-check[hidden], #provider-missing-note[hidden], #provider-add[hidden], #provider-add-row[hidden], #provider-add-error[hidden] { display: none; }
+  #provider-add-row input { flex: 1 1 220px; min-width: 0; }
+  .provider-item-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .provider-item-head [hidden] { display: none; }
+  .provider-item-head .provider-item-title { margin: 0; }
+  .provider-delete-note { margin: 0 0 4px; }
+  .provider-delete-note[hidden] { display: none; }
   .setup-brain-part { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
   details.setup-brain-part { display: block; }
   .setup-brain-part summary { cursor: pointer; font-size: var(--font-body); font-weight: 600; min-height: 32px; display: list-item; align-content: center; }

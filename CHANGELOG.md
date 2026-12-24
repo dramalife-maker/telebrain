@@ -7,7 +7,7 @@
 
 ### Added
 
-- Claude Code 的 AI Provider 可以指定「帳號資料夾」，一個 Provider 對一個 Claude 帳號（例如工作與個人各一個）；空白就沿用這台電腦原本的登入。設定頁會顯示可複製的登入指令，以及目前登入的 email 與方案。資料夾還沒登入時這個 Provider 不會啟動，也不會改用預設帳號。改了資料夾，用這個 Provider 的對話會重新開始（主場先做摘要），工作室 PM 下次從筆記重開；進行中的 worker 與排程不受影響。帳號資料夾只能在「帳號資料夾」欄位設定，不能再寫在 Provider 的環境變數裡。
+- Claude Code 的 AI Provider 可以指定「帳號資料夾」，一個 Provider 對一個 Claude 帳號（例如工作與個人各一個）；空白就沿用這台電腦原本的登入。設定頁會顯示可複製的登入指令，以及目前登入的 email 與方案。資料夾還沒登入時這個 Provider 不會啟動，也不會改用預設帳號。改了資料夾，用這個 Provider 的對話會重新開始（主場先做摘要），工作室 PM 下次從筆記重開；進行中的 worker 與排程不受影響。帳號資料夾只能在「帳號資料夾」欄位設定，不能再寫在 Provider 的環境變數裡。Claude Code 分頁可以新增 Provider（輸入名稱，例如「Claude（工作）」，各自有帳號資料夾）與刪除 Provider；預設那個不能刪，有 Agent 或工作室在用的也不能刪（會列出 Agent 名稱與工作室編號）。
 
 ### Changed
 
