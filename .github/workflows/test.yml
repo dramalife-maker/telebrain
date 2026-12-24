@@ -1,6 +1,8 @@
 # 每次推上 main、每個 PR 都在 Linux 與 Windows 上跑單元測試和 linter（同 make test 與 make linter）。
 # 單元測試以隨機順序跑；另有 race job 只在推上 main 後於 Linux 開 race 偵測（同 make test-race），PR 不跑；發版前要確認 main 最近一次 race 成功。SQLite 在 race 下慢約二十倍，所以逾時放寬。errcheck 與 nilerr 只檢查這次新增的程式（同 make linter-new）。
-# 契約測試與 Playwright 需要建好的執行檔與瀏覽器，不在這裡跑。
+# ui job 以 Playwright 的 Chromium 跑控制台與 Mini App 的瀏覽器測試（同 npm run test-views、test-mini），截圖一律上傳成 artifact；
+# 推上 main 每次都跑，PR 只在改到 views/、UI 測試腳本、package.json／package-lock.json 或本檔時跑。
+# 契約測試需要建好的執行檔，不在這裡跑。
 # action 固定到 commit SHA，後面註明版本；升級時 SHA 與註解一起改，標籤被移動也不會跑到別的程式碼。
 name: test
 
@@ -96,3 +98,62 @@ jobs:
           version: v2.14
           working-directory: pkg
           args: --timeout 5m --enable-only errcheck,nilerr ${{ env.NEW_FROM }}
+
+  ui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # PR 比對與目標分支的共同祖先；其他事件一律跑。
+      - name: 是否改到前端或 UI 測試
+        id: changed
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            echo run=true >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files=$(git diff --name-only "origin/$BASE_REF...HEAD")
+          if grep -qE '^(views/|scripts/(test-views|test-mini|ui-check)\.cjs$|package(-lock)?\.json$|\.github/workflows/test\.yml$)' <<< "$files"; then
+            echo run=true >> "$GITHUB_OUTPUT"
+          else
+            echo run=false >> "$GITHUB_OUTPUT"
+            echo "沒有改到前端或 UI 測試，略過。"
+          fi
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.changed.outputs.run == 'true'
+        with:
+          node-version: 22
+          cache: npm
+      - name: npm ci
+        if: steps.changed.outputs.run == 'true'
+        run: npm ci
+      # 測試以 headless 啟動，只需要 headless shell。
+      - name: 安裝 Chromium
+        if: steps.changed.outputs.run == 'true'
+        run: npx playwright install --with-deps --only-shell chromium
+      - name: test-views
+        if: steps.changed.outputs.run == 'true'
+        env:
+          UI_REVIEW_DIR: ${{ runner.temp }}/ui-review
+        run: npm run test-views
+      # test-views 失敗也照跑。
+      - name: test-mini
+        if: (success() || failure()) && steps.changed.outputs.run == 'true'
+        env:
+          UI_REVIEW_DIR: ${{ runner.temp }}/ui-review
+        run: npm run test-mini
+      - name: 上傳截圖
+        if: always() && steps.changed.outputs.run == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-screenshots
+          path: ${{ runner.temp }}/ui-review
+          if-no-files-found: warn
+          retention-days: 14
