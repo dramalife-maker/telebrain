@@ -122,7 +122,7 @@ func Test_CompleteTask_OwnerAsksForMore(t *testing.T) {
 	sessions := stage.backend.resumedIDs()
 	workers := stage.withRole(roleWorker)
 	prompt := workers[len(workers)-1].promptTexts()[0]
-	if !slices.Equal(sessions, []string{first.ID()}) || !strings.HasPrefix(prompt, reopenedMark) || !strings.Contains(prompt, "擁有者直接跟你說：\n再補上預設值") || !strings.Contains(prompt, "工作室資料夾：") {
+	if !slices.Equal(sessions, []string{first.ID()}) || !strings.HasPrefix(prompt, reopenedMark) || !strings.Contains(prompt, "[擁有者直接跟你說]\n再補上預設值") || !strings.Contains(prompt, "工作室資料夾：") {
 		t.Fatalf("resumed %v, first %s, prompt %q", sessions, first.ID(), prompt)
 	}
 	if !strings.Contains(stage.reports.all()[1], "回報已收到") || stage.pmPromptsWith(reopenNotice) != 1 {
@@ -161,7 +161,7 @@ func Test_CompleteTask_OwnerAsksForMore_NewSession(t *testing.T) {
 	workers := stage.withRole(roleWorker)
 	latest := workers[len(workers)-1]
 	prompt := latest.promptTexts()[0]
-	for _, want := range []string{reopenedFresh, "done：讀清單", "最後一筆紀錄：整理完了", "擁有者直接跟你說：\n再補上預設值"} {
+	for _, want := range []string{reopenedFresh, "done：讀清單", "最後一筆紀錄：整理完了", "[擁有者直接跟你說]\n再補上預設值"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("the prompt lacks %q:\n%s", want, prompt)
 		}
