@@ -81,6 +81,7 @@ import (
 	followupdomain "telebrain/domain/followup"
 	heartbeatdomain "telebrain/domain/heartbeat"
 	homemessagedomain "telebrain/domain/homemessage"
+	hometopicdomain "telebrain/domain/hometopic"
 	inboxdomain "telebrain/domain/inbox"
 	"telebrain/domain/mcpclient"
 	memorydomain "telebrain/domain/memory"
@@ -355,6 +356,8 @@ var (
 		provideTurnLog,
 		wire.Bind(new(onboardingquery.TurnSource), new(*onboardingservice.TurnLog)),
 		provideTopicRecord,
+		repository.NewHomeTopicRepository,
+		wire.Bind(new(hometopicdomain.Repository), new(*repository.HomeTopicRepository)),
 		query.NewListHomeTopics,
 		hometopicsctrl.NewController,
 		provideAgentHomes,

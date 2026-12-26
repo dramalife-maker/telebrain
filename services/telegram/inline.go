@@ -33,11 +33,11 @@ func (client *Client) SendInlineKeyboard(ctx context.Context, chatID int64, thre
 		ThreadID    *int64               `json:"message_thread_id,omitempty"`
 		ReplyMarkup InlineKeyboardMarkup `json:"reply_markup"`
 	}
-	var sent sentMessage
-	if err := client.call(ctx, "sendMessage", request{ChatID: chatID, Text: text, ThreadID: threadID, ReplyMarkup: keyboard}, &sent); err != nil {
-		return 0, err
-	}
-	return sent.MessageID, nil
+	return client.place(ctx, chatID, threadID, text, messageLimit, func(to Destination, content string) (int64, error) {
+		var sent sentMessage
+		err := client.call(ctx, "sendMessage", request{ChatID: chatID, Text: content, ThreadID: to.ThreadID, ReplyMarkup: keyboard}, &sent)
+		return sent.MessageID, err
+	})
 }
 
 // EditMessageText replaces the text and the keyboard of a message; an empty keyboard removes the buttons, and a text
@@ -52,7 +52,7 @@ func (client *Client) EditMessageText(ctx context.Context, chatID, messageID int
 	if keyboard.InlineKeyboard == nil {
 		keyboard.InlineKeyboard = [][]InlineKeyboardButton{}
 	}
-	err := client.call(ctx, "editMessageText", request{ChatID: chatID, MessageID: messageID, Text: text, ReplyMarkup: keyboard}, nil)
+	err := client.call(ctx, "editMessageText", request{ChatID: chatID, MessageID: messageID, Text: client.editedText(messageID, text), ReplyMarkup: keyboard}, nil)
 	if err != nil && strings.Contains(err.Error(), notModifiedText) {
 		return nil
 	}
@@ -62,20 +62,12 @@ func (client *Client) EditMessageText(ctx context.Context, chatID, messageID int
 // SendReply sends text as a reply to a message and returns the id of the new message; a nil threadID targets the
 // General topic.
 func (client *Client) SendReply(ctx context.Context, chatID int64, threadID *int64, replyTo int64, text string) (int64, error) {
-	type replyParameters struct {
-		MessageID int64 `json:"message_id"`
-	}
-	type request struct {
-		ChatID          int64           `json:"chat_id"`
-		Text            string          `json:"text"`
-		ThreadID        *int64          `json:"message_thread_id,omitempty"`
-		ReplyParameters replyParameters `json:"reply_parameters"`
-	}
-	var sent sentMessage
-	if err := client.call(ctx, "sendMessage", request{ChatID: chatID, Text: text, ThreadID: threadID, ReplyParameters: replyParameters{MessageID: replyTo}}, &sent); err != nil {
-		return 0, err
-	}
-	return sent.MessageID, nil
+	return client.place(ctx, chatID, threadID, text, messageLimit, func(to Destination, content string) (int64, error) {
+		var sent sentMessage
+		payload := sendMessageRequest{ChatID: chatID, Text: content, ThreadID: to.ThreadID, ReplyParameters: replyIn(to, &replyParameters{MessageID: replyTo})}
+		err := client.call(ctx, "sendMessage", payload, &sent)
+		return sent.MessageID, err
+	})
 }
 
 // AnswerCallbackQuery answers a button press with a toast, or a pop-up when showAlert is true.

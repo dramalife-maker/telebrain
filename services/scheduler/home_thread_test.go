@@ -6,6 +6,7 @@ import (
 
 	"telebrain/domain/agent"
 	"telebrain/domain/followup"
+	"telebrain/domain/hometopic"
 	"telebrain/domain/schedule"
 )
 
@@ -149,5 +150,35 @@ func Test_Followup_HomeGroupUsesTheHomeThread(t *testing.T) {
 	}
 	if _, left := f.replies.Pop("1001", nil); left {
 		t.Fatal("a reply stayed in the relay")
+	}
+}
+
+// Feature: 排程與追蹤的主場主題
+//
+//	Scenario: 排程的輸出標成「待辦與提醒」，追蹤的結果沒有標，留在「跟協調者聊天」；送往的 chat 與話題不變
+//	  Given 家用群組 1001 的 static 排程，和一筆到期、會完成的追蹤
+//	  When tick
+//	  Then 排程那則標 todos，追蹤結果標 coordinator
+//
+// spectra-scenario: schedule-management / Home schedule lands in the reminder topic
+// spectra-scenario: telegram-home-topics / Each kind lands in its topic
+func Test_Tick_MarksSchedulesAsRemindersAndFollowupsNot(t *testing.T) {
+	f := newFixture(t)
+	f.homeAt(nil)
+	f.put(schedule.Schedule{ID: 1, Title: "提醒", Prompt: "喝水", Cron: "2026-08-01 09:00", NextRun: at("2026-08-01 01:00")})
+	id := f.putFollowup(followup.Followup{})
+	f.backend.script = func(*fakeSession, string) (agent.Finished, error) {
+		f.complete(t, id, "部署完成")
+		return agent.Finished{StopReason: "end_turn"}, nil
+	}
+
+	f.scheduler().Tick(t.Context())
+
+	marked := map[hometopic.Kind]string{}
+	for _, message := range f.messenger.sent {
+		marked[message.topic] += message.text
+	}
+	if len(f.messenger.sent) != 2 || !strings.Contains(marked[hometopic.Todos], "喝水") || marked[hometopic.Coordinator] != "部署完成" {
+		t.Fatalf("sent %+v", f.messenger.sent)
 	}
 }

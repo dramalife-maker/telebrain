@@ -13,9 +13,12 @@ import (
 	brainquery "telebrain/application/brain/query"
 	"telebrain/application/settings/dto"
 	"telebrain/controllers/middleware"
+	"telebrain/domain/chat"
+	"telebrain/domain/hometopic"
 	settingsdomain "telebrain/domain/settings"
 	userclientdomain "telebrain/domain/userclient"
 	"telebrain/routers"
+	"telebrain/services/hometopics"
 	"telebrain/services/telegram"
 	todosyncservice "telebrain/services/todosync"
 
@@ -81,6 +84,9 @@ type Dependencies struct {
 	UserClient UserClientStarter
 	// Inbox, when set, runs the inbox digest and sends its confirmation lists to the home chat.
 	Inbox InboxStarter
+	// HomeTopics, when set, stores the topics the home chat is split into when it is a private chat in topics mode; without
+	// it the home chat is not split.
+	HomeTopics hometopic.Repository
 	// InterestFeed, when set, is asked to create the default interest feed schedule each time running mode has started;
 	// that covers the start of the process and every apply of settings, which restarts running mode.
 	InterestFeed InterestFeedSeeder
@@ -214,11 +220,14 @@ func (supervisor *Supervisor) runRunning(ctx context.Context, config settingsdom
 		defer supervisor.Sync.Start(ctx, todosyncservice.Options{})()
 	}
 
-	// 3. 連線 Telegram：驗證 token、開始輪詢
+	// 3. 連線 Telegram：驗證 token、補齊主場的主題、開始輪詢
 	client := telegram.NewClient(supervisor.TelegramBaseURL, config.Chat.Token)
-	botUsername, err := supervisor.verifyTelegram(ctx, client, config)
+	botUsername, status, err := supervisor.verifyTelegram(ctx, client, config)
 	if err != nil {
 		return setupCause{}, err
+	}
+	if status == chat.PrivateTopicsReady {
+		supervisor.splitHome(ctx, client, config)
 	}
 	stopConversation := supervisor.Conversation.Start(ctx, config, client, botUsername)
 	defer stopConversation()
@@ -278,17 +287,35 @@ func (supervisor *Supervisor) seedInterestFeed(ctx context.Context, config setti
 	}
 }
 
-// verifyTelegram checks the bot token and the home group and returns the username of the bot.
-func (supervisor *Supervisor) verifyTelegram(ctx context.Context, client *telegram.Client, config settingsdomain.Config) (string, error) {
+// splitHome makes the topics of the home chat that are missing and has client send each message to the topic of its
+// kind. When the stored topics cannot be read the home chat stays as it is for this run.
+func (supervisor *Supervisor) splitHome(ctx context.Context, client *telegram.Client, config settingsdomain.Config) {
+	if supervisor.HomeTopics == nil {
+		return
+	}
+	home := hometopics.Home{ChatID: config.Chat.GroupID, ThreadID: config.Chat.HomeThreadID}
+	topics, err := hometopics.Open(ctx, client, supervisor.HomeTopics, home, nil)
+	if err != nil {
+		slog.ErrorContext(ctx, "could not read the home topics, the home chat is not split", "error", err)
+		return
+	}
+	client.UseHomeRouter(topics)
+	topics.Fill(ctx)
+}
+
+// verifyTelegram checks the bot token and the home group and returns the username of the bot and what the home group
+// allows.
+func (supervisor *Supervisor) verifyTelegram(ctx context.Context, client *telegram.Client, config settingsdomain.Config) (string, chat.TopicsStatus, error) {
 	me, err := client.GetMe(ctx)
 	if err != nil {
-		return "", fmt.Errorf("telegram getMe: %w", err)
+		return "", chat.TopicsUnavailable, fmt.Errorf("telegram getMe: %w", err)
 	}
 	slog.InfoContext(ctx, "telegram bot verified", "bot_username", me.Username)
-	if _, err := client.Preflight(ctx, config.Chat.GroupID, me); err != nil {
-		return "", fmt.Errorf("telegram preflight: %w", err)
+	status, err := client.Preflight(ctx, config.Chat.GroupID, me)
+	if err != nil {
+		return "", status, fmt.Errorf("telegram preflight: %w", err)
 	}
-	return me.Username, nil
+	return me.Username, status, nil
 }
 
 // storeVerified stores unsaved settings only when running mode can start on them: Telegram accepts them and their port

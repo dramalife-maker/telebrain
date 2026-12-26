@@ -21,6 +21,7 @@ import (
 	"telebrain/domain/attachment"
 	"telebrain/domain/chat"
 	"telebrain/domain/command"
+	"telebrain/domain/hometopic"
 	onboardingdomain "telebrain/domain/onboarding"
 	"telebrain/domain/relay"
 	settingsdomain "telebrain/domain/settings"
@@ -293,11 +294,15 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 	var turns sync.WaitGroup
 	allowlist := telegram.NewAllowlist(config.Chat)
 	coworkers := service.startCoworkers(ctx, config, client, toolServer)
-	handle := func(message chat.IncomingMessage, requireMention bool) {
+	// handle runs a message; what is sent meanwhile for it goes to the topic place of a split home chat.
+	handle := func(message chat.IncomingMessage, requireMention bool, place hometopic.Kind) {
 		turns.Add(1)
 		go func() {
 			defer turns.Done()
 			turnCtx := context.WithoutCancel(ctx)
+			if place != "" {
+				turnCtx = hometopic.To(turnCtx, place)
+			}
 			if coworkers != nil && coworkers.HandleOwnerReply(turnCtx, message) {
 				return
 			}
@@ -309,8 +314,9 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 		if access, isAllowed := allowedAccess(config, message.ConversationID); isAllowed {
 			requireMention = access.RequireMention
 		}
-		handle(message, requireMention)
+		handle(message, requireMention, message.HomeTopic)
 	})
+	dispatcher.SplitHome(client.HomeRouter())
 	if service.topics != nil {
 		dispatcher.RecordTopics(config.Chat.GroupID, service.topics.Record)
 	}
@@ -326,7 +332,7 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 	stopHeartbeat := service.startHeartbeat(ctx, conversationBrain)
 	detachDiscussion := func() {}
 	if service.discussion != nil {
-		detachDiscussion = service.discussion.attach(runningBrain{brain: conversationBrain, client: client, deliver: func(message chat.IncomingMessage) { handle(message, false) }})
+		detachDiscussion = service.discussion.attach(runningBrain{brain: conversationBrain, client: client, deliver: func(message chat.IncomingMessage) { handle(message, false, hometopic.Inbox) }})
 	}
 	dispatcher.OnCallback(func(query telegram.CallbackQuery) {
 		turns.Add(1)

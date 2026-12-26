@@ -13,6 +13,7 @@ import (
 	"telebrain/application/session/unit_test/fake"
 	"telebrain/domain/agent"
 	"telebrain/domain/chat"
+	"telebrain/domain/hometopic"
 	"telebrain/domain/relay"
 	"telebrain/domain/session"
 	settingsdomain "telebrain/domain/settings"
@@ -157,6 +158,8 @@ type operation struct {
 	format    chat.Format
 	threadID  *string
 	replyTo   *string
+	// topic is the home topic a sent message is marked with.
+	topic hometopic.Kind
 }
 
 type fakeMessenger struct {
@@ -169,7 +172,7 @@ type fakeMessenger struct {
 
 func (messenger *fakeMessenger) MaxMessageLength() int { return 4096 }
 
-func (messenger *fakeMessenger) Send(_ context.Context, request chat.SendRequest) (string, error) {
+func (messenger *fakeMessenger) Send(ctx context.Context, request chat.SendRequest) (string, error) {
 	messenger.mutex.Lock()
 	defer messenger.mutex.Unlock()
 	if messenger.failSends > 0 {
@@ -178,7 +181,7 @@ func (messenger *fakeMessenger) Send(_ context.Context, request chat.SendRequest
 	}
 	messenger.next++
 	id := string(rune('0' + messenger.next))
-	messenger.log = append(messenger.log, operation{kind: "send", chatID: request.ChatID, messageID: id, text: request.Text, format: request.Format, threadID: request.ThreadID, replyTo: request.ReplyToMessageID})
+	messenger.log = append(messenger.log, operation{kind: "send", chatID: request.ChatID, messageID: id, text: request.Text, format: request.Format, threadID: request.ThreadID, replyTo: request.ReplyToMessageID, topic: hometopic.Of(ctx)})
 	return id, nil
 }
 

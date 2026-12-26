@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"telebrain/domain/entityref"
+	"telebrain/domain/hometopic"
 	domain "telebrain/domain/inbox"
 	reminder "telebrain/domain/reminder"
 	"telebrain/services/telegram"
@@ -168,7 +169,7 @@ func (runner *AdviceRunner) remindTracking(ctx context.Context, setup adviceSetu
 			continue
 		}
 		text := domain.FormatTrackingReminder(batch, *tracking, now, noticeLimit)
-		_, sendErr := runner.chat.SendInlineKeyboard(ctx, setup.homeChatID, setup.homeThreadID, text, trackingKeyboard(batch.ID))
+		_, sendErr := runner.chat.SendInlineKeyboard(hometopic.To(ctx, hometopic.Todos), setup.homeChatID, setup.homeThreadID, text, trackingKeyboard(batch.ID))
 		at, wait := runner.Now(), domain.TrackRemindInterval
 		if sendErr != nil {
 			slog.WarnContext(ctx, "inbox advice tracking reminder failed", "batch", batch.ID, "error", sendErr)
@@ -343,7 +344,7 @@ func (runner *AdviceRunner) OfferNudge(ctx context.Context, id int64) {
 		text = heading + "（30 分鐘內有效）\n\n" + draft
 		keyboard = nudgeKeyboard(id, runner.drafts.put(id, draft, runner.Now()))
 	}
-	if _, err := chat.SendInlineKeyboard(ctx, batch.HomeChatID, batch.HomeThreadID, text, keyboard); err != nil {
+	if _, err := chat.SendInlineKeyboard(hometopic.To(ctx, hometopic.Todos), batch.HomeChatID, batch.HomeThreadID, text, keyboard); err != nil {
 		slog.WarnContext(ctx, "inbox advice nudge draft could not be offered", "batch", id, "error", err)
 	}
 }

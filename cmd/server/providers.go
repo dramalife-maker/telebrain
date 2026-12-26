@@ -59,6 +59,7 @@ import (
 	"telebrain/domain/event"
 	heartbeatdomain "telebrain/domain/heartbeat"
 	homemessagedomain "telebrain/domain/homemessage"
+	"telebrain/domain/hometopic"
 	inboxdomain "telebrain/domain/inbox"
 	"telebrain/domain/mcpclient"
 	modelcatalogdomain "telebrain/domain/modelcatalog"
@@ -124,6 +125,7 @@ func provideSupervisorDependencies(
 	inbox supervisor.InboxStarter,
 	interestFeed *schedulecommand.SeedInterestFeed,
 	brainInfo *brainquery.GetBrainInfo,
+	homeTopics hometopic.Repository,
 	telegramBaseURL TelegramBaseURL,
 	output io.Writer,
 ) supervisor.Dependencies {
@@ -140,6 +142,7 @@ func provideSupervisorDependencies(
 		Inbox:           inbox,
 		InterestFeed:    interestFeed,
 		BrainInfo:       brainInfo,
+		HomeTopics:      homeTopics,
 		TelegramBaseURL: string(telegramBaseURL),
 		Output:          output,
 	}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -61,6 +62,9 @@ func (locked *lockedBuffer) String() string {
 type sentMessage struct {
 	ChatID int64  `json:"chat_id"`
 	Text   string `json:"text"`
+	// ThreadID is 0 for the chat without a topic.
+	ThreadID int64 `json:"message_thread_id"`
+	Silent   bool  `json:"disable_notification"`
 }
 
 // okBody is the common part of the settings API responses.
@@ -95,6 +99,8 @@ type fakeTelegram struct {
 	holdSend chan struct{}
 	// getChat and getChatMember, when set, are the results of those methods.
 	getChat, getChatMember string
+	// topicsMode is has_topics_enabled of the bot; createForumTopic makes topics from 310 on.
+	topicsMode bool
 }
 
 func newFakeTelegram(t *testing.T, getMeOK bool) *fakeTelegram {
@@ -139,7 +145,9 @@ func newFakeTelegram(t *testing.T, getMeOK bool) *fakeTelegram {
 				_, _ = writer.Write([]byte(`{"ok":false,"error_code":401,"description":"Unauthorized"}`))
 				return
 			}
-			_, _ = writer.Write([]byte(`{"ok":true,"result":{"id":900001,"is_bot":true,"first_name":"B","username":"contract_bot"}}`))
+			_, _ = fmt.Fprintf(writer, `{"ok":true,"result":{"id":900001,"is_bot":true,"first_name":"B","username":"contract_bot","has_topics_enabled":%t}}`, fake.topicsMode)
+		case "createForumTopic":
+			_, _ = fmt.Fprintf(writer, `{"ok":true,"result":{"message_thread_id":%d}}`, 309+fake.countMethod(method))
 		case "getChat", "getChatMember":
 			answer := fake.getChat
 			if method == "getChatMember" {

@@ -10,6 +10,7 @@ import (
 	memoryfake "telebrain/application/memory/unit_test/fake"
 	todofake "telebrain/application/todo/unit_test/fake"
 	"telebrain/domain/command"
+	"telebrain/domain/hometopic"
 )
 
 // recordingTopicSession records the /close calls the commands hand to the brain.
@@ -47,5 +48,27 @@ func Test_Commands_Close(t *testing.T) {
 	}
 	if len(session.calls) != 2 || session.calls[0] != "close:1001/42" || session.calls[1] != "close:1001/" {
 		t.Fatalf("calls = %v", session.calls)
+	}
+}
+
+// Feature: /close 指令執行
+//
+//	Scenario: 主場主題拒絕 /close，大腦不會被叫到；主聊天照舊交給大腦
+//	  Given 主場分成主題
+//	  When 在「收件匣」與主聊天各送 /close
+//	  Then 前者回不可關閉主場、沒有呼叫大腦；後者交給大腦
+//
+// spectra-scenario: configurable-home-thread / Home topic rejects /close
+func Test_Commands_Close_RefusesAHomeTopic(t *testing.T) {
+	runner, session := newTopicRunner(t)
+	inInbox, inMain := topicMessage("/close", ""), topicMessage("/close", "")
+	inInbox.HomeTopic, inMain.HomeTopic = hometopic.Inbox, hometopic.Main
+
+	refused := runner.Run(t.Context(), inInbox)
+	calls := len(session.calls)
+	runner.Run(t.Context(), inMain)
+
+	if refused != command.CloseHomeRejected || calls != 0 || len(session.calls) != 1 {
+		t.Fatalf("reply %q, calls %d then %v", refused, calls, session.calls)
 	}
 }

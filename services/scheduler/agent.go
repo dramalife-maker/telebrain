@@ -12,6 +12,7 @@ import (
 	domain "telebrain/domain/agent"
 	"telebrain/domain/chat"
 	"telebrain/domain/entityref"
+	"telebrain/domain/hometopic"
 	"telebrain/domain/relay"
 	"telebrain/domain/schedule"
 	"telebrain/services/brain"
@@ -154,7 +155,7 @@ func (scheduler *Scheduler) sendFile(ctx context.Context, row schedule.Schedule,
 		value := strconv.FormatInt(*row.ThreadID, 10)
 		thread = &value
 	}
-	_, err := scheduler.options.Files.SendFile(ctx, chat.SendFileRequest{
+	_, err := scheduler.options.Files.SendFile(hometopic.To(ctx, hometopic.Todos), chat.SendFileRequest{
 		ChatID: strconv.FormatInt(row.ChatID, 10), ThreadID: thread, Path: file.Path, Caption: file.Caption,
 	})
 	return err

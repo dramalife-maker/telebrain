@@ -170,6 +170,44 @@ func Test_Digest_ContentSummaryIsNotAskedAgainAfterAFailedRun(t *testing.T) {
 
 // Feature: 收件匣 digest
 //
+//	Scenario: 結果寫進資料庫之後才把群組內容送給擁有者；寫入失敗那輪不送，之後成功的那輪送一次；送不出去不影響整理
+//	  Given 一個群組話題與一則私訊，第一輪存候選失敗；最後一輪送摘要會失敗
+//	  When 跑三輪
+//	  Then 第一輪沒有送；第二輪送一則，只有群組的內容；第三輪仍是 Ran
+//
+// spectra-scenario: telegram-home-topics / Digest that fails to record sends nothing
+// spectra-scenario: telegram-home-topics / Two groups in one message
+func Test_Digest_TellsTheGroupSummariesOnceRecorded(t *testing.T) {
+	fixture := newDigest(t)
+	fixture.digest.State = withoutWatermark{fixture.repository}
+	fixture.digest.Candidates = &failingSave{CandidateRepository: fixture.repository}
+	fixture.digest.Summarizer = &summarizerFake{answer: `["logo 定稿"]`}
+	var told []string
+	var failure error
+	fixture.digest.Tell = func(_ context.Context, text string) error {
+		told = append(told, text)
+		return failure
+	}
+	fixture.captureGroup(t, -100777, nil, 1, "2026-11-22T13:00:00+08:00", "logo 就這版", nil)
+	fixture.capture(t, domain.In, 111, nil, 1, "2026-11-22T13:10:00+08:00", "私訊一句")
+
+	_ = fixture.digest.RunNow(t.Context())
+	afterFailure := len(told)
+	_ = fixture.digest.RunNow(t.Context())
+	afterRecorded := slices.Clone(told)
+	failure = errors.New("telegram is down")
+	ran := fixture.digest.RunNow(t.Context())
+
+	if afterFailure != 0 || len(afterRecorded) != 1 || !strings.HasPrefix(ran, "Ran ") {
+		t.Fatalf("told %d after the failed run, then %q; the last run %q", afterFailure, afterRecorded, ran)
+	}
+	if text := afterRecorded[0]; !strings.HasPrefix(text, "群組摘要 11-22 ") || strings.Count(text, "【") != 1 || !strings.HasSuffix(text, "】\n・logo 定稿") {
+		t.Fatalf("told %q", text)
+	}
+}
+
+// Feature: 收件匣 digest
+//
 //	Scenario: 列出已存的摘要：新的時段在前，可只看一個聊天，有上限，標題從檔案讀出
 //	  Given 兩個聊天、兩個時段的摘要檔，和一個不在 chat/thread/period 結構裡的檔案
 //	  When 列出全部、只列 -100、只列一筆

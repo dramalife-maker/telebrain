@@ -22,6 +22,7 @@ import (
 	"telebrain/database/models"
 	"telebrain/database/repository"
 	"telebrain/domain/agent"
+	"telebrain/domain/hometopic"
 	domain "telebrain/domain/inbox"
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/services/agent/acp"
@@ -124,6 +125,8 @@ type sentNotice struct {
 	id       int64
 	text     string
 	keyboard telegram.InlineKeyboardMarkup
+	// topic is the home topic the message is marked with.
+	topic hometopic.Kind
 }
 
 // adviceChat is the bot: it records every message and edit.
@@ -139,14 +142,14 @@ type adviceChat struct {
 	editFailure error
 }
 
-func (chat *adviceChat) SendInlineKeyboard(_ context.Context, chatID int64, threadID *int64, text string, keyboard telegram.InlineKeyboardMarkup) (int64, error) {
+func (chat *adviceChat) SendInlineKeyboard(ctx context.Context, chatID int64, threadID *int64, text string, keyboard telegram.InlineKeyboardMarkup) (int64, error) {
 	chat.mutex.Lock()
 	defer chat.mutex.Unlock()
 	if chat.failure != nil {
 		return 0, chat.failure
 	}
 	chat.nextID++
-	chat.sent = append(chat.sent, sentNotice{chatID: chatID, threadID: threadID, id: 900 + chat.nextID, text: text, keyboard: keyboard})
+	chat.sent = append(chat.sent, sentNotice{chatID: chatID, threadID: threadID, id: 900 + chat.nextID, text: text, keyboard: keyboard, topic: hometopic.Of(ctx)})
 	return 900 + chat.nextID, nil
 }
 
@@ -170,11 +173,11 @@ func (chat *adviceChat) keyboards() []sentNotice {
 	return append([]sentNotice(nil), chat.markups...)
 }
 
-func (chat *adviceChat) SendReply(_ context.Context, chatID int64, threadID *int64, replyTo int64, text string) (int64, error) {
+func (chat *adviceChat) SendReply(ctx context.Context, chatID int64, threadID *int64, replyTo int64, text string) (int64, error) {
 	chat.mutex.Lock()
 	defer chat.mutex.Unlock()
 	chat.nextID++
-	chat.replies = append(chat.replies, sentNotice{chatID: chatID, threadID: threadID, replyTo: replyTo, id: 900 + chat.nextID, text: text})
+	chat.replies = append(chat.replies, sentNotice{chatID: chatID, threadID: threadID, replyTo: replyTo, id: 900 + chat.nextID, text: text, topic: hometopic.Of(ctx)})
 	return 900 + chat.nextID, nil
 }
 
@@ -512,7 +515,9 @@ func Test_AdviceRunner_InboundOnlyCannotResolve(t *testing.T) {
 //	Scenario: 對方追問使建議更新時，編輯主場通知並回覆一則進展訊息，文字固定（go-inbox-advice: Proactive advice parity）
 //	  Given 已送出的建議，之後對方追問一則
 //	  When tick，群組重新評估把追問指派給該建議並更新摘要
-//	  Then 主場通知被編輯成新內容；對原通知回覆「建議 A-<id> 有新進展：<摘要>」；該建議持有追問訊息；沒有新的建議通知
+//	  Then 主場通知被編輯成新內容；對原通知回覆「建議 A-<id> 有新進展：<摘要>」；該建議持有追問訊息；沒有新的建議通知；存的主場話題不變，兩則都標成「收件匣」
+//
+// spectra-scenario: telegram-home-topics / Advice stays valid after the split
 func Test_AdviceRunner_CounterpartFollowUpPingsTheOperator(t *testing.T) {
 	fixture := newAdviceFixture(t)
 	advice := fixture.delivered(t)
@@ -533,6 +538,9 @@ func Test_AdviceRunner_CounterpartFollowUpPingsTheOperator(t *testing.T) {
 	want := fmt.Sprintf("建議 A-%d 有新進展：%s", advice.ID, summary)
 	if reply.text != want || reply.replyTo != *advice.SentMessageID || reply.chatID != homeChatID {
 		t.Fatalf("reply = %+v, want %q", reply, want)
+	}
+	if notice := fixture.chat.notices()[0]; notice.topic != hometopic.Inbox || notice.threadID != nil || reply.topic != hometopic.Inbox || reply.threadID != nil {
+		t.Fatalf("notice %+v, reply %+v", notice, reply)
 	}
 	if _, owned := assigned[601]; !owned || !strings.Contains(fixture.chat.edits[0].text, summary) {
 		t.Fatalf("assigned %v, edit %q", assigned, fixture.chat.edits[0].text)

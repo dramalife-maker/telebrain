@@ -11,6 +11,7 @@ import (
 	"telebrain/domain/chat"
 	"telebrain/domain/command"
 	questiondomain "telebrain/domain/coworker"
+	"telebrain/domain/hometopic"
 	"telebrain/services/telegram"
 )
 
@@ -115,7 +116,7 @@ func (service *Service) askOwner(ctx context.Context, key slotKey, active *slot,
 		{Text: "↩ 回覆", CallbackData: buttonData(actionReply, id)},
 		{Text: "🙈 不用回", CallbackData: buttonData(actionDismiss, id)},
 	}}}
-	messageID, err := service.with.Bot.SendInlineKeyboard(ctx, service.settings.Chat.GroupID, service.settings.Chat.HomeThreadID, notice, keyboard)
+	messageID, err := service.with.Bot.SendInlineKeyboard(hometopic.To(ctx, hometopic.Inbox), service.settings.Chat.GroupID, service.settings.Chat.HomeThreadID, notice, keyboard)
 	if err != nil {
 		slog.ErrorContext(ctx, "could not forward a coworker question", "chat_id", key.chatID, "error", err)
 		if _, err := service.with.Questions.Dismiss(ctx, id, now); err != nil {
@@ -194,7 +195,7 @@ func (service *Service) post(ctx context.Context, message chat.IncomingMessage, 
 			{Text: "📝 記下來（" + access.MemoryTags[0] + "）", CallbackData: buttonData(actionMemo, question.ID)},
 		}}
 	}
-	if _, err := service.with.Bot.SendInlineKeyboard(ctx, service.settings.Chat.GroupID, service.settings.Chat.HomeThreadID, confirmation, keyboard); err != nil {
+	if _, err := service.with.Bot.SendInlineKeyboard(hometopic.To(ctx, hometopic.Inbox), service.settings.Chat.GroupID, service.settings.Chat.HomeThreadID, confirmation, keyboard); err != nil {
 		slog.WarnContext(ctx, "could not confirm the posted answer", "question_id", question.ID, "error", err)
 	}
 }

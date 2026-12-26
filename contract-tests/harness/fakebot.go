@@ -124,6 +124,11 @@ type FakeBot struct {
 	polls         []map[string]any
 	files         map[string]*FakeFile
 	nextFileSeq   int64
+	// topicsMode is has_topics_enabled of the bot; brokenTopics refuse every message and topicRefusal, when not empty,
+	// is what createForumTopic fails with.
+	topicsMode   bool
+	brokenTopics map[string]bool
+	topicRefusal string
 }
 
 // NewFakeBot starts the fake and stops it when the test ends.
@@ -135,13 +140,46 @@ func NewFakeBot(t testing.TB) *FakeBot {
 	}
 	bot := &FakeBot{
 		listener: listener, nextUpdateID: 1, nextMessageID: 1000, nextTopicID: 5000,
-		files: map[string]*FakeFile{}, nextFileSeq: 1,
+		files: map[string]*FakeFile{}, nextFileSeq: 1, brokenTopics: map[string]bool{},
 	}
 	bot.updateArrived = sync.NewCond(&bot.mutex)
 	bot.server = &http.Server{Handler: http.HandlerFunc(bot.serveHTTP), ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = bot.server.Serve(listener) }()
 	t.Cleanup(bot.Close)
 	return bot
+}
+
+// SetTopicsMode turns the topics mode of private chats on or off, as BotFather does; it is off until then.
+func (bot *FakeBot) SetTopicsMode(on bool) {
+	bot.mutex.Lock()
+	defer bot.mutex.Unlock()
+	bot.topicsMode = on
+}
+
+// BreakTopic makes every later message into a topic fail as Telegram does for a deleted one.
+func (bot *FakeBot) BreakTopic(threadID string) {
+	bot.mutex.Lock()
+	defer bot.mutex.Unlock()
+	bot.brokenTopics[threadID] = true
+}
+
+// RefuseTopics makes createForumTopic fail with description; "" lets it work again.
+func (bot *FakeBot) RefuseTopics(description string) {
+	bot.mutex.Lock()
+	defer bot.mutex.Unlock()
+	bot.topicRefusal = description
+}
+
+// refusal is the error a switched failure gives a call; "" is none. The caller holds the mutex.
+func (bot *FakeBot) refusal(method string, params map[string]any) string {
+	switch {
+	case method == "createForumTopic":
+		return bot.topicRefusal
+	case strings.HasPrefix(method, "send") && bot.brokenTopics[formatParam(params["message_thread_id"])]:
+		return "Bad Request: message thread not found"
+	default:
+		return ""
+	}
 }
 
 // URL is the API base URL to hand to the executable.
@@ -539,7 +577,12 @@ func (bot *FakeBot) serveHTTP(writer http.ResponseWriter, request *http.Request)
 		})
 		return
 	}
+	refusal := bot.refusal(method, params)
 	bot.mutex.Unlock()
+	if refusal != "" {
+		writeAPIError(writer, 400, refusal)
+		return
+	}
 	result := bot.buildResult(method, params)
 	if message, ok := result.(map[string]any); ok {
 		if id, ok := message["message_id"].(int64); ok {
@@ -629,7 +672,9 @@ func (bot *FakeBot) buildResult(method string, params map[string]any) any {
 		botUser["supports_inline_queries"] = false
 		botUser["can_connect_to_business"] = false
 		botUser["has_main_web_app"] = false
-		botUser["has_topics_enabled"] = true
+		bot.mutex.Lock()
+		botUser["has_topics_enabled"] = bot.topicsMode
+		bot.mutex.Unlock()
 		return botUser
 	case "getChat":
 		chatID, _ := strconv.ParseInt(formatParam(params["chat_id"]), 10, 64)
