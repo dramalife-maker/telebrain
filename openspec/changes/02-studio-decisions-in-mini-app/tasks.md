@@ -8,7 +8,7 @@
 ## 2. 通知
 
 - [ ] 2.1 [after: 1.2] migration 建表 `studio_decision_notice`（最多一列），先派 dev:dba 審；repository 讀、寫、刪。`InlineKeyboardButton` 加 `web_app`，跟 `callback_data` 二選一。驗證：migration 在暫存資料庫跑兩次、第二列被擋；`services/telegram/inline_test.go` 檢查請求內容。
-- [ ] 2.2 [after: 2.1] 對齊通知的函式：算出內文與按鈕、送新的、改同一則、收掉、改不到時不響地重送、失敗由下一次定時檢查補；問題出現與被回答，任務停止、刪除、接續、結束，以及啟動時都觸發。落實「One Telegram notice for the waiting studio decisions」。驗證：`services/studio` 用假 bot 的測試涵蓋規格七個情境，並檢查十個同時觸發只送出一則。
+- [ ] 2.2 [after: 2.1] 對齊通知的函式：算出內文與按鈕、送新的、改同一則、收掉、改不到時不響地重送、提醒時段以外不響、失敗由下一次定時檢查補；問題出現與被回答，任務停止、刪除、接續、結束，以及啟動時都觸發。落實「One Telegram notice for the waiting studio decisions」。驗證：`services/studio` 用假 bot 的測試涵蓋規格八個情境，並檢查十個同時觸發只送出一則。
 - [ ] 2.3 [after: 2.2] 工作室的問題不再送協調者：`asked` 事件不標 `notify`，舊的未送通知不送；拿掉 `askedNotice` 與 `QuestionDelivered`；主場的話一律不回答問題；`studio_send` 的說明叫協調者請擁有者按通知的按鈕。落實「Studio questions go to the owner without the coordinator」、移除「Questions on handed-over tasks reach the coordinator」，以及修改後的「PM opens tasks」「PM reports each task to the coordinator」「Studio notices reach the owner」。驗證：改寫 `services/studio/coordinator_test.go`、`database/repository/studio_handover_test.go` 裡問題送協調者的案例；`services/mcp/studio_coordinator_test.go` 檢查說明文字。
 
 ## 3. Mini App

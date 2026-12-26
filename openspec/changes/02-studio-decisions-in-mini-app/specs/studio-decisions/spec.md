@@ -32,7 +32,7 @@ A studio decision SHALL be the open question of a task that is `needs_you`, iden
 
 While at least one studio decision waits, the operator home SHALL hold one notice for all of them, sent by the system without an AI turn, as a message of kind `studio` (see `telegram-home-topics`). Its first line SHALL be `工作室有 <n> 項決定在等你`, followed by one line per decision with the studio's name and the question, the one asked first at the top, at most 5 lines, and `還有 <m> 項` for the rest; names and questions SHALL be sanitized and sent as plain text. The notice SHALL have no button that answers a question.
 
-When a decision starts to wait and there is no notice, the system SHALL send one with the usual sound. While a notice stands, every change of the waiting decisions SHALL edit that same message and SHALL NOT send another. When none waits any more, the notice SHALL be edited to `目前沒有工作室的決定在等你` without a button, and the next decision SHALL get a new notice. When the message can no longer be edited because it is gone, the system SHALL send a new notice without sound. The system SHALL bring the notice in line after a question is asked or answered, after a task is stopped, deleted, resumed or ends, at start, and at each periodic check of the studios, so a send or edit that failed is made up at the next check. The notice SHALL be remembered across restarts. It SHALL NOT be a system reminder and SHALL NOT wait for the reminder hours.
+When a decision starts to wait and there is no notice, the system SHALL send one, with the usual sound inside the reminder hours (`heartbeat.active_hours`, as in `reminder-delivery`; all day when it is absent) and without sound outside them. While a notice stands, every change of the waiting decisions SHALL edit that same message and SHALL NOT send another. When none waits any more, the notice SHALL be edited to `目前沒有工作室的決定在等你` without a button, and the next decision SHALL get a new notice. When the message can no longer be edited because it is gone, the system SHALL send a new notice without sound. The system SHALL bring the notice in line after a question is asked or answered, after a task is stopped, deleted, resumed or ends, at start, and at each periodic check of the studios, so a send or edit that failed is made up at the next check. The notice SHALL be remembered across restarts. It SHALL NOT be held until the reminder hours, and a notice sent without sound SHALL NOT be repeated with sound when they begin.
 
 When the operator home is a private chat and the Mini App is enabled with a public URL, the notice SHALL have one `web_app` button: `去 Mini App 處理`, opening `<public_url>?open=studio/<id>` when one decision waits, or `去 Mini App 處理（<n> 項）`, opening `<public_url>?open=studio` when several wait. Otherwise it SHALL have no button and end with the line `到控制台的「工作室」處理`.
 
@@ -42,6 +42,13 @@ When the operator home is a private chat and the Mini App is enabled with a publ
 - **WHEN** a worker of `W-2` `官網改版` asks `首頁大圖要用哪一張？` as decision `501`
 - **THEN** `工作室回報` receives one message with `工作室有 1 項決定在等你` and `官網改版：首頁大圖要用哪一張？`
 - **AND** its only button is `去 Mini App 處理`, a `web_app` button to `https://tb.example.com?open=studio/501`
+
+#### Scenario: Decision at night
+
+- **GIVEN** reminder hours `08:00-21:00` and no decision waits
+- **WHEN** a worker asks a question at 02:00
+- **THEN** the notice is sent at 02:00 with `disable_notification`
+- **AND** nothing more is sent at 08:00
 
 #### Scenario: Another decision while one waits
 
