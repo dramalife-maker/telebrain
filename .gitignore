@@ -6,6 +6,7 @@ openspec/.vector-search.db*
 .claude/*
 !.claude/settings.json
 !.claude/docs
+!.claude/skills
 
 # Python
 __pycache__/
