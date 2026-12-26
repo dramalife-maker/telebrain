@@ -114,7 +114,7 @@ func (manage *ManageStudios) Rename(ctx context.Context, taskID int64, title str
 	return manage.operator.RenameTask(ctx, taskID, title)
 }
 
-// ResumeTask resumes a task a restart interrupted and returns it as it is now.
+// ResumeTask resumes a stopped task or one a restart interrupted and returns it as it is now.
 func (manage *ManageStudios) ResumeTask(ctx context.Context, taskID int64) (studio.Task, error) {
 	return manage.operator.ResumeTask(ctx, taskID)
 }
@@ -142,7 +142,7 @@ func (manage *ManageStudios) MarkAllRead(ctx context.Context, studioID int64) (b
 	return manage.repo.MarkStudioRead(ctx, studioID, time.Now())
 }
 
-// Stop stops a task; false when it had ended.
+// Stop stops a task; false when it had ended, studio.ErrAwaitingReport when its worker was done.
 func (manage *ManageStudios) Stop(ctx context.Context, taskID int64) (bool, error) {
 	return manage.operator.StopTask(ctx, taskID)
 }

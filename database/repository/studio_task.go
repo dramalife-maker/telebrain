@@ -250,12 +250,15 @@ func (repository *StudioRepository) StartNext(ctx context.Context, studioID int6
 	return started, found, nil
 }
 
-// resumable is the task of id when a restart interrupted its last worker session; *studio.NotResumableError for any
-// other task.
+// resumable is the task of id when it is stopped or a restart interrupted its last worker session;
+// *studio.NotResumableError for any other task.
 func resumable(tx *gorm.DB, taskID int64) (studio.Task, error) {
 	task, err := readTask(tx, taskID)
 	if err != nil {
 		return studio.Task{}, err
+	}
+	if task.Status == studio.TaskStopped {
+		return task, nil
 	}
 	if task.Status != studio.TaskFailed {
 		return task, &studio.NotResumableError{Status: task.Status}
@@ -273,7 +276,7 @@ func resumable(tx *gorm.DB, taskID int64) (studio.Task, error) {
 	return task, nil
 }
 
-// openQuestion is the question a task waited on when it was interrupted, and when it was asked: that of its last asked
+// openQuestion is the question a task waited on when it was interrupted or stopped, and when it was asked: that of its last asked
 // event when no answered event follows it.
 func openQuestion(tx *gorm.DB, taskID int64) (studio.AskedDetail, time.Time, bool, error) {
 	var rows []studioEventRow
@@ -527,6 +530,64 @@ func endTask(tx *gorm.DB, taskID int64, status studio.TaskStatus, now time.Time)
 		return false, fmt.Errorf("end studio task %d: %w", taskID, result.Error)
 	}
 	return result.RowsAffected == 1, nil
+}
+
+// StopTask implements studio.Repository.
+func (repository *StudioRepository) StopTask(ctx context.Context, draft studio.StopDraft, now time.Time) (studio.Stopped, bool, error) {
+	var stopped studio.Stopped
+	changed := false
+	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		task, err := readTask(tx, draft.TaskID)
+		if err != nil {
+			return err
+		}
+		waiting, err := awaitsReport(tx, task)
+		if err != nil {
+			return err
+		}
+		if waiting {
+			return studio.ErrAwaitingReport
+		}
+		if changed, err = endTask(tx, task.ID, studio.TaskStopped, now); err != nil || !changed {
+			return err
+		}
+		if _, err := insertEvent(tx, draft.Event(task.StudioID, now)); err != nil {
+			return err
+		}
+		stopped.Task = task
+		if len(draft.Owner) == 0 {
+			return nil
+		}
+		quoted := make([]int64, 0, len(draft.Owner))
+		for _, owner := range draft.Owner {
+			copied, err := copyOwner(tx, task.StudioID, owner, now)
+			if err != nil {
+				return err
+			}
+			stopped.Copies = append(stopped.Copies, copied)
+			quoted = append(quoted, copied.ID)
+		}
+		_, err = insertMessage(tx, studio.Message{
+			StudioID: task.StudioID, Role: studio.MessageCoordinator, Body: studio.StopLine(task), TaskIDs: []int64{task.ID}, Quoted: quoted, SaidAt: now, CreatedAt: now,
+		})
+		return err
+	})
+	if err != nil {
+		return studio.Stopped{}, false, err
+	}
+	return stopped, changed, nil
+}
+
+// awaitsReport tells whether a task runs with its newest worker ended done, so that it waits for the PM's report.
+func awaitsReport(tx *gorm.DB, task studio.Task) (bool, error) {
+	if task.Status != studio.TaskRunning {
+		return false, nil
+	}
+	// a sub-worker is a session whose parent is a session of the same task
+	done, err := count(tx, `SELECT count(*) FROM studio_sessions WHERE status = 'done' AND id =
+		(SELECT max(id) FROM studio_sessions WHERE task_id = ? AND role = 'worker'
+			AND parent_id NOT IN (SELECT id FROM studio_sessions WHERE task_id = ?))`, task.ID, task.ID)
+	return done > 0, err
 }
 
 // EndTask implements studio.Repository.

@@ -13,6 +13,7 @@ import (
 type fakeCoordinator struct {
 	sent  []StudioSendArguments
 	tasks []StudioTasksArguments
+	stops []StudioStopArguments
 }
 
 func (coordinator *fakeCoordinator) StudioList(context.Context) string { return "W-1 整理" }
@@ -27,12 +28,17 @@ func (coordinator *fakeCoordinator) StudioSend(_ context.Context, arguments Stud
 	return "已轉交"
 }
 
+func (coordinator *fakeCoordinator) StudioStop(_ context.Context, arguments StudioStopArguments) string {
+	coordinator.stops = append(coordinator.stops, arguments)
+	return "已停止"
+}
+
 // Feature: 協調者的工作室工具
 //
-//	Scenario: 常駐大腦有 studio_list、studio_tasks、studio_send；收件匣討論、排程、心跳與簡報都沒有，直接呼叫也被拒；編號照實體編號讀
+//	Scenario: 常駐大腦有 studio_list、studio_tasks、studio_send、studio_stop；收件匣討論、排程、心跳與簡報都沒有，直接呼叫也被拒；編號照實體編號讀
 //	  Given 帶工作室的工具伺服器
-//	  When 常駐大腦、討論、排程、心跳、簡報各自 tools/list，討論與排程呼叫 studio_send，大腦以 W-1 與 H-12 呼叫 studio_send、以 W-1 呼叫 studio_tasks，再以 S-3 呼叫 studio_send
-//	  Then 只有大腦清單有三個工具；被拒的呼叫沒有送到工作室；大腦的呼叫收到整數編號；別種編號回錯誤
+//	  When 常駐大腦、討論、排程、心跳、簡報各自 tools/list，討論與排程呼叫 studio_send 與 studio_stop，大腦以 W-1 與 H-12 呼叫 studio_send、以 W-1 呼叫 studio_tasks，再以 S-3 呼叫 studio_send
+//	  Then 只有大腦清單有四個工具；被拒的呼叫沒有送到工作室；大腦的呼叫收到整數編號；別種編號回錯誤
 //
 // spectra-scenario: studios / Advice discussion cannot hand work over
 func Test_CoordinatorStudioTools_OnlyTheResidentBrain(t *testing.T) {
@@ -59,6 +65,10 @@ func Test_CoordinatorStudioTools_OnlyTheResidentBrain(t *testing.T) {
 		if !strings.Contains(answer, `"error"`) && !strings.Contains(answer, `"isError":true`) {
 			t.Errorf("%s called studio_send: %s", name, answer)
 		}
+		answer = postAs(t, handler, token, callRequest("studio_stop", `{"task_id":42,"owner_message_ids":["H-12"]}`))
+		if !strings.Contains(answer, `"error"`) && !strings.Contains(answer, `"isError":true`) {
+			t.Errorf("%s called studio_stop: %s", name, answer)
+		}
 	}
 	for _, tool := range CoordinatorStudioTools() {
 		if !slices.Contains(brain, tool) {
@@ -75,6 +85,10 @@ func Test_CoordinatorStudioTools_OnlyTheResidentBrain(t *testing.T) {
 	}
 	if len(coordinator.tasks) != 1 || coordinator.tasks[0].StudioID != 1 || !strings.Contains(listed, "#1") {
 		t.Errorf("tasks %+v %s", coordinator.tasks, listed)
+	}
+	stopped := postAs(t, handler, "main-token", callRequest("studio_stop", `{"task_id":42,"owner_message_ids":["H-12"]}`))
+	if len(coordinator.stops) != 1 || coordinator.stops[0].TaskID != 42 || !slices.Equal(coordinator.stops[0].OwnerMessageIDs, []int64{12}) || !strings.Contains(stopped, "已停止") {
+		t.Errorf("stops %+v %s", coordinator.stops, stopped)
 	}
 	if !strings.Contains(wrong, "S-3 是排程編號") {
 		t.Errorf("wrong kind %s", wrong)

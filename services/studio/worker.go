@@ -13,33 +13,37 @@ import (
 	"telebrain/services/mcp"
 )
 
-// startQueued starts the queued tasks of a studio while it has free slots, oldest first, each with its worker.
-func (manager *Manager) startQueued(studioID int64) {
+// startQueued starts the queued tasks of a studio while it has free slots, oldest first, each with its worker, and
+// returns those whose worker opened.
+func (manager *Manager) startQueued(studioID int64) []studio.Task {
+	var running []studio.Task
 	for {
 		manager.mutex.Lock()
 		accepting := manager.accepting
 		manager.mutex.Unlock()
 		if !accepting {
-			return
+			return running
 		}
 		started, found, err := manager.deps.Repo.StartNext(manager.store(), studioID, manager.options.Limits, manager.now())
 		if err != nil {
 			slog.WarnContext(manager.work(), "could not start a queued studio task", "studio", studioID, "error", err)
-			return
+			return running
 		}
 		if !found {
-			return
+			return running
 		}
 		prompt, again := manager.firstPrompt(started)
 		if _, _, _, err := manager.open(started.Worker, kindWorker, prompt, again); err != nil && !errors.Is(err, errStoppedWhileOpening) {
 			summary := oneLine("worker 沒能開起來："+err.Error(), studio.MaxSummaryChars)
 			manager.failTask(started.Task, summary)
+		} else if err == nil {
+			running = append(running, started.Task)
 		}
 	}
 }
 
 // firstPrompt is the first prompt of the worker of a started task, and what it goes on with: nothing for a new task; for
-// one a restart interrupted, the agent session of its last worker, or a new one that is told the steps and the last
+// one a restart interrupted or the owner stopped, the agent session of its last worker, or a new one that is told the steps and the last
 // event of that worker.
 func (manager *Manager) firstPrompt(started studio.Started) (func(studio.Access) string, *resumption) {
 	ctx := manager.store()
@@ -59,7 +63,7 @@ func (manager *Manager) firstPrompt(started studio.Started) (func(studio.Access)
 	if earlier.Status == studio.SessionDone {
 		return manager.reopenedPrompt(ctx, started.Task, *earlier, history)
 	}
-	suffix, continued := "", studio.ContinuePrompt
+	why, suffix, continued := history.why, "", studio.ContinuePrompt
 	// it waited for the owner on a question whose options were not kept
 	askAgain := history.answered == "" && history.unanswered != ""
 	switch {
@@ -69,9 +73,9 @@ func (manager *Manager) firstPrompt(started studio.Started) (func(studio.Access)
 		continued = studio.AskAgainPrompt
 	}
 	otherwise := func(access studio.Access) string {
-		prompt := studio.ResumedWorkerPrompt(started.Task, untrusted.Of(history.last), access) + suffix
+		prompt := studio.ResumedWorkerPrompt(why, started.Task, untrusted.Of(history.last), access) + suffix
 		if askAgain {
-			prompt += studio.AskAgainNote(untrusted.Of(history.unanswered))
+			prompt += studio.AskAgainNote(why, untrusted.Of(history.unanswered))
 		}
 		return prompt
 	}
@@ -79,7 +83,7 @@ func (manager *Manager) firstPrompt(started studio.Started) (func(studio.Access)
 		return otherwise, nil
 	}
 	again := &resumption{agentSessionID: *earlier.ACPSessionID, otherwise: otherwise}
-	return func(access studio.Access) string { return continued(access) + suffix }, again
+	return func(access studio.Access) string { return continued(why, access) + suffix }, again
 }
 
 // reopenedPrompt is firstPrompt for a task the owner wants more of after its worker earlier ended done: the agent session
@@ -119,11 +123,13 @@ func (manager *Manager) ownerLineAfter(ctx context.Context, taskID int64, sessio
 	return "", false
 }
 
-// interruption is what the events of a task tell the worker that goes on after the interrupted one.
+// interruption is what the events of a task tell the worker that goes on after the interrupted or stopped one.
 type interruption struct {
-	// last is the summary of the last event of the interrupted worker.
+	// why is what ended the task last.
+	why studio.Break
+	// last is the summary of the last event of the earlier worker.
 	last string
-	// answered is the summary of the answer the owner gave after the interruption, "" for none.
+	// answered is the summary of the answer the owner gave after the earlier worker ended, "" for none.
 	answered string
 	// unanswered is the summary of the question the owner has not answered, "" for none.
 	unanswered string
@@ -140,7 +146,8 @@ func (manager *Manager) historyOf(ctx context.Context, taskID, sessionID int64) 
 	}
 	interrupted := false
 	for _, event := range events {
-		if event.SessionID == sessionID && event.Kind != studio.EventInterrupted {
+		ending := event.Kind == studio.EventInterrupted || event.Kind == studio.EventStopped
+		if event.SessionID == sessionID && !ending {
 			history.last = event.Summary
 		}
 		switch {
@@ -151,8 +158,14 @@ func (manager *Manager) historyOf(ctx context.Context, taskID, sessionID int64) 
 			if interrupted {
 				history.answered = event.Summary
 			}
-		case event.Kind == studio.EventInterrupted && event.SessionID == sessionID:
-			interrupted = true
+		case ending && event.SessionID == sessionID:
+			interrupted, history.why = true, studio.BreakRestart
+			if event.Kind == studio.EventStopped {
+				history.why = studio.BreakStopped
+			}
+		// the task itself was stopped, also while it was queued again
+		case event.Kind == studio.EventStopped && event.SessionID == 0:
+			history.why = studio.BreakStopped
 		case event.Kind == studio.EventQueued:
 			history.reopened = event.Summary
 		}
@@ -192,17 +205,21 @@ func (manager *Manager) keptAnswer(ctx context.Context, taskID, sessionID int64,
 	return "\n\n" + answerOfSummary(summary)
 }
 
-// ResumeTask puts a task a restart interrupted back in the queue, tells the PM and starts it when the studio has room
+// ResumeTask puts a stopped task or one a restart interrupted back in the queue, tells the PM and starts it when the studio has room
 // and is not paused. ErrNotRunning, studio.ErrNotFound and *studio.NotResumableError otherwise.
 func (manager *Manager) ResumeTask(ctx context.Context, taskID int64) (studio.Task, error) {
 	if _, err := manager.baseContext(); err != nil {
+		return studio.Task{}, err
+	}
+	before, err := manager.deps.Repo.Task(ctx, taskID)
+	if err != nil {
 		return studio.Task{}, err
 	}
 	task, err := manager.deps.Repo.ResumeTask(ctx, taskID, manager.now())
 	if err != nil {
 		return studio.Task{}, err
 	}
-	manager.enqueue(task.StudioID, item{text: studio.ResumedNotice(task)})
+	manager.enqueue(task.StudioID, item{text: studio.ResumedNotice(before.Status, task)})
 	manager.startQueued(task.StudioID)
 	return manager.deps.Repo.Task(ctx, taskID)
 }

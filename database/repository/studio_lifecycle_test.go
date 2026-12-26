@@ -61,6 +61,16 @@ func (task *lifecycleTask) end(t *testing.T, status studio.TaskStatus, summary s
 	}
 }
 
+func (task *lifecycleTask) stop(t *testing.T) {
+	t.Helper()
+	if err := task.endOpenSessions(); err != nil {
+		t.Fatal(err)
+	}
+	if _, stopped, err := task.repository.StopTask(task.ctx, studio.StopDraft{TaskID: task.task.ID}, studioNow); err != nil || !stopped {
+		t.Fatalf("stop task %d: %v %v", task.task.ID, stopped, err)
+	}
+}
+
 func (task *lifecycleTask) restart(t *testing.T) {
 	t.Helper()
 	if _, err := task.repository.InterruptRunning(task.ctx, studioNow); err != nil {
@@ -151,8 +161,12 @@ var lifecycleFixtures = []lifecycleFixture{
 	}},
 	{"stopped", studio.TaskStateStopped, func(t *testing.T, task *lifecycleTask) {
 		task.start(t)
-		task.endWorker(t, studio.SessionStopped)
-		task.end(t, studio.TaskStopped, "被擁有者停止")
+		task.stop(t)
+	}},
+	{"stopped while waiting for the owner", studio.TaskStateStopped, func(t *testing.T, task *lifecycleTask) {
+		task.start(t)
+		task.ask(t)
+		task.stop(t)
 	}},
 }
 
@@ -208,11 +222,12 @@ var lifecycleWrites = []lifecycleWrite{
 		return err == nil, err
 	}},
 	// Manager.StopTask: its sessions end first, then the task.
-	{"stop sessions+EndTask(stopped)", []studio.TaskEvent{studio.TaskEventStop}, func(task *lifecycleTask) (bool, error) {
+	{"stop sessions+StopTask", []studio.TaskEvent{studio.TaskEventStop}, func(task *lifecycleTask) (bool, error) {
 		if err := task.endOpenSessions(); err != nil {
 			return false, err
 		}
-		return task.repository.EndTask(task.ctx, task.task.ID, studio.TaskStopped, studio.Event{StudioID: task.task.StudioID, Kind: studio.EventStopped, Summary: "被擁有者停止", CreatedAt: lifecycleAt}, lifecycleAt)
+		_, stopped, err := task.repository.StopTask(task.ctx, studio.StopDraft{TaskID: task.task.ID}, lifecycleAt)
+		return stopped, err
 	}},
 	// Manager.DeleteTask: its sessions end first, then the task goes.
 	{"stop sessions+DeleteTask", []studio.TaskEvent{studio.TaskEventDelete}, func(task *lifecycleTask) (bool, error) {

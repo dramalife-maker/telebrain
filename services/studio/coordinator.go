@@ -57,6 +57,15 @@ func (service *Service) StudioSend(ctx context.Context, arguments mcp.StudioSend
 	return manager.StudioSend(ctx, arguments)
 }
 
+// StudioStop is studio_stop of the coordinator.
+func (service *Service) StudioStop(ctx context.Context, arguments mcp.StudioStopArguments) string {
+	manager, ok := service.Active()
+	if !ok {
+		return notRunningAnswer
+	}
+	return manager.StudioStop(ctx, arguments)
+}
+
 func studioRef(id int64) string { return entityref.Format(entityref.Studio, id) }
 
 // StudioList answers one line per studio: its id, name, purpose, open task counts and whether it is paused or its PM
@@ -233,12 +242,7 @@ func (manager *Manager) StudioSend(ctx context.Context, arguments mcp.StudioSend
 	if err != nil {
 		return "錯誤：" + err.Error() + "。"
 	}
-	ids := make([]int64, 0, len(arguments.OwnerMessageIDs))
-	for _, id := range arguments.OwnerMessageIDs {
-		if !slices.Contains(ids, id) {
-			ids = append(ids, id)
-		}
-	}
+	ids := uniqueIDs(arguments.OwnerMessageIDs)
 	if len(ids) < studio.MinHandoverOwner || len(ids) > studio.MaxHandoverOwner {
 		return "錯誤：" + studio.ErrHandoverOwner.Error() + "（訊息前綴的 msg=H-編號）。"
 	}
@@ -249,25 +253,9 @@ func (manager *Manager) StudioSend(ctx context.Context, arguments mcp.StudioSend
 	if err != nil {
 		return "錯誤：讀不到工作室：" + err.Error()
 	}
-	found, err := manager.deps.HomeMessages.Messages(ctx, ids)
-	if err != nil {
-		return "錯誤：讀不到主場訊息：" + err.Error()
-	}
-	byID := make(map[int64]homemessage.Message, len(found))
-	for _, message := range found {
-		byID[message.ID] = message
-	}
-	words := make([]studio.HomeWords, 0, len(ids))
-	for _, id := range ids {
-		message, known := byID[id]
-		ref := entityref.Format(entityref.HomeMessage, id)
-		if !known {
-			return fmt.Sprintf("錯誤：沒有擁有者在主場的訊息 %s。", ref)
-		}
-		if manager.now().Sub(message.SentAt) > studio.HandoverOwnerMaxAge {
-			return fmt.Sprintf("錯誤：%s 是 24 小時以前的訊息，請擁有者再說一次。", ref)
-		}
-		words = append(words, studio.HomeWords{HomeMessageID: id, Text: message.Text(), SaidAt: message.SentAt})
+	words, refusal := manager.ownerWords(ctx, ids)
+	if refusal != "" {
+		return refusal
 	}
 	if err := manager.options.ClaimHandover(ids); err != nil {
 		return "錯誤：" + err.Error() + "。"
@@ -286,4 +274,116 @@ func (manager *Manager) StudioSend(ctx context.Context, arguments mcp.StudioSend
 	}
 	return fmt.Sprintf("已轉交給工作室 %s「%s」（轉交 #%d），%s。PM 開了哪件任務或說了什麼，會用系統通知告訴你。",
 		studioRef(config.ID), untrusted.Sanitize(config.Name), handover.Message.ID, state)
+}
+
+func uniqueIDs(cited []int64) []int64 {
+	ids := make([]int64, 0, len(cited))
+	for _, id := range cited {
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// ownerWords are the owner's messages of the main conversation with ids, in that order; the refusal, when not empty,
+// names the one that does not exist or is older than studio.HandoverOwnerMaxAge.
+func (manager *Manager) ownerWords(ctx context.Context, ids []int64) (words []studio.HomeWords, refusal string) {
+	found, err := manager.deps.HomeMessages.Messages(ctx, ids)
+	if err != nil {
+		return nil, "錯誤：讀不到主場訊息：" + err.Error()
+	}
+	byID := make(map[int64]homemessage.Message, len(found))
+	for _, message := range found {
+		byID[message.ID] = message
+	}
+	words = make([]studio.HomeWords, 0, len(ids))
+	for _, id := range ids {
+		message, known := byID[id]
+		ref := entityref.Format(entityref.HomeMessage, id)
+		if !known {
+			return nil, fmt.Sprintf("錯誤：沒有擁有者在主場的訊息 %s。", ref)
+		}
+		if manager.now().Sub(message.SentAt) > studio.HandoverOwnerMaxAge {
+			return nil, fmt.Sprintf("錯誤：%s 是 24 小時以前的訊息，請擁有者再說一次。", ref)
+		}
+		words = append(words, studio.HomeWords{HomeMessageID: id, Text: message.Text(), SaidAt: message.SentAt})
+	}
+	return words, ""
+}
+
+// StudioStop stops a task the way the owner does on its page, for what the owner said in the main conversation.
+func (manager *Manager) StudioStop(ctx context.Context, arguments mcp.StudioStopArguments) string {
+	if _, err := manager.baseContext(); err != nil {
+		return notRunningAnswer
+	}
+	if manager.options.ClaimStop == nil {
+		return "錯誤：" + studio.ErrStopNoOwnerTurn.Error() + "。"
+	}
+	if manager.deps.HomeMessages == nil {
+		return "錯誤：讀不到主場訊息，不能停止任務。"
+	}
+	if arguments.TaskID < 1 {
+		return "錯誤：編號必須是正整數。"
+	}
+	ids := uniqueIDs(arguments.OwnerMessageIDs)
+	if len(ids) < studio.MinHandoverOwner || len(ids) > studio.MaxHandoverOwner {
+		return "錯誤：" + studio.ErrStopOwner.Error() + "（訊息前綴的 msg=H-編號）。"
+	}
+	words, refusal := manager.ownerWords(ctx, ids)
+	if refusal != "" {
+		return refusal
+	}
+	task, err := manager.deps.Repo.Task(ctx, arguments.TaskID)
+	if errors.Is(err, studio.ErrNotFound) {
+		return fmt.Sprintf("錯誤：沒有任務 #%d；先用 studio_tasks 找。", arguments.TaskID)
+	}
+	if err != nil {
+		return "錯誤：讀不到任務：" + err.Error()
+	}
+	config, err := manager.deps.Repo.Studio(ctx, task.StudioID)
+	if err != nil {
+		return "錯誤：讀不到工作室：" + err.Error()
+	}
+	giveBack, err := manager.options.ClaimStop(ids)
+	if err != nil {
+		return "錯誤：" + err.Error() + "。"
+	}
+	result, stopped, err := manager.stop(context.WithoutCancel(ctx), studio.StopDraft{TaskID: task.ID, Owner: words})
+	if err != nil || !stopped {
+		giveBack()
+	}
+	name := fmt.Sprintf("任務 #%d「%s」", task.ID, untrusted.Sanitize(task.Title))
+	switch {
+	case errors.Is(err, studio.ErrAwaitingReport):
+		return "沒有停止：" + name + "的 worker 已經做完，在等 PM 交回報；回報到了會用系統通知告訴你。"
+	case err != nil:
+		return "錯誤：沒有停止：" + err.Error()
+	case !stopped:
+		return "沒有停止：" + name + manager.notStoppedReason(ctx, task)
+	}
+	lines := []string{fmt.Sprintf("已停止%s（工作室 %s「%s」）：%s。", name, studioRef(config.ID), untrusted.Sanitize(config.Name), result.progress.Line())}
+	if result.progress.Step != "" {
+		lines[0] += "停在：" + untrusted.Sanitize(oneLine(result.progress.Step, studio.MaxSummaryChars))
+	}
+	for _, next := range result.started {
+		lines = append(lines, fmt.Sprintf("空出的位子開始了任務 #%d「%s」。", next.ID, untrusted.Sanitize(next.Title)))
+	}
+	return strings.Join(append(lines, "已經改過的檔案不會復原。擁有者之後可以在任務頁按「接續」讓它接著做。"), "\n")
+}
+
+// notStoppedReason ends the answer for a task that had ended before it could be stopped.
+func (manager *Manager) notStoppedReason(ctx context.Context, task studio.Task) string {
+	if now, err := manager.deps.Repo.Task(ctx, task.ID); err == nil {
+		task = now
+	}
+	switch task.Shown() {
+	case studio.TaskStopped:
+		return "已經停止了。"
+	case studio.TaskFailed:
+		return "已經失敗結束了。"
+	case studio.TaskReview:
+		return "已經做完並交了回報，在等擁有者標為完成。"
+	}
+	return "已經標為完成了。"
 }

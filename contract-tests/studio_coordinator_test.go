@@ -178,3 +178,71 @@ func Test_Studios_HandoverAnswerAndReportThroughTheMainConversation(t *testing.T
 		t.Fatalf("the coordinator was never told of a handover: %s", fmt.Sprint(inst.Agent.ListPrompts()))
 	}
 }
+
+// stopScript has the PM open three tasks for the owner, the first of which lists its steps; on H-1 the coordinator looks
+// the tasks up and stops the first.
+func stopScript() harness.Script {
+	hold := func(actions ...harness.Action) []harness.Action {
+		return append(actions, harness.Action{DelayMs: 120000}, harness.Action{Reply: "做完了"})
+	}
+	open := func(name string) harness.Action {
+		return harness.Action{Call: &harness.Call{Tool: "studio_task_new", Args: map[string]any{"task": workerTaskMark + " " + name, "title": name}}}
+	}
+	return harness.Script{Rules: []harness.Rule{
+		{Match: "擁有者把這件任務停掉了", Actions: hold()},
+		{Match: "msg=H-1]", Actions: []harness.Action{
+			{Call: &harness.Call{Tool: "studio_tasks", Args: map[string]any{}}},
+			{Call: &harness.Call{Tool: "studio_stop", Args: map[string]any{"task_id": 1, "owner_message_ids": []string{"H-1"}}}},
+			{Reply: "已停止整理圖片"},
+		}},
+		{Match: workerTaskMark + " 整理圖片", Actions: hold(harness.Action{Call: &harness.Call{Tool: "studio_steps", Args: map[string]any{"steps": []map[string]any{
+			{"text": "讀清單", "mark": "done"}, {"text": "換掉路徑", "mark": "doing"}, {"text": "檢查", "mark": "todo"},
+		}}}})},
+		{Match: workerTaskMark, Actions: hold()},
+		{Match: ownerTaskMark, Actions: []harness.Action{open("整理圖片"), open("整理文章"), open("盤點設定"), {Reply: "已開任務"}}},
+	}}
+}
+
+// Feature: coordinator-stops-studio-tasks — the owner has a task stopped in the main conversation and continues it on
+// its page
+func Test_Studios_CoordinatorStopsATaskAndTheOwnerContinuesIt(t *testing.T) {
+	verifies(t, "studios", "Owner asks for one running task to be stopped")
+	verifies(t, "studios", "Freed slot is reported")
+	verifies(t, "studios", "PM learns where the task stopped")
+	verifies(t, "studios", "Continue a stopped task")
+	ctx, inst := startWith(t, harness.Options{AgentNames: []string{studioTestAgent}})
+	inst.Agent.SetScript(t, stopScript())
+	id := createStudio(ctx, t, inst, "整理")
+	statuses := func() string {
+		texts := make([]string, 4)
+		for _, task := range studioTasks(ctx, t, inst, id) {
+			texts[int(readNumber(t, task, "id"))] = readString(t, task, "status")
+		}
+		return strings.Join(texts[1:], ",")
+	}
+	sayToStudio(ctx, t, inst, id, ownerTaskMark+" 開三件")
+	harness.Eventually(t, 3*eventTimeout, "two tasks run and one queues, with the steps of the first", func() bool {
+		return statuses() == "running,running,queued" && len(inst.Agent.ListToolResults("studio_steps")) == 1
+	})
+
+	inst.Bot.SendText(inst.ChatID, inst.UserID, "圖片整理那件停掉")
+	inst.Bot.WaitDelivered(t, inst.ChatID, "已停止整理圖片", 3*eventTimeout)
+
+	stops := inst.Agent.ListToolResults("studio_stop")
+	if len(stops) != 1 || stops[0].IsError {
+		t.Fatalf("studio_stop results %+v", stops)
+	}
+	harness.Eventually(t, eventTimeout, "the task is stopped and the queued one runs", func() bool { return statuses() == "stopped,running,running" })
+	harness.Eventually(t, 3*eventTimeout, "the PM learns where it stopped, with the owner's words", func() bool {
+		return promptWith(inst, "擁有者停止了任務 #1「整理圖片」：做到第 2 步（共 3 步）", "換掉路徑", "｜主場 H-1｜", "圖片整理那件停掉") != ""
+	})
+
+	inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, "/api/studio-tasks/2/stop", nil)
+	resumed := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, "/api/studio-tasks/1/resume", nil).DecodeObject(t)
+	if readString(t, readObject(t, resumed, "task"), "status") != "running" {
+		t.Fatalf("resumed = %v", resumed)
+	}
+	if prompt := inst.Agent.WaitPrompt(t, "擁有者把這件任務停掉了，現在要你接著做", 3*eventTimeout); strings.Contains(fmt.Sprint(prompt), "重啟中斷") {
+		t.Fatalf("the prompt names a restart: %v", prompt)
+	}
+}

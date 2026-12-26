@@ -177,7 +177,7 @@ function studiosServer({ studios = [], messages = {}, tasks = [], details = {}, 
       const detail = state.details[id] || {};
       if (!action && method === 'GET') return answer({ task, events: detail.events || [], result: detail.result || null, worker_running: !!detail.worker_running, resumable: !!detail.resumable });
       if (action === 'resume') {
-        if (!detail.resumable) return answer({ ok: false, error: `任務的狀態是 ${task.status}，只有被程式重啟打斷的任務可以接續` }, 409);
+        if (!detail.resumable) return answer({ ok: false, error: `任務的狀態是 ${task.status}，只有被程式重啟打斷或被停止的任務可以接續` }, 409);
         updateTask(id, detail.waiting ? { status: 'needs_you', ended_at: null, ...detail.waiting } : { status: 'running', ended_at: null });
         state.details[id] = { ...detail, resumable: false, worker_running: !detail.waiting };
         return answer({ ok: true, task: state.tasks.find(entry => entry.id === id) });
@@ -221,7 +221,7 @@ function studiosServer({ studios = [], messages = {}, tasks = [], details = {}, 
       }
       if (action === 'stop') {
         updateTask(id, { status: 'stopped', ended_at: '2026-12-18T11:10:00+08:00' });
-        state.details[id] = { ...detail, worker_running: false };
+        state.details[id] = { ...detail, worker_running: false, resumable: true };
         return answer({ ok: true, stopped: true });
       }
       if (action === 'log') {
@@ -8260,6 +8260,7 @@ const { check, start, finish } = createRunner(__filename);
       await page.locator('#studio-task-stop').click();
       await page.locator('#settings-apply-dialog').waitFor();
       assert.equal(await page.locator('#settings-apply-title').textContent(), '停止這件任務？');
+      assert.equal(await page.locator('#settings-apply-description').textContent(), '會立刻中斷 worker 正在做的事，已做的部分不會回復。之後想繼續可以按「接續」。');
       await page.locator('#cancel-settings-apply').click();
       assert.equal(server.calls.length, 1, 'declining sends nothing');
       await page.locator('#studio-task-stop').click();
@@ -8268,7 +8269,8 @@ const { check, start, finish } = createRunner(__filename);
       assert.deepEqual([server.calls[1][0], server.calls[1][1]], ['POST', '/api/studio-tasks/1/stop']);
       assert.equal(await page.locator('#studio-task-stop').isVisible(), false);
       assert.equal(await page.locator('#studio-task-message').isDisabled(), true);
-      assert.equal(await page.locator('#studio-task-compose-note').textContent(), '這件任務已結束，不能再跟 worker 說話；要接著做請跟 PM 說。');
+      assert.equal(await page.locator('#studio-task-compose-note').textContent(), '你停掉了這件任務，按「接續」讓 worker 接著做。');
+      assert.equal(await page.locator('#studio-task-resume').isVisible(), true);
 
       await back.click();
       await page.locator('#studio-task-groups [data-task="2"]').click();
@@ -8359,7 +8361,7 @@ const { check, start, finish } = createRunner(__filename);
     });
 
     // spectra-scenario: studios / Resume after a restart
-    // spectra-scenario: studios / Only interrupted tasks resume
+    // spectra-scenario: studios / Only interrupted and stopped tasks resume
     await check('studios tool: a task a restart interrupted offers 接續, which resumes it', async () => {
       const server = studiosServer({
         studios: [studioRow(1, '整理')],
@@ -8404,6 +8406,61 @@ const { check, start, finish } = createRunner(__filename);
       await page.locator('#studio-task-status').filter({ hasText: '進行中' }).waitFor();
       assert.equal(await resume.isVisible(), false);
       assert.deepEqual(server.calls.map(call => [call[0], call[1]]), [['POST', '/api/studio-tasks/1/resume']]);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: studios / Stop a queued task
+    // spectra-scenario: studios / Continue a stopped task
+    // spectra-scenario: studios / Stop after the worker is done
+    await check('studios tool: a queued task can be stopped and continued, and a task that waits for its report says why it cannot be stopped', async () => {
+      const server = studiosServer({
+        studios: [studioRow(1, '整理')],
+        tasks: [
+          studioTask(1, '文章頁改版', 'queued', { started_at: null }),
+          studioTask(2, '整理圖片', 'running'),
+          studioTask(3, '等回報', 'running'),
+        ],
+        details: { 2: { worker_running: true }, 3: { worker_running: false } },
+      });
+      const { context, page, errors } = await fixture(browser);
+      await server.routes(context);
+      await page.goto('http://telebrain.test/?view=studios&section=W-1');
+      await page.locator('#studio-title').filter({ hasText: '整理' }).waitFor();
+      const stop = page.locator('#studio-task-stop');
+      const resume = page.locator('#studio-task-resume');
+      const openTask = async (id, title) => {
+        await page.evaluate(task => openStudioTaskPage(task), id);
+        await page.locator('#studio-task-title').filter({ hasText: title }).waitFor();
+      };
+
+      await openTask(3, '等回報');
+      assert.equal(await stop.isVisible(), false, 'nothing is left to stop once the worker is done');
+
+      await openTask(1, '文章頁改版');
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        await settleLayout(page);
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `the task page overflows at ${width}`);
+        assert.equal(await stop.isVisible(), true, `a queued task can be stopped at ${width}`);
+      }
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await stop.click();
+      assert.equal(await page.locator('#settings-apply-description').textContent(), '它還在排隊，停止後不會開始。之後想做可以按「接續」。');
+      await page.locator('#confirm-settings-apply').click();
+      await page.locator('#studio-task-status').filter({ hasText: '已停止' }).waitFor();
+      assert.equal(await stop.isVisible(), false);
+      assert.equal(await page.locator('#studio-task-compose-note').textContent(), '你停掉了這件任務，按「接續」讓 worker 接著做。');
+      await resume.click();
+      await page.locator('#studio-task-status').filter({ hasText: '進行中' }).waitFor();
+      assert.equal(await resume.isVisible(), false);
+      assert.deepEqual(server.calls.map(call => [call[0], call[1]]), [['POST', '/api/studio-tasks/1/stop'], ['POST', '/api/studio-tasks/1/resume']]);
+
+      await openTask(2, '整理圖片');
+      server.refuse['POST /api/studio-tasks/:id/stop'] = 'worker 已經做完，在等 PM 交回報，停不了';
+      await stop.click();
+      await page.locator('#confirm-settings-apply').click();
+      await page.locator('#studio-result').filter({ hasText: 'worker 已經做完，在等 PM 交回報，停不了' }).waitFor();
       assert.deepEqual(errors, []);
       await context.close();
     });
