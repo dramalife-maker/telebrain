@@ -221,7 +221,7 @@ function studiosServer({ studios = [], messages = {}, tasks = [], details = {}, 
       }
       if (action === 'stop') {
         updateTask(id, { status: 'stopped', ended_at: '2026-12-18T11:10:00+08:00' });
-        state.details[id] = { ...detail, worker_running: false };
+        state.details[id] = { ...detail, worker_running: false, resumable: true };
         return answer({ ok: true, stopped: true });
       }
       if (action === 'log') {
