@@ -470,7 +470,7 @@ func (controller *Controller) Tell(req *handler.BodyRequest[MessageRequest]) err
 	return req.Ctx.JSON(TaskWriteResponse{OK: true, Task: newTask(query.TaskView{Task: task})})
 }
 
-// ResumeTask resumes a task a restart interrupted.
+// ResumeTask resumes a stopped task or one a restart interrupted.
 func (controller *Controller) ResumeTask(req *handler.EmptyRequest) (TaskWriteResponse, error) {
 	id, err := idParameter(req.Ctx, "id")
 	if err != nil {
@@ -606,7 +606,7 @@ func describe(err error, failedMessage string) error {
 		return conflict("%s", statusError.Error())
 	case errors.As(err, &notResumable):
 		return conflict("%s", notResumable.Error())
-	case errors.Is(err, studio.ErrNoQuestion), errors.Is(err, studio.ErrWorkerEnded):
+	case errors.Is(err, studio.ErrNoQuestion), errors.Is(err, studio.ErrWorkerEnded), errors.Is(err, studio.ErrAwaitingReport):
 		return conflict("%s", err.Error())
 	case errors.Is(err, studio.ErrNotFound):
 		return errorpkg.ErrNotFound.Err().WithMessage("找不到這個工作室或任務")

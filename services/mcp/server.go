@@ -126,7 +126,7 @@ func BriefingTools() []string {
 // withheldFromDiscussion are the tools an advice discussion is not offered: only the operator saves what an advice
 // proposes to remember, and the studios are reached only from the main conversation, since a discussion reads other
 // people's messages.
-var withheldFromDiscussion = []string{"memory_add", "memory_update", "memory_remove", "studio_list", "studio_tasks", "studio_send"}
+var withheldFromDiscussion = []string{"memory_add", "memory_update", "memory_remove", "studio_list", "studio_tasks", "studio_send", "studio_stop"}
 
 // ServerName is the name sessions know the MCP server by.
 const ServerName = "telebrain"
@@ -143,7 +143,7 @@ func ToolNames() []string {
 		"project_list", "project_propose", "send_file", "datetime_now", "datetime_convert", "datetime_add",
 		"heartbeat_list", "heartbeat_add", "heartbeat_remove",
 		"followup_add", "followup_list", "followup_cancel", "followup_complete",
-		"studio_list", "studio_tasks", "studio_send",
+		"studio_list", "studio_tasks", "studio_send", "studio_stop",
 	}
 }
 

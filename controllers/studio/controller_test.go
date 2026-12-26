@@ -668,7 +668,7 @@ func Test_Controller_Update_KeepsWhatIsLeftOut(t *testing.T) {
 //	  When 接續任務 3、接續一件不能接續的、接續 abc
 //	  Then 第一個 200 帶 running 的任務；第二個 409 訊息含狀態；第三個 400
 //
-// spectra-scenario: studios / Only interrupted tasks resume
+// spectra-scenario: studios / Only interrupted and stopped tasks resume
 func Test_Controller_ResumeTask(t *testing.T) {
 	f := newFixture(t)
 
@@ -676,7 +676,7 @@ func Test_Controller_ResumeTask(t *testing.T) {
 	f.operator.err = &studio.NotResumableError{Status: studio.TaskDone}
 	refused, refusal := f.request(http.MethodPost, "/api/studio-tasks/4/resume", "")
 	bad, _ := f.request(http.MethodPost, "/api/studio-tasks/abc/resume", "")
-	f.operator.err = &studio.NotResumableError{Status: studio.TaskStopped}
+	f.operator.err = &studio.NotResumableError{Status: studio.TaskQueued}
 	stopped, stoppedBody := f.request(http.MethodPost, "/api/studio-tasks/4/resume", "")
 
 	task, _ := body["task"].(map[string]any)
@@ -687,8 +687,27 @@ func Test_Controller_ResumeTask(t *testing.T) {
 	if refused != http.StatusConflict || !strings.Contains(message, "done") || !strings.Contains(message, "被程式重啟打斷") || bad != http.StatusBadRequest {
 		t.Errorf("refused %d %q, bad id %d", refused, message, bad)
 	}
-	if reason, _ := stoppedBody["error"].(string); stopped != http.StatusConflict || !strings.Contains(reason, "stopped") {
-		t.Errorf("stopped %d %q", stopped, reason)
+	if reason, _ := stoppedBody["error"].(string); stopped != http.StatusConflict || !strings.Contains(reason, "queued") {
+		t.Errorf("queued %d %q", stopped, reason)
+	}
+}
+
+// Feature: 停止任務
+//
+//	Scenario: worker 已做完、等 PM 回報的任務停不了，回 409 並用白話寫原因
+//	  Given 工作室服務說任務在等回報
+//	  When 停止任務 3
+//	  Then 409，訊息寫 worker 已經做完、在等 PM 交回報
+//
+// spectra-scenario: studios / Stop after the worker is done
+func Test_Controller_StopRefusesATaskThatWaitsForItsReport(t *testing.T) {
+	f := newFixture(t)
+	f.operator.err = studio.ErrAwaitingReport
+
+	status, body := f.request(http.MethodPost, "/api/studio-tasks/3/stop", "")
+
+	if message, _ := body["error"].(string); status != http.StatusConflict || !strings.Contains(message, "worker 已經做完，在等 PM 交回報") {
+		t.Errorf("stop %d %v", status, body)
 	}
 }
 

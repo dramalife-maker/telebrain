@@ -94,8 +94,9 @@ type Repository interface {
 	// StartNext starts the oldest queued task of a studio when fewer than limits.TasksPerStudio tasks hold a slot and
 	// the studio is not paused, opening its worker under the newest PM, in one write; false when nothing started.
 	StartNext(ctx context.Context, studioID int64, limits Limits, now time.Time) (Started, bool, error)
-	// ResumeTask puts a task whose last worker session a restart interrupted back in the queue: status queued, no start,
-	// no end, no wait, keeping its text, steps, title, events and source. ErrNotFound for a task that does not exist and
+	// ResumeTask puts a stopped task, or one whose last worker session a restart interrupted, back in the queue: status
+	// queued, no start, no end, no wait, keeping its text, steps, title, events and source; one that waited for the owner
+	// waits again with its question. ErrNotFound for a task that does not exist and
 	// *NotResumableError for any other one.
 	ResumeTask(ctx context.Context, taskID int64, now time.Time) (Task, error)
 	// Resumable tells whether ResumeTask would resume the task.
@@ -118,6 +119,11 @@ type Repository interface {
 	Answer(ctx context.Context, taskID int64, choice *int, summary string, now time.Time) (Task, error)
 	// Rename replaces the title of a task with a renamed event; ErrTitle or ErrNotFound.
 	Rename(ctx context.Context, taskID int64, title string, now time.Time) (Task, error)
+	// StopTask marks a task that has not ended stopped, whose sessions the caller has ended, with a stopped event; with
+	// owner messages it copies them into the studio's PM chat as Handover does and adds the coordinator message
+	// StopLine, all in one write. False, and nothing written, for a task that had ended. ErrAwaitingReport for a running
+	// task whose newest worker ended done, ErrNotFound for none.
+	StopTask(ctx context.Context, draft StopDraft, now time.Time) (Stopped, bool, error)
 	// EndTask moves a task that has not ended to an ended status with its last event; false when it had ended.
 	EndTask(ctx context.Context, taskID int64, status TaskStatus, last Event, now time.Time) (bool, error)
 	// ReportTask stores the report event of a task, marks the task done without a completion time (it then waits for
