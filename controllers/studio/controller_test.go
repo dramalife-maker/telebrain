@@ -101,6 +101,14 @@ func (fake *operatorFake) OwnerToTask(_ context.Context, taskID int64, text stri
 	return fake.task(taskID), nil
 }
 
+func (fake *operatorFake) AnswerDecision(_ context.Context, id int64, answer studio.DecisionAnswer) (studio.Task, error) {
+	said := "in words " + answer.Text
+	if answer.Option != nil {
+		said = fmt.Sprintf("option %d", *answer.Option)
+	}
+	return studio.Task{}, fake.record("decide %d %s", id, said)
+}
+
 func (fake *operatorFake) RenameTask(_ context.Context, taskID int64, title string) (studio.Task, error) {
 	if err := fake.record("rename %d %s", taskID, title); err != nil {
 		return studio.Task{}, err
@@ -156,7 +164,7 @@ func newFixture(t *testing.T) *fixture {
 	repo := repository.NewStudioRepository(db)
 	operator := &operatorFake{stopOK: true}
 	controller := studioctrl.NewController(query.NewListStudios(repo), query.NewGetStudio(repo), query.NewListMessages(repo), query.NewListTasks(repo),
-		query.NewGetTask(repo), query.NewTaskLog(repo), command.NewManageStudios(operator, repo))
+		query.NewGetTask(repo), query.NewTaskLog(repo), command.NewManageStudios(operator, repo), query.NewDecisions(repo))
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 	api := app.Group("/api")
 	api.Get("/studios", handler.ResponseHandler(controller.List))
@@ -179,6 +187,9 @@ func newFixture(t *testing.T) *fixture {
 	api.Post("/studio-tasks/:id/read", handler.ResponseHandler(controller.MarkRead))
 	api.Post("/studio-tasks/:id/complete", handler.ResponseHandler(controller.Complete))
 	api.Post("/studios/:id/read", handler.ResponseHandler(controller.MarkAllRead))
+	api.Get("/studio-decisions", handler.ResponseHandler(controller.Decisions))
+	api.Get("/studio-decisions/:id", handler.ResponseHandler(controller.Decision))
+	api.Post("/studio-decisions/:id/answer", handler.BodyHandler(controller.AnswerDecision))
 	api.Get("/studio-tasks/:id/log", handler.ResponseHandler(controller.Log))
 	return &fixture{t: t, ctx: ctx, repo: repo, operator: operator, app: app, now: time.Date(2026, 12, 18, 10, 0, 0, 0, taipei.Location)}
 }
@@ -429,7 +440,7 @@ func Test_Controller_Tasks_DetailAndLog(t *testing.T) {
 	}
 	f.ask(started)
 	choice := 1
-	if _, err := f.repo.Answer(f.ctx, taskID, &choice, "擁有者選了「留」", f.now.Add(-5*time.Minute)); err != nil {
+	if _, err := f.repo.Answer(f.ctx, studio.AnswerDraft{TaskID: taskID, Choice: &choice, Summary: "擁有者選了「留」"}, f.now.Add(-5*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	var firstLog int64
@@ -897,5 +908,88 @@ func Test_Controller_OwnerCompletesTask(t *testing.T) {
 	}
 	if message, _ := refusal["error"].(string); refused != http.StatusConflict || !strings.Contains(message, "running") || bad != http.StatusBadRequest {
 		t.Errorf("refused %d %q, bad id %d", refused, message, bad)
+	}
+}
+
+// Feature: 工作室的決定
+//
+//	Scenario: 清單列出在等的決定，一項帶選項說明、交代與步驟；處理過的 409、不是問題的 404
+//	  Given W-1 的任務在等「要刪舊檔嗎？」，列過一步
+//	  When 讀清單與那一項，之後在控制台回答，再讀一次清單、那一項與不存在的編號
+//	  Then 清單帶工作室、任務、問題與時間；一項帶兩個選項、交代與步驟；回答後清單空、那一項 409「這項決定已經處理過了」；不存在的 404
+//
+// spectra-scenario: studio-decisions / Decision of a studio's own task is listed
+func Test_Controller_Decisions(t *testing.T) {
+	f := newFixture(t)
+	row := f.studio("整理")
+	started := f.started(row.ID, f.pm(row.ID).ID, "整理 TODO\n第二行")
+	if _, err := f.repo.SetSteps(f.ctx, started.Task.ID, started.Worker.ID, []studio.Step{{Text: "讀檔", Mark: studio.StepDone}}, f.now); err != nil {
+		t.Fatal(err)
+	}
+	f.ask(started)
+
+	listStatus, list := f.request(http.MethodGet, "/api/studio-decisions", "")
+	waiting := objects(list["decisions"])
+	if listStatus != http.StatusOK || len(waiting) != 1 {
+		t.Fatalf("list %d %v", listStatus, list)
+	}
+	path := fmt.Sprintf("/api/studio-decisions/%v", waiting[0]["id"])
+	oneStatus, one := f.request(http.MethodGet, path, "")
+	choice := 0
+	if _, err := f.repo.Answer(f.ctx, studio.AnswerDraft{TaskID: started.Task.ID, Choice: &choice, Summary: "刪"}, f.now); err != nil {
+		t.Fatal(err)
+	}
+	_, empty := f.request(http.MethodGet, "/api/studio-decisions", "")
+	handledStatus, handled := f.request(http.MethodGet, path, "")
+	missing, _ := f.request(http.MethodGet, "/api/studio-decisions/99999", "")
+
+	if waiting[0]["studio_id"] != float64(row.ID) || waiting[0]["studio_name"] != "整理" || waiting[0]["task_id"] != float64(started.Task.ID) || waiting[0]["task_title"] != "整理 TODO" ||
+		waiting[0]["question"] != "要刪舊檔嗎？" || waiting[0]["asked_at"] != "2026-12-18T09:50:00+08:00" {
+		t.Errorf("listed %v", waiting[0])
+	}
+	options, steps := objects(one["options"]), objects(one["steps"])
+	if oneStatus != http.StatusOK || one["task"] != "整理 TODO\n第二行" || len(options) != 2 || options[0]["desc"] != "省空間" || options[1]["label"] != "留" || len(steps) != 1 || steps[0]["mark"] != "done" {
+		t.Errorf("one %d %v", oneStatus, one)
+	}
+	if fmt.Sprint(objects(empty["decisions"])) != "[]" || handledStatus != http.StatusConflict || !strings.Contains(fmt.Sprint(handled), "這項決定已經處理過了") || missing != http.StatusNotFound {
+		t.Errorf("after the answer: list %v, one %d %v, missing %d", empty, handledStatus, handled, missing)
+	}
+}
+
+// Feature: 工作室的決定
+//
+//	Scenario: 回答只能給選項或一段話其中一個；每種失敗有自己的狀態碼
+//	  Given 回答工作室決定的端點
+//	  When 送選項、送一段話、兩個都給、都不給，再讓服務回各種錯誤
+//	  Then 選項與一段話照樣送到那個編號；兩個都給與都不給 400 而且沒有送出；選項不存在與字數不對 400、已處理 409、找不到 404、沒有在執行 503
+//
+// spectra-scenario: studio-decisions / Answer with an option
+// spectra-scenario: studio-decisions / Answer in the owner's own words
+// spectra-scenario: studio-decisions / Stale page answers an old question
+func Test_Controller_AnswerDecision(t *testing.T) {
+	f := newFixture(t)
+	const path = "/api/studio-decisions/501/answer"
+	option, _ := f.request(http.MethodPost, path, `{"option":0}`)
+	words, _ := f.request(http.MethodPost, path, `{"text":"用店面外觀，但裁成直的"}`)
+	both, _ := f.request(http.MethodPost, path, `{"option":0,"text":"也可以"}`)
+	neither, _ := f.request(http.MethodPost, path, `{}`)
+
+	if option != http.StatusOK || words != http.StatusOK || both != http.StatusBadRequest || neither != http.StatusBadRequest {
+		t.Errorf("option %d, words %d, both %d, neither %d", option, words, both, neither)
+	}
+	if want := []string{"decide 501 option 0", "decide 501 in words 用店面外觀，但裁成直的"}; !slices.Equal(f.operator.calls, want) {
+		t.Errorf("calls %q", f.operator.calls)
+	}
+	for _, failure := range []struct {
+		err  error
+		want int
+	}{
+		{studio.ErrChoice, http.StatusBadRequest}, {studio.ErrOwnerToTask, http.StatusBadRequest}, {studio.ErrDecisionHandled, http.StatusConflict},
+		{studio.ErrNotFound, http.StatusNotFound}, {studio.ErrNotRunning, http.StatusServiceUnavailable},
+	} {
+		f.operator.err = failure.err
+		if status, body := f.request(http.MethodPost, path, `{"option":5}`); status != failure.want {
+			t.Errorf("%v: %d %v", failure.err, status, body)
+		}
 	}
 }

@@ -206,14 +206,14 @@ func Test_StudioRepository_AskAndAnswer(t *testing.T) {
 
 	asked, err := repository.Ask(ctx, started.Task.ID, started.Worker.ID, " 3 項重複要合併還是保留 ", options, studioNow)
 	_, pending := repository.Ask(ctx, started.Task.ID, started.Worker.ID, "又一題", options, studioNow)
-	_, badChoice := repository.Answer(ctx, started.Task.ID, new(int(5)), "x", studioNow)
+	_, badChoice := repository.Answer(ctx, studio.AnswerDraft{TaskID: started.Task.ID, Choice: new(int(5)), Summary: "x"}, studioNow)
 	if err != nil || asked.Status != studio.TaskNeedsYou || asked.Question != "3 項重複要合併還是保留" || len(asked.Options) != 2 || asked.Options[0].Label != "合併重複的" ||
 		asked.AskedAt == nil || !errors.Is(pending, studio.ErrQuestionPending) || !errors.Is(badChoice, studio.ErrChoice) {
 		t.Fatalf("asked %+v %v, pending %v, bad choice %v", asked, err, pending, badChoice)
 	}
 
-	answered, err := repository.Answer(ctx, started.Task.ID, new(int(1)), "全部保留", studioNow.Add(20*time.Minute))
-	_, again := repository.Answer(ctx, started.Task.ID, new(int(0)), "x", studioNow.Add(21*time.Minute))
+	answered, err := repository.Answer(ctx, studio.AnswerDraft{TaskID: started.Task.ID, Choice: new(int(1)), Summary: "全部保留"}, studioNow.Add(20*time.Minute))
+	_, again := repository.Answer(ctx, studio.AnswerDraft{TaskID: started.Task.ID, Choice: new(int(0)), Summary: "x"}, studioNow.Add(21*time.Minute))
 	if err != nil || answered.Status != studio.TaskRunning || answered.Question != "" || answered.Options != nil || answered.AskedAt != nil || answered.Answer == nil || *answered.Answer != 1 ||
 		answered.WaitedSeconds != 1200 || !errors.Is(again, studio.ErrNoQuestion) {
 		t.Fatalf("answered %+v %v, again %v", answered, err, again)
@@ -228,7 +228,7 @@ func Test_StudioRepository_AskAndAnswer(t *testing.T) {
 	if clock := inWords.WorkerClock(studioNow.Add(40 * time.Minute)); clock != 10*time.Minute {
 		t.Errorf("the worker clock while waiting is %v, want 10m", clock)
 	}
-	if words, err := repository.Answer(ctx, started.Task.ID, nil, "合併，但保留 inbox 那組", studioNow.Add(40*time.Minute)); err != nil || words.Answer == nil || *words.Answer != 1 || words.WaitedSeconds != 1800 {
+	if words, err := repository.Answer(ctx, studio.AnswerDraft{TaskID: started.Task.ID, Summary: "合併，但保留 inbox 那組"}, studioNow.Add(40*time.Minute)); err != nil || words.Answer == nil || *words.Answer != 1 || words.WaitedSeconds != 1800 {
 		t.Errorf("an answer in words %+v, %v", words, err)
 	}
 	events, _ := repository.TaskEvents(ctx, started.Task.ID)
@@ -1080,7 +1080,7 @@ func Test_StudioRepository_ResumeTask_Waiting(t *testing.T) {
 	}
 
 	choice := 1
-	answered, err := repository.Answer(ctx, started.Task.ID, &choice, "擁有者選了「全部保留」", studioNow.Add(5*time.Minute))
+	answered, err := repository.Answer(ctx, studio.AnswerDraft{TaskID: started.Task.ID, Choice: &choice, Summary: "擁有者選了「全部保留」"}, studioNow.Add(5*time.Minute))
 	if err != nil || answered.Status != studio.TaskQueued || answered.StartedAt != nil || answered.Question != "" || answered.Answer == nil || *answered.Answer != 1 {
 		t.Fatalf("answered %+v, %v", answered, err)
 	}
@@ -1106,7 +1106,7 @@ func Test_StudioRepository_ResumeTask_AfterAnAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	choice := 0
-	if _, err := repository.Answer(ctx, started.Task.ID, &choice, "擁有者選了「是」", studioNow); err != nil {
+	if _, err := repository.Answer(ctx, studio.AnswerDraft{TaskID: started.Task.ID, Choice: &choice, Summary: "擁有者選了「是」"}, studioNow); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := repository.InterruptRunning(ctx, studioNow); err != nil {

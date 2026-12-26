@@ -129,6 +129,15 @@ func NewConsole(
 	return &Console{settings: settings, status: status, events: events, todos: todos, todoTypes: todoTypes, todoSync: todoSync, memories: memories, projects: projects, schedules: schedules, sessions: sessions, mcp: mcp, views: views, logs: logs, userClient: userClient, inbox: inbox, ticks: ticks, extras: extras, runtime: runtime}
 }
 
+// registerStudioDecisionRoutes installs the routes of the studio decisions that wait for the owner under router; the Mini
+// App serves the same set, and no other studio route, under its own prefix.
+func (console *Console) registerStudioDecisionRoutes(router fiber.Router) {
+	decisions := router.Group("/studio-decisions", middleware.RequireRunning(console.runtime, studiosUnavailableMessage))
+	decisions.Get("", handler.ResponseHandler(console.extras.Studios.Decisions))
+	decisions.Get("/:id", handler.ResponseHandler(console.extras.Studios.Decision))
+	decisions.Post("/:id/answer", handler.BodyHandler(console.extras.Studios.AnswerDecision, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+}
+
 // registerInboxRoutes installs the inbox routes under router; the Mini App serves the same set under its own prefix.
 // sendGuards run before the route that sends from the owner's account: the console passes its token guard, the Mini App
 // has its own pass check.
@@ -199,6 +208,7 @@ func (console *Console) Register(app *fiber.App) {
 		console.registerInboxRoutes(api, middleware.RequireSendToken(console.extras.SendToken))
 		api.Get("/inbox/send-token", handler.EmptyHandler(console.sendToken))
 		console.registerTodoRoutes(api)
+		console.registerStudioDecisionRoutes(api)
 		// console only: the Mini App has no control for it
 		api.Post("/todos/:id/advice-sync/resume", middleware.RequireRunning(console.runtime, todosUnavailableMessage), handler.EmptyHandler(console.todos.ResumeAdviceSync))
 

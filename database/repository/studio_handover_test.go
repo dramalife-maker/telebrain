@@ -2,6 +2,7 @@ package repository
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -95,18 +96,15 @@ func Test_StudioRepository_Handover(t *testing.T) {
 	}
 	events, _ := repository.TaskEvents(ctx, handed.ID)
 	last := events[len(events)-1]
-	if asked.Status != studio.TaskNeedsYou || last.Kind != studio.EventAsked || !last.Notify || last.DetailJSON == nil || !strings.Contains(*last.DetailJSON, "要合併嗎") {
+	if asked.Status != studio.TaskNeedsYou || last.Kind != studio.EventAsked || last.Notify || last.DetailJSON == nil || !strings.Contains(*last.DetailJSON, "要合併嗎") {
 		t.Errorf("asked %+v, event %+v", asked, last)
 	}
-	if told, err := repository.QuestionDelivered(ctx, handed.ID, *asked.AskedAt); err != nil || told != nil {
-		t.Errorf("question told before delivery: %v %v", told, err)
-	}
-	given := studioNow.Add(2 * time.Minute)
-	if _, err := repository.MarkDelivered(ctx, last.ID, given); err != nil {
+	// a question an earlier version marked for the coordinator and did not deliver
+	if err := repository.db.Exec(`UPDATE studio_events SET notify = 1 WHERE id = ?`, last.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if told, err := repository.QuestionDelivered(ctx, handed.ID, *asked.AskedAt); err != nil || told == nil || !told.Equal(given) {
-		t.Errorf("question told %v %v, want %v", told, err, given)
+	if pending, err := repository.Undelivered(ctx); err != nil || slices.ContainsFunc(pending, func(event studio.Event) bool { return event.Kind == studio.EventAsked }) {
+		t.Errorf("the coordinator is still told of a question: %+v %v", pending, err)
 	}
 
 	long, _ := homemessage.Message{ChatID: "-100", PlatformMessageID: "900", Body: strings.Repeat("字", homemessage.MaxBodyChars),

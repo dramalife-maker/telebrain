@@ -60,7 +60,7 @@ func registerCoordinatorStudioTools(server *toolServer, studios StudioCoordinato
 		studios.StudioTasks)
 	register(server, "studio_send", "把擁有者在主場交代的事轉交給工作室的 PM，由 PM 判斷開新任務或接著做。"+
 		fmt.Sprintf("一定要附 %d 到 %d 則擁有者 %d 小時內在主場說的話（訊息前綴的 msg=H-編號），telebrain 會照原文抄給 PM；你的 text 只是補充，不算擁有者的決定。", studiodomain.MinHandoverOwner, studiodomain.MaxHandoverOwner, int(studiodomain.HandoverOwnerMaxAge.Hours()))+
-		fmt.Sprintf("只在擁有者訊息開的主場回合能用，而且要附上開這個回合的那則（這則訊息的 msg=H-編號）；一個回合最多轉交 %d 次；讀系統通知的回合不能轉交。PM 開了哪件任務、說了什麼，會用系統通知告訴你。要停掉任務用 studio_stop。不能暫停或刪除，也不能替擁有者回答 worker 的問題。", studiodomain.MaxHandoversPerTurn),
+		fmt.Sprintf("只在擁有者訊息開的主場回合能用，而且要附上開這個回合的那則（這則訊息的 msg=H-編號）；一個回合最多轉交 %d 次；讀系統通知的回合不能轉交。PM 開了哪件任務、說了什麼，會用系統通知告訴你。要停掉任務用 studio_stop。不能暫停或刪除。worker 的問題只有擁有者能回答，而且要在 Mini App 或控制台的「工作室」回答；他在主場打字回答時，請他按「工作室有決定在等你」那則通知的按鈕，不要把他的話當成答案轉交。", studiodomain.MaxHandoversPerTurn),
 		objectSchema([]string{"studio_id", "owner_message_ids"},
 			property{"studio_id", entityIDSchema(entityref.Studio, "工作室編號，例如 W-1；先用 studio_list 挑。")},
 			property{"text", stringSchema(fmt.Sprintf("可選；你的補充，0 到 %d 字。轉寄的內容可以寫在這裡，但它只算資訊。", studiodomain.MaxHandoverChars))},

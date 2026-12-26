@@ -21,22 +21,23 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
-// Controller handles /api/studios and /api/studio-tasks.
+// Controller handles /api/studios, /api/studio-tasks and /api/studio-decisions.
 type Controller struct {
-	list     *query.ListStudios
-	get      *query.GetStudio
-	messages *query.ListMessages
-	tasks    *query.ListTasks
-	task     *query.GetTask
-	log      *query.TaskLog
-	manage   *command.ManageStudios
+	list      *query.ListStudios
+	get       *query.GetStudio
+	messages  *query.ListMessages
+	tasks     *query.ListTasks
+	task      *query.GetTask
+	log       *query.TaskLog
+	manage    *command.ManageStudios
+	decisions *query.Decisions
 }
 
 // NewController creates the controller.
 func NewController(list *query.ListStudios, get *query.GetStudio, messages *query.ListMessages, tasks *query.ListTasks,
-	task *query.GetTask, log *query.TaskLog, manage *command.ManageStudios,
+	task *query.GetTask, log *query.TaskLog, manage *command.ManageStudios, decisions *query.Decisions,
 ) *Controller {
-	return &Controller{list: list, get: get, messages: messages, tasks: tasks, task: task, log: log, manage: manage}
+	return &Controller{list: list, get: get, messages: messages, tasks: tasks, task: task, log: log, manage: manage, decisions: decisions}
 }
 
 // Studio is a studio of the list. State is idle, working or paused; PMStatus is the status of its running PM, ""

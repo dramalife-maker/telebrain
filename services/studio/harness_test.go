@@ -302,18 +302,10 @@ func (fakeModels) Check(_ context.Context, model, effort *string) error {
 	return nil
 }
 
-// fakeNotifier counts the deliveries asked for and runs deliver, when set, each time.
-type fakeNotifier struct {
-	calls   atomic.Int64
-	deliver atomic.Pointer[func(ctx context.Context)]
-}
+// fakeNotifier counts the deliveries asked for.
+type fakeNotifier struct{ calls atomic.Int64 }
 
-func (notifier *fakeNotifier) DeliverStudio(ctx context.Context) {
-	notifier.calls.Add(1)
-	if deliver := notifier.deliver.Load(); deliver != nil {
-		(*deliver)(ctx)
-	}
-}
+func (notifier *fakeNotifier) DeliverStudio(context.Context) { notifier.calls.Add(1) }
 
 // fakeProjects lists the projects the gate reads.
 type fakeProjects struct{ projects []project.Project }
@@ -336,6 +328,8 @@ type harness struct {
 	dataDir  string
 	projects *fakeProjects
 	notices  *studioservice.Notices
+	// telegram is where the notice of the waiting decisions is sent, with sound at any hour.
+	telegram *fakeChannel
 	// home keeps the owner's messages of the main conversation; claim is what Options.ClaimHandover answers.
 	home  *repository.HomeMessageRepository
 	claim atomic.Pointer[error]
@@ -387,6 +381,7 @@ func newHarness(t *testing.T, options ...func(*harnessOptions)) *harness {
 	harness.handler = mcp.NewHandler(nil, mcp.NewMessageTools(relay.New()), nil, nil, nil, nil, nil, harness.runs, nil)
 	harness.notices = studioservice.NewNotices(harness.repo)
 	harness.home = repository.NewHomeMessageRepository(db)
+	harness.telegram = &fakeChannel{}
 	var managerRepo studiodomain.Repository = harness.repo
 	if settings.repo != nil {
 		managerRepo = settings.repo(harness.repo)
@@ -403,6 +398,10 @@ func newHarness(t *testing.T, options ...func(*harnessOptions)) *harness {
 			},
 			MCPServer: agent.MCPServer{Name: mcp.ServerName, URL: "http://127.0.0.1:1/mcp"},
 			Notifier:  harness.notifier,
+			Notice: studioservice.NewDecisionNotice(studioservice.NoticeOptions{
+				Waiting: managerRepo.Decisions, Store: repository.NewDecisionNoticeRepository(db), Channel: harness.telegram, ChatID: 1001, MiniAppURL: "https://tb.example.com",
+				Audible: func(context.Context, time.Time) bool { return true }, Now: harness.clock.Now,
+			}),
 			ClaimHandover: func([]int64) error {
 				if refusal := harness.claim.Load(); refusal != nil {
 					return *refusal

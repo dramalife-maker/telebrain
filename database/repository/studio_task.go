@@ -430,9 +430,9 @@ func (repository *StudioRepository) Ask(ctx context.Context, taskID, sessionID i
 			return err
 		}
 		asked := studio.Event{StudioID: updated.StudioID, SessionID: sessionID, TaskID: &taskID, Kind: studio.EventAsked, Summary: cutSummary(question, "問題"), CreatedAt: now}
-		// the detail keeps the question and options for ResumeTask; only a coordinator task is told to the coordinator
+		// the detail keeps the question and options for ResumeTask
 		detail := studio.AskedDetail{Question: question, Options: cleaned}.JSON()
-		asked.DetailJSON, asked.Notify = &detail, updated.FromCoordinator()
+		asked.DetailJSON = &detail
 		_, err = insertEvent(tx, asked)
 		return err
 	})
@@ -443,9 +443,17 @@ func (repository *StudioRepository) Ask(ctx context.Context, taskID, sessionID i
 }
 
 // Answer implements studio.Repository.
-func (repository *StudioRepository) Answer(ctx context.Context, taskID int64, choice *int, summary string, now time.Time) (studio.Task, error) {
+func (repository *StudioRepository) Answer(ctx context.Context, draft studio.AnswerDraft, now time.Time) (studio.Task, error) {
+	taskID, choice := draft.TaskID, draft.Choice
 	var updated studio.Task
 	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if draft.DecisionID != 0 {
+			if waiting, err := waitsOn(tx, taskID, draft.DecisionID); err != nil {
+				return err
+			} else if !waiting {
+				return studio.ErrDecisionHandled
+			}
+		}
 		task, err := readTask(tx, taskID)
 		if err != nil {
 			return err
@@ -483,7 +491,7 @@ func (repository *StudioRepository) Answer(ctx context.Context, taskID int64, ch
 		if updated, err = readTask(tx, taskID); err != nil {
 			return err
 		}
-		_, err = insertEvent(tx, studio.Event{StudioID: task.StudioID, TaskID: &taskID, Kind: studio.EventAnswered, Summary: cutSummary(summary, "已回答"), CreatedAt: now})
+		_, err = insertEvent(tx, studio.Event{StudioID: task.StudioID, TaskID: &taskID, Kind: studio.EventAnswered, Summary: cutSummary(draft.Summary, "已回答"), CreatedAt: now})
 		return err
 	})
 	if err != nil {
@@ -1091,7 +1099,8 @@ func (repository *StudioRepository) Prune(ctx context.Context, logsBefore, befor
 			AND NOT EXISTS (SELECT 1 FROM studio_sessions s WHERE s.task_id = studio_tasks.id AND s.ended_at IS NULL)`
 		steps := []error{
 			deleted(&pruned.Logs, "studio logs", `DELETE FROM studio_logs WHERE created_at < ?`, stamp(logsBefore)),
-			deleted(&pruned.Events, "studio events", `DELETE FROM studio_events WHERE created_at < ?`, cutoff),
+			deleted(&pruned.Events, "studio events", `DELETE FROM studio_events WHERE created_at < ?
+				AND NOT (kind = 'asked' AND EXISTS (SELECT 1 FROM studio_tasks t WHERE t.id = studio_events.task_id AND t.status = 'needs_you'))`, cutoff),
 			deleted(&pruned.Messages, "studio messages", `DELETE FROM studio_messages WHERE created_at < ?`, cutoff),
 		}
 		if err := errors.Join(steps...); err != nil {

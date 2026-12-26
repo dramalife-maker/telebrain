@@ -178,7 +178,7 @@ func studioPMServer(version string, run StudioPMRun) *sdkmcp.Server {
 	}
 	if run.TaskSend != nil {
 		register(server, "studio_task_send", "把話轉給進行中或需要你的任務的 worker。你的話只是資訊，不算擁有者的決定；"+
-			"要轉擁有者的決定時用 owner_message_ids 附上他的原話，附上他在問題之後說的話才算回答需要你的任務。",
+			"要轉擁有者的決定時用 owner_message_ids 附上他的原話，附上他在問題之後、在這個工作室說的話才算回答需要你的任務，從主場轉來的不算。",
 			objectSchema([]string{"task_id", "message"},
 				property{"task_id", integerSchema("任務編號。")},
 				property{"message", stringSchema(fmt.Sprintf("你要說的話，1 到 %d 字。", studiodomain.MaxOwnerToTaskChars))},

@@ -1,6 +1,7 @@
 package routers_test
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -16,6 +17,8 @@ import (
 
 	inboxcommand "telebrain/application/inbox/command"
 	inboxquery "telebrain/application/inbox/query"
+	studiocommand "telebrain/application/studio/command"
+	studioquery "telebrain/application/studio/query"
 	todocommand "telebrain/application/todo/command"
 	todoquery "telebrain/application/todo/query"
 	"telebrain/application/todo/unit_test/fake"
@@ -23,9 +26,11 @@ import (
 	"telebrain/controllers/middleware"
 	miniappctrl "telebrain/controllers/miniapp"
 	statusctrl "telebrain/controllers/status"
+	studioctrl "telebrain/controllers/studio"
 	todoctrl "telebrain/controllers/todo"
 	viewsctrl "telebrain/controllers/views"
 	"telebrain/domain/miniapp"
+	"telebrain/domain/studio"
 	"telebrain/domain/todo"
 	"telebrain/routers"
 
@@ -44,8 +49,9 @@ var miniFiles = fstest.MapFS{
 	"mini/api/leak.json": {Data: []byte("leak")},
 }
 
-// newMiniApp is the second listener over the real console controllers of the todos, and the console itself over the same.
-func newMiniApp(t *testing.T) (miniApp, console *fiber.App, token string, todos *fake.Todos) {
+// newMiniApp is the second listener over the real console controllers of the todos, and the console itself over the same;
+// the first of extras, when given, is served too.
+func newMiniApp(t *testing.T, extras ...routers.Extras) (miniApp, console *fiber.App, token string, todos *fake.Todos) {
 	t.Helper()
 	todos, publisher := fake.NewTodos(), &fake.Publisher{}
 	clock := func() time.Time { return time.Date(2026, 11, 6, 1, 0, 0, 0, time.UTC) }
@@ -58,8 +64,9 @@ func newMiniApp(t *testing.T) (miniApp, console *fiber.App, token string, todos 
 		inboxquery.NewTodoAdviceSync(noAdvice{}),
 		inboxcommand.NewResumeAdviceSync(noAdvice{}, nil, clock),
 	)
+	extras = append(extras, routers.Extras{})
 	logs := logsctrl.NewController(filepath.Join(os.TempDir(), "telebrain-no-such-logs"), time.Now)
-	consoleRoutes := routers.NewConsole(nil, statusctrl.NewController(runningProvider{}), nil, controller, nil, nil, nil, nil, nil, nil, nil, viewsctrl.NewController(miniFiles), logs, nil, nil, nil, routers.Extras{}, runningProvider{})
+	consoleRoutes := routers.NewConsole(nil, statusctrl.NewController(runningProvider{}), nil, controller, nil, nil, nil, nil, nil, nil, nil, viewsctrl.NewController(miniFiles), logs, nil, nil, nil, extras[0], runningProvider{})
 	console = fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 	consoleRoutes.Register(console)
 
@@ -74,9 +81,13 @@ func newMiniApp(t *testing.T) (miniApp, console *fiber.App, token string, todos 
 	return miniApp, console, issued.Value, todos
 }
 
-func send(t *testing.T, app *fiber.App, method, target, host, token string) (int, string) {
+// send makes one request; the first of body, when given, is its JSON body.
+func send(t *testing.T, app *fiber.App, method, target, host, token string, body ...string) (int, string) {
 	t.Helper()
-	request := httptest.NewRequest(method, target, nil)
+	request := httptest.NewRequest(method, target, strings.NewReader(strings.Join(body, "")))
+	if len(body) > 0 {
+		request.Header.Set("Content-Type", "application/json")
+	}
 	request.Host = host
 	if token != "" {
 		request.Header.Set("Authorization", "Bearer "+token)
@@ -86,8 +97,8 @@ func send(t *testing.T, app *fiber.App, method, target, host, token string) (int
 		t.Fatal(err)
 	}
 	defer response.Body.Close()
-	body, _ := io.ReadAll(response.Body)
-	return response.StatusCode, string(body)
+	answer, _ := io.ReadAll(response.Body)
+	return response.StatusCode, string(answer)
 }
 
 // Feature: Mini App 路由白名單
@@ -134,6 +145,9 @@ func Test_MiniApp_RoutesAreExactlyTheAllowlist(t *testing.T) {
 		"POST /mini/api/inbox/candidates/:id/accept",
 		"POST /mini/api/inbox/candidates/:id/dismiss",
 		"POST /mini/api/inbox/candidates/:id/restore",
+		"GET /mini/api/studio-decisions",
+		"GET /mini/api/studio-decisions/:id",
+		"POST /mini/api/studio-decisions/:id/answer",
 		"GET /mini/api/memories",
 		"GET /mini/api/memories/tags",
 	}
@@ -177,6 +191,76 @@ func Test_MiniApp_AllowlistedRoutesAnswerLikeTheConsole(t *testing.T) {
 	}
 	if status, _ := send(t, miniApp, http.MethodGet, "/mini/api/todos", miniHost, ""); status != http.StatusUnauthorized {
 		t.Errorf("without a token: %d", status)
+	}
+}
+
+// decidingStudios is a studio store with one decision that waits, 501.
+type decidingStudios struct{ emptyStudios }
+
+func (decidingStudios) Decisions(context.Context) ([]studio.Decision, error) {
+	return []studio.Decision{waitingDecision}, nil
+}
+
+func (decidingStudios) Decision(_ context.Context, id int64) (studio.Decision, error) {
+	if id != waitingDecision.ID {
+		return studio.Decision{}, studio.ErrDecisionHandled
+	}
+	return waitingDecision, nil
+}
+
+var waitingDecision = studio.Decision{ID: 501, StudioName: "官網改版", AskedAt: time.Date(2026, 12, 26, 2, 0, 0, 0, time.UTC),
+	Task: studio.Task{ID: 12, StudioID: 2, Title: "換首頁大圖", Question: "首頁大圖要用哪一張？", Options: []studio.Option{{Label: "店面外觀"}, {Label: "產品近照"}}}}
+
+// answeringStudios keeps the decision answered last.
+type answeringStudios struct {
+	callCounter
+
+	id     int64
+	answer studio.DecisionAnswer
+}
+
+func (answering *answeringStudios) AnswerDecision(_ context.Context, id int64, answer studio.DecisionAnswer) (studio.Task, error) {
+	answering.calls++
+	answering.id, answering.answer = id, answer
+	return studio.Task{ID: 12}, nil
+}
+
+// Feature: Mini App 的工作室決定
+//
+//	Scenario: 三條決定的路由跟控制台的答案一樣，回答走到同一個用例；其他工作室路由在第二個伺服器不存在
+//	  Given 一項在等的決定 501、帶通行證的 Mini App 與控制台
+//	  When 各自讀清單、501、已處理的 502，經 Mini App 用第 0 個選項回答 501，再打三條其他工作室路由
+//	  Then 讀到的一樣；回答的是 501 的第 0 個選項；其他路由都 404 而且沒有碰到工作室；沒有通行證是 401
+//
+// spectra-scenario: telegram-mini-app / Decision is answered through the Mini App
+// spectra-scenario: telegram-mini-app / Other studio routes do not exist
+func Test_MiniApp_StudioDecisions(t *testing.T) {
+	repo, operator := decidingStudios{}, &answeringStudios{}
+	studios := studioctrl.NewController(studioquery.NewListStudios(repo), studioquery.NewGetStudio(repo), studioquery.NewListMessages(repo), studioquery.NewListTasks(repo),
+		studioquery.NewGetTask(repo), studioquery.NewTaskLog(repo), studiocommand.NewManageStudios(operator, repo), studioquery.NewDecisions(repo))
+	miniApp, console, token, _ := newMiniApp(t, routers.Extras{Studios: studios})
+
+	for path, want := range map[string]int{"/studio-decisions": http.StatusOK, "/studio-decisions/501": http.StatusOK, "/studio-decisions/502": http.StatusConflict} {
+		consoleStatus, consoleBody := send(t, console, http.MethodGet, "/api"+path, "127.0.0.1:8765", "")
+		miniStatus, miniBody := send(t, miniApp, http.MethodGet, "/mini/api"+path, miniHost, token)
+		if consoleStatus != want || miniStatus != want || consoleBody != miniBody {
+			t.Errorf("%s: console %d %s, mini %d %s", path, consoleStatus, consoleBody, miniStatus, miniBody)
+		}
+	}
+	answered, answer := send(t, miniApp, http.MethodPost, "/mini/api/studio-decisions/501/answer", miniHost, token, `{"option":0}`)
+	if answered != http.StatusOK || operator.id != 501 || operator.answer.Option == nil || *operator.answer.Option != 0 {
+		t.Errorf("answered %d %s with %d %+v", answered, answer, operator.id, operator.answer)
+	}
+	if status, _ := send(t, miniApp, http.MethodPost, "/mini/api/studio-decisions/501/answer", miniHost, "", `{"option":0}`); status != http.StatusUnauthorized {
+		t.Errorf("without a token: %d", status)
+	}
+	for _, other := range []struct{ method, path string }{{http.MethodGet, "/mini/api/studios"}, {http.MethodPost, "/mini/api/studio-tasks/12/messages"}, {http.MethodPost, "/mini/api/studio-tasks/12/stop"}} {
+		if status, _ := send(t, miniApp, other.method, other.path, miniHost, token, `{}`); status != http.StatusNotFound {
+			t.Errorf("%s %s: %d", other.method, other.path, status)
+		}
+	}
+	if operator.calls != 1 {
+		t.Errorf("the studios were called %d times", operator.calls)
 	}
 }
 

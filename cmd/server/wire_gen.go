@@ -423,7 +423,8 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	getTask := query20.NewGetTask(publishingRepository)
 	taskLog := query20.NewTaskLog(publishingRepository)
 	manageStudios := command16.NewManageStudios(studioService, publishingRepository)
-	studioController := studio2.NewController(listStudios, getStudio, listMessages, listTasks, getTask, taskLog, manageStudios)
+	decisions := query20.NewDecisions(publishingRepository)
+	studioController := studio2.NewController(listStudios, getStudio, listMessages, listTasks, getTask, taskLog, manageStudios, decisions)
 	sendToken, err := provideSendToken()
 	if err != nil {
 		cleanup2()
@@ -437,7 +438,8 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	coworkerQuestionRepository := repository.NewCoworkerQuestionRepository(db)
 	coworkerSetup := provideCoworkerSetup(coworkerQuestionRepository, runRegistry, deleteSession, addMemory)
 	notices := studio.NewNotices(publishingRepository)
-	studioSetup := provideStudioSetup(studioService, notices, homeMessageRepository)
+	decisionNoticeRepository := repository.NewDecisionNoticeRepository(db)
+	studioSetup := provideStudioSetup(studioService, notices, homeMessageRepository, publishingRepository, decisionNoticeRepository)
 	supervisorConversation := provideConversation(conversationService, turnLog, topicRecord, coworkerSetup, manageClients, studioSetup)
 	todosyncDependencies := provideTodoSyncDependencies(syncRepository, syncRepository, todoTypeRepository, syncRepository, remote, hub, optionsFetcher, featureSwitch)
 	todosyncService := todosync.NewService(todosyncDependencies, runner)
@@ -468,7 +470,7 @@ var (
 	)
 
 	// StudioSet provides the studio manager, its notices and the setup the conversation service starts.
-	StudioSet = wire.NewSet(repository.NewStudioRepository, providePublishingStudioRepository, wire.Bind(new(studio3.Repository), new(*studio.PublishingRepository)), provideStudioDependencies, studio.NewNotices, studio.NewService, wire.Bind(new(command16.Operator), new(*studio.Service)), provideStudioSetup, repository.NewHomeMessageRepository, wire.Bind(new(homemessage.Repository), new(*repository.HomeMessageRepository)), wire.Bind(new(mcp.StudioCoordinator), new(*studio.Service)))
+	StudioSet = wire.NewSet(repository.NewStudioRepository, providePublishingStudioRepository, wire.Bind(new(studio3.Repository), new(*studio.PublishingRepository)), provideStudioDependencies, studio.NewNotices, studio.NewService, wire.Bind(new(command16.Operator), new(*studio.Service)), repository.NewDecisionNoticeRepository, provideStudioSetup, repository.NewHomeMessageRepository, wire.Bind(new(homemessage.Repository), new(*repository.HomeMessageRepository)), wire.Bind(new(mcp.StudioCoordinator), new(*studio.Service)))
 
 	// MemorySet provides the long-term memory use cases and their controller.
 	MemorySet = wire.NewSet(command2.NewAddMemory, command2.NewUpdateMemory, command2.NewRemoveMemory, query3.NewListVisibleMemories, query3.NewListActiveMemories, wire.Bind(new(brain2.MemoryReader), new(*query3.ListActiveMemories)), query3.NewListAllMemories, query3.NewListMemoryTags, query12.NewGetChatLabels, wire.Bind(new(memory.LabelProvider), new(*query12.GetChatLabels)), repository.NewInboxHabitRepository, repository.NewCoworkerQuestionRepository, wire.Bind(new(memory.HabitChats), new(*repository.InboxHabitRepository)), memory.NewController, provideMemoryCommands)
@@ -541,7 +543,7 @@ var (
 	ConsoleSet = wire.NewSet(
 		provideScheduleDrafter, scheduledraft.NewDraftSchedule, scheduledraft2.NewController, query14.NewGetCalendar, calendar.NewController, provideHeartbeatController,
 		provideChangelogController,
-		provideModelLister, wire.Bind(new(modelcatalog2.CLIReader), new(*agent.ModelLister)), modelcatalog.NewListModels, modelcatalog.NewToggleModel, models.NewController, query15.NewGetBrainInfo, brain.NewController, portcheck.NewController, provideBrainProber, wire.Bind(new(settings2.BrainProbe), new(*agent.Prober)), wire.Bind(new(settings2.ClaudeAccountReader), new(*agent.Prober)), query.NewListBrainProfiles, query.NewListClaudeAccounts, query.NewGetBrainHandshake, provideChatDetector, wire.Bind(new(settings2.ChatDetector), new(*telegram.ChatDetector)), query.NewListSetupChats, query.NewGetAssistantName, command10.NewUseFreePort, command10.NewSaveInboxWatch, provideAutoStartReader, query16.NewGetChecklist, repository.NewDismissalRepository, wire.Bind(new(onboarding3.DismissalRepository), new(*repository.DismissalRepository)), query16.NewGetDismissal, command14.NewDismissChecklist, onboarding.NewController, setup.NewController, query18.NewListClients, provideManageMCPClients, mcpclient.NewController, query20.NewListStudios, query20.NewGetStudio, query20.NewListMessages, query20.NewListTasks, query20.NewGetTask, query20.NewTaskLog, command16.NewManageStudios, studio2.NewController, query19.NewGetUsage, usage2.NewController, provideConsoleExtras,
+		provideModelLister, wire.Bind(new(modelcatalog2.CLIReader), new(*agent.ModelLister)), modelcatalog.NewListModels, modelcatalog.NewToggleModel, models.NewController, query15.NewGetBrainInfo, brain.NewController, portcheck.NewController, provideBrainProber, wire.Bind(new(settings2.BrainProbe), new(*agent.Prober)), wire.Bind(new(settings2.ClaudeAccountReader), new(*agent.Prober)), query.NewListBrainProfiles, query.NewListClaudeAccounts, query.NewGetBrainHandshake, provideChatDetector, wire.Bind(new(settings2.ChatDetector), new(*telegram.ChatDetector)), query.NewListSetupChats, query.NewGetAssistantName, command10.NewUseFreePort, command10.NewSaveInboxWatch, provideAutoStartReader, query16.NewGetChecklist, repository.NewDismissalRepository, wire.Bind(new(onboarding3.DismissalRepository), new(*repository.DismissalRepository)), query16.NewGetDismissal, command14.NewDismissChecklist, onboarding.NewController, setup.NewController, query18.NewListClients, provideManageMCPClients, mcpclient.NewController, query20.NewListStudios, query20.NewGetStudio, query20.NewListMessages, query20.NewListTasks, query20.NewGetTask, query20.NewTaskLog, query20.NewDecisions, command16.NewManageStudios, studio2.NewController, query19.NewGetUsage, usage2.NewController, provideConsoleExtras,
 	)
 
 	// UpdateSet provides the update of the tray build and its API.
