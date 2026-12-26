@@ -119,7 +119,7 @@ var TaskEventNames = map[TaskEvent]string{
 	TaskEventStart:        "開始",
 	TaskEventOpenFailed:   "worker 開不起來",
 	TaskEventAsk:          "worker 問擁有者（studio_ask）",
-	TaskEventAnswer:       "擁有者回答（按鈕、任務頁、PM 轉述擁有者的話）",
+	TaskEventAnswer:       "擁有者回答（按鈕、任務頁、Mini App、PM 轉述擁有者在工作室說的話）",
 	TaskEventWorkerDone:   "worker 結束（done）",
 	TaskEventWorkerFailed: "worker 失敗或逾時",
 	TaskEventReport:       "PM 交回報（studio_report）",
@@ -148,8 +148,8 @@ const (
 	codeStart      = "Repository.StartNext ← Manager.startQueued"
 	codeOpenFailed = "Repository.EndTask(failed) ← Manager.startQueued → failTask"
 	codeAsk        = "Repository.Ask ← Manager.ask"
-	codeAnswer     = "Repository.Answer ← Manager.Answer、sendWorker → answerThenPush"
-	codeAnswerNone = "Repository.Answer ← Manager.Answer、sendWorker → answerResumed"
+	codeAnswer     = "Repository.Answer ← Manager.Answer、AnswerDecision、sendWorker → answerThenPush"
+	codeAnswerNone = "Repository.Answer ← Manager.Answer、AnswerDecision、sendWorker → answerResumed"
 	codeWorkerDone = "Repository.EndSession(done) ← Manager.finishSession → conclude"
 	codeFailed     = "Repository.EndTask(failed) ← Manager.failSession（pumpWorker、CheckTimeouts）"
 	codeReport     = "Repository.ReportTask ← Manager.report"

@@ -16,7 +16,7 @@ import (
 var homeSendDirectories = []string{"services", "application", "cmd"}
 
 // homeSendMethods are the methods that send a message and can target the home chat.
-var homeSendMethods = []string{"SendMessage", "SendInlineKeyboard", "SendReply", "SendFile", "SendQuietly", "Send"}
+var homeSendMethods = []string{"SendMessage", "SendInlineKeyboard", "SendReply", "SendFile", "SendInlineKeyboardQuietly", "SendQuietly", "Send"}
 
 // homeSends is every place that sends a chat message, as "file function", with the home topic it is marked with there.
 // "caller" is a message marked by whoever gave the context: the place the owner wrote in, or 跟協調者聊天 when nothing
@@ -30,6 +30,7 @@ var homeSends = map[string]string{
 	"services/brain/studio.go sendNotice":                 "Studio",
 	"services/conversation/discussion.go SendReply":       "Inbox",
 	"services/conversation/service.go reply":              "caller",
+	"services/conversation/studio.go SendNotice":          "Studio",
 	"services/coworker/owner.go askOwner":                 "Inbox",
 	"services/coworker/owner.go post":                     "Inbox",
 	"services/coworker/service.go say":                    "caller",

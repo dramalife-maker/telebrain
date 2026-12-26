@@ -203,7 +203,7 @@ var lifecycleWrites = []lifecycleWrite{
 	}},
 	{"Answer", []studio.TaskEvent{studio.TaskEventAnswer}, func(task *lifecycleTask) (bool, error) {
 		choice := 0
-		_, err := task.repository.Answer(task.ctx, task.task.ID, &choice, "擁有者選了「合併」", lifecycleAt)
+		_, err := task.repository.Answer(task.ctx, studio.AnswerDraft{TaskID: task.task.ID, Choice: &choice, Summary: "擁有者選了「合併」"}, lifecycleAt)
 		return err == nil, err
 	}},
 	{"EndSession(done)", []studio.TaskEvent{studio.TaskEventWorkerDone}, func(task *lifecycleTask) (bool, error) {

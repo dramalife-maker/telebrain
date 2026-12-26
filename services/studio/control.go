@@ -24,19 +24,44 @@ func (manager *Manager) Answer(ctx context.Context, taskID int64, choice int) (s
 	if task.Status != studio.TaskNeedsYou {
 		return studio.Task{}, studio.ErrNoQuestion
 	}
+	return manager.choose(ctx, task, choice, 0)
+}
+
+// AnswerDecision answers the question with the id as Answer does for an option and OwnerToTask for words, and never
+// another question. studio.ErrDecisionHandled when it no longer waits, studio.ErrNotFound for no question,
+// studio.ErrChoice for a number with no option, studio.ErrOwnerToTask for words that cannot be sent.
+func (manager *Manager) AnswerDecision(ctx context.Context, id int64, answer studio.DecisionAnswer) (studio.Task, error) {
+	if _, err := manager.baseContext(); err != nil {
+		return studio.Task{}, err
+	}
+	decision, err := manager.deps.Repo.Decision(ctx, id)
+	if err != nil {
+		return studio.Task{}, err
+	}
+	if answer.Option != nil {
+		return manager.choose(ctx, decision.Task, *answer.Option, id)
+	}
+	message, err := studio.CleanOwnerToTask(answer.Text)
+	if err != nil {
+		return studio.Task{}, err
+	}
+	return manager.tell(ctx, decision.Task, message, id)
+}
+
+// choose answers the question of a task that waits with an option; decisionID is the only question it may answer, 0 any.
+func (manager *Manager) choose(ctx context.Context, task studio.Task, choice int, decisionID int64) (studio.Task, error) {
 	if choice < 0 || choice >= len(task.Options) {
 		return studio.Task{}, studio.ErrChoice
 	}
 	label := task.Options[choice].Label
-	summary := answeredSummary(label)
+	prompt := studio.AnswerPrompt(untrusted.Of(label))
+	draft := studio.AnswerDraft{TaskID: task.ID, DecisionID: decisionID, Choice: &choice, Summary: answeredSummary(label)}
 	var answered studio.Task
-	switch worker := manager.workerOf(taskID); {
-	case worker != nil:
-		answered, err = manager.answerThenPush(worker, studio.AnswerPrompt(untrusted.Of(label)), func() (studio.Task, error) {
-			return manager.deps.Repo.Answer(ctx, taskID, &choice, summary, manager.now())
-		})
-	default:
-		answered, err = manager.answerResumed(ctx, task, &choice, summary, studio.AnswerPrompt(untrusted.Of(label)))
+	var err error
+	if worker := manager.workerOf(task.ID); worker != nil {
+		answered, err = manager.answerThenPush(ctx, worker, prompt, draft)
+	} else {
+		answered, err = manager.answerResumed(ctx, task, draft, prompt)
 	}
 	if err != nil {
 		return studio.Task{}, err
@@ -44,7 +69,7 @@ func (manager *Manager) Answer(ctx context.Context, taskID int64, choice int) (s
 	if _, err := manager.deps.Repo.AppendMessage(manager.store(), studio.Message{
 		StudioID: task.StudioID, Role: studio.MessageOwner, Body: label, TaskIDs: []int64{task.ID}, CreatedAt: manager.now(),
 	}); err != nil {
-		slog.WarnContext(ctx, "could not add the answer to the studio conversation", "task", taskID, "error", err)
+		slog.WarnContext(ctx, "could not add the answer to the studio conversation", "task", task.ID, "error", err)
 	}
 	manager.enqueue(task.StudioID, item{text: studio.AnsweredNotice(answered, untrusted.Of(label))})
 	return answered, nil
@@ -70,7 +95,14 @@ func (manager *Manager) OwnerToTask(ctx context.Context, taskID int64, text stri
 	if task.Reviewing() {
 		return manager.reopen(ctx, task, message)
 	}
-	updated, worker, err := manager.toWorker(ctx, task, studio.OwnerToWorkerPrompt(message), "擁有者在任務頁回答")
+	return manager.tell(ctx, task, message, 0)
+}
+
+// tell sends the owner's words to the worker of an open task; as an answer they may only answer the question decisionID,
+// 0 any.
+func (manager *Manager) tell(ctx context.Context, task studio.Task, message string, decisionID int64) (studio.Task, error) {
+	taskID := task.ID
+	updated, worker, err := manager.sendWorker(ctx, task, studio.OwnerToWorkerPrompt(message), &studio.AnswerDraft{TaskID: taskID, DecisionID: decisionID, Summary: "擁有者在任務頁回答"})
 	if err != nil {
 		return studio.Task{}, err
 	}
@@ -125,7 +157,10 @@ func (manager *Manager) CompleteTask(ctx context.Context, taskID int64) (studio.
 // answerResumed answers a resumed task that waits for the owner and has no worker yet: given, what the worker is to be
 // told, is kept in the output of the interrupted worker, the task goes to the queue and starts when the studio has room
 // and is not paused. studio.ErrWorkerEnded for a task that was not resumed.
-func (manager *Manager) answerResumed(ctx context.Context, task studio.Task, choice *int, summary, given string) (studio.Task, error) {
+func (manager *Manager) answerResumed(ctx context.Context, task studio.Task, draft studio.AnswerDraft, given string) (studio.Task, error) {
+	// one answer at a time, so the words of an answer that comes too late are not kept
+	manager.answering.Lock()
+	defer manager.answering.Unlock()
 	sessions, err := manager.deps.Repo.TaskSessions(ctx, task.ID)
 	if err != nil {
 		return studio.Task{}, err
@@ -134,14 +169,31 @@ func (manager *Manager) answerResumed(ctx context.Context, task studio.Task, cho
 	if interrupted == nil || interrupted.Running() {
 		return studio.Task{}, studio.ErrWorkerEnded
 	}
+	if err := manager.stillWaits(ctx, draft); err != nil {
+		return studio.Task{}, err
+	}
 	if _, err := manager.deps.Repo.AppendLog(manager.store(), studio.LogEntry{SessionID: interrupted.ID, Kind: studio.LogOwner, Body: studio.CutLog(given), CreatedAt: manager.now()}); err != nil {
 		slog.WarnContext(ctx, "could not keep the answer for a resumed studio task", "task", task.ID, "error", err)
 	}
-	if _, err := manager.deps.Repo.Answer(ctx, task.ID, choice, summary, manager.now()); err != nil {
+	if _, err := manager.deps.Repo.Answer(ctx, draft, manager.now()); err != nil {
 		return studio.Task{}, err
 	}
+	manager.alignNotice()
 	manager.startQueued(task.StudioID)
 	return manager.deps.Repo.Task(ctx, task.ID)
+}
+
+// stillWaits is the error of an answer whose question no longer waits, nil when it does.
+func (manager *Manager) stillWaits(ctx context.Context, draft studio.AnswerDraft) error {
+	if draft.DecisionID != 0 {
+		_, err := manager.deps.Repo.Decision(ctx, draft.DecisionID)
+		return err
+	}
+	task, err := manager.deps.Repo.Task(ctx, draft.TaskID)
+	if err == nil && task.Status != studio.TaskNeedsYou {
+		return studio.ErrNoQuestion
+	}
+	return err
 }
 
 // RenameTask replaces the title of a task; studio.ErrTitle for a blank or long one.
@@ -194,6 +246,7 @@ func (manager *Manager) stop(ctx context.Context, draft studio.StopDraft) (stopR
 	}
 	begun := len(sessions) > 0 || task.StartedAt != nil
 	manager.forgetTask(task)
+	manager.alignNotice()
 	manager.enqueue(task.StudioID, item{text: studio.StoppedNotice(stopped.Task, begun, stopped.Copies)})
 	started := manager.startQueued(task.StudioID)
 	return stopResult{task: stopped.Task, progress: studio.ProgressOf(stopped.Task, begun), started: started}, true, nil
@@ -213,6 +266,7 @@ func (manager *Manager) DeleteTask(ctx context.Context, taskID int64) error {
 		return err
 	}
 	manager.forgetTask(task)
+	manager.alignNotice()
 	manager.system(task.StudioID, studio.DeletedLine(task))
 	manager.enqueue(task.StudioID, item{text: studio.DeletedNotice(task)})
 	manager.startQueued(task.StudioID)

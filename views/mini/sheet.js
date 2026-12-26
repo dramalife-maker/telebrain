@@ -118,6 +118,21 @@ function miniButton(text, className, onClick) {
   return button;
 }
 
+// miniTabBadge 在頁籤上顯示數量；0 不顯示。
+function miniTabBadge(name, count) {
+  const tab = document.querySelector('.tabs [data-tab="' + name + '"]');
+  let badge = tab.querySelector('.badge');
+  if (!count) {
+    if (badge) badge.remove();
+    return;
+  }
+  if (!badge) {
+    badge = makeEl('span', 'badge');
+    tab.appendChild(badge);
+  }
+  badge.textContent = String(count);
+}
+
 // miniConfirm 用 Telegram 的確認框；沒有時用瀏覽器的 confirm。
 function miniConfirm(text) {
   const webApp = miniWebApp();

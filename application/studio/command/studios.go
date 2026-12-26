@@ -18,6 +18,7 @@ type Operator interface {
 	SetPaused(ctx context.Context, studioID int64, paused bool) (studio.Studio, error)
 	Answer(ctx context.Context, taskID int64, choice int) (studio.Task, error)
 	OwnerToTask(ctx context.Context, taskID int64, text string) (studio.Task, error)
+	AnswerDecision(ctx context.Context, id int64, answer studio.DecisionAnswer) (studio.Task, error)
 	RenameTask(ctx context.Context, taskID int64, title string) (studio.Task, error)
 	StopTask(ctx context.Context, taskID int64) (bool, error)
 	ResumeTask(ctx context.Context, taskID int64) (studio.Task, error)
@@ -107,6 +108,11 @@ func (manage *ManageStudios) Answer(ctx context.Context, taskID int64, option in
 // TellTask sends the owner's words to the worker of a task.
 func (manage *ManageStudios) TellTask(ctx context.Context, taskID int64, text string) (studio.Task, error) {
 	return manage.operator.OwnerToTask(ctx, taskID, text)
+}
+
+// AnswerDecision answers the question with the id, and no other question of its task.
+func (manage *ManageStudios) AnswerDecision(ctx context.Context, id int64, answer studio.DecisionAnswer) (studio.Task, error) {
+	return manage.operator.AnswerDecision(ctx, id, answer)
 }
 
 // Rename changes the title of a task.

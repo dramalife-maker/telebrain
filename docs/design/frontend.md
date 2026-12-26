@@ -86,6 +86,7 @@
 | --- | --- | --- | --- |
 | `openConfirmDialog({ title, body, confirmLabel, cancelLabel, danger, onConfirm, … })` | 控制台共用的確認框（`#settings-apply-dialog`）；刪除、停止、重開一律用它，不另做對話框 | `settings/readfirst.js` | 控制台 |
 | `showTodoToast(text, onUndo)`、`hideTodoToast()` | 規劃工具的提示（可復原） | `planning/todos.js` | 控制台 |
+| `miniTabBadge(name, count)` | 頁籤上的數量，0 不顯示 | `mini/sheet.js` | Mini |
 | `miniConfirm(text)`、`miniOpenSheet(title, body, onClose)`、`miniHaptic()` | Mini 的確認框、下方面板、觸覺回饋 | `mini/sheet.js` | Mini |
 | `miniApi`、`miniFetch` | 帶通行證的 API 請求 | `mini/api.js` | Mini |
 
@@ -122,13 +123,14 @@ views/
 │   ├── index.html      # 頁面骨架、圖示集、依序載入 Telegram 腳本、`/shared/*.js`、`/mini/*.js`
 │   ├── mini.css        # 樣式；顏色取自 Telegram 的 `--tg-theme-*` 變數，語意色（知會紫、到期橘）隨 `data-scheme` 分淺深
 │   ├── api.js          # 通行證（只在記憶體）、續期、帶通行證的 fetch、圖片轉 blob:
-│   ├── sheet.js        # 疊層（詳情頁、下方面板）與 Telegram BackButton、提示列、觸覺回饋、確認框
+│   ├── sheet.js        # 疊層（詳情頁、下方面板）與 Telegram BackButton、提示列、頁籤數量、觸覺回饋、確認框
 │   ├── calendar.js     # 行事曆頁籤（月／週格、當天行程）
 │   ├── todos.js        # 待辦頁籤與待辦編輯／新增面板；編輯面板的備註在類型下（至少 6 行、隨內容長高），備註下是預設收合的「參數（N）」區塊（必填連接器參數空白或存檔被參數錯誤擋下時展開），區塊下是來源行（來源是收件匣建議時讀 `GET /mini/api/inbox/advice/{id}` 取標題與連著的待辦，可點回該建議），區塊內是參數表格（shared/todo-params.js，定義讀 `GET /mini/api/todo-param-defs`，讀不到就只列已存的參數）
 │   ├── inbox.js        # 收件匣頁籤、建議詳情（記憶草稿、相關、提議、底部按鈕列）
 │   ├── thread.js       # 建議討論面板（開著才每 3 秒輪詢）；討論裡併入代發紀錄（你代發）
 │   ├── send.js         # 建議一鍵代發：回覆草稿旁的「送出」、每題的「代問」與從下方滑出的確認面板，催促草稿也用這個面板（可帶標題與提示；`POST /mini/api/inbox/advice/{id}/send`，通行證即授權）
-│   └── app.js          # 入口：頁籤、hash 路由、主題、回到前景時重抓
+│   ├── studio.js       # 工作室頁籤：在等擁有者的決定（`GET /mini/api/studio-decisions`）與詳情頁（選項只選取，按「送出決定」才送；自己寫的和選項只能有一個；處理過的回 409／404 時說明並回清單），沒有其他工作室功能
+│   └── app.js          # 入口：頁籤、hash 路由（`#studio/<決定編號>`、`#inbox/<建議編號>`）、網址的 `open`（通知按鈕用）、主題、回到前景時重抓
 └── js/
     ├── shared/         # 控制台與手機版共用的純邏輯：不讀頁面狀態，函式名稱與行為不變，最先載入
     │   ├── element.js  # makeEl(tag, className, text)：建元素並設 class 與文字，兩邊的 DOM 建構都用它

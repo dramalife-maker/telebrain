@@ -620,6 +620,6 @@ func provideStudioDependencies(repo studiodomain.Repository, providers studioser
 
 // provideStudioSetup is the studios the conversation service starts, the notices its brain is given and where the brain
 // keeps the owner's messages of the main conversation.
-func provideStudioSetup(service *studioservice.Service, notices *studioservice.Notices, home *repository.HomeMessageRepository) conversation.StudioSetup {
-	return conversation.StudioSetup{Manager: service, Notices: brain.StudioNotices{Pending: notices, Marker: notices}, HomeMessages: home}
+func provideStudioSetup(service *studioservice.Service, notices *studioservice.Notices, home *repository.HomeMessageRepository, studios studiodomain.Repository, decisionNotices *repository.DecisionNoticeRepository) conversation.StudioSetup {
+	return conversation.StudioSetup{Manager: service, Notices: brain.StudioNotices{Pending: notices, Marker: notices}, HomeMessages: home, Decisions: studios, DecisionNotices: decisionNotices}
 }

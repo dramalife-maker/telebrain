@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"telebrain/contract-tests/harness"
 )
@@ -18,7 +17,6 @@ const (
 	quotedOwnerHeader = "[擁有者原話，工作室對話 #3]"
 	// the replies of the coordinator to the notices; the first is never to reach the owner
 	handoverNoticeReply = "NOTICE-HANDOVER 開了任務"
-	questionNoticeReply = "QUESTION-TOLD 要用哪種格式？請回答"
 	reportNoticeReply   = "REPORT-TOLD 整理好了"
 )
 
@@ -28,7 +26,6 @@ const (
 func coordinatorScript() harness.Script {
 	return harness.Script{Rules: []harness.Rule{
 		{Match: "[系統通知｜工作室轉交]", Actions: []harness.Action{{Reply: handoverNoticeReply}}},
-		{Match: "[系統通知｜工作室問題]", Actions: []harness.Action{{Reply: questionNoticeReply}}},
 		{Match: "[系統通知｜工作室回報]", Actions: []harness.Action{{Reply: reportNoticeReply}}},
 		{Match: "worker 已結束", Actions: []harness.Action{
 			{Call: &harness.Call{Tool: "studio_report", Args: map[string]any{
@@ -42,16 +39,17 @@ func coordinatorScript() harness.Script {
 		{Match: "[協調者轉交 #4]", Actions: []harness.Action{
 			{Call: &harness.Call{Tool: "studio_task_send", Args: map[string]any{"task_id": 1, "message": "照擁有者說的做", "owner_message_ids": []int{3}}}},
 		}},
-		{Match: quotedOwnerHeader, Actions: []harness.Action{
+		{Match: "[擁有者選了] 表格", Actions: []harness.Action{
 			{Call: &harness.Call{Tool: "studio_event", Args: map[string]any{"kind": "done", "summary": "用表格整理好了"}}},
 			{Reply: "做完了"},
 		}},
+		{Match: quotedOwnerHeader, Actions: []harness.Action{{Reply: "等他回答"}}},
 		{Match: workerTaskMark, Actions: []harness.Action{
 			{Call: &harness.Call{Tool: "studio_ask", Args: map[string]any{"question": "要用哪種格式？", "options": []map[string]any{{"label": "表格"}, {"label": "清單"}}}}},
 			{Reply: "等擁有者回答"},
 		}},
 		{Match: "msg=H-2]", Actions: []harness.Action{
-			{Call: &harness.Call{Tool: "studio_send", Args: map[string]any{"studio_id": "W-1", "owner_message_ids": []string{"H-2"}, "text": "擁有者選了表格"}}},
+			{Call: &harness.Call{Tool: "studio_send", Args: map[string]any{"studio_id": "W-1", "owner_message_ids": []string{"H-2"}, "text": "擁有者說要表格"}}},
 			{Reply: "已轉給工作室"},
 		}},
 		{Match: "msg=H-1]", Actions: []harness.Action{
@@ -87,13 +85,13 @@ func deliveredTo(inst *harness.Instance, text string) int {
 	return count
 }
 
-// Feature: coordinator-studio-tools — the owner hands work over in the main conversation, answers a worker there and
-// reads the report there
-func Test_Studios_HandoverAnswerAndReportThroughTheMainConversation(t *testing.T) {
+// Feature: coordinator-studio-tools — the owner hands work over in the main conversation and reads the report there; a
+// worker's question reaches the owner by a notice, and words in the main conversation do not answer it
+func Test_Studios_HandoverAndReportThroughTheMainConversation(t *testing.T) {
 	verifies(t, "coordinator-studio-tools", "Coordinator passes on the owner's words")
 	verifies(t, "coordinator-studio-tools", "Coordinator learns the new task id")
-	verifies(t, "coordinator-studio-tools", "Question on a handed-over task reaches the coordinator")
-	verifies(t, "coordinator-studio-tools", "Owner's answer in the main conversation clears the question")
+	verifies(t, "studios", "Studio questions go to the owner without the coordinator")
+	verifies(t, "studios", "PM opens tasks")
 	verifies(t, "studios", "Report hands the task to the owner")
 	ctx, inst := startWith(t, harness.Options{AgentNames: []string{studioTestAgent}})
 	inst.Agent.SetScript(t, coordinatorScript())
@@ -124,37 +122,30 @@ func Test_Studios_HandoverAnswerAndReportThroughTheMainConversation(t *testing.T
 		return handoverNotice != ""
 	})
 
-	// 3. the worker's question reaches the coordinator, and the owner gets one message about it
-	inst.Bot.WaitDelivered(t, inst.ChatID, "QUESTION-TOLD", 3*eventTimeout)
-	told := time.Now()
-	if notice := promptWith(inst, "[系統通知｜工作室問題]", "任務 #1", "要用哪種格式？"); notice == "" {
-		t.Fatalf("the coordinator was not told of the question with the task number: %q", inst.Agent.ListPrompts())
-	}
-	if count := deliveredTo(inst, "QUESTION-TOLD"); count != 1 {
-		t.Fatalf("the question reached the main conversation %d times, want once", count)
-	}
+	// 3. the owner gets one notice of the worker's question; the coordinator is not told of it
+	inst.Bot.WaitDelivered(t, inst.ChatID, "工作室有 1 項決定在等你\n整理：要用哪種格式？", 3*eventTimeout)
 	if studio := studioDetail(ctx, t, inst, id); readNumber(t, studio, "needs_you") != 1 {
 		t.Fatalf("the studio while it waits for the owner = %v", studio)
 	}
 
-	// 4. the owner answers in the main conversation; the coordinator hands the answer over and the question is gone
-	// a message of Telegram is dated to the second, and only words said after the coordinator was told count as the answer
-	harness.Eventually(t, eventTimeout, "a full second has passed since the coordinator was told", func() bool { return time.Since(told) > 1500*time.Millisecond })
+	// 4. words in the main conversation reach the worker and do not answer the question; the button in the console does
 	inst.Bot.SendText(inst.ChatID, inst.UserID, answerMark+" 用表格")
-	harness.Eventually(t, 3*eventTimeout, "the task is done after the owner's answer", func() bool {
+	harness.Eventually(t, 3*eventTimeout, "the worker reads the owner's words", func() bool { return promptWith(inst, quotedOwnerHeader, answerMark) != "" })
+	if results := inst.Agent.ListToolResults("studio_task_send"); len(results) != 1 || results[0].IsError || !strings.Contains(fmt.Sprint(results[0]), "主場的話和你的話都不算回答") {
+		t.Fatalf("studio_task_send results %+v", results)
+	}
+	if tasks := studioTasks(ctx, t, inst, id); len(tasks) != 1 || tasks[0]["status"] != "needs_you" {
+		t.Fatalf("the task after words in the main conversation = %v", tasks)
+	}
+	if prompt := promptWith(inst, "[系統通知｜工作室問題]"); prompt != "" {
+		t.Fatalf("the coordinator was told of the question: %q", prompt)
+	}
+	inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, "/api/studio-tasks/1/answer", map[string]any{"option": 1})
+	inst.Bot.WaitDelivered(t, inst.ChatID, "目前沒有工作室的決定在等你", 3*eventTimeout)
+	harness.Eventually(t, 3*eventTimeout, "the task is done after the answer", func() bool {
 		tasks := studioTasks(ctx, t, inst, id)
 		return len(tasks) == 1 && tasks[0]["status"] == "review"
 	})
-	if results := inst.Agent.ListToolResults("studio_task_send"); len(results) != 1 || results[0].IsError {
-		t.Fatalf("studio_task_send results %+v", results)
-	}
-	// the worker ends with done only on the prompt that carries the owner's quoted words
-	if results := inst.Agent.ListToolResults("studio_event"); len(results) != 1 || results[0].IsError {
-		t.Fatalf("studio_event results %+v", results)
-	}
-	if worker := promptWith(inst, quotedOwnerHeader, answerMark); worker == "" {
-		t.Fatalf("the worker was not given the owner's words: %q", inst.Agent.ListPrompts())
-	}
 	task := readObject(t, inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet, "/api/studio-tasks/1", nil).DecodeObject(t), "task")
 	if readString(t, task, "question") != "" || len(readList(t, task, "options")) != 0 {
 		t.Fatalf("the question after the answer = %v", task)

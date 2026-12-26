@@ -49,6 +49,7 @@ func (miniApp *MiniApp) registerAPI(router fiber.Router) {
 	console := miniApp.console
 	console.registerTodoRoutes(router)
 	console.registerInboxRoutes(router)
+	console.registerStudioDecisionRoutes(router)
 
 	todoTypes := router.Group("/todo-types", middleware.RequireRunning(console.runtime, typesUnavailableMessage))
 	todoTypes.Get("", handler.ResponseHandler(console.todoTypes.List))

@@ -152,11 +152,11 @@ func (repo *countingRepo) OpenSession(ctx context.Context, draft studiodomain.Ne
 	return row, err
 }
 
-func (repo *countingRepo) Answer(ctx context.Context, taskID int64, choice *int, summary string, now time.Time) (studiodomain.Task, error) {
+func (repo *countingRepo) Answer(ctx context.Context, draft studiodomain.AnswerDraft, now time.Time) (studiodomain.Task, error) {
 	if repo.failAnswer.Load() {
 		return studiodomain.Task{}, errors.New("database is locked")
 	}
-	return repo.Repository.Answer(ctx, taskID, choice, summary, now)
+	return repo.Repository.Answer(ctx, draft, now)
 }
 
 func withCountingRepo(counting **countingRepo) func(*harnessOptions) {

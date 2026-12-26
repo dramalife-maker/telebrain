@@ -1,8 +1,10 @@
 // 入口：頁籤、hash 路由、主題、回到前景時重抓。
+// open 是打開頁籤裡一項的函式，網址的 #<頁籤>/<編號> 用它。
 const MINI_TABS = {
   cal: { label: '行事曆', icon: 'cal', show: () => miniCalendarShow() },
   todo: { label: '待辦', icon: 'todo', show: () => miniTodosShow() },
-  inbox: { label: '收件匣', icon: 'inbox', show: () => miniInboxShow() },
+  inbox: { label: '收件匣', icon: 'inbox', show: () => miniInboxShow(), open: id => miniInboxOpen(id) },
+  studio: { label: '工作室', icon: 'studio', show: () => miniStudioShow(), open: id => miniDecisionOpen(id) },
 };
 
 let miniCurrentTab = '';
@@ -13,7 +15,16 @@ function miniParseHash() {
   return { tab: MINI_TABS[tab] ? tab : 'inbox', id: /^\d+$/.test(id || '') ? Number(id) : null };
 }
 
-// miniSetHash 把目前的頁籤與建議寫進網址的 hash（不放通行證）。
+// miniStartRoute 是開啟時的位置：hash 已經有位置（重新整理）就用它；否則用網址的 open（Telegram 通知的按鈕），
+// 只認 studio 與 studio/<編號>。Telegram 打開頁面時 hash 放的是登入資料。
+function miniStartRoute() {
+  const place = new URLSearchParams(location.search).get('open') || '';
+  const asked = /^studio(?:\/(\d+))?$/.exec(place);
+  if (!asked || MINI_TABS[location.hash.replace(/^#/, '').split('/')[0]]) return miniParseHash();
+  return { tab: 'studio', id: asked[1] ? Number(asked[1]) : null };
+}
+
+// miniSetHash 把目前的頁籤、建議或決定寫進網址的 hash（不放通行證）。
 function miniSetHash(value) {
   if (location.hash === '#' + value) return;
   miniHashWrites++;
@@ -36,14 +47,14 @@ function miniRenderTabs() {
   }
 }
 
-async function miniShowTab(tab, adviceId) {
+async function miniShowTab(tab, id) {
   while (miniLayers.length > 0) miniBack();
   miniCurrentTab = tab;
   miniRenderTabs();
   document.getElementById('mini-fab').hidden = tab !== 'todo';
   miniSetHash(tab);
   await MINI_TABS[tab].show();
-  if (tab === 'inbox' && adviceId != null) await miniInboxOpen(adviceId);
+  if (id != null && miniCurrentTab === tab && MINI_TABS[tab].open) await MINI_TABS[tab].open(id);
 }
 
 // miniReloadCurrent 重抓目前的頁籤（操作後與回到前景時）。
@@ -81,16 +92,17 @@ async function miniBoot() {
     }
     const route = miniParseHash();
     if (route.tab !== miniCurrentTab || route.id == null) miniShowTab(route.tab, route.id);
-    else miniInboxOpen(route.id);
+    else if (MINI_TABS[route.tab].open) MINI_TABS[route.tab].open(route.id);
   });
 
   if (!await miniStartSession(webApp.initData)) {
     miniShowFatal('驗證失敗', MINI_FATAL_TEXT);
     return;
   }
-  const route = miniParseHash();
+  const route = miniStartRoute();
   miniRenderTabs();
   miniInboxLoad().catch(() => {});
+  miniStudioLoad().catch(() => {});
   await miniShowTab(route.tab, route.id);
 }
 
