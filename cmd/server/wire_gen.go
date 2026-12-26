@@ -81,6 +81,7 @@ import (
 	followup2 "telebrain/domain/followup"
 	heartbeat2 "telebrain/domain/heartbeat"
 	"telebrain/domain/homemessage"
+	"telebrain/domain/hometopic"
 	inbox2 "telebrain/domain/inbox"
 	mcpclient2 "telebrain/domain/mcpclient"
 	memory2 "telebrain/domain/memory"
@@ -402,7 +403,8 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	dismissChecklist := command14.NewDismissChecklist(dismissalRepository)
 	onboardingController := onboarding.NewController(getChecklist, getDismissal, dismissChecklist, state)
 	topicRecord := provideTopicRecord()
-	listHomeTopics := query.NewListHomeTopics(settingsRepository, topicRecord, sessionRepository)
+	homeTopicRepository := repository.NewHomeTopicRepository(db)
+	listHomeTopics := query.NewListHomeTopics(settingsRepository, topicRecord, sessionRepository, homeTopicRepository)
 	hometopicsController := hometopics.NewController(listHomeTopics)
 	agents := query17.NewAgents(settingsRepository, homes, files)
 	saveMemory := command15.NewSaveMemory(agents, files)
@@ -446,7 +448,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	interestFeedFlagRepository := repository.NewInterestFeedFlagRepository(db)
 	seedInterestFeed := command5.NewSeedInterestFeed(interestFeedFlagRepository, createSchedule)
 	ioWriter := provideOutput()
-	supervisorDependencies := provideSupervisorDependencies(settingsRepository, state, applyGate, console, miniApp, mcpgatewayService, supervisorConversation, todosyncService, userclientService, inboxService, seedInterestFeed, getBrainInfo, telegramBaseURL, ioWriter)
+	supervisorDependencies := provideSupervisorDependencies(settingsRepository, state, applyGate, console, miniApp, mcpgatewayService, supervisorConversation, todosyncService, userclientService, inboxService, seedInterestFeed, getBrainInfo, homeTopicRepository, telegramBaseURL, ioWriter)
 	supervisorSupervisor := provideSupervisor(supervisorDependencies)
 	watcher := provideEventWatcher(hub, state, brainController, onboardingController, manager, options)
 	pruner := usage.NewPruner(aiRunRepository)
@@ -487,7 +489,7 @@ var (
 	FollowupSet = wire.NewSet(command6.NewCreateFollowup, command6.NewCancelFollowup, command6.NewCompleteFollowup, command6.NewClaimFollowup, command6.NewAbandonFollowup, command6.NewMarkFollowupNotified, query6.NewListFollowups, query6.NewGetFollowup, query6.NewListDueFollowups, query6.NewListPendingNotices, mcp.NewFollowupTools, followup.NewController)
 
 	// ConversationSet provides the brain conversation: agent sessions, the reply relay and the chat service.
-	ConversationSet = wire.NewSet(query2.NewGetSession, query2.NewListSessions, command.NewUpsertSession, command.NewSetSessionSummary, command.NewDeleteSession, command4.NewAddAuditLog, command4.NewTrimAuditLog, wire.Bind(new(brain2.AuditWriter), new(*command4.AddAuditLog)), wire.Bind(new(brain2.SessionDeleter), new(*command.DeleteSession)), session.NewController, wire.Bind(new(brain2.SessionReader), new(*query2.GetSession)), wire.Bind(new(query15.SessionReader), new(*query2.GetSession)), wire.Bind(new(brain2.SessionWriter), new(*command.UpsertSession)), wire.Bind(new(brain2.SummaryWriter), new(*command.SetSessionSummary)), agent.NewResolver, wire.Bind(new(agent2.Resolver), new(*agent.Resolver)), wire.Bind(new(studio.Providers), new(*agent.Resolver)), relay.New, wire.Bind(new(mcp.ReplyQueue), new(*relay.Relay)), wire.Bind(new(mcp.FileQueue), new(*relay.Relay)), wire.Bind(new(command6.ReplyQueue), new(*relay.Relay)), provideBrainWorkdir, conversation.NewFollowupNotifier, wire.Bind(new(followup2.Notifier), new(*conversation.FollowupNotifier)), provideFollowupSetup, conversation.NewMemoryNotifier, wire.Bind(new(mcp.MemoryNotifier), new(*conversation.MemoryNotifier)), wire.Bind(new(command9.MemoryNotice), new(*conversation.MemoryNotifier)), conversation.NewService, provideTurnLog, wire.Bind(new(query16.TurnSource), new(*onboarding2.TurnLog)), provideTopicRecord, query.NewListHomeTopics, hometopics.NewController, provideAgentHomes, wire.Struct(new(agenthome.Files)), wire.Bind(new(agenthome3.Files), new(agenthome.Files)), wire.Bind(new(studio.Files), new(agenthome.Files)), query17.NewAgents, command15.NewSaveMemory, command15.NewManageSkills, agenthome2.NewController, provideConversation,
+	ConversationSet = wire.NewSet(query2.NewGetSession, query2.NewListSessions, command.NewUpsertSession, command.NewSetSessionSummary, command.NewDeleteSession, command4.NewAddAuditLog, command4.NewTrimAuditLog, wire.Bind(new(brain2.AuditWriter), new(*command4.AddAuditLog)), wire.Bind(new(brain2.SessionDeleter), new(*command.DeleteSession)), session.NewController, wire.Bind(new(brain2.SessionReader), new(*query2.GetSession)), wire.Bind(new(query15.SessionReader), new(*query2.GetSession)), wire.Bind(new(brain2.SessionWriter), new(*command.UpsertSession)), wire.Bind(new(brain2.SummaryWriter), new(*command.SetSessionSummary)), agent.NewResolver, wire.Bind(new(agent2.Resolver), new(*agent.Resolver)), wire.Bind(new(studio.Providers), new(*agent.Resolver)), relay.New, wire.Bind(new(mcp.ReplyQueue), new(*relay.Relay)), wire.Bind(new(mcp.FileQueue), new(*relay.Relay)), wire.Bind(new(command6.ReplyQueue), new(*relay.Relay)), provideBrainWorkdir, conversation.NewFollowupNotifier, wire.Bind(new(followup2.Notifier), new(*conversation.FollowupNotifier)), provideFollowupSetup, conversation.NewMemoryNotifier, wire.Bind(new(mcp.MemoryNotifier), new(*conversation.MemoryNotifier)), wire.Bind(new(command9.MemoryNotice), new(*conversation.MemoryNotifier)), conversation.NewService, provideTurnLog, wire.Bind(new(query16.TurnSource), new(*onboarding2.TurnLog)), provideTopicRecord, repository.NewHomeTopicRepository, wire.Bind(new(hometopic.Repository), new(*repository.HomeTopicRepository)), query.NewListHomeTopics, hometopics.NewController, provideAgentHomes, wire.Struct(new(agenthome.Files)), wire.Bind(new(agenthome3.Files), new(agenthome.Files)), wire.Bind(new(studio.Files), new(agenthome.Files)), query17.NewAgents, command15.NewSaveMemory, command15.NewManageSkills, agenthome2.NewController, provideConversation,
 		provideCoworkerSetup, heartbeat.NewHandle, provideHeartbeatSetup,
 	)
 

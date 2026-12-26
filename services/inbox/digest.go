@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -37,6 +38,8 @@ type Classification struct {
 const (
 	MaxClassifyBatch = 20
 	maxClassifyChars = 12000
+	// summaryTextLimit is the longest text of the content summaries, the limit of a Telegram message.
+	summaryTextLimit = 4096
 )
 
 // Titles resolves the display names of chats and topics the captured messages did not carry.
@@ -90,6 +93,8 @@ type Digest struct {
 	Confirm  Confirmer
 	// Notify tells the bot home that the analysis failed.
 	Notify func(ctx context.Context, text string) error
+	// Tell sends one text of the content summaries to the owner; nil sends none.
+	Tell func(ctx context.Context, text string) error
 	// Gate says whether the inbox is active.
 	Gate Gate
 	// Reminders keeps the scheduled digests inside the reminder hours and records the subjects of the lists; nil runs
@@ -131,16 +136,17 @@ func (gate Gate) Active(config settingsdomain.InboxConfig) bool {
 	return domain.Active(config.UserClientConfigured, !gate.FeedOverride && gate.Sessions.Valid(gate.SessionPath), gate.FeedOverride)
 }
 
-// Attach sets where the confirmation lists and the failure notices go and returns the function that takes them away
-// again. Without a confirmer a run still records its candidates, and sends nothing.
-func (digest *Digest) Attach(confirm Confirmer, notify func(ctx context.Context, text string) error) (detach func()) {
+// Attach sets where the confirmation lists, the failure notices and the content summaries go and returns the function
+// that takes them away again. Without a confirmer a run still records its candidates, and sends nothing; a nil tell
+// sends no content summaries.
+func (digest *Digest) Attach(confirm Confirmer, notify, tell func(ctx context.Context, text string) error) (detach func()) {
 	digest.mutex.Lock()
 	defer digest.mutex.Unlock()
-	digest.Confirm, digest.Notify = confirm, notify
+	digest.Confirm, digest.Notify, digest.Tell = confirm, notify, tell
 	return func() {
 		digest.mutex.Lock()
 		defer digest.mutex.Unlock()
-		digest.Confirm, digest.Notify = nil, nil
+		digest.Confirm, digest.Notify, digest.Tell = nil, nil, nil
 	}
 }
 
@@ -276,7 +282,8 @@ func (digest *Digest) run(ctx context.Context, window domain.DigestWindow, confi
 		return AnalysisFailed, nil
 	}
 
-	digest.writeSummaries(window, records, candidates, labels, digest.summarizeTopics(ctx, window, records))
+	contents := digest.summarizeTopics(ctx, window, records)
+	digest.writeSummaries(window, records, candidates, labels, contents)
 
 	list := buildConfirmList(window, candidates, labels)
 	run := domain.DigestRun{End: window.End, At: digest.Now()}
@@ -296,10 +303,27 @@ func (digest *Digest) run(ctx context.Context, window domain.DigestWindow, confi
 			digest.Reminders.Record(ctx, reminder.Digest, listSubjects(list), digest.Now())
 		}
 	}
+	digest.tellSummaries(ctx, window, contents, labels)
 	if _, err := digest.Candidates.DeleteProcessedBefore(ctx, digest.Now().AddDate(0, 0, -int(config.Inbox.SummaryRetentionDays))); err != nil {
 		slog.ErrorContext(ctx, "could not delete the expired inbox candidates", "error", err)
 	}
 	return Ran, nil
+}
+
+// tellSummaries sends the content summaries of a recorded run to the owner; one that cannot be sent is not sent again.
+func (digest *Digest) tellSummaries(ctx context.Context, window domain.DigestWindow, contents map[threadKey][]string, labels map[threadKey]resolvedLabels) {
+	if digest.Tell == nil {
+		return
+	}
+	var sections []domain.SummarySection
+	for _, key := range slices.SortedFunc(maps.Keys(contents), compareKeys) {
+		sections = append(sections, domain.SummarySection{ChatTitle: labels[key].chatTitle, ThreadTitle: labels[key].threadTitle, Lines: contents[key]})
+	}
+	for _, text := range domain.SummaryMessages(window.Start, window.End, sections, summaryTextLimit) {
+		if err := digest.Tell(ctx, text); err != nil {
+			slog.WarnContext(ctx, "could not send the group summaries", "period_id", window.PeriodID, "error", err)
+		}
+	}
 }
 
 // surfaced is the sources a suggestion owns; a source that cannot be read leaves every message eligible.

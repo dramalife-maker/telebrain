@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"telebrain/domain/entityref"
+	"telebrain/domain/hometopic"
 	domain "telebrain/domain/inbox"
 	"telebrain/domain/untrusted"
 )
@@ -493,7 +494,7 @@ func (runner *AdviceRunner) replyToNotice(ctx context.Context, batch domain.Advi
 		slog.ErrorContext(ctx, "inbox advice reply has no sent message id", "batch", batch.ID)
 		return
 	}
-	sentID, err := runner.chat.SendReply(ctx, batch.HomeChatID, batch.HomeThreadID, *batch.SentMessageID, text)
+	sentID, err := runner.chat.SendReply(hometopic.To(ctx, hometopic.Inbox), batch.HomeChatID, batch.HomeThreadID, *batch.SentMessageID, text)
 	if err != nil {
 		slog.ErrorContext(ctx, "inbox advice reply failed", "batch", batch.ID, "error", err)
 		return

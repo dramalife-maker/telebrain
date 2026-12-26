@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"telebrain/domain/chat"
+	"telebrain/domain/hometopic"
 	"telebrain/domain/untrusted"
 	"telebrain/services/richtext"
 )
@@ -35,6 +36,8 @@ type Dispatcher struct {
 	// homeChatID is the chat whose topics recordTopic is told.
 	homeChatID  int64
 	recordTopic func(chatID int64, threadID *string, name string)
+	// home, when set, says which topics belong to the main conversation.
+	home HomeRouter
 
 	// after times the wait for the rest of an album; albumMutex guards albums and closed.
 	after      func(delay time.Duration, run func()) (stop func())
@@ -63,6 +66,11 @@ func (dispatcher *Dispatcher) RecordTopics(homeChatID int64, record func(chatID 
 	dispatcher.homeChatID, dispatcher.recordTopic = homeChatID, record
 }
 
+// SplitHome makes the topics that router calls part of the main conversation one conversation: a message written in any
+// of them is admitted whatever the topic allowlist says and carries the thread of the main conversation. A nil router
+// changes nothing.
+func (dispatcher *Dispatcher) SplitHome(router HomeRouter) { dispatcher.home = router }
+
 // Handle delivers the text, rich, document or photo message of update when its chat, sender and topic are allowed; the
 // caption of an attachment is its text, and the words of its blocks are the text of a rich message. The messages of an album are delivered as one, after the last has arrived. A
 // button press goes to the callback handler, which checks who pressed it.
@@ -83,10 +91,21 @@ func (dispatcher *Dispatcher) Handle(update Update) {
 		return
 	}
 	threadID := IncomingThreadID(message.MessageThreadID)
+	var homeTopic hometopic.Kind
+	isHome := false
+	if dispatcher.home != nil {
+		homeTopic, isHome = dispatcher.home.Written(message.Chat.ID, threadID)
+	}
 	isCoworker := dispatcher.allowlist.IsCoworker(message.Chat.ID)
 	admit := dispatcher.allowlist.Admit
-	if isCoworker {
+	switch {
+	case isCoworker:
 		admit = dispatcher.allowlist.AdmitCoworker
+	case isHome:
+		threadID = dispatcher.home.HomeThread()
+		admit = func(chatID, senderID int64, _ *string) bool {
+			return dispatcher.allowlist.AdmitPresser(chatID, senderID)
+		}
 	}
 	if message.From == nil || !admit(message.Chat.ID, message.From.ID, threadID) {
 		slog.Warn("dropped message outside the allowlist", "chat_id", message.Chat.ID)
@@ -109,6 +128,7 @@ func (dispatcher *Dispatcher) Handle(update Update) {
 		SenderID:       strconv.FormatInt(message.From.ID, 10),
 		Text:           stripLeadingMention(text, dispatcher.botUsername),
 		ThreadID:       threadID,
+		HomeTopic:      homeTopic,
 		Mentioned:      mentioned,
 		Attachment:     attachmentOf(message),
 		IsGroup:        message.Chat.Type != privateChat,

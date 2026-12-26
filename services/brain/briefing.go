@@ -19,13 +19,20 @@ const (
 	truncationReserve   = 20
 )
 
-// Tag is the machine readable origin line before a user message; an empty thread is the main conversation.
-func Tag(message chat.IncomingMessage) string {
+// Tag is the machine readable origin line before a user message; an empty thread is the main conversation. A message
+// written in a home topic names it.
+func Tag(message chat.IncomingMessage) string { return tagWith(message, "") }
+
+// tagWith is Tag with one more field, which starts with a space, after the thread.
+func tagWith(message chat.IncomingMessage, field string) string {
 	thread := ""
 	if message.ThreadID != nil {
 		thread = *message.ThreadID
 	}
-	return fmt.Sprintf("[chat_id=%s thread=%s]\n", message.ConversationID, thread)
+	if topic := message.HomeTopic.Name(); topic != "" {
+		field += " topic=" + topic
+	}
+	return fmt.Sprintf("[chat_id=%s thread=%s%s]\n", message.ConversationID, thread, field)
 }
 
 // Briefing is the opening instruction of a new session. A blank stored template means the built-in one;

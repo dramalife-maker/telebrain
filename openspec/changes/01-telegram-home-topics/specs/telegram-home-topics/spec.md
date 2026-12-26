@@ -105,7 +105,7 @@ A send into a home topic that Telegram answers with HTTP 400 and `message thread
 
 ### Requirement: Messages fall back to the main chat
 
-When a home topic cannot be written and no new topic can be made for the message, the system SHALL send the message to the main chat, the private chat without a topic, with a first line `（「<topic name>」主題暫時送不進去，先送到這裡）`. For a file the line SHALL be put before its caption; for a rich message the line SHALL be sent as a message of its own right before it; buttons SHALL be kept. A text that would exceed the platform limit with that line SHALL be cut as any long message. Such a send SHALL count as sent, for the sender and for any delivery record. It SHALL count as failed only when the main chat refuses it too.
+When a home topic cannot be written and no new topic can be made for the message, the system SHALL send the message to the main chat, the private chat without a topic, with a first line `（「<topic name>」主題暫時送不進去，先送到這裡）`. For a file the line SHALL be put before its caption; for a rich message, and for a text or caption that would exceed the platform limit with that line, the line SHALL be sent as a message of its own right before it; buttons SHALL be kept. A later edit of such a message SHALL keep the line. Such a send SHALL count as sent, for the sender and for any delivery record. It SHALL count as failed only when the main chat refuses it too.
 
 #### Scenario: Notice during an outage
 
@@ -113,6 +113,12 @@ When a home topic cannot be written and no new topic can be made for the message
 - **WHEN** a studio notice `更新隱私權頁做完了` is sent
 - **THEN** the main chat receives one message whose first line is `（「工作室回報」主題暫時送不進去，先送到這裡）` followed by `更新隱私權頁做完了`
 - **AND** the notice is recorded as delivered and not sent again
+
+#### Scenario: Long text is not cut for the line
+
+- **GIVEN** `工作室回報` cannot be written and creating a topic is refused
+- **WHEN** a studio notice of 4096 characters is sent
+- **THEN** the main chat receives the first line as a message of its own and then the whole notice
 
 #### Scenario: Buttons survive the fallback
 

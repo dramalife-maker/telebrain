@@ -77,6 +77,13 @@ func (client *Client) DownloadFile(ctx context.Context, fileID, destination stri
 // SendDocument uploads the local file at path to chatID; a nil threadID targets the General topic and an empty
 // caption sends none. The result is the id of the sent message.
 func (client *Client) SendDocument(ctx context.Context, chatID int64, threadID *int64, path, caption string) (int64, error) {
+	return client.place(ctx, chatID, threadID, caption, captionLimit, func(to Destination, content string) (int64, error) {
+		return client.uploadDocument(ctx, chatID, to.ThreadID, path, content)
+	})
+}
+
+// uploadDocument sends the file to a topic exactly as given.
+func (client *Client) uploadDocument(ctx context.Context, chatID int64, threadID *int64, path, caption string) (int64, error) {
 	const method = "sendDocument"
 	file, err := os.Open(path)
 	if err != nil {
