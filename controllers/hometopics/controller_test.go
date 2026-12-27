@@ -16,6 +16,7 @@ import (
 	"telebrain/controllers/middleware"
 	"telebrain/database/repository"
 	"telebrain/domain/chat"
+	"telebrain/domain/hometopic"
 	"telebrain/domain/session"
 	settingsdomain "telebrain/domain/settings"
 
@@ -29,6 +30,7 @@ type fixture struct {
 	settings *repository.SettingsRepository
 	sessions *repository.SessionRepository
 	record   *chat.TopicRecord
+	topics   *repository.HomeTopicRepository
 }
 
 // newFixture is the route over a temporary database; the record reads a fixed clock.
@@ -45,11 +47,12 @@ func newFixture(t *testing.T) fixture {
 		t.Fatal(err)
 	}
 	settings, sessions := repository.NewSettingsRepository(db), repository.NewSessionRepository(db)
+	topics := repository.NewHomeTopicRepository(db)
 	record := chat.NewTopicRecord(func() time.Time { return time.Date(2026, 12, 3, 1, 30, 0, 0, time.UTC) })
-	controller := hometopics.NewController(settingsquery.NewListHomeTopics(settings, record, sessions))
+	controller := hometopics.NewController(settingsquery.NewListHomeTopics(settings, record, sessions, topics))
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 	app.Get("/settings/api/chat/home-threads", handler.ResponseHandler(controller.List))
-	return fixture{app: app, settings: settings, sessions: sessions, record: record}
+	return fixture{app: app, settings: settings, sessions: sessions, record: record, topics: topics}
 }
 
 func (f fixture) storeGroup(t *testing.T, group int64) {
@@ -128,5 +131,34 @@ func Test_Controller_List_EmptyWithoutAHomeGroupAndNullForGeneral(t *testing.T) 
 	empty := `{"ok":true,"threads":[]}`
 	if unsaved != empty || general != `{"ok":true,"threads":[{"thread_id":null,"name":null,"last_seen_at":"2026-12-03T09:30:00+08:00"}]}` {
 		t.Fatalf("%s / %s", unsaved, general)
+	}
+}
+
+// Feature: 家用群組話題清單
+//
+//	Scenario: telebrain 自己建的主題不列，換掉的也不列；擁有者開的照列
+//	  Given 私聊 7 有使用中的「工作室回報」312 與換掉的 311；擁有者在 312、99 寫過；sessions 有 311 與 88
+//	  When 取清單
+//	  Then 只有 99 與 88
+//
+// spectra-scenario: home-thread-picker / Home topics are not offered
+func Test_Controller_List_LeavesOutTheTopicsTelebrainMade(t *testing.T) {
+	f := newFixture(t)
+	f.storeGroup(t, 7)
+	for _, thread := range []int64{311, 312} {
+		if err := f.topics.Activate(t.Context(), 7, hometopic.Studio, thread, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.record.Record(7, text("99"), "報價")
+	f.record.Record(7, text("312"), "工作室回報")
+	f.addSession(t, "7", text("311"))
+	f.addSession(t, "7", text("88"))
+
+	_, body := f.list(t)
+
+	want := `{"ok":true,"threads":[{"thread_id":99,"name":"報價","last_seen_at":"2026-12-03T09:30:00+08:00"},{"thread_id":88,"name":null,"last_seen_at":null}]}`
+	if body != want {
+		t.Fatalf("%s", body)
 	}
 }

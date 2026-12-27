@@ -460,7 +460,17 @@ func Test_FakeAgent_EndsTurn_NoMatchingRule(t *testing.T) {
 	}
 }
 
+// callBotAPI is askBotAPI for a call that must succeed.
 func callBotAPI(ctx context.Context, t *testing.T, bot *FakeBot, method string, body map[string]any) map[string]any {
+	t.Helper()
+	decoded := askBotAPI(ctx, t, bot, method, body)
+	if decoded["ok"] != true {
+		t.Fatalf("%s: %v", method, decoded)
+	}
+	return decoded
+}
+
+func askBotAPI(ctx context.Context, t *testing.T, bot *FakeBot, method string, body map[string]any) map[string]any {
 	t.Helper()
 	encoded, err := json.Marshal(body)
 	if err != nil {
@@ -479,9 +489,6 @@ func callBotAPI(ctx context.Context, t *testing.T, bot *FakeBot, method string, 
 	var decoded map[string]any
 	if err := json.NewDecoder(response.Body).Decode(&decoded); err != nil {
 		t.Fatalf("%s: decode: %v", method, err)
-	}
-	if decoded["ok"] != true {
-		t.Fatalf("%s: %v", method, decoded)
 	}
 	return decoded
 }
@@ -1482,5 +1489,35 @@ func Test_BuildIsolatedEnv_HomeIsTheTemporaryDirectory(t *testing.T) {
 		if drive, path := values["HOMEDRIVE"], values["HOMEPATH"]; len(drive) != 1 || drive[0] != volume || len(path) != 1 || drive[0]+path[0] != home {
 			t.Errorf("HOMEDRIVE = %q, HOMEPATH = %q, want %q", drive, path, home)
 		}
+	}
+}
+
+// Feature: 假 Bot API 的私聊主題
+//
+//	Scenario: 主題模式預設關；指定的主題寫不進去；建立可以被拒
+//	  Given 一個假 bot
+//	  When 打開主題模式、弄壞主題 5000、讓建立被拒
+//	  Then getMe 先後回 false 與 true；送進 5000 回 400，別的主題照常；createForumTopic 回指定的錯誤，恢復後照常
+func Test_FakeBot_HomeTopicSwitches(t *testing.T) {
+	ctx := NewContext(t, unitTestTimeout)
+	bot := NewFakeBot(t)
+	mode := func() any {
+		result, _ := askBotAPI(ctx, t, bot, "getMe", nil)["result"].(map[string]any)
+		return result["has_topics_enabled"]
+	}
+
+	off := mode()
+	bot.SetTopicsMode(true)
+	on := mode()
+	bot.BreakTopic("5000")
+	broken := askBotAPI(ctx, t, bot, "sendMessage", map[string]any{"chat_id": int64(1001), "message_thread_id": int64(5000), "text": "x"})
+	other := askBotAPI(ctx, t, bot, "sendMessage", map[string]any{"chat_id": int64(1001), "message_thread_id": int64(5001), "text": "x"})
+	bot.RefuseTopics("Bad Request: BOT_TOPIC_WRONG_HOME")
+	refused := askBotAPI(ctx, t, bot, "createForumTopic", map[string]any{"chat_id": int64(1001), "name": "收件匣"})
+	bot.RefuseTopics("")
+	made := askBotAPI(ctx, t, bot, "createForumTopic", map[string]any{"chat_id": int64(1001), "name": "收件匣"})
+
+	if off != false || on != true || broken["ok"] != false || other["ok"] != true || refused["ok"] != false || made["ok"] != true {
+		t.Fatalf("mode %v %v, broken %v, other %v, refused %v, made %v", off, on, broken, other, refused, made)
 	}
 }

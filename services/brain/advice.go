@@ -122,7 +122,7 @@ func (brain *Brain) runAdviceTurn(ctx context.Context, message chat.IncomingMess
 	replyThread := relay.AdviceThread(advice.ID)
 	turn := &adviceTurn{adviceID: advice.ID, replyTo: message.MessageID, replyThread: &replyThread}
 	tagged := message
-	tagged.ThreadID = &replyThread
+	tagged.ThreadID, tagged.HomeTopic = &replyThread, ""
 	text := Tag(tagged) + notice + inbox.DiscussionNote(advice) + message.Text
 
 	brain.runHeldTurn(ctx, active, message.ConversationID, message.ThreadID, text, images, turn, 0)

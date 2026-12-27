@@ -59,7 +59,12 @@ func (service *Service) Start(ctx context.Context, config settingsdomain.Config,
 	}
 	home := Home{ChatID: config.Chat.GroupID, ThreadID: config.Chat.HomeThreadID}
 	notifier := BotNotifier{Client: client, Home: home}
-	detach := service.Digest.Attach(BotConfirmer{Client: client, Home: home}, notifier.Notify)
+	// the group summaries have a place only in a split home chat
+	var tell func(ctx context.Context, text string) error
+	if client.HomeRouter() != nil {
+		tell = notifier.Tell
+	}
+	detach := service.Digest.Attach(BotConfirmer{Client: client, Home: home}, notifier.Notify, tell)
 	detachAdvice := func() {}
 	if service.Advice != nil {
 		service.Advice.Recover(ctx)

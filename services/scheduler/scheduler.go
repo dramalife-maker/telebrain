@@ -14,6 +14,7 @@ import (
 	domain "telebrain/domain/agent"
 	"telebrain/domain/chat"
 	"telebrain/domain/entityref"
+	"telebrain/domain/hometopic"
 	"telebrain/domain/relay"
 	"telebrain/domain/schedule"
 	"telebrain/services/brain"
@@ -387,7 +388,7 @@ func redactBotToken(text string) string {
 
 // send delivers text to the chat of the schedule, cut to the platform limit.
 func (scheduler *Scheduler) send(ctx context.Context, row schedule.Schedule, text string, format chat.Format) error {
-	return scheduler.sendTo(ctx, row.ChatID, row.ThreadID, text, format)
+	return scheduler.sendTo(hometopic.To(ctx, hometopic.Todos), row.ChatID, row.ThreadID, text, format)
 }
 
 // sendTo delivers text to a chat and thread, cut to the platform limit.

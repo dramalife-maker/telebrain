@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"telebrain/domain/hometopic"
 	domain "telebrain/domain/inbox"
 	"telebrain/domain/reminder"
 	settingsdomain "telebrain/domain/settings"
@@ -228,7 +229,7 @@ func (notice autoAskNotice) Notice(ctx context.Context, text string, pause bool,
 		}
 		return
 	}
-	if _, err := chat.SendInlineKeyboard(ctx, notice.setup.homeChatID, notice.setup.homeThreadID, text, autoAskKeyboard(pause)); err != nil {
+	if _, err := chat.SendInlineKeyboard(hometopic.To(ctx, hometopic.Inbox), notice.setup.homeChatID, notice.setup.homeThreadID, text, autoAskKeyboard(pause)); err != nil {
 		slog.WarnContext(ctx, "could not send a notice of automatic asking", "error", err)
 		return
 	}
@@ -251,7 +252,7 @@ func (runner *AdviceRunner) releaseHeld(ctx context.Context, setup adviceSetup, 
 		return
 	}
 	err := runner.Reminders.Release(ctx, noticeLimit, now, func(ctx context.Context, text string, pause bool) error {
-		_, err := runner.chat.SendInlineKeyboard(ctx, setup.homeChatID, setup.homeThreadID, text, autoAskKeyboard(pause))
+		_, err := runner.chat.SendInlineKeyboard(hometopic.To(ctx, hometopic.Inbox), setup.homeChatID, setup.homeThreadID, text, autoAskKeyboard(pause))
 		return err
 	})
 	if err != nil {
@@ -498,7 +499,7 @@ func (runner *AdviceRunner) deliverBatch(ctx context.Context, setup adviceSetup,
 	runner.delivering.Lock()
 	defer runner.delivering.Unlock()
 	text := domain.FormatInboxAdviceNotification(batch, suggestion, noticeLimit)
-	messageID, err := runner.chat.SendInlineKeyboard(ctx, batch.HomeChatID, batch.HomeThreadID, text, adviceKeyboard(batch))
+	messageID, err := runner.chat.SendInlineKeyboard(hometopic.To(ctx, hometopic.Inbox), batch.HomeChatID, batch.HomeThreadID, text, adviceKeyboard(batch))
 	if err != nil {
 		slog.WarnContext(ctx, "inbox advice delivery failed", "batch", batch.ID, "error", err)
 		_, recordErr := runner.Repo.RecordDeliveryFailure(ctx, batch.ID, err.Error(), domain.MaxAttempts, runner.Now())

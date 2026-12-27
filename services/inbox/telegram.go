@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"telebrain/domain/entityref"
+	"telebrain/domain/hometopic"
 	domain "telebrain/domain/inbox"
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/services/telegram"
@@ -46,7 +47,7 @@ func (confirmer BotConfirmer) Send(ctx context.Context, list domain.ConfirmList)
 			{Text: "略過", CallbackData: ButtonData("dismiss", entry.ChatID, key, entry.MessageID)},
 		})
 	}
-	_, err := confirmer.Client.SendInlineKeyboard(ctx, confirmer.Home.ChatID, confirmer.Home.ThreadID, body, telegram.InlineKeyboardMarkup{InlineKeyboard: rows})
+	_, err := confirmer.Client.SendInlineKeyboard(hometopic.To(ctx, hometopic.Todos), confirmer.Home.ChatID, confirmer.Home.ThreadID, body, telegram.InlineKeyboardMarkup{InlineKeyboard: rows})
 	return err
 }
 
@@ -59,6 +60,12 @@ type BotNotifier struct {
 // Notify sends text to the home.
 func (notifier BotNotifier) Notify(ctx context.Context, text string) error {
 	return notifier.Client.SendMessage(ctx, notifier.Home.ChatID, notifier.Home.ThreadID, text)
+}
+
+// Tell sends a text of the group summaries to the home without a sound.
+func (notifier BotNotifier) Tell(ctx context.Context, text string) error {
+	_, err := notifier.Client.SendQuietly(hometopic.To(ctx, hometopic.Summaries), notifier.Home.ChatID, notifier.Home.ThreadID, text)
+	return err
 }
 
 // ThreadKeyOf is the thread part of a button's data: the topic id, or _.

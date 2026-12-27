@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"telebrain/domain/event"
+	"telebrain/domain/hometopic"
 	domain "telebrain/domain/inbox"
 	"telebrain/domain/memory"
 	settingsdomain "telebrain/domain/settings"
@@ -268,7 +269,7 @@ func (runner *HabitRunner) sendStored(ctx context.Context, chat HabitChat, confi
 		return err
 	}
 	text, keyboard := habitMessage(stored, adopted)
-	messageID, err := chat.SendInlineKeyboard(ctx, config.Chat.GroupID, config.Chat.HomeThreadID, text, keyboard)
+	messageID, err := chat.SendInlineKeyboard(hometopic.To(ctx, hometopic.Inbox), config.Chat.GroupID, config.Chat.HomeThreadID, text, keyboard)
 	if err != nil {
 		runner.retryAt = now.Add(habitRetryAfter)
 		return fmt.Errorf("send the habit proposals: %w", err)

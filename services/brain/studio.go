@@ -9,6 +9,7 @@ import (
 
 	domain "telebrain/domain/agent"
 	"telebrain/domain/chat"
+	"telebrain/domain/hometopic"
 	"telebrain/domain/relay"
 	"telebrain/domain/studio"
 )
@@ -126,7 +127,7 @@ func (brain *Brain) sendNotice(ctx context.Context, chatID string, threadID *str
 	if format != chat.FormatRichMessage {
 		text = Fit(text, messenger.MaxMessageLength())
 	}
-	if _, err := messenger.Send(ctx, chat.SendRequest{ChatID: chatID, ThreadID: threadID, Text: text, Format: format}); err != nil {
+	if _, err := messenger.Send(hometopic.To(ctx, hometopic.Studio), chat.SendRequest{ChatID: chatID, ThreadID: threadID, Text: text, Format: format}); err != nil {
 		slog.WarnContext(ctx, "could not send a studio notice to the main conversation", "error", err)
 		return false
 	}

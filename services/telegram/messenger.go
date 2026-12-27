@@ -33,6 +33,16 @@ func (messenger *Messenger) MaxMessageLength() int { return messageLimit }
 
 type replyParameters struct {
 	MessageID int64 `json:"message_id"`
+	// AllowMissing sends the message also when the one it replies to is not found in its topic.
+	AllowMissing bool `json:"allow_sending_without_reply,omitempty"`
+}
+
+// replyIn is reply as it is sent to a destination.
+func replyIn(to Destination, reply *replyParameters) *replyParameters {
+	if reply == nil {
+		return nil
+	}
+	return &replyParameters{MessageID: reply.MessageID, AllowMissing: to.Placed}
 }
 
 type sendMessageRequest struct {
@@ -41,6 +51,7 @@ type sendMessageRequest struct {
 	ThreadID        *int64           `json:"message_thread_id,omitempty"`
 	ParseMode       string           `json:"parse_mode,omitempty"`
 	ReplyParameters *replyParameters `json:"reply_parameters,omitempty"`
+	Silent          bool             `json:"disable_notification,omitempty"`
 }
 
 type richMessage struct {
@@ -69,21 +80,28 @@ func (messenger *Messenger) Send(ctx context.Context, request chat.SendRequest) 
 		}
 	}
 
-	var sent sentMessage
+	limit := messageLimit
 	if request.Format == chat.FormatRichMessage {
-		payload := sendRichMessageRequest{ChatID: chatID, RichMessage: resolveRichMessage(request.Text), ThreadID: threadID, ReplyParameters: reply}
-		err = messenger.client.call(ctx, "sendRichMessage", payload, &sent)
-	} else {
-		payload := sendMessageRequest{ChatID: chatID, Text: request.Text, ThreadID: threadID, ReplyParameters: reply}
+		limit = unjoinable
+	}
+	messageID, err := messenger.client.place(ctx, chatID, threadID, request.Text, limit, func(to Destination, content string) (int64, error) {
+		var sent sentMessage
+		if request.Format == chat.FormatRichMessage {
+			payload := sendRichMessageRequest{ChatID: chatID, RichMessage: resolveRichMessage(content), ThreadID: to.ThreadID, ReplyParameters: replyIn(to, reply)}
+			err := messenger.client.call(ctx, "sendRichMessage", payload, &sent)
+			return sent.MessageID, err
+		}
+		payload := sendMessageRequest{ChatID: chatID, Text: content, ThreadID: to.ThreadID, ReplyParameters: replyIn(to, reply)}
 		if request.Format == chat.FormatHTML {
 			payload.ParseMode = parseModeHTML
 		}
-		err = messenger.client.call(ctx, "sendMessage", payload, &sent)
-	}
+		err := messenger.client.call(ctx, "sendMessage", payload, &sent)
+		return sent.MessageID, err
+	})
 	if err != nil {
 		return "", err
 	}
-	return strconv.FormatInt(sent.MessageID, 10), nil
+	return strconv.FormatInt(messageID, 10), nil
 }
 
 // resolveRichMessage sends text starting with "[" as blocks when it is a JSON array of typed objects, else as Markdown.
@@ -125,7 +143,7 @@ func (messenger *Messenger) Edit(ctx context.Context, chatID, messageID, text st
 	if err != nil {
 		return err
 	}
-	payload := editMessageRequest{ChatID: chatNumber, MessageID: messageNumber, Text: text}
+	payload := editMessageRequest{ChatID: chatNumber, MessageID: messageNumber, Text: messenger.client.editedText(messageNumber, text)}
 	if format == "html" {
 		payload.ParseMode = parseModeHTML
 	}

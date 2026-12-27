@@ -139,6 +139,9 @@ type Client struct {
 	httpClient *http.Client
 	retryDelay time.Duration
 	botUserID  atomic.Int64
+	// home, when set, chooses the topic of the messages to the home chat; fallen are those that carry a line it put first.
+	home   HomeRouter
+	fallen fallenMessages
 }
 
 // NewClient creates a client; baseURL has no trailing slash.
@@ -161,12 +164,10 @@ func (client *Client) BotUserID() int64 { return client.botUserID.Load() }
 
 // SendMessage sends text to chatID; a nil threadID targets the General topic.
 func (client *Client) SendMessage(ctx context.Context, chatID int64, threadID *int64, text string) error {
-	type request struct {
-		ChatID   int64  `json:"chat_id"`
-		Text     string `json:"text"`
-		ThreadID *int64 `json:"message_thread_id,omitempty"`
-	}
-	return client.call(ctx, "sendMessage", request{ChatID: chatID, Text: text, ThreadID: threadID}, nil)
+	_, err := client.place(ctx, chatID, threadID, text, messageLimit, func(to Destination, content string) (int64, error) {
+		return 0, client.call(ctx, "sendMessage", sendMessageRequest{ChatID: chatID, Text: content, ThreadID: to.ThreadID}, nil)
+	})
+	return err
 }
 
 // GetUpdates long-polls for updates with update_id >= offset.

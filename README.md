@@ -158,7 +158,10 @@ $env:UI_TEST_LIST = "1"; npm run test-mini; Remove-Item Env:UI_TEST_LIST
 - **Forum 群**：建立群組 → 升級成 supergroup → 群組設定裡把 **Topics** 打開。
 - **私聊當家並要用話題**：在 BotFather Mini App 為 bot 開啟 private forum topic mode（`getMe.has_topics_enabled` 為 true）。可用 `scripts/spike_private_chat_topics.ps1` 驗證 createForumTopic／送訊。
 
-若私聊未開 topics mode，開機仍可過（warn），只是私聊裡沒有話題。
+  打開之後，telebrain 啟動時會在私聊裡建五個主題（跟協調者聊天、群組摘要、工作室回報、待辦與提醒、收件匣），訊息照種類分開送；
+  在任何一個打字都是同一段對話。要關掉，在 BotFather 把這個模式關回去再重啟，訊息就都回到主聊天。
+
+若私聊未開 topics mode，開機仍可過（warn），只是私聊裡沒有話題，所有訊息都在主聊天。
 
 **3. 把 bot 加進去，給它管理員權限**（forum `group_id` 時）
 

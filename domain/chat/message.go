@@ -1,7 +1,11 @@
 // Package chat holds the chat-platform neutral message model.
 package chat
 
-import "time"
+import (
+	"time"
+
+	"telebrain/domain/hometopic"
+)
 
 // IncomingMessage is a message an allowed sender wrote to the bot.
 // ConversationID is the platform chat id; a nil ThreadID is the main conversation of the chat.
@@ -14,6 +18,9 @@ type IncomingMessage struct {
 	// block around it, as it does for a forwarded message; 0 means the length of Text.
 	SenderTextLength int
 	ThreadID         *string
+	// HomeTopic is where the message was written when it belongs to the main conversation of a split home chat, whose key
+	// ThreadID then is; blank otherwise.
+	HomeTopic        hometopic.Kind
 	ReplyToMessageID *string
 	// Mentioned reports whether the message mentions the bot by username.
 	Mentioned bool

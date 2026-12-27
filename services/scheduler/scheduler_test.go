@@ -25,6 +25,7 @@ import (
 	settingsfake "telebrain/application/userclient/unit_test/fake"
 	"telebrain/domain/agent"
 	"telebrain/domain/chat"
+	"telebrain/domain/hometopic"
 	"telebrain/domain/relay"
 	"telebrain/domain/schedule"
 	settingsdomain "telebrain/domain/settings"
@@ -46,6 +47,8 @@ type sentMessage struct {
 	thread *string
 	text   string
 	format chat.Format
+	// topic is the home topic the message is marked with.
+	topic hometopic.Kind
 }
 
 type fakeMessenger struct {
@@ -56,13 +59,13 @@ type fakeMessenger struct {
 
 func (messenger *fakeMessenger) MaxMessageLength() int { return 4096 }
 
-func (messenger *fakeMessenger) Send(_ context.Context, request chat.SendRequest) (string, error) {
+func (messenger *fakeMessenger) Send(ctx context.Context, request chat.SendRequest) (string, error) {
 	messenger.mutex.Lock()
 	defer messenger.mutex.Unlock()
 	if messenger.failFor != "" && request.Format == messenger.failFor {
 		return "", errors.New("telegram error (HTTP 400): can't parse https://api.telegram.org/bot123456:ABCDEFGHIJKLMNOPQRSTUVWX/sendRichMessage")
 	}
-	messenger.sent = append(messenger.sent, sentMessage{chatID: request.ChatID, thread: request.ThreadID, text: request.Text, format: request.Format})
+	messenger.sent = append(messenger.sent, sentMessage{chatID: request.ChatID, thread: request.ThreadID, text: request.Text, format: request.Format, topic: hometopic.Of(ctx)})
 	return "1", nil
 }
 

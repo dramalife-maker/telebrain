@@ -44,7 +44,7 @@ Telegram 那邊查到的（2026-12-26 查）：
 ### 資料
 
 - 新表 `home_topics`：`id`、`chat_id`、`kind`（`coordinator`、`summaries`、`studio`、`todos`、`inbox`）、`thread_id`（建立被拒時為 NULL）、`status`（`active`、`retired`、`refused`）、`created_at`。同一個 `(chat_id, kind)` 最多一筆 `active`，用部分唯一索引擋。
-- `retired` 是寫不進去或被刪掉的舊主題。`refused` 是被 Telegram 拒絕的建立，只用來算下次什麼時候能再試。
+- `retired` 是寫不進去或被刪掉的舊主題。`refused` 是被 Telegram 拒絕的建立，只用來算下次什麼時候能再試，每種只留最近一次。
 - 換了主場聊天就是另一組主題，舊的留著不用。
 - 需要 dev:dba 先審。
 
@@ -63,7 +63,8 @@ HTTP 400，而且說明含 `message thread not found`、`TOPIC_DELETED`、`TOPIC
 ### 退路
 
 - 改送主聊天，也就是私聊裡不帶 `message_thread_id`。開頭加一行 `（「工作室回報」主題暫時送不進去，先送到這裡）`。
-- 純文字、HTML、帶按鈕的訊息把這一行放在內文最前面；檔案放在說明文字；`rich_message` 沒辦法安全地插字，改成先送這一行，再送原訊息。
+- 純文字、HTML、帶按鈕的訊息把這一行放在內文最前面；檔案放在說明文字；`rich_message` 沒辦法安全地插字，加了這一行就超過長度上限的文字也不該因此被截，這兩種都先單獨送這一行，再送原訊息。
+- 帶著這一行送出的訊息，之後編輯時留著它（只記在記憶體，重啟後的編輯就沒有）。
 - 主聊天也送不進去，才算這則送出失敗。
 
 ### 群組摘要訊息

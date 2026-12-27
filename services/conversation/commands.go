@@ -13,6 +13,7 @@ import (
 	"telebrain/domain/chat"
 	"telebrain/domain/command"
 	"telebrain/domain/entityref"
+	"telebrain/domain/hometopic"
 	"telebrain/domain/memory"
 	"telebrain/domain/project"
 	settingsdomain "telebrain/domain/settings"
@@ -153,6 +154,9 @@ func (commands *Commands) Run(ctx context.Context, message chat.IncomingMessage)
 	case command.KindClose:
 		if parsed.IsUsage {
 			return command.CloseUsage
+		}
+		if message.HomeTopic != "" && message.HomeTopic != hometopic.Main {
+			return command.CloseHomeRejected
 		}
 		return commands.topicChat.CloseTopic(ctx, message.ConversationID, message.ThreadID)
 	case command.KindSystem:

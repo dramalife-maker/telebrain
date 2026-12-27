@@ -20,7 +20,8 @@ type HomeMessages interface {
 
 // homeMessageNote is added to the briefing of the main conversation when the owner's messages get ids.
 const homeMessageNote = "擁有者在主場自己寫的訊息，前綴會帶 msg=H-<編號>，那是擁有者自己的話；轉寄的、別人的訊息和指令沒有編號。" +
-	"要把事情交給工作室、或照他說的停掉工作室任務時，用 studio_send、studio_stop 的 owner_message_ids 附上這個編號，telebrain 會照原文抄給工作室。"
+	"要把事情交給工作室、或照他說的停掉工作室任務時，用 studio_send、studio_stop 的 owner_message_ids 附上這個編號，telebrain 會照原文抄給工作室。" +
+	"前綴的 topic=<名稱> 是他在主場的哪個主題寫的，回答會送回那裡；各主題是同一段對話。"
 
 // recordHome stores a message the owner wrote in the main conversation and returns its id; 0 for a message that gets
 // none: another sender's, a forwarded one, one outside the main conversation, or one with no text and no attachment.
@@ -65,11 +66,7 @@ func HomeTag(message chat.IncomingMessage, homeID int64) string {
 	if homeID == 0 {
 		return Tag(message)
 	}
-	thread := ""
-	if message.ThreadID != nil {
-		thread = *message.ThreadID
-	}
-	return fmt.Sprintf("[chat_id=%s thread=%s msg=%s]\n", message.ConversationID, thread, entityref.Format(entityref.HomeMessage, homeID))
+	return tagWith(message, " msg="+entityref.Format(entityref.HomeMessage, homeID))
 }
 
 // ownerTurn is the running turn of the main conversation that an owner message with an id started: the id, how many

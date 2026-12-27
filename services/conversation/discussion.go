@@ -7,6 +7,7 @@ import (
 
 	domain "telebrain/domain/agent"
 	"telebrain/domain/chat"
+	"telebrain/domain/hometopic"
 	"telebrain/domain/inbox"
 	"telebrain/services/brain"
 	"telebrain/services/telegram"
@@ -90,7 +91,7 @@ func (discussion *Discussion) SendReply(ctx context.Context, chatID int64, threa
 	if running == nil {
 		return 0, inbox.ErrDiscussionUnavailable
 	}
-	return running.client.SendReply(ctx, chatID, threadID, replyTo, text)
+	return running.client.SendReply(hometopic.To(ctx, hometopic.Inbox), chatID, threadID, replyTo, text)
 }
 
 // Enqueue implements inbox.DiscussionPort. The message goes to the brain as a reply to itself, which is how the brain finds

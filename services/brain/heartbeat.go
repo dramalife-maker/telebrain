@@ -8,6 +8,7 @@ import (
 	domain "telebrain/domain/agent"
 	"telebrain/domain/chat"
 	"telebrain/domain/heartbeat"
+	"telebrain/domain/hometopic"
 	"telebrain/domain/relay"
 )
 
@@ -97,6 +98,7 @@ func (brain *Brain) heartbeatReply(ctx context.Context, chatID string, turn hear
 // deliverHeartbeat sends the reply and then its files to the main conversation; Failed when the text could not be sent,
 // PartlyDelivered when the text was sent and a file was not.
 func (brain *Brain) deliverHeartbeat(ctx context.Context, chatID string, threadID *string, reply resolvedReply) heartbeat.Outcome {
+	ctx = hometopic.To(ctx, hometopic.Todos)
 	messenger := brain.options.Messenger
 	text := reply.text
 	if reply.format != chat.FormatRichMessage {
