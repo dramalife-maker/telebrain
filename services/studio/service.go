@@ -91,6 +91,11 @@ func (service *Service) OwnerToTask(ctx context.Context, taskID int64, text stri
 	return withManager(service, func(manager *Manager) (studio.Task, error) { return manager.OwnerToTask(ctx, taskID, text) })
 }
 
+// AnswerDecision is Manager.AnswerDecision of the manager that runs; ErrNotRunning when there is none.
+func (service *Service) AnswerDecision(ctx context.Context, id int64, answer studio.DecisionAnswer) (studio.Task, error) {
+	return withManager(service, func(manager *Manager) (studio.Task, error) { return manager.AnswerDecision(ctx, id, answer) })
+}
+
 // RenameTask is Manager.RenameTask of the manager that runs; ErrNotRunning when there is none.
 func (service *Service) RenameTask(ctx context.Context, taskID int64, title string) (studio.Task, error) {
 	return withManager(service, func(manager *Manager) (studio.Task, error) { return manager.RenameTask(ctx, taskID, title) })

@@ -289,8 +289,6 @@ func noticeText(notice Notice) string {
 	switch event.Kind {
 	case EventHandover:
 		return handoverNotice(notice, studioName)
-	case EventAsked:
-		return askedNotice(notice, studioName, taskTitle)
 	case EventReport:
 	default:
 		what := fmt.Sprintf("的任務 #%d「%s」結束了，PM 沒有交回報", taskIDOf(event), taskTitle)

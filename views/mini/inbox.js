@@ -49,24 +49,10 @@ function miniKindPill(advice) {
   return makeEl('span', 'pill ' + miniKindClass(advice), adviceKindLabel(advice.kind));
 }
 
-function miniInboxBadge(count) {
-  const tab = document.querySelector('.tabs [data-tab="inbox"]');
-  let badge = tab.querySelector('.badge');
-  if (!count) {
-    if (badge) badge.remove();
-    return;
-  }
-  if (!badge) {
-    badge = makeEl('span', 'badge');
-    tab.appendChild(badge);
-  }
-  badge.textContent = String(count);
-}
-
 async function miniInboxLoad() {
   const data = await miniApi('GET', '/inbox');
   miniInbox.data = data;
-  miniInboxBadge(data.enabled === false ? 0 : data.pending_count || 0);
+  miniTabBadge('inbox', data.enabled === false ? 0 : data.pending_count || 0);
 }
 
 async function miniInboxShow() {
@@ -774,7 +760,7 @@ function miniLeaveAdvice(advice, message) {
   if (data) {
     data.advice = data.advice.filter(entry => entry.id !== advice.id);
     if (!advice.expired && !adviceHasTodo(advice) && !isTrackedAdvice(advice) && data.pending_count > 0) data.pending_count--;
-    miniInboxBadge(data.pending_count);
+    miniTabBadge('inbox', data.pending_count);
   }
   miniInboxClose();
   miniToast(message, async () => {

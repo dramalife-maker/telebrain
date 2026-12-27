@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"unicode/utf16"
@@ -135,18 +136,23 @@ var topicErrors = []string{"message thread not found", "topic_deleted", "topic_c
 
 // IsTopicError reports whether err is Telegram refusing a message because of its topic, not of its content or of a
 // failure that would hit every other topic too.
-func IsTopicError(err error) bool {
+func IsTopicError(err error) bool { return isRefusal(err, topicErrors) }
+
+// goneErrors are the descriptions, in lower case, of the answers that say a message can never be edited again.
+var goneErrors = []string{"message to edit not found", "message can't be edited", "message_id_invalid"}
+
+// IsGoneError reports whether err is Telegram refusing an edit because the message was deleted or can no longer be
+// edited.
+func IsGoneError(err error) bool { return isRefusal(err, goneErrors) }
+
+// isRefusal reports whether err is an answer 400 whose description holds one of texts, which are in lower case.
+func isRefusal(err error, texts []string) bool {
 	var refused *apiError
 	if !errors.As(err, &refused) || refused.status != http.StatusBadRequest && refused.code != http.StatusBadRequest {
 		return false
 	}
 	description := strings.ToLower(refused.description)
-	for _, text := range topicErrors {
-		if strings.Contains(description, text) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(texts, func(text string) bool { return strings.Contains(description, text) })
 }
 
 // fallenMessages remembers, in memory, the first line of the latest messages that were sent with one, so that an edit

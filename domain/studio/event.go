@@ -46,7 +46,7 @@ func (kind EventKind) Valid() bool {
 
 // notifies reports whether an event of the kind can be one the coordinator is told of.
 func (kind EventKind) notifies() bool {
-	return kind == EventReport || kind == EventFailed || kind == EventInterrupted || kind == EventHandover || kind == EventAsked
+	return kind == EventReport || kind == EventFailed || kind == EventInterrupted || kind == EventHandover
 }
 
 // detailed reports whether an event of the kind can carry DetailJSON.
@@ -55,7 +55,7 @@ func (kind EventKind) detailed() bool { return kind == EventHandover || kind == 
 // Event is one row of studio_events. SessionID is 0 for an event of a task that no session wrote, such as a rename;
 // TaskID is the task it is about, nil for an event of a PM alone or of the first version; one of them is set.
 // ReportJSON, NeedsDecision and ReadAt belong to a report only; DetailJSON is the content of a handover (always) or of a
-// question the coordinator is told of. Notify marks an event the coordinator is to be told of, and DeliveredAt is when
+// question. Notify marks an event the coordinator is to be told of, and DeliveredAt is when
 // it was.
 type Event struct {
 	ID            int64
@@ -77,7 +77,7 @@ var errEvent = errors.New("工作室事件不合格")
 
 // Validate returns an error when the event breaks a limit of the table: a known kind, a summary of 1 to
 // MaxSummaryChars characters, report fields on a report only, details on a handover or a question only, a notice only
-// for a report, a failure, an interruption, a handover or a question, and a delivery only for a notice.
+// for a report, a failure, an interruption or a handover, and a delivery only for a notice.
 func (event Event) Validate() error {
 	reject := func(reason string) error { return fmt.Errorf("%w：%s", errEvent, reason) }
 	switch {

@@ -103,6 +103,8 @@ type Options struct {
 	MCPServer agent.MCPServer
 	// Notifier tells the coordinator of the events that wait for it; nil tells nobody.
 	Notifier Notifier
+	// Notice shows the owner the decisions that wait; nil shows none.
+	Notice *DecisionNotice
 	// ClaimHandover counts one handover of the running turn of the main conversation that an owner message started,
 	// citing the owner messages cited, or refuses it; nil refuses every handover.
 	ClaimHandover func(cited []int64) error
@@ -163,6 +165,8 @@ type Manager struct {
 	studios   map[int64]*studioRun
 	group     sync.WaitGroup
 	logWriter *logWriter
+	// answering is held while a resumed task without a worker is answered.
+	answering sync.Mutex
 }
 
 // NewManager creates a manager that is not started.
@@ -224,6 +228,7 @@ func (manager *Manager) Start(parent context.Context) (stop func()) {
 	}
 	manager.mutex.Unlock()
 	manager.startQueuedStudios(ctx)
+	manager.alignNotice()
 	looping := make(chan struct{})
 	go func() {
 		defer close(looping)
@@ -265,6 +270,7 @@ func (manager *Manager) loop(ctx context.Context) {
 			manager.CheckTimeouts(ctx)
 			manager.CheckRenewals()
 			manager.RetryNotices(ctx)
+			manager.alignNotice()
 		}
 	}
 }
@@ -374,6 +380,19 @@ func (manager *Manager) notify() {
 	go func() {
 		defer manager.group.Done()
 		manager.options.Notifier.DeliverStudio(ctx)
+	}()
+}
+
+// alignNotice brings the notice of the waiting decisions in line in the background.
+func (manager *Manager) alignNotice() {
+	if manager.options.Notice == nil {
+		return
+	}
+	ctx := manager.store()
+	manager.group.Add(1)
+	go func() {
+		defer manager.group.Done()
+		manager.options.Notice.Align(ctx)
 	}()
 }
 

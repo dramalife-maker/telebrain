@@ -50,7 +50,6 @@ func injectedPrompts(payload string) map[string]string {
 	taskID := task.ID
 	report := studio.Report{Conclusion: payload, Summary: payload, Blocker: payload, Evidence: []string{payload}}.JSON()
 	handover := studio.HandoverDetail{MessageID: 4, Opened: []studio.TaskRef{studio.RefOf(task)}, Sent: []studio.TaskRef{studio.RefOf(task)}, Said: []string{payload}, Failed: payload}.JSON()
-	asked := studio.AskedDetail{Question: payload, Options: task.Options}.JSON()
 	event := func(kind studio.EventKind, report, detail *string) studio.Notice {
 		return studio.Notice{
 			Event:      studio.Event{ID: 9, StudioID: 3, TaskID: &taskID, Kind: kind, Summary: payload, ReportJSON: report, DetailJSON: detail, CreatedAt: time.Now()},
@@ -88,7 +87,6 @@ func injectedPrompts(payload string) map[string]string {
 		"NoticePrompt report":   studio.NoticePrompt(event(studio.EventReport, &report, nil)),
 		"NoticePrompt failed":   studio.NoticePrompt(event(studio.EventFailed, nil, nil)),
 		"NoticePrompt handover": studio.NoticePrompt(event(studio.EventHandover, nil, &handover)),
-		"NoticePrompt asked":    studio.NoticePrompt(event(studio.EventAsked, nil, &asked)),
 		"NoticeFallback":        studio.NoticeFallback(event(studio.EventReport, &report, nil)),
 	}
 }

@@ -38,9 +38,10 @@ func (coordinator *fakeCoordinator) StudioStop(_ context.Context, arguments Stud
 //	Scenario: 常駐大腦有 studio_list、studio_tasks、studio_send、studio_stop；收件匣討論、排程、心跳與簡報都沒有，直接呼叫也被拒；編號照實體編號讀
 //	  Given 帶工作室的工具伺服器
 //	  When 常駐大腦、討論、排程、心跳、簡報各自 tools/list，討論與排程呼叫 studio_send 與 studio_stop，大腦以 W-1 與 H-12 呼叫 studio_send、以 W-1 呼叫 studio_tasks，再以 S-3 呼叫 studio_send
-//	  Then 只有大腦清單有四個工具；被拒的呼叫沒有送到工作室；大腦的呼叫收到整數編號；別種編號回錯誤
+//	  Then 只有大腦清單有四個工具；被拒的呼叫沒有送到工作室；大腦的呼叫收到整數編號；別種編號回錯誤；studio_send 的說明叫大腦請擁有者按通知的按鈕回答，不轉交答案
 //
 // spectra-scenario: studios / Advice discussion cannot hand work over
+// spectra-scenario: studios / Question on a handed-over task
 func Test_CoordinatorStudioTools_OnlyTheResidentBrain(t *testing.T) {
 	runs := NewRunRegistry()
 	coordinator := &fakeCoordinator{}
@@ -54,7 +55,13 @@ func Test_CoordinatorStudioTools_OnlyTheResidentBrain(t *testing.T) {
 	briefing, endBriefing := runs.BeginBriefing()
 	defer endBriefing()
 
-	brain := toolNames(t, postAs(t, handler, "main-token", listRequest))
+	described := postAs(t, handler, "main-token", listRequest)
+	for _, want := range []string{"worker 的問題只有擁有者能回答，而且要在 Mini App 或控制台的「工作室」回答", "請他按「工作室有決定在等你」那則通知的按鈕，不要把他的話當成答案轉交"} {
+		if !strings.Contains(described, want) {
+			t.Errorf("no tool says %q", want)
+		}
+	}
+	brain := toolNames(t, described)
 	for name, token := range map[string]string{"discussion": discussion, "scheduled": scheduled, "heartbeat": beating, "briefing": briefing} {
 		for _, tool := range toolNames(t, postAs(t, handler, token, listRequest)) {
 			if slices.Contains(CoordinatorStudioTools(), tool) {

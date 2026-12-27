@@ -135,8 +135,8 @@ func (repo *PublishingRepository) Ask(ctx context.Context, taskID, sessionID int
 }
 
 // Answer implements studio.Repository.
-func (repo *PublishingRepository) Answer(ctx context.Context, taskID int64, choice *int, summary string, now time.Time) (studio.Task, error) {
-	result, err := repo.Repository.Answer(ctx, taskID, choice, summary, now)
+func (repo *PublishingRepository) Answer(ctx context.Context, draft studio.AnswerDraft, now time.Time) (studio.Task, error) {
+	result, err := repo.Repository.Answer(ctx, draft, now)
 	repo.after(err, true)
 	return result, err
 }

@@ -114,9 +114,10 @@ type Repository interface {
 	SetSteps(ctx context.Context, taskID, sessionID int64, steps []Step, now time.Time) (Task, error)
 	// Ask moves a running task to needs_you with its question; ErrQuestion, ErrQuestionPending or ErrTaskNotOpen.
 	Ask(ctx context.Context, taskID, sessionID int64, question string, options []Option, now time.Time) (Task, error)
-	// Answer moves a needs_you task back to running, keeping the chosen option (nil for an answer in words) and adding
-	// the wait to its waited seconds, with an answered event; ErrNoQuestion or ErrChoice otherwise.
-	Answer(ctx context.Context, taskID int64, choice *int, summary string, now time.Time) (Task, error)
+	// Answer moves a needs_you task back to running, keeping the chosen option and adding the wait to its waited
+	// seconds, with an answered event; ErrNoQuestion or ErrChoice otherwise, and ErrDecisionHandled when the task no
+	// longer waits on draft.DecisionID.
+	Answer(ctx context.Context, draft AnswerDraft, now time.Time) (Task, error)
 	// Rename replaces the title of a task with a renamed event; ErrTitle or ErrNotFound.
 	Rename(ctx context.Context, taskID int64, title string, now time.Time) (Task, error)
 	// StopTask marks a task that has not ended stopped, whose sessions the caller has ended, with a stopped event; with
@@ -184,7 +185,8 @@ type Repository interface {
 	// waiting tasks failed, and writes one system line and one notice per studio, in one write.
 	InterruptRunning(ctx context.Context, now time.Time) (Interrupted, error)
 	// Prune deletes log lines written before logsBefore, and events, PM lines, ended tasks and ended sessions older than
-	// before, in one write; a task that waits for the owner to mark it complete and its sessions are kept.
+	// before, in one write; a task that waits for the owner to mark it complete and its sessions are kept, and so is the
+	// question a task waits on.
 	Prune(ctx context.Context, logsBefore, before time.Time) (Pruned, error)
 	// Unread lists the reports the owner has not opened, oldest first, with the task and studio of each.
 	Unread(ctx context.Context) ([]Unread, error)
@@ -196,9 +198,12 @@ type Repository interface {
 	Undelivered(ctx context.Context) ([]Event, error)
 	// MarkDelivered sets the delivery time of a notice that has none; false when there is nothing to change.
 	MarkDelivered(ctx context.Context, eventID int64, now time.Time) (bool, error)
-	// QuestionDelivered is when the coordinator was told of the question of the task asked at askedAt; nil when it
-	// was not told of it.
-	QuestionDelivered(ctx context.Context, taskID int64, askedAt time.Time) (*time.Time, error)
+
+	// Decisions are the questions that wait for the owner, the one asked first at the top.
+	Decisions(ctx context.Context) ([]Decision, error)
+	// Decision is the question with the id when it waits for the owner; ErrDecisionHandled when it was answered or
+	// replaced or its task ended, ErrNotFound for an id that is no question.
+	Decision(ctx context.Context, id int64) (Decision, error)
 }
 
 // Unread is a report the owner has not opened: the task it finished and the studio of the task.

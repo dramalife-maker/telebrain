@@ -219,6 +219,7 @@ func (manager *Manager) ResumeTask(ctx context.Context, taskID int64) (studio.Ta
 	if err != nil {
 		return studio.Task{}, err
 	}
+	manager.alignNotice()
 	manager.enqueue(task.StudioID, item{text: studio.ResumedNotice(before.Status, task)})
 	manager.startQueued(task.StudioID)
 	return manager.deps.Repo.Task(ctx, taskID)
@@ -231,6 +232,7 @@ func (manager *Manager) failTask(task studio.Task, summary string) {
 	}, manager.now()); err != nil {
 		slog.WarnContext(manager.work(), "could not fail a studio task", "task", task.ID, "error", err)
 	}
+	manager.alignNotice()
 	manager.enqueue(task.StudioID, item{text: studio.TaskEventPrompt(task, studio.EventFailed, untrusted.Of(summary))})
 }
 
@@ -358,6 +360,7 @@ func (manager *Manager) failSession(session *live, summary string, abort bool) {
 	}, manager.now()); err != nil {
 		slog.WarnContext(manager.work(), "could not fail a studio task", "task", task.ID, "error", err)
 	}
+	manager.alignNotice()
 	manager.enqueue(task.StudioID, item{text: studio.TaskEventPrompt(task, studio.EventFailed, untrusted.Of(summary))})
 	manager.startQueued(session.row.StudioID)
 }
@@ -384,59 +387,57 @@ func (manager *Manager) workerOf(taskID int64) *live {
 	return nil
 }
 
-// toWorker sends a prompt to the worker of a running task, or of a task that waits for the owner, where it counts as the
-// answer; summary is the answered event of such a task. A task in another status is a *studio.TaskStatusError, and one
-// whose worker ended is studio.ErrWorkerEnded.
-func (manager *Manager) toWorker(ctx context.Context, task studio.Task, prompt, summary string) (studio.Task, *live, error) {
-	return manager.sendWorker(ctx, task, prompt, true, summary)
-}
-
-// sendWorker gives the worker of an open task its next prompt; answers clears the question of a task that waits for
-// the owner, with summary as the answered event.
-func (manager *Manager) sendWorker(ctx context.Context, task studio.Task, prompt string, answers bool, summary string) (studio.Task, *live, error) {
+// sendWorker gives the worker of an open task its next prompt; answer, when it is not nil, answers the question of a
+// task that waits for the owner. A task in another status is a *studio.TaskStatusError, and one whose worker ended is
+// studio.ErrWorkerEnded.
+func (manager *Manager) sendWorker(ctx context.Context, task studio.Task, prompt string, answer *studio.AnswerDraft) (studio.Task, *live, error) {
 	if !task.Status.Open() {
 		return studio.Task{}, nil, &studio.TaskStatusError{Status: task.Status}
 	}
 	worker := manager.workerOf(task.ID)
 	if worker == nil {
-		if task.Status == studio.TaskNeedsYou && answers {
+		if task.Status == studio.TaskNeedsYou && answer != nil {
 			// a resumed task that waits for the owner; no worker is returned
-			answered, err := manager.answerResumed(ctx, task, nil, summary, prompt)
+			answered, err := manager.answerResumed(ctx, task, *answer, prompt)
 			return answered, nil, err
 		}
 		return studio.Task{}, nil, studio.ErrWorkerEnded
 	}
-	if task.Status != studio.TaskNeedsYou || !answers {
+	if task.Status != studio.TaskNeedsYou || answer == nil {
 		if !manager.push(worker, prompt) {
 			return studio.Task{}, nil, studio.ErrWorkerEnded
 		}
 		return task, worker, nil
 	}
-	answered, err := manager.answerThenPush(worker, prompt, func() (studio.Task, error) {
-		return manager.deps.Repo.Answer(ctx, task.ID, nil, summary, manager.now())
-	})
+	answered, err := manager.answerThenPush(ctx, worker, prompt, *answer)
 	if err != nil {
 		return studio.Task{}, nil, err
 	}
 	return answered, worker, nil
 }
 
-// answerThenPush clears the question of a worker's task with answer and queues prompt for the worker as one step: under
+// answerThenPush answers the question of a worker's task and queues prompt for the worker as one step: under
 // the manager lock the worker cannot end or start its next turn in between, so it reads the task running when the
 // prompt arrives, and a failed write sends it nothing. studio.ErrWorkerEnded for a worker that has ended.
-func (manager *Manager) answerThenPush(worker *live, prompt string, answer func() (studio.Task, error)) (studio.Task, error) {
-	manager.mutex.Lock()
-	defer manager.mutex.Unlock()
-	if worker.ended {
-		return studio.Task{}, studio.ErrWorkerEnded
+func (manager *Manager) answerThenPush(ctx context.Context, worker *live, prompt string, answer studio.AnswerDraft) (studio.Task, error) {
+	answered, err := func() (studio.Task, error) {
+		manager.mutex.Lock()
+		defer manager.mutex.Unlock()
+		if worker.ended {
+			return studio.Task{}, studio.ErrWorkerEnded
+		}
+		task, err := manager.deps.Repo.Answer(ctx, answer, manager.now())
+		if err != nil {
+			return studio.Task{}, err
+		}
+		worker.queue = append(worker.queue, prompt)
+		manager.startPumpLocked(worker)
+		return task, nil
+	}()
+	if err == nil {
+		manager.alignNotice()
 	}
-	task, err := answer()
-	if err != nil {
-		return studio.Task{}, err
-	}
-	worker.queue = append(worker.queue, prompt)
-	manager.startPumpLocked(worker)
-	return task, nil
+	return answered, err
 }
 
 func (manager *Manager) workerClosed(session *live) string {
@@ -544,9 +545,7 @@ func (manager *Manager) ask(ctx context.Context, worker *live, arguments mcp.Stu
 		return "錯誤：" + err.Error() + "。"
 	}
 	manager.enqueue(task.StudioID, item{text: studio.AskedPrompt(task)})
-	if task.FromCoordinator() {
-		manager.notify()
-	}
+	manager.alignNotice()
 	return "問題已送給擁有者。請結束這個回合；答案會以下一個訊息送來，等待的時間不算進你的時限。"
 }
 

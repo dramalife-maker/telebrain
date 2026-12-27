@@ -161,3 +161,52 @@ func Test_Client_EditMessageTextAndReply(t *testing.T) {
 		t.Fatalf("reply = %v", reply)
 	}
 }
+
+// Feature: 打開 Mini App 的按鈕
+//
+//	Scenario: web_app 按鈕只帶網址、不帶 callback_data；不響的送法帶 disable_notification；沒有按鈕時送空的鍵盤；改訊息時訊息不在了認得出來
+//	  Given 會回 message_id 的 Bot API
+//	  When 響與不響各送一則帶 web_app 按鈕的訊息，送一則沒有按鈕的，再改一則已刪除、不能改、內容沒變、網路外的失敗
+//	  Then 請求如上；已刪除與不能改的是 IsGoneError，內容沒變不是錯誤，其他失敗不是 IsGoneError
+//
+// spectra-scenario: studio-decisions / First decision
+// spectra-scenario: studio-decisions / Decision at night
+// spectra-scenario: studio-decisions / Owner deleted the notice
+func Test_Client_WebAppButtonAndGoneMessage(t *testing.T) {
+	api := newInlineAPI(t, map[string]string{"sendMessage": `{"ok":true,"result":{"message_id":77}}`})
+	client := telegram.NewClient(api.server.URL, "token")
+	keyboard := telegram.InlineKeyboardMarkup{InlineKeyboard: [][]telegram.InlineKeyboardButton{{{Text: "去 Mini App 處理", WebApp: &telegram.WebAppInfo{URL: "https://tb.example.com?open=studio/501"}}}}}
+
+	_, loudErr := client.SendInlineKeyboard(t.Context(), 1001, nil, "一項", keyboard)
+	sent, quietErr := client.SendInlineKeyboardQuietly(t.Context(), 1001, nil, "一項", keyboard)
+	_, plainErr := client.SendInlineKeyboard(t.Context(), 1001, nil, "一項", telegram.InlineKeyboardMarkup{})
+
+	messages := api.calls("sendMessage")
+	if loudErr != nil || quietErr != nil || plainErr != nil || sent != 77 || len(messages) != 3 {
+		t.Fatalf("sent %d, %v %v %v, %d messages", sent, loudErr, quietErr, plainErr, len(messages))
+	}
+	markup := func(message map[string]any) string {
+		encoded, _ := json.Marshal(message["reply_markup"])
+		return string(encoded)
+	}
+	const want = `{"inline_keyboard":[[{"text":"去 Mini App 處理","web_app":{"url":"https://tb.example.com?open=studio/501"}}]]}`
+	if markup(messages[0]) != want || markup(messages[1]) != want || markup(messages[2]) != `{"inline_keyboard":[]}` {
+		t.Errorf("keyboards %s, %s, %s", markup(messages[0]), markup(messages[1]), markup(messages[2]))
+	}
+	if messages[0]["disable_notification"] != nil || messages[1]["disable_notification"] != true {
+		t.Errorf("silent: %v, %v", messages[0]["disable_notification"], messages[1]["disable_notification"])
+	}
+
+	for description, isGone := range map[string]bool{"Bad Request: message to edit not found": true, "Bad Request: message can't be edited": true, "Bad Request: MESSAGE_ID_INVALID": true, "Bad Request: chat not found": false} {
+		answer, _ := json.Marshal(map[string]any{"ok": false, "error_code": 400, "description": description})
+		refusing := newInlineAPI(t, map[string]string{"editMessageText": string(answer)})
+		err := telegram.NewClient(refusing.server.URL, "token").EditMessageText(t.Context(), 1001, 77, "兩項", keyboard)
+		if err == nil || telegram.IsGoneError(err) != isGone {
+			t.Errorf("%s: %v, gone %v", description, err, telegram.IsGoneError(err))
+		}
+	}
+	unchanged := newInlineAPI(t, map[string]string{"editMessageText": `{"ok":false,"error_code":400,"description":"Bad Request: message is not modified"}`})
+	if err := telegram.NewClient(unchanged.server.URL, "token").EditMessageText(t.Context(), 1001, 77, "一項", keyboard); err != nil || telegram.IsGoneError(nil) {
+		t.Errorf("unchanged: %v", err)
+	}
+}

@@ -5,10 +5,12 @@ import (
 	"strings"
 )
 
-// InlineKeyboardButton is a button of a message that answers with CallbackData.
+// InlineKeyboardButton is a button of a message that answers with CallbackData or opens WebApp; one of them is set.
 type InlineKeyboardButton struct {
 	Text         string `json:"text"`
 	CallbackData string `json:"callback_data,omitempty"`
+	// WebApp is allowed in a private chat with the bot only.
+	WebApp *WebAppInfo `json:"web_app,omitempty"`
 }
 
 // InlineKeyboardMarkup is the buttons under a message, row by row.
@@ -27,15 +29,28 @@ type CallbackQuery struct {
 // SendInlineKeyboard sends text with a keyboard under it and returns the message id; a nil threadID targets the General
 // topic.
 func (client *Client) SendInlineKeyboard(ctx context.Context, chatID int64, threadID *int64, text string, keyboard InlineKeyboardMarkup) (int64, error) {
+	return client.sendKeyboard(ctx, chatID, threadID, text, keyboard, false)
+}
+
+// SendInlineKeyboardQuietly is SendInlineKeyboard without a sound.
+func (client *Client) SendInlineKeyboardQuietly(ctx context.Context, chatID int64, threadID *int64, text string, keyboard InlineKeyboardMarkup) (int64, error) {
+	return client.sendKeyboard(ctx, chatID, threadID, text, keyboard, true)
+}
+
+func (client *Client) sendKeyboard(ctx context.Context, chatID int64, threadID *int64, text string, keyboard InlineKeyboardMarkup, silent bool) (int64, error) {
 	type request struct {
 		ChatID      int64                `json:"chat_id"`
 		Text        string               `json:"text"`
 		ThreadID    *int64               `json:"message_thread_id,omitempty"`
+		Silent      bool                 `json:"disable_notification,omitempty"`
 		ReplyMarkup InlineKeyboardMarkup `json:"reply_markup"`
+	}
+	if keyboard.InlineKeyboard == nil {
+		keyboard.InlineKeyboard = [][]InlineKeyboardButton{}
 	}
 	return client.place(ctx, chatID, threadID, text, messageLimit, func(to Destination, content string) (int64, error) {
 		var sent sentMessage
-		err := client.call(ctx, "sendMessage", request{ChatID: chatID, Text: content, ThreadID: to.ThreadID, ReplyMarkup: keyboard}, &sent)
+		err := client.call(ctx, "sendMessage", request{ChatID: chatID, Text: content, ThreadID: to.ThreadID, Silent: silent, ReplyMarkup: keyboard}, &sent)
 		return sent.MessageID, err
 	})
 }

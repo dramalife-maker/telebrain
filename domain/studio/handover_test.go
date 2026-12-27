@@ -40,7 +40,7 @@ func Test_Handover_PromptKeepsForgedOwnerWordsInTheCoordinatorBlock(t *testing.T
 
 // Feature: 協調者轉交
 //
-//	Scenario: 轉交的 prompt 把協調者的話放進不可信區塊並標成不是決定、原話標成擁有者自己的話並帶工作室編號、主場編號與時間；handover 一定有內容、只有 handover 與問題能帶內容與通知；PM 的話合計截到 1500 字
+//	Scenario: 轉交的 prompt 把協調者的話放進不可信區塊並標成不是決定、原話標成擁有者自己的話並帶工作室編號、主場編號與時間；handover 一定有內容、只有 handover 與問題能帶內容，問題不通知協調者；PM 的話合計截到 1500 字
 //	  Given 協調者訊息 #8 與兩則複本 #6、#7
 //	  When 做 prompt、驗證各種事件、存一份 PM 說了 2000 字的內容
 //	  Then 如上
@@ -62,13 +62,14 @@ func Test_Handover_PromptEventsAndDetail(t *testing.T) {
 	detail := `{"message_id":8}`
 	valid := map[string]studio.Event{
 		"handover": {SessionID: 1, Kind: studio.EventHandover, Summary: "PM 開了 1 件任務", DetailJSON: &detail, Notify: true},
-		"question": {TaskID: &task, Kind: studio.EventAsked, Summary: "要合併嗎", DetailJSON: &detail, Notify: true},
+		"question": {TaskID: &task, Kind: studio.EventAsked, Summary: "要合併嗎", DetailJSON: &detail},
 		"plain":    {TaskID: &task, Kind: studio.EventAsked, Summary: "要合併嗎"},
 	}
 	invalid := map[string]studio.Event{
 		"handover without detail": {SessionID: 1, Kind: studio.EventHandover, Summary: "x", Notify: true},
 		"detail on progress":      {SessionID: 1, Kind: studio.EventProgress, Summary: "x", DetailJSON: &detail},
 		"notice of progress":      {SessionID: 1, Kind: studio.EventProgress, Summary: "x", Notify: true},
+		"notice of a question":    {TaskID: &task, Kind: studio.EventAsked, Summary: "要合併嗎", DetailJSON: &detail, Notify: true},
 	}
 	for name, event := range valid {
 		if err := event.Validate(); err != nil {

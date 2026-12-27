@@ -63,6 +63,11 @@ func (counter *callCounter) OwnerToTask(context.Context, int64, string) (studio.
 	return studio.Task{}, studio.ErrNotRunning
 }
 
+func (counter *callCounter) AnswerDecision(context.Context, int64, studio.DecisionAnswer) (studio.Task, error) {
+	counter.calls++
+	return studio.Task{}, studio.ErrNotRunning
+}
+
 func (counter *callCounter) RenameTask(context.Context, int64, string) (studio.Task, error) {
 	counter.calls++
 	return studio.Task{}, studio.ErrNotRunning
@@ -119,7 +124,7 @@ func Test_Console_Studios_WritesAreSameOriginOnly(t *testing.T) {
 	counter := &callCounter{}
 	repo := emptyStudios{}
 	controller := studioctrl.NewController(studioquery.NewListStudios(repo), studioquery.NewGetStudio(repo), studioquery.NewListMessages(repo),
-		studioquery.NewListTasks(repo), studioquery.NewGetTask(repo), studioquery.NewTaskLog(repo), studiocommand.NewManageStudios(counter, repo))
+		studioquery.NewListTasks(repo), studioquery.NewGetTask(repo), studioquery.NewTaskLog(repo), studiocommand.NewManageStudios(counter, repo), studioquery.NewDecisions(repo))
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 	files := fstest.MapFS{"index.html": {Data: []byte("<html></html>")}}
 	logs := logsctrl.NewController(filepath.Join(os.TempDir(), "telebrain-no-such-logs"), time.Now)
@@ -149,6 +154,7 @@ func Test_Console_Studios_WritesAreSameOriginOnly(t *testing.T) {
 		{http.MethodPatch, "/api/studio-tasks/1", `{"title":"新標題"}`},
 		{http.MethodPost, "/api/studio-tasks/1/answer", `{"option":1}`},
 		{http.MethodPost, "/api/studio-tasks/1/messages", `{"body":"補一句"}`},
+		{http.MethodPost, "/api/studio-decisions/1/answer", `{"option":0}`},
 		{http.MethodPost, "/api/studio-tasks/1/stop", ``},
 		{http.MethodPost, "/api/studio-tasks/1/resume", ``},
 		{http.MethodPost, "/api/studio-tasks/1/complete", ``},

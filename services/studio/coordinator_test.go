@@ -6,13 +6,11 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"telebrain/domain/homemessage"
 	studiodomain "telebrain/domain/studio"
-	"telebrain/domain/untrusted"
 	"telebrain/services/mcp"
 )
 
@@ -195,16 +193,13 @@ func Test_Coordinator_PausedStudioKeepsTheHandover(t *testing.T) {
 
 // Feature: 協調者派工給工作室
 //
-//	Scenario: 協調者轉交而開的任務，worker 問擁有者時協調者收到通知；擁有者在問題之前說的話轉交後不算回答，問題之後在主場說的才算；工作室自己的任務問問題不通知協調者
+//	Scenario: 協調者轉交而開的任務問擁有者時，協調者不會收到通知；擁有者在主場說的話，問題之前或之後說的，轉交後都不算回答
 //	  Given 任務 #1 由協調者轉交而開，worker 問「要不要合併」
-//	  When PM 依序附上：問題前 30 分鐘的主場原話、問題之後但問題送到協調者之前的主場原話、送到協調者之後的主場原話
-//	  Then 協調者收到一則問題通知；前兩次任務仍是需要你，第三次問題清掉、任務 running；擁有者在工作室交代的任務 #2 問問題沒有通知
+//	  When PM 依序附上問題前 30 分鐘與問題之後的主場原話
+//	  Then 沒有問題要通知協調者；worker 兩次都收到標成擁有者的原話；任務一直是需要你，PM 被告知問題還在等擁有者回答
 //
-// spectra-scenario: studios / Question on a handed-over task reaches the coordinator
-// spectra-scenario: studios / Owner's answer in the main conversation clears the question
-// spectra-scenario: studios / Older main-conversation words do not answer a newer question
-// spectra-scenario: studios / Main-conversation words said before the coordinator was told do not answer
-// spectra-scenario: studios / Question on a studio's own task stays in the console
+// spectra-scenario: studios / Question on a handed-over task
+// spectra-scenario: studios / Main-conversation words do not answer a question
 func Test_Coordinator_QuestionsOnHandedOverTasks(t *testing.T) {
 	h := newHarness(t)
 	got := &answers{}
@@ -212,72 +207,47 @@ func Test_Coordinator_QuestionsOnHandedOverTasks(t *testing.T) {
 		switch {
 		case strings.Contains(prompt, "先開任務"):
 			got.add(h.call(session, "studio_task_new", `{"task":"任務一","title":"任務一"}`))
-		case strings.Contains(prompt, "工作室自己的"):
-			got.add(h.call(session, "studio_task_new", `{"task":"任務二","title":"任務二"}`))
 		case strings.Contains(prompt, "[協調者轉交") && strings.Contains(prompt, "合併"):
 			match := copiedOwner.FindStringSubmatch(prompt)
 			got.add(h.call(session, "studio_task_send", fmt.Sprintf(`{"task_id":1,"message":"擁有者回答了","owner_message_ids":[%s]}`, match[1])))
 		}
 		return nil
-	}, func(session *fakeSession, ctx context.Context, prompt string) error {
-		if strings.HasPrefix(prompt, "任務一") || strings.HasPrefix(prompt, "任務二") {
+	}, func(session *fakeSession, _ context.Context, prompt string) error {
+		if strings.HasPrefix(prompt, "任務一") {
 			h.call(session, "studio_ask", `{"question":"要不要合併","options":[{"label":"要"},{"label":"不要"}]}`)
-			return nil
 		}
-		return session.hold(ctx, nil)
+		return nil
 	}, nil)
 	created := h.newStudio("整理")
-	start := h.homeSaid("800", "先開任務", 2*time.Minute)
-
-	h.send(created.ID, "", start)
+	h.send(created.ID, "", h.homeSaid("800", "先開任務", 2*time.Minute))
 	h.waitFor("the question", func() bool { return h.statusOf(1) == studiodomain.TaskNeedsYou })
 	asked := h.task(1).AskedAt
-	var questions []studiodomain.Event
-	h.waitFor("the question notice", func() bool {
-		pending, _ := h.notices.Pending(h.ctx)
-		questions = questions[:0]
-		for _, notice := range pending {
-			if notice.Event.Kind == studiodomain.EventAsked {
-				questions = append(questions, notice.Event)
-			}
+
+	h.clock.Advance(time.Minute)
+	h.send(created.ID, "擁有者之前說過", h.homeSaid("801", "不要合併", h.clock.Now().Sub(asked.Add(-30*time.Minute))))
+	h.waitFor("the words before the question", func() bool { return len(got.all()) == 2 })
+	h.clock.Advance(time.Minute)
+	h.send(created.ID, "擁有者剛剛回答", h.homeSaid("802", "那件別合併", 0))
+	h.waitFor("the words after the question", func() bool { return len(got.all()) == 3 })
+
+	worker := h.waitRole(roleWorker, 1)
+	h.waitPrompt(worker, "不要合併")
+	h.waitPrompt(worker, "那件別合併")
+	for _, answer := range got.all()[1:] {
+		if !strings.Contains(answer, "還在等擁有者回答") || !strings.Contains(answer, "主場的話和你的話都不算回答") {
+			t.Errorf("the PM is told %q", answer)
 		}
-		return len(questions) == 1
-	})
-	notice := studiodomain.NoticePrompt(studiodomain.Notice{Event: questions[0], StudioName: "整理", TaskTitle: untrusted.Of("任務一")})
-	if !strings.Contains(notice, "任務 #1「任務一」要擁有者決定") || !strings.Contains(notice, "問題：要不要合併") || !strings.Contains(notice, "studio_send") {
-		t.Errorf("notice %q", notice)
 	}
-
-	h.clock.Advance(time.Minute)
-	before := h.homeSaid("801", "不要合併", h.clock.Now().Sub(asked.Add(-30*time.Minute)))
-	h.send(created.ID, "擁有者之前說過", before)
-	h.waitFor("the first answer", func() bool { return len(got.all()) == 2 })
-	if h.statusOf(1) != studiodomain.TaskNeedsYou || !strings.Contains(got.all()[1], "還在等擁有者回答") {
-		t.Fatalf("status %s, answer %q", h.statusOf(1), got.all()[1])
+	if h.statusOf(1) != studiodomain.TaskNeedsYou {
+		t.Errorf("words of the main conversation answered: %s", h.statusOf(1))
 	}
-	early := h.homeSaid("802", "那件別合併", 0)
-	h.send(created.ID, "擁有者在問題送到你之前說的", early)
-	h.waitFor("the early words", func() bool { return len(got.all()) == 3 })
-	if h.statusOf(1) != studiodomain.TaskNeedsYou || !strings.Contains(got.all()[2], "還在等擁有者回答") {
-		t.Fatalf("words said before the coordinator was told answered: status %s, answer %q", h.statusOf(1), got.all()[2])
+	pending, err := h.notices.Pending(h.ctx)
+	if err != nil {
+		t.Fatal(err)
 	}
-	h.clock.Advance(time.Minute)
-	if marked, err := h.notices.Mark(h.ctx, questions[0].ID, h.clock.Now()); err != nil || !marked {
-		t.Fatalf("mark: %v %v", marked, err)
-	}
-	h.clock.Advance(time.Minute)
-	after := h.homeSaid("803", "不要合併，謝謝", 0)
-	h.send(created.ID, "擁有者剛剛回答", after)
-	h.waitFor("the second answer", func() bool { return len(got.all()) == 4 })
-	if h.statusOf(1) != studiodomain.TaskRunning {
-		t.Fatalf("status %s, answer %q", h.statusOf(1), got.all()[3])
-	}
-
-	h.say(created.ID, "工作室自己的任務")
-	h.waitFor("the own question", func() bool { return h.statusOf(2) == studiodomain.TaskNeedsYou })
-	for _, event := range h.taskEvents(2) {
-		if event.Kind == studiodomain.EventAsked && event.Notify {
-			t.Errorf("the question of a studio's own task notifies the coordinator")
+	for _, notice := range pending {
+		if notice.Event.Kind == studiodomain.EventAsked {
+			t.Errorf("the coordinator is told of the question: %+v", notice.Event)
 		}
 	}
 }
@@ -291,6 +261,7 @@ func Test_Coordinator_QuestionsOnHandedOverTasks(t *testing.T) {
 //
 // spectra-scenario: studios / Coordinator sees which studio fits
 // spectra-scenario: studios / Coordinator looks up a task
+// spectra-scenario: studios / Coordinator looks up the question
 // spectra-scenario: studios / Task of another studio is refused
 func Test_Coordinator_ReadsStudiosAndTasks(t *testing.T) {
 	h := newHarness(t)
@@ -370,46 +341,4 @@ func Test_Coordinator_FailedHandoverTurnIsReported(t *testing.T) {
 	if handover.Summary != "PM 處理轉交時出錯" || !strings.Contains(notice, "出錯") || !strings.Contains(notice, "模型忙線") || strings.Contains(notice, "沒有開任務也沒有回話") {
 		t.Errorf("summary %q, notice:\n%s", handover.Summary, notice)
 	}
-}
-
-// Feature: 協調者派工給工作室
-//
-//	Scenario: 協調者轉交而開的任務，worker 一問問題就把通知交給協調者，不等下一次 tick
-//	  Given 任務 #1 由協調者轉交而開，PM 的轉交回合還沒結束（沒有轉交通知可送），worker 問了問題
-//	  When 不推進任何 tick
-//	  Then 通知者在問題寫入後被叫（叫的時候問題通知已經在待送裡）
-//
-// spectra-scenario: studios / Question on a handed-over task reaches the coordinator
-func Test_Coordinator_AQuestionOnAHandedOverTaskIsOfferedAtOnce(t *testing.T) {
-	h := newHarness(t)
-	release := make(chan struct{})
-	h.useScripts(func(session *fakeSession, ctx context.Context, prompt string) error {
-		if strings.Contains(prompt, "[協調者轉交") {
-			h.call(session, "studio_task_new", `{"task":"任務一","title":"任務一"}`)
-			return session.hold(ctx, release)
-		}
-		return nil
-	}, func(session *fakeSession, ctx context.Context, prompt string) error {
-		if strings.HasPrefix(prompt, "任務一") {
-			h.call(session, "studio_ask", `{"question":"要不要合併","options":[{"label":"要"},{"label":"不要"}]}`)
-			return nil
-		}
-		return session.hold(ctx, nil)
-	}, nil)
-	var sawQuestion atomic.Bool
-	deliver := func(ctx context.Context) {
-		pending, _ := h.notices.Pending(ctx)
-		for _, notice := range pending {
-			if notice.Event.Kind == studiodomain.EventAsked {
-				sawQuestion.Store(true)
-			}
-		}
-	}
-	h.notifier.deliver.Store(&deliver)
-	created := h.newStudio("整理")
-
-	h.send(created.ID, "", h.homeSaid("800", "先開任務", 2*time.Minute))
-	h.waitFor("the question", func() bool { return h.statusOf(1) == studiodomain.TaskNeedsYou })
-	h.waitFor("the coordinator to be offered the question", sawQuestion.Load)
-	close(release)
 }

@@ -556,19 +556,10 @@ func (repository *StudioRepository) TaskEvents(ctx context.Context, taskID int64
 	return repository.events(ctx, `SELECT `+eventColumns+` FROM studio_events WHERE task_id = ? ORDER BY id`, taskID)
 }
 
-// Undelivered implements studio.Repository.
+// Undelivered implements studio.Repository. The questions an earlier version marked are left out: the notice of the
+// waiting decisions tells the owner of them.
 func (repository *StudioRepository) Undelivered(ctx context.Context) ([]studio.Event, error) {
-	return repository.events(ctx, `SELECT `+eventColumns+` FROM studio_events WHERE notify = 1 AND delivered_at IS NULL ORDER BY id`)
-}
-
-// QuestionDelivered implements studio.Repository.
-func (repository *StudioRepository) QuestionDelivered(ctx context.Context, taskID int64, askedAt time.Time) (*time.Time, error) {
-	events, err := repository.events(ctx, `SELECT `+eventColumns+` FROM studio_events
-		WHERE task_id = ? AND kind = 'asked' AND notify = 1 AND created_at >= ? ORDER BY id DESC LIMIT 1`, taskID, stamp(askedAt))
-	if err != nil || len(events) == 0 {
-		return nil, err
-	}
-	return events[0].DeliveredAt, nil
+	return repository.events(ctx, `SELECT `+eventColumns+` FROM studio_events WHERE notify = 1 AND delivered_at IS NULL AND kind <> 'asked' ORDER BY id`)
 }
 
 // Unread implements studio.Repository.

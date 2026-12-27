@@ -24,14 +24,14 @@ stateDiagram-v2
     running --> awaiting_report : worker 結束（done）
     running --> stopped : 擁有者停止（任務頁，或請協調者停）
     running --> interrupted : 程式重啟
-    needs_you --> running : 擁有者回答（按鈕、任務頁、PM 轉述擁有者的話）
+    needs_you --> running : 擁有者回答（按鈕、任務頁、Mini App、PM 轉述擁有者在工作室說的話）
     needs_you --> failed : worker 失敗或逾時
     needs_you --> stopped : 擁有者停止（任務頁，或請協調者停）
     needs_you --> interrupted : 程式重啟
     awaiting_report --> review : PM 交回報（studio_report）
     awaiting_report --> failed : 提醒後仍沒交回報
     awaiting_report --> awaiting_report : 程式重啟（PM 再收到一次 done 事件）
-    waiting_no_worker --> queued : 擁有者回答（按鈕、任務頁、PM 轉述擁有者的話）
+    waiting_no_worker --> queued : 擁有者回答（按鈕、任務頁、Mini App、PM 轉述擁有者在工作室說的話）
     waiting_no_worker --> stopped : 擁有者停止（任務頁，或請協調者停）
     review --> completed : 擁有者標為完成
     review --> queued : 擁有者在任務頁要接著做
@@ -54,14 +54,14 @@ stateDiagram-v2
 | 進行中（worker 在跑） | worker 失敗或逾時 |  | 失敗 | `Repository.EndTask(failed) ← Manager.failSession（pumpWorker、CheckTimeouts）` |
 | 進行中（worker 在跑） | 擁有者停止（任務頁，或請協調者停） |  | 已停止（可接續） | `Repository.StopTask ← Manager.stop（StopTask、StudioStop）` |
 | 進行中（worker 在跑） | 程式重啟 |  | 被重啟中斷（可接續） | `Repository.InterruptRunning ← Manager.Recover` |
-| 等擁有者回答 | 擁有者回答（按鈕、任務頁、PM 轉述擁有者的話） |  | 進行中（worker 在跑） | `Repository.Answer ← Manager.Answer、sendWorker → answerThenPush` |
+| 等擁有者回答 | 擁有者回答（按鈕、任務頁、Mini App、PM 轉述擁有者在工作室說的話） |  | 進行中（worker 在跑） | `Repository.Answer ← Manager.Answer、AnswerDecision、sendWorker → answerThenPush` |
 | 等擁有者回答 | worker 失敗或逾時 |  | 失敗 | `Repository.EndTask(failed) ← Manager.failSession（pumpWorker、CheckTimeouts）` |
 | 等擁有者回答 | 擁有者停止（任務頁，或請協調者停） |  | 已停止（可接續） | `Repository.StopTask ← Manager.stop（StopTask、StudioStop）` |
 | 等擁有者回答 | 程式重啟 |  | 被重啟中斷（可接續） | `Repository.InterruptRunning ← Manager.Recover` |
 | 等 PM 回報（worker 已結束） | PM 交回報（studio_report） |  | 可以標完成 | `Repository.ReportTask ← Manager.report` |
 | 等 PM 回報（worker 已結束） | 提醒後仍沒交回報 |  | 失敗 | `Repository.EndTask(failed) ← Manager.afterPMTurn` |
 | 等 PM 回報（worker 已結束） | 程式重啟 | PM 再收到一次 done 事件 | 等 PM 回報（worker 已結束） | `Repository.InterruptRunning ← Manager.Recover；Manager.Start → doneAgain` |
-| 等擁有者回答（接續後，沒有 worker） | 擁有者回答（按鈕、任務頁、PM 轉述擁有者的話） |  | 排隊中 | `Repository.Answer ← Manager.Answer、sendWorker → answerResumed` |
+| 等擁有者回答（接續後，沒有 worker） | 擁有者回答（按鈕、任務頁、Mini App、PM 轉述擁有者在工作室說的話） |  | 排隊中 | `Repository.Answer ← Manager.Answer、AnswerDecision、sendWorker → answerResumed` |
 | 等擁有者回答（接續後，沒有 worker） | 擁有者停止（任務頁，或請協調者停） |  | 已停止（可接續） | `Repository.StopTask ← Manager.stop（StopTask、StudioStop）` |
 | 可以標完成 | 擁有者標為完成 |  | 已完成 | `Repository.CompleteTask ← Manager.CompleteTask` |
 | 可以標完成 | 擁有者在任務頁要接著做 |  | 排隊中 | `Repository.ReopenTask ← Manager.OwnerToTask → reopen` |

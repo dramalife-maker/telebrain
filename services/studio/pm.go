@@ -656,51 +656,27 @@ func (manager *Manager) taskSend(ctx context.Context, pm *live, arguments mcp.St
 	if len(quoted) != len(ids) {
 		return "錯誤：" + studio.ErrQuotedOwner.Error() + "。"
 	}
-	answers, err := manager.answers(ctx, task, quoted)
-	if err != nil {
-		return "錯誤：" + err.Error()
+	var answer *studio.AnswerDraft
+	if answersQuestion(task, quoted) {
+		answer = &studio.AnswerDraft{TaskID: task.ID, Summary: "擁有者在對話裡回答（PM 附上原話）"}
 	}
-	sent, _, err := manager.sendWorker(context.WithoutCancel(ctx), task, studio.PMWordsPrompt(untrusted.Of(message), quoted), answers, "擁有者在對話裡回答（PM 附上原話）")
+	sent, _, err := manager.sendWorker(context.WithoutCancel(ctx), task, studio.PMWordsPrompt(untrusted.Of(message), quoted), answer)
 	if err != nil {
 		return fmt.Sprintf("錯誤：任務 #%d：%s。", task.ID, err.Error())
 	}
 	manager.tracking(pm, func(track *turnTrack) { track.sent = append(track.sent, studio.RefOf(sent)) })
 	if sent.Status == studio.TaskNeedsYou {
-		return fmt.Sprintf("已轉給任務 #%d 的 worker。它的問題還在等擁有者回答：沒有附上擁有者在問題之後的原話（主場的話要在問題送到協調者之後才算），你的話不算回答。", task.ID)
+		return fmt.Sprintf("已轉給任務 #%d 的 worker。它的問題還在等擁有者回答：沒有附上擁有者在問題之後、在這個工作室說的原話；主場的話和你的話都不算回答，擁有者要到 Mini App 或控制台回答。", task.ID)
 	}
 	return fmt.Sprintf("已轉給任務 #%d 的 worker。", task.ID)
 }
 
-// answers reports whether an owner message of quoted answers the question of the task: one said in the studio after
-// the question was asked, or one copied from the main conversation said after the coordinator was told of the
-// question.
-func (manager *Manager) answers(ctx context.Context, task studio.Task, quoted []studio.Message) (bool, error) {
-	if task.AskedAt == nil {
-		return false, nil
-	}
-	var told *time.Time
-	for _, owner := range quoted {
-		if owner.HomeMessageID == nil {
-			if owner.Said().After(*task.AskedAt) {
-				return true, nil
-			}
-			continue
-		}
-		if told == nil {
-			delivered, err := manager.deps.Repo.QuestionDelivered(ctx, task.ID, *task.AskedAt)
-			if err != nil {
-				return false, fmt.Errorf("讀不到問題送到協調者的時間：%w", err)
-			}
-			if delivered == nil {
-				continue
-			}
-			told = delivered
-		}
-		if owner.Said().After(*told) {
-			return true, nil
-		}
-	}
-	return false, nil
+// answersQuestion reports whether an owner message of quoted answers the question of the task: one the owner said in the
+// studio after it was asked. One copied from the main conversation never does.
+func answersQuestion(task studio.Task, quoted []studio.Message) bool {
+	return task.AskedAt != nil && slices.ContainsFunc(quoted, func(owner studio.Message) bool {
+		return owner.HomeMessageID == nil && owner.Said().After(*task.AskedAt)
+	})
 }
 
 // report is studio_report of a PM.

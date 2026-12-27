@@ -63,6 +63,9 @@ function initialState() {
     thread: { messages: [], outbound: [], send: null, proposal: null, answers: null, reply_draft: null, busy: false },
     related: { memories: [{ id: 198, display_title: 'ProjectX 測試環境網址', reason: '同標籤', expired: false }], advice: [{ id: 213, summary: '回覆 Ben 報價單', reason: '同群組', status: '待處理' }] },
     memories: [{ id: 198, content: 'https://test.example.com' }],
+    decisions: [],
+    // 送出決定時依序回的失敗 { status, error }；用完就成功
+    decisionFailures: [],
     calls: [],
   };
 }
@@ -194,6 +197,17 @@ async function fakeApi(state, route) {
     }
     if (method === 'POST' && action === '/session/reset') return json(route, { ok: true });
     if (method === 'POST' && action.startsWith('/proposal/')) { state.thread.proposal = null; return json(route, { ok: true }); }
+  }
+  if (method === 'GET' && apiPath === '/studio-decisions') return json(route, { decisions: state.decisions.map(entry => entry.decision) });
+  const [, decisionId, answering] = apiPath.match(/^\/studio-decisions\/(\d+)(\/answer)?$/) || [];
+  if (decisionId && method === (answering ? 'POST' : 'GET')) {
+    const waiting = state.decisions.find(entry => entry.decision.id === Number(decisionId));
+    if (!waiting) return json(route, { ok: false, error: '這項決定已經處理過了' }, 409);
+    if (!answering) return json(route, waiting);
+    const failure = state.decisionFailures.shift();
+    if (failure) return json(route, { ok: false, error: failure.error }, failure.status);
+    state.decisions = state.decisions.filter(entry => entry !== waiting);
+    return json(route, { ok: true });
   }
   if (method === 'GET' && apiPath === '/memories/tags') return json(route, { ok: true, tags: ['ProjectX', '工作'] });
   if (method === 'GET' && apiPath === '/memories') return json(route, { ok: true, memories: state.memories });
@@ -1645,6 +1659,143 @@ async function goto(page, hash) {
       await page.locator('#mini-fab').waitFor({ state: 'visible' });
       assert.equal(await page.locator('.tabs [data-tab="todo"]').getAttribute('aria-current'), 'page', 'a reload returns to the same tab');
       await context.close();
+    });
+
+    const waitingDecision = (id, question, askedAt, studioName = '官網改版') => ({
+      decision: { id, studio_id: 2, studio_name: studioName, task_id: id - 400, task_title: '換首頁大圖', question, asked_at: askedAt },
+      options: [{ label: '店面外觀', desc: '橫的，要裁' }, { label: '產品近照', desc: '' }],
+      task: '把首頁大圖換掉\n尺寸照舊',
+      steps: [{ text: '找照片', mark: 'done' }, { text: '換上去', mark: 'doing' }, { text: '檢查手機版', mark: 'todo' }],
+    });
+    const twoDecisions = () => [waitingDecision(501, '首頁大圖要用哪一張？', '2026-12-07T07:00:00+08:00'), waitingDecision(502, '3 項重複要合併嗎？', '2026-12-07T09:55:00+08:00', '整理')];
+    const listedDecisions = page => page.locator('#mini-body .row').evaluateAll(rows => rows.map(row => row.innerText.replace(/\s+/g, ' ').trim()));
+    const studioBadge = page => page.locator('.tabs [data-tab="studio"] .badge');
+    const sendDecision = page => page.locator('#mini-decision .mainbtn button', { hasText: '送出決定' });
+    const answers = state => apiCalls(state, 'POST', '/studio-decisions/').map(call => [call.path, call.body]);
+
+    // spectra-scenario: mini-app-ui / Decide with an option
+    // spectra-scenario: mini-app-ui / Selecting is not sending
+    for (const scheme of ['light', 'dark']) {
+      await check('mini studio tab lists the waiting decisions and sends an option only after 送出決定, ' + scheme, async () => {
+        const { context, page, state, errors } = await openMini(browser, { scheme, state: { decisions: twoDecisions() } });
+        await goto(page, 'studio');
+        await page.locator('#mini-body .row').first().waitFor();
+        assert.deepEqual(await listedDecisions(page), ['首頁大圖要用哪一張？ 官網改版 · 換首頁大圖 等了 3 小時', '3 項重複要合併嗎？ 整理 · 換首頁大圖 等了 5 分鐘']);
+        assert.equal(await studioBadge(page).innerText(), '2');
+        await shot(page, 'studio-list-' + scheme);
+
+        await page.locator('#mini-body .row').first().click();
+        await page.locator('#mini-decision').waitFor({ state: 'visible' });
+        assert.equal(await page.locator('#mini-decision h2').innerText(), '首頁大圖要用哪一張？');
+        assert.deepEqual(await page.locator('.option').evaluateAll(rows => rows.map(row => row.innerText.replace(/\s+/g, ' ').trim())), ['店面外觀 橫的，要裁', '產品近照']);
+        assert.equal(await page.locator('#mini-decision details').evaluate(node => node.open), false, 'the task is folded');
+        assert.equal(await page.evaluate(() => location.hash), '#studio/501');
+        assert.equal(await sendDecision(page).isDisabled(), true, 'nothing is chosen yet');
+        await page.getByLabel('產品近照').check();
+        await shot(page, 'studio-decision-' + scheme);
+        await page.evaluate(() => window.__tg.backHandler());
+        await page.locator('#mini-decision').waitFor({ state: 'hidden' });
+        assert.deepEqual(answers(state), [], 'choosing and leaving sends nothing');
+        assert.equal(state.decisions.length, 2);
+
+        await page.locator('#mini-body .row').first().click();
+        await page.getByLabel('產品近照').check();
+        await sendDecision(page).click();
+        await page.locator('#mini-decision').waitFor({ state: 'hidden' });
+        await page.waitForFunction(() => document.querySelectorAll('#mini-body .row').length === 1);
+        assert.deepEqual(answers(state), [['/studio-decisions/501/answer', { option: 1 }]], 'sent once');
+        assert.equal((await listedDecisions(page))[0].startsWith('3 項重複'), true);
+        assert.equal(await studioBadge(page).innerText(), '1');
+        assert.deepEqual(await page.evaluate(() => window.__tg.haptics), ['success']);
+        assert.deepEqual(errors, []);
+        await context.close();
+      });
+    }
+
+    // spectra-scenario: mini-app-ui / Decide in own words
+    await check('mini studio decision takes own words or an option, not both, and keeps them when sending fails', async () => {
+      const { context, page, state, errors } = await openMini(browser, { state: { decisions: twoDecisions().slice(0, 1), decisionFailures: [{ status: 500, error: '回答失敗' }] } });
+      await goto(page, 'studio/501');
+      await page.locator('#mini-decision').waitFor({ state: 'visible' });
+      const words = page.getByLabel('或自己寫');
+      await words.fill('先看看');
+      await page.getByLabel('產品近照').check();
+      assert.equal(await words.inputValue(), '', 'an option clears the words');
+      await words.fill('用店面外觀，但裁成直的');
+      assert.equal(await page.locator('.option input:checked').count(), 0, 'words clear the option');
+      await words.fill('   ');
+      assert.equal(await sendDecision(page).isDisabled(), true, 'blank words are nothing');
+      await words.fill('用店面外觀，但裁成直的');
+      await sendDecision(page).click();
+      await page.locator('#mini-toast').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#mini-toast-text').innerText(), '回答失敗');
+      assert.equal(await words.inputValue(), '用店面外觀，但裁成直的', 'the words stay');
+      await sendDecision(page).click();
+      await page.locator('#mini-body .empty').waitFor();
+      assert.equal(await page.locator('#mini-body .empty').innerText(), '沒有在等你的決定');
+      assert.equal(await studioBadge(page).count(), 0);
+      assert.deepEqual(answers(state), Array(2).fill(['/studio-decisions/501/answer', { text: '用店面外觀，但裁成直的' }]));
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: mini-app-ui / Someone answered first
+    await check('mini studio says a decision was handled, on sending and on opening, and shows the list', async () => {
+      const { context, page, state } = await openMini(browser, { state: { decisions: twoDecisions() } });
+      await goto(page, 'studio/501');
+      await page.getByLabel('店面外觀').check();
+      state.decisions.shift();
+      await sendDecision(page).click();
+      await page.locator('#mini-decision').waitFor({ state: 'hidden' });
+      assert.equal(await page.locator('#mini-toast-text').innerText(), '這項決定已經處理過了');
+      await page.waitForFunction(() => document.querySelectorAll('#mini-body .row').length === 1);
+      await page.evaluate(() => miniHideToast());
+      state.decisions = [];
+      await page.locator('#mini-body .row').click();
+      await page.locator('#mini-toast').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#mini-toast-text').innerText(), '這項決定已經處理過了');
+      await page.locator('#mini-body .empty').waitFor();
+      assert.equal(await page.locator('#mini-decision').isVisible(), false);
+      await context.close();
+    });
+
+    // spectra-scenario: mini-app-ui / Notice button opens a decision
+    await check('mini opens the place the notice button names and the BackButton leads to the list', async () => {
+      const login = '#tgWebAppData=query_id%3Dfake&tgWebAppVersion=9.3';
+      const { context, page, errors } = await openMini(browser, { state: { decisions: twoDecisions() } });
+      await page.goto(ORIGIN + '/?open=studio/501' + login);
+      await page.locator('#mini-decision').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#mini-decision h2').innerText(), '首頁大圖要用哪一張？');
+      assert.equal(await page.locator('.tabs [data-tab="studio"]').getAttribute('aria-current'), 'page');
+      assert.equal(await page.evaluate(() => window.__tg.backVisible), true);
+      await page.evaluate(() => window.__tg.backHandler());
+      await page.locator('#mini-decision').waitFor({ state: 'hidden' });
+      assert.equal((await listedDecisions(page)).length, 2);
+      assert.equal(await page.evaluate(() => window.__tg.backVisible), false);
+      await page.locator('.tabs [data-tab="todo"]').click();
+      await page.locator('#mini-fab').waitFor({ state: 'visible' });
+      await page.reload();
+      await page.locator('#mini-fab').waitFor({ state: 'visible' });
+      assert.deepEqual(errors, [], 'a reload keeps the tab the owner went to');
+      await context.close();
+
+      const several = await openMini(browser, { state: { decisions: twoDecisions() } });
+      await several.page.goto(ORIGIN + '/?open=studio' + login);
+      await several.page.locator('#mini-body .row').nth(1).waitFor();
+      assert.equal(await several.page.locator('#mini-decision').isVisible(), false);
+      assert.equal(await several.page.evaluate(() => location.hash), '#studio');
+      await several.context.close();
+    });
+
+    // spectra-scenario: mini-app-ui / Unknown open value
+    await check('mini ignores an open value it does not know', async () => {
+      for (const value of ['settings', 'studio/abc', 'studio/501/x', 'todo']) {
+        const { context, page } = await openMini(browser, { state: { decisions: twoDecisions() } });
+        await page.goto(ORIGIN + '/?open=' + value + '#tgWebAppData=x');
+        await page.locator('#mini-body .row').first().waitFor();
+        assert.equal(await page.locator('.tabs [data-tab="inbox"]').getAttribute('aria-current'), 'page', value);
+        await context.close();
+      }
     });
 
     await check('mini page has no inline script or style and loads only its own files', async () => {
