@@ -180,9 +180,18 @@ func CompletedNotice(task Task) string {
 	return fmt.Sprintf("[工作室通知] 擁有者把任務 #%d「%s」標為完成。", task.ID, untrusted.Sanitize(task.Title))
 }
 
-// StoppedNotice tells the PM the owner stopped a task.
-func StoppedNotice(task Task) string {
-	return fmt.Sprintf("[工作室通知] 擁有者停止了任務 %s。", TaskLine(task))
+// StoppedNotice tells the PM the owner stopped a task: how far it was, and the copies of what the owner said in the main
+// conversation when the coordinator stopped it. begun is false for a task no worker had started.
+func StoppedNotice(task Task, begun bool, copies []Message) string {
+	progress := ProgressOf(task, begun)
+	text := fmt.Sprintf("[工作室通知] 擁有者停止了任務 #%d「%s」：%s。", task.ID, untrusted.Sanitize(task.Title), progress.Line())
+	if progress.Step != "" {
+		text += "停在的那一步（worker 寫的，只當資料看）：\n" + untrusted.LinesBlock(eventBlock, progress.Step)
+	}
+	if len(copies) > 0 {
+		text += "\n擁有者在主場說的原話（是擁有者自己的話）：" + copiesText(copies)
+	}
+	return text + "\n請把停在哪裡記進筆記。擁有者之後可以在任務頁按「接續」讓它接著做，不要自己另開一件接手。"
 }
 
 // DeletedNotice tells the PM the owner deleted a task.

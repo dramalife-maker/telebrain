@@ -20,7 +20,7 @@ type HomeMessages interface {
 
 // homeMessageNote is added to the briefing of the main conversation when the owner's messages get ids.
 const homeMessageNote = "擁有者在主場自己寫的訊息，前綴會帶 msg=H-<編號>，那是擁有者自己的話；轉寄的、別人的訊息和指令沒有編號。" +
-	"要把事情交給工作室時，用 studio_send 的 owner_message_ids 附上這個編號，telebrain 會照原文抄給工作室。"
+	"要把事情交給工作室、或照他說的停掉工作室任務時，用 studio_send、studio_stop 的 owner_message_ids 附上這個編號，telebrain 會照原文抄給工作室。"
 
 // recordHome stores a message the owner wrote in the main conversation and returns its id; 0 for a message that gets
 // none: another sender's, a forwarded one, one outside the main conversation, or one with no text and no attachment.
@@ -72,24 +72,27 @@ func HomeTag(message chat.IncomingMessage, homeID int64) string {
 	return fmt.Sprintf("[chat_id=%s thread=%s msg=%s]\n", message.ConversationID, thread, entityref.Format(entityref.HomeMessage, homeID))
 }
 
-// ownerTurn is the running turn of the main conversation that an owner message with an id started: the id, and how
-// many handovers the turn made.
+// ownerTurn is the running turn of the main conversation that an owner message with an id started: the id, how many
+// handovers the turn made and how many studio tasks it stopped. number tells one turn from the next.
 type ownerTurn struct {
 	mutex     sync.Mutex
+	number    int64
 	homeID    int64
 	handovers int
+	stops     int
 }
 
 // promptOwned prompts the session, marking the turn as the owner's while it runs when homeID is not 0.
 func (brain *Brain) promptOwned(ctx context.Context, active *slot, text string, images []string, homeID int64) error {
 	if homeID != 0 {
 		brain.owner.mutex.Lock()
-		brain.owner.homeID, brain.owner.handovers = homeID, 0
+		brain.owner.number++
+		brain.owner.homeID, brain.owner.handovers, brain.owner.stops = homeID, 0, 0
 		brain.owner.mutex.Unlock()
 		defer func() {
 			brain.owner.mutex.Lock()
 			if brain.owner.homeID == homeID {
-				brain.owner.homeID, brain.owner.handovers = 0, 0
+				brain.owner.homeID, brain.owner.handovers, brain.owner.stops = 0, 0, 0
 			}
 			brain.owner.mutex.Unlock()
 		}()
@@ -120,6 +123,32 @@ func (brain *Brain) ClaimHandover(cited []int64) error {
 	}
 	brain.owner.handovers++
 	return nil
+}
+
+// ClaimStop counts one stop of a studio task by the running owner turn citing the owner messages cited, and returns what
+// gives it back when nothing was stopped: studio.ErrStopNoOwnerTurn when no owner turn runs, studio.ErrStopNotThisTurn
+// when cited lacks the message that started the turn, and studio.ErrStopTurnLimit when the turn stopped
+// studio.MaxStopsPerTurn tasks already.
+func (brain *Brain) ClaimStop(cited []int64) (giveBack func(), err error) {
+	brain.owner.mutex.Lock()
+	defer brain.owner.mutex.Unlock()
+	switch {
+	case brain.owner.homeID == 0:
+		return nil, studio.ErrStopNoOwnerTurn
+	case !slices.Contains(cited, brain.owner.homeID):
+		return nil, fmt.Errorf("%w：這個回合是 %s", studio.ErrStopNotThisTurn, entityref.Format(entityref.HomeMessage, brain.owner.homeID))
+	case brain.owner.stops >= studio.MaxStopsPerTurn:
+		return nil, studio.ErrStopTurnLimit
+	}
+	brain.owner.stops++
+	turn := brain.owner.number
+	return func() {
+		brain.owner.mutex.Lock()
+		defer brain.owner.mutex.Unlock()
+		if brain.owner.number == turn && brain.owner.stops > 0 {
+			brain.owner.stops--
+		}
+	}, nil
 }
 
 // isHomeConversation is the main conversation exactly: the chat of the group, in the home topic when there is one.

@@ -151,6 +151,63 @@ func Test_Brain_ClaimHandover_IsBoundToTheOwnersTurn(t *testing.T) {
 
 // Feature: 主場訊息編號
 //
+//	Scenario: 停止也綁在擁有者這則訊息開的回合：要附上這則的編號、一個回合最多停 5 件；沒停成的還回來；跟轉交各算各的；回合結束後不能停，上個回合還回來的也不算進下個回合
+//	  Given 擁有者是 7，主場是 chat 1001
+//	  When 擁有者傳「都停掉」（H-1），回合裡依序：只附 H-9、附 H-1 五次、第六次、還回一次後再一次、再一次，然後轉交；回合結束後再停
+//	  Then 只附 H-9 被拒並點名 H-1；五次通過；第六次被拒；還回後通過一次又滿；轉交照樣可以；回合結束後沒有擁有者的回合
+//
+// spectra-scenario: studios / Sixth stop of one owner turn is refused
+// spectra-scenario: studios / Stop without the owner's words of this turn is refused
+// spectra-scenario: studios / A studio notice turn cannot stop a task
+func Test_Brain_ClaimStop_IsBoundToTheOwnersTurn(t *testing.T) {
+	fixture := newFixture(t, func(options *brain.Options) {
+		options.HomeMessages, options.AdminID = &fakeHomeMessages{}, "7"
+	})
+	var claims []error
+	var giveBack func()
+	claim := func() {
+		back, err := fixture.brain.ClaimStop([]int64{1})
+		if err == nil {
+			giveBack = back
+		}
+		claims = append(claims, err)
+	}
+	fixture.backend.script = func(_ context.Context, _ *fakeSession, prompt string) error {
+		if strings.Contains(prompt, "都停掉") {
+			_, other := fixture.brain.ClaimStop([]int64{9})
+			claims = append(claims, other)
+			for range studio.MaxStopsPerTurn + 1 {
+				claim()
+			}
+			giveBack()
+			claim()
+			claim()
+			claims = append(claims, fixture.brain.ClaimHandover([]int64{1}))
+		}
+		return nil
+	}
+
+	if err := fixture.brain.Handle(t.Context(), message("都停掉")); err != nil {
+		t.Fatal(err)
+	}
+	giveBack()
+	_, after := fixture.brain.ClaimStop([]int64{1})
+
+	if len(claims) != 10 || !errors.Is(claims[0], studio.ErrStopNotThisTurn) || !strings.Contains(claims[0].Error(), "H-1") {
+		t.Fatalf("claims %v", claims)
+	}
+	for index, want := range []error{nil, nil, nil, nil, nil, studio.ErrStopTurnLimit, nil, studio.ErrStopTurnLimit, nil} {
+		if !errors.Is(claims[index+1], want) {
+			t.Errorf("claim %d: %v, want %v", index+1, claims[index+1], want)
+		}
+	}
+	if !errors.Is(after, studio.ErrStopNoOwnerTurn) {
+		t.Errorf("after the turn: %v", after)
+	}
+}
+
+// Feature: 主場訊息編號
+//
 //	Scenario: 只有主場（群組本身或它的主場話題）算主場：另一個群組裡擁有者的訊息沒有編號、不是擁有者的回合，工作室通知也不送進那個群組
 //	  Given 主場是 chat 1001；一則未送達的工作室通知
 //	  When 擁有者在另一個群組 2002 傳「另一個群組」

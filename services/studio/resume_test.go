@@ -15,6 +15,7 @@ import (
 
 const (
 	continueMark = "你剛才被程式重啟中斷"
+	stoppedMark  = "擁有者把這件任務停掉了，現在要你接著做"
 	freshMark    = "接續被程式重啟中斷的任務"
 	resumedMark  = "擁有者接續了被程式重啟打斷的任務"
 )
@@ -93,6 +94,15 @@ func (stage *resumeStage) interrupted() string {
 		stage.t.Fatalf("task after the restart: %+v", task)
 	}
 	return worker.ID()
+}
+
+// agentRecorded waits until the agent session of the worker of a task is stored, which its first turn does not wait for.
+func (stage *resumeStage) agentRecorded(taskID int64) {
+	stage.t.Helper()
+	stage.waitFor("the agent session to be stored", func() bool {
+		sessions, err := stage.repo.TaskSessions(stage.ctx, taskID)
+		return err == nil && len(sessions) > 0 && sessions[0].ACPSessionID != nil
+	})
 }
 
 // latest is the newest agent session that had a turn as a worker.
@@ -252,69 +262,179 @@ func Test_ResumeTask_WaitsWhilePaused(t *testing.T) {
 
 // Feature: 接續被重啟打斷的任務
 //
-//	Scenario: 只有被重啟打斷的任務可以接續：執行中、停止、排隊、不存在都被拒並點名狀態，什麼都不變
-//	  Given 一件執行中、一件被擁有者停止的任務
-//	  When 接續它們與不存在的任務
-//	  Then NotResumableError 帶各自的狀態、不存在回 ErrNotFound；狀態不變、沒有通知、沒有 Resume
+//	Scenario: 沒被打斷也沒被停止的任務不能接續：執行中、排隊、不存在都被拒並點名狀態，什麼都不變
+//	  Given 兩件執行中、一件排隊的任務
+//	  When 接續第一件、排隊的那件與不存在的任務
+//	  Then NotResumableError 帶各自的狀態、不存在回 ErrNotFound；沒有通知、沒有 Resume
 //
-// spectra-scenario: studios / Only interrupted tasks resume
-func Test_ResumeTask_RefusesATaskARestartDidNotInterrupt(t *testing.T) {
+// spectra-scenario: studios / Only interrupted and stopped tasks resume
+func Test_ResumeTask_RefusesATaskThatHasNotEnded(t *testing.T) {
 	stage := newResumeStage(t)
 	stage.backend.resumable = true
 	stage.open(1, "掃描", studiodomain.TaskRunning)
 	stage.open(2, "整理甲", studiodomain.TaskRunning)
-	if _, err := stage.manager.StopTask(stage.ctx, 2); err != nil {
-		t.Fatal(err)
-	}
-	events := len(stage.taskEvents(2))
+	stage.open(3, "整理乙", studiodomain.TaskQueued)
+	events := len(stage.taskEvents(3))
 
 	_, running := stage.manager.ResumeTask(stage.ctx, 1)
-	_, stopped := stage.manager.ResumeTask(stage.ctx, 2)
+	_, queued := stage.manager.ResumeTask(stage.ctx, 3)
 	_, missing := stage.manager.ResumeTask(stage.ctx, 99)
 
 	var refused *studiodomain.NotResumableError
 	if !errors.As(running, &refused) || refused.Status != studiodomain.TaskRunning {
 		t.Errorf("running: %v", running)
 	}
-	if !errors.As(stopped, &refused) || refused.Status != studiodomain.TaskStopped || !strings.Contains(stopped.Error(), "stopped") {
-		t.Errorf("stopped: %v", stopped)
+	if !errors.As(queued, &refused) || refused.Status != studiodomain.TaskQueued || !strings.Contains(queued.Error(), "queued") {
+		t.Errorf("queued: %v", queued)
 	}
-	if !errors.Is(missing, studiodomain.ErrNotFound) || stage.statusOf(2) != studiodomain.TaskStopped || len(stage.taskEvents(2)) != events || len(stage.backend.resumedIDs()) != 0 || len(stage.resumeNotices()) != 0 {
-		t.Errorf("missing %v, status %v, events %d -> %d", missing, stage.statusOf(2), events, len(stage.taskEvents(2)))
+	if !errors.Is(missing, studiodomain.ErrNotFound) || stage.statusOf(3) != studiodomain.TaskQueued || len(stage.taskEvents(3)) != events || len(stage.backend.resumedIDs()) != 0 || len(stage.resumeNotices()) != 0 {
+		t.Errorf("missing %v, status %v, events %d -> %d", missing, stage.statusOf(3), events, len(stage.taskEvents(3)))
 	}
 }
 
-// Feature: 接續被重啟打斷的任務
+// Feature: 接續停掉的任務
 //
-//	Scenario: 接續後還在排隊就被停止的任務不能再接續
-//	  Given 任務 #1 被打斷，工作室暫停時接續（排隊），接著擁有者停止它
-//	  When 再接續一次
-//	  Then NotResumableError 帶 stopped；仍是 stopped，沒有新事件、沒有 Resume
+//	Scenario: 做到一半停掉的任務接續後，新的 worker 接回原本的 agent session，提示寫擁有者停過、現在要接著做，不提重啟；PM 恰好收到一則通知
+//	  Given 任務 #1 的 worker 列了兩步、回報了進度，擁有者停止它
+//	  When 接續 #1，agent session 接得回與接不回各一次
+//	  Then 任務 running、步驟保留；接得回時第一個 prompt 是接續提示；接不回時新 session 的 prompt 有步驟與最後的進度；都沒有「重啟」；PM 收到「先前停掉的任務」一次
 //
-// spectra-scenario: studios / Only interrupted tasks resume
-func Test_ResumeTask_RefusesAResumedTaskStoppedInTheQueue(t *testing.T) {
+// spectra-scenario: studios / Continue a stopped task
+func Test_ResumeTask_GoesOnWithAStoppedTask(t *testing.T) {
+	for _, resumable := range []bool{true, false} {
+		t.Run(strconv.FormatBool(resumable), func(t *testing.T) {
+			stage := newResumeStage(t)
+			stage.backend.resumable = resumable
+			stage.open(1, "掃描", studiodomain.TaskRunning)
+			worker := stage.waitWorker("掃描")
+			stage.waitWorker("列出檔案")
+			stage.agentRecorded(1)
+			if stopped, err := stage.manager.StopTask(stage.ctx, 1); !stopped || err != nil {
+				t.Fatal(stopped, err)
+			}
+
+			task := stage.resume(1)
+			prompt := ""
+			stage.waitFor("the worker to go on", func() bool {
+				latest := stage.latest()
+				if latest != worker && len(latest.promptTexts()) == 1 {
+					prompt = latest.promptTexts()[0]
+				}
+				return prompt != ""
+			})
+
+			if task.Status != studiodomain.TaskRunning || task.EndedAt != nil || len(task.Steps) != 2 || !slices.Equal(stage.backend.resumedIDs(), []string{worker.ID()}) {
+				t.Errorf("task %+v, resumed %v", task, stage.backend.resumedIDs())
+			}
+			if !strings.Contains(prompt, stoppedMark) || strings.Contains(prompt, "重啟") || strings.HasPrefix(prompt, stoppedMark) != resumable {
+				t.Errorf("prompt %q", prompt)
+			}
+			if !resumable && (!strings.Contains(prompt, "doing：合併重複") || !strings.Contains(prompt, "最後一筆紀錄：讀到第 3 個檔")) {
+				t.Errorf("fresh prompt %q", prompt)
+			}
+			stage.waitFor("the PM to be told once", func() bool {
+				told := 0
+				for _, pm := range stage.withRole(rolePM) {
+					for _, text := range pm.promptTexts() {
+						if strings.Contains(text, "擁有者接續了先前停掉的任務 #1") {
+							told++
+						}
+					}
+				}
+				return told == 1
+			})
+		})
+	}
+}
+
+// Feature: 接續停掉的任務
+//
+//	Scenario: 等擁有者回答時停掉的任務，接續後回到需要你、帶原本的問題與選項，沒有 worker；回答後 worker 才接著做並拿到答案
+//	  Given 任務 #1 停在問題「要合併嗎」時被擁有者停止
+//	  When 接續，再回答第一個選項
+//	  Then 接續後 needs_you、問題與兩個選項都在、沒有 Resume；回答後接回原本的 session，提示有擁有者停過與「[擁有者選了] 合併重複的」
+//
+// spectra-scenario: studios / Stopped while waiting for the owner
+func Test_ResumeTask_AsksAgainAfterAStopWhileWaiting(t *testing.T) {
 	stage := newResumeStage(t)
-	stage.interrupted()
-	stage.backend.resumable = true
-	if _, err := stage.manager.SetPaused(stage.ctx, stage.studio.ID, true); err != nil {
+	stage.backend.resumable, stage.asks = true, true
+	stage.open(1, "掃描", studiodomain.TaskNeedsYou)
+	worker := stage.waitWorker("掃描")
+	stage.agentRecorded(1)
+	if stopped, err := stage.manager.StopTask(stage.ctx, 1); !stopped || err != nil {
+		t.Fatal(stopped, err)
+	}
+	if task := stage.task(1); task.Question != "" || task.Status != studiodomain.TaskStopped {
+		t.Fatalf("stopped %+v", task)
+	}
+
+	waiting := stage.resume(1)
+	while := stage.backend.resumedIDs()
+	if _, err := stage.manager.Answer(stage.ctx, 1, 0); err != nil {
 		t.Fatal(err)
 	}
-	queued := stage.resume(1)
-	stopped, err := stage.manager.StopTask(stage.ctx, 1)
-	if err != nil || !stopped || queued.Status != studiodomain.TaskQueued {
-		t.Fatalf("queued %v, stopped %v, %v", queued.Status, stopped, err)
-	}
-	events := len(stage.taskEvents(1))
+	prompt := stage.promptOfResumed(worker)
 
-	_, again := stage.manager.ResumeTask(stage.ctx, 1)
+	if waiting.Status != studiodomain.TaskNeedsYou || waiting.Question != "要合併嗎" || len(waiting.Options) != 2 || len(while) != 0 {
+		t.Errorf("waiting %+v, resumed %v", waiting, while)
+	}
+	if !strings.HasPrefix(prompt, stoppedMark) || !strings.HasSuffix(prompt, "[擁有者選了] 合併重複的") || strings.Contains(prompt, "重啟") {
+		t.Errorf("prompt %q", prompt)
+	}
+}
 
-	var refused *studiodomain.NotResumableError
-	if !errors.As(again, &refused) || refused.Status != studiodomain.TaskStopped {
-		t.Errorf("resume again: %v", again)
-	}
-	if stage.statusOf(1) != studiodomain.TaskStopped || len(stage.taskEvents(1)) != events || len(stage.backend.resumedIDs()) != 0 {
-		t.Errorf("status %v, events %d -> %d, resumed %v", stage.statusOf(1), events, len(stage.taskEvents(1)), stage.backend.resumedIDs())
-	}
+// Feature: 接續停掉的任務
+//
+//	Scenario: 還在排隊就停掉的任務接續後重新排隊，開始時拿一般的 worker 提示；被重啟打斷、接續後又在排隊時停掉的，提示寫擁有者停過
+//	  Given 兩件在跑、任務 #3 排隊；另一個工作室狀態裡 #1 被重啟打斷、暫停中接續
+//	  When 停止再接續 #3，空出位子；停止再接續 #1，取消暫停
+//	  Then #3 先 queued，之後 worker 的 prompt 以任務開頭、沒有接續說明；#1 接回舊 session，提示寫擁有者停過、不提重啟
+//
+// spectra-scenario: studios / Stopped while queued
+func Test_ResumeTask_GoesOnWithATaskStoppedInTheQueue(t *testing.T) {
+	t.Run("never started", func(t *testing.T) {
+		stage := newResumeStage(t)
+		stage.open(1, "整理甲", studiodomain.TaskRunning)
+		stage.open(2, "整理乙", studiodomain.TaskRunning)
+		stage.open(3, "盤點", studiodomain.TaskQueued)
+		stopped, err := stage.manager.StopTask(stage.ctx, 3)
+		queued := stage.resume(3)
+		if _, stopErr := stage.manager.StopTask(stage.ctx, 1); stopErr != nil {
+			t.Fatal(stopErr)
+		}
+		worker := stage.waitWorker("盤點")
+
+		if !stopped || err != nil || queued.Status != studiodomain.TaskQueued || queued.StartedAt != nil {
+			t.Fatalf("stopped %v %v, queued %+v", stopped, err, queued)
+		}
+		if prompt := worker.promptTexts()[0]; !strings.HasPrefix(prompt, "盤點") || strings.Contains(prompt, "停掉了") || strings.Contains(prompt, "接續") {
+			t.Errorf("prompt %q", prompt)
+		}
+	})
+	t.Run("after a restart", func(t *testing.T) {
+		stage := newResumeStage(t)
+		old := stage.interrupted()
+		stage.backend.resumable = true
+		if _, err := stage.manager.SetPaused(stage.ctx, stage.studio.ID, true); err != nil {
+			t.Fatal(err)
+		}
+		stage.resume(1)
+		if stopped, err := stage.manager.StopTask(stage.ctx, 1); !stopped || err != nil {
+			t.Fatal(stopped, err)
+		}
+		again := stage.resume(1)
+		if _, err := stage.manager.SetPaused(stage.ctx, stage.studio.ID, false); err != nil {
+			t.Fatal(err)
+		}
+
+		stage.waitFor("the old session to go on", func() bool {
+			worker := stage.latest()
+			return worker.ID() == old && len(worker.promptTexts()) == 1 && strings.HasPrefix(worker.promptTexts()[0], stoppedMark)
+		})
+		if again.Status != studiodomain.TaskQueued || strings.Contains(stage.latest().promptTexts()[0], "重啟") {
+			t.Errorf("again %+v, prompt %q", again, stage.latest().promptTexts()[0])
+		}
+	})
 }
 
 // waitingInterrupted opens task 1, waits until its worker asks the owner and restarts the program; it returns the

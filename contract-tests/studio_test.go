@@ -271,7 +271,7 @@ func Test_Studios_StopCancelsTheTaskAndRecordsIt(t *testing.T) {
 // Feature: studios — a task a restart interrupted is resumed
 func Test_Studios_ResumeAfterARestart(t *testing.T) {
 	verifies(t, "studios", "Resume after a restart")
-	verifies(t, "studios", "Only interrupted tasks resume")
+	verifies(t, "studios", "Only interrupted and stopped tasks resume")
 	const continued = "你剛才被程式重啟中斷"
 	ctx, inst := startWith(t, harness.Options{AgentNames: []string{studioTestAgent}})
 	inst.Agent.SetScript(t, harness.Script{Rules: []harness.Rule{

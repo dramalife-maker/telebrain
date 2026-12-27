@@ -148,6 +148,13 @@ func (repo *PublishingRepository) Rename(ctx context.Context, taskID int64, titl
 	return result, err
 }
 
+// StopTask implements studio.Repository.
+func (repo *PublishingRepository) StopTask(ctx context.Context, draft studio.StopDraft, now time.Time) (studio.Stopped, bool, error) {
+	result, changed, err := repo.Repository.StopTask(ctx, draft, now)
+	repo.after(err, changed)
+	return result, changed, err
+}
+
 // EndTask implements studio.Repository.
 func (repo *PublishingRepository) EndTask(ctx context.Context, taskID int64, status studio.TaskStatus, last studio.Event, now time.Time) (bool, error) {
 	result, err := repo.Repository.EndTask(ctx, taskID, status, last, now)

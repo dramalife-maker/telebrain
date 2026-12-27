@@ -40,7 +40,7 @@ func Test_WorkerPrompts_NameOwnerHeaders(t *testing.T) {
 	access := studio.Access{Folder: "C:/studios/1"}
 	for name, prompt := range map[string]string{
 		"WorkerPrompt":         studio.WorkerPrompt(untrusted.Of(task.TaskText), access),
-		"ResumedWorkerPrompt":  studio.ResumedWorkerPrompt(task, untrusted.Of("讀到一半"), access),
+		"ResumedWorkerPrompt":  studio.ResumedWorkerPrompt(studio.BreakStopped, task, untrusted.Of("讀到一半"), access),
 		"ReopenedWorkerPrompt": studio.ReopenedWorkerPrompt(task, untrusted.Of("整理完了"), access),
 	} {
 		for _, want := range []string{"開頭標著 [擁有者選了]", "開頭標著 [擁有者直接跟你說]"} {

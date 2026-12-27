@@ -243,12 +243,14 @@ func Test_ResumeTask_ClearsTheOldReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	stage.reportOnDone.Store(true)
+	old := *stage.task(1).ResultEventID
 
 	resumed, err := stage.manager.ResumeTask(stage.ctx, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resumed.ResultEventID != nil {
+	// the new worker can be done and reported before ResumeTask reads the task again
+	if resumed.ResultEventID != nil && *resumed.ResultEventID == old {
 		t.Errorf("resumed task keeps the old report: %+v", resumed)
 	}
 	stage.waitFor("the report", func() bool { return len(stage.reports.all()) == 1 })

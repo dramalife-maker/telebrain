@@ -981,7 +981,7 @@ function renderStudioTaskPage() {
   note.hidden = !input.disabled;
   note.textContent = task.status === 'queued'
     ? '這件任務還在排隊，開始後才能跟它說話。'
-    : data.resumable ? '這件任務被程式重啟中斷了，按「接續」讓 worker 接著做。' : '這件任務已結束，不能再跟 worker 說話；要接著做請跟 PM 說。';
+    : data.resumable ? (task.status === 'stopped' ? '你停掉了這件任務，按「接續」讓 worker 接著做。' : '這件任務被程式重啟中斷了，按「接續」讓 worker 接著做。') : '這件任務已結束，不能再跟 worker 說話；要接著做請跟 PM 說。';
   const resume = el('studio-task-resume');
   resume.hidden = !data.resumable;
   resume.disabled = false;
@@ -990,7 +990,8 @@ function renderStudioTaskPage() {
   complete.disabled = false;
   input.placeholder = task.status === 'needs_you' ? '回答 worker 的問題，或補充說明'
     : reviewing ? '還沒好？說要補什麼，worker 會接著做' : '跟這件任務說';
-  el('studio-task-stop').hidden = !(open || data.worker_running);
+  // worker 已經做完、等 PM 回報的任務停不了，所以進行中的任務還要有 worker 在跑。
+  el('studio-task-stop').hidden = !(task.status === 'queued' || task.status === 'needs_you' || data.worker_running);
   markStudioTaskRead();
 }
 
@@ -1090,7 +1091,9 @@ function confirmStopStudioTask() {
   const id = data.task.id;
   openConfirmDialog({
     title: '停止這件任務？',
-    body: '會立刻中斷 worker 正在做的事，已做的部分不會回復。',
+    body: data.task.status === 'queued'
+      ? '它還在排隊，停止後不會開始。之後想做可以按「接續」。'
+      : '會立刻中斷 worker 正在做的事，已做的部分不會回復。之後想繼續可以按「接續」。',
     confirmLabel: '停止',
     cancelLabel: '先不要',
     danger: true,
@@ -1120,7 +1123,7 @@ async function completeStudioTask() {
   await refreshStudios().catch(err => toolLoadFailure('studios', err));
 }
 
-// 接續被程式重啟中斷的任務；按下後停用按鈕，任務重讀後按它的狀態重畫。
+// 接續停掉的、或被程式重啟中斷的任務；按下後停用按鈕，任務重讀後按它的狀態重畫。
 async function resumeStudioTask() {
   const data = studioTaskDetail;
   if (!data) return;

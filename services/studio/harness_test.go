@@ -339,6 +339,9 @@ type harness struct {
 	// home keeps the owner's messages of the main conversation; claim is what Options.ClaimHandover answers.
 	home  *repository.HomeMessageRepository
 	claim atomic.Pointer[error]
+	// stopClaim is what Options.ClaimStop answers; givenBack counts the claims given back.
+	stopClaim atomic.Pointer[error]
+	givenBack atomic.Int32
 	// build makes a manager on the same database and fakes; stop stops the started one.
 	build func() *studioservice.Manager
 	stop  func()
@@ -405,6 +408,12 @@ func newHarness(t *testing.T, options ...func(*harnessOptions)) *harness {
 					return *refusal
 				}
 				return nil
+			},
+			ClaimStop: func([]int64) (func(), error) {
+				if refusal := harness.stopClaim.Load(); refusal != nil {
+					return nil, *refusal
+				}
+				return func() { harness.givenBack.Add(1) }, nil
 			},
 			Limits: settings.limits,
 		})

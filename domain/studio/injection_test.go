@@ -75,13 +75,14 @@ func injectedPrompts(payload string) map[string]string {
 		"OwnerSpokeNotice":      studio.OwnerSpokeNotice(task, "繼續"),
 		"ReopenedNotice":        studio.ReopenedNotice(task, "再改一下"),
 		"CompletedNotice":       studio.CompletedNotice(task),
-		"StoppedNotice":         studio.StoppedNotice(task),
+		"StoppedNotice":         studio.StoppedNotice(task, true, []studio.Message{owner}),
+		"StopLine":              studio.StopLine(task),
 		"DeletedNotice":         studio.DeletedNotice(task),
 		"DeletedLine":           studio.DeletedLine(task),
 		"ReminderPrompt":        studio.ReminderPrompt(task),
-		"ResumedNotice":         studio.ResumedNotice(task),
-		"AskAgainNote":          studio.AskAgainNote(untrusted.Of(payload)),
-		"ResumedWorkerPrompt":   studio.ResumedWorkerPrompt(task, untrusted.Of(payload), access),
+		"ResumedNotice":         studio.ResumedNotice(studio.TaskStopped, task),
+		"AskAgainNote":          studio.AskAgainNote(studio.BreakStopped, untrusted.Of(payload)),
+		"ResumedWorkerPrompt":   studio.ResumedWorkerPrompt(studio.BreakStopped, task, untrusted.Of(payload), access),
 		"ReopenedWorkerPrompt":  studio.ReopenedWorkerPrompt(task, untrusted.Of(payload), access),
 		"HandoverPrompt":        studio.HandoverPrompt(coordinator, []studio.Message{owner}),
 		"NoticePrompt report":   studio.NoticePrompt(event(studio.EventReport, &report, nil)),
@@ -140,7 +141,7 @@ var fixedText = map[string]string{
 // Feature: 工作室 prompt 擋得住偽造的標記
 //
 //	Scenario: 每一個組工作室 prompt 的函式都在注入測試的表裡，或標明它不收別人寫的文字
-//	  Given prompts.go、handover.go、resume.go、access.go 裡每一個只回傳 string 的公開函式
+//	  Given prompts.go、handover.go、resume.go、access.go、stop.go 裡每一個只回傳 string 的公開函式
 //	  When 對照 injectedPrompts 的名稱與 fixedText
 //	  Then 每一個都在其中一邊
 func Test_StudioPrompts_EveryBuilderIsChecked(t *testing.T) {
@@ -150,7 +151,7 @@ func Test_StudioPrompts_EveryBuilderIsChecked(t *testing.T) {
 		covered[builder] = true
 	}
 	fileSet := token.NewFileSet()
-	for _, file := range []string{"prompts.go", "handover.go", "resume.go", "access.go"} {
+	for _, file := range []string{"prompts.go", "handover.go", "resume.go", "access.go", "stop.go"} {
 		parsed, err := parser.ParseFile(fileSet, file, nil, 0)
 		if err != nil {
 			t.Fatal(err)
@@ -183,12 +184,12 @@ var stringArguments = map[string]string{
 // Feature: 工作室 prompt 擋得住偽造的標記
 //
 //	Scenario: 組工作室 prompt 的函式收 string 參數時，要標明那是誰寫的
-//	  Given prompts.go、handover.go、resume.go、access.go 裡每一個回傳 string 的公開函式
+//	  Given prompts.go、handover.go、resume.go、access.go、stop.go 裡每一個回傳 string 的公開函式
 //	  When 看它的參數型別
 //	  Then 有 string 或 []string 參數的函式都在 stringArguments 裡
 func Test_StudioPrompts_StringArgumentsAreNamed(t *testing.T) {
 	fileSet := token.NewFileSet()
-	for _, file := range []string{"prompts.go", "handover.go", "resume.go", "access.go"} {
+	for _, file := range []string{"prompts.go", "handover.go", "resume.go", "access.go", "stop.go"} {
 		parsed, err := parser.ParseFile(fileSet, file, nil, 0)
 		if err != nil {
 			t.Fatal(err)

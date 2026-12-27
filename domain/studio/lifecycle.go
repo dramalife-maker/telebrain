@@ -27,7 +27,7 @@ const (
 	TaskStateFailed TaskState = "failed"
 	// TaskStateInterrupted is status failed that ResumeTask takes: a restart interrupted its last worker.
 	TaskStateInterrupted TaskState = "interrupted"
-	// TaskStateStopped is status stopped.
+	// TaskStateStopped is status stopped; ResumeTask takes it.
 	TaskStateStopped TaskState = "stopped"
 	TaskStateDeleted TaskState = "deleted"
 )
@@ -49,7 +49,7 @@ var TaskStateNames = map[TaskState]string{
 	TaskStateCompleted:       "已完成",
 	TaskStateFailed:          "失敗",
 	TaskStateInterrupted:     "被重啟中斷（可接續）",
-	TaskStateStopped:         "已停止",
+	TaskStateStopped:         "已停止（可接續）",
 	TaskStateDeleted:         "已刪除",
 }
 
@@ -126,7 +126,7 @@ var TaskEventNames = map[TaskEvent]string{
 	TaskEventNoReport:     "提醒後仍沒交回報",
 	TaskEventComplete:     "擁有者標為完成",
 	TaskEventReopen:       "擁有者在任務頁要接著做",
-	TaskEventStop:         "擁有者停止",
+	TaskEventStop:         "擁有者停止（任務頁，或請協調者停）",
 	TaskEventDelete:       "擁有者刪除（先停掉 worker）",
 	TaskEventRestart:      "程式重啟",
 	TaskEventResume:       "擁有者按接續",
@@ -156,7 +156,7 @@ const (
 	codeNoReport   = "Repository.EndTask(failed) ← Manager.afterPMTurn"
 	codeComplete   = "Repository.CompleteTask ← Manager.CompleteTask"
 	codeReopen     = "Repository.ReopenTask ← Manager.OwnerToTask → reopen"
-	codeStop       = "Repository.EndTask(stopped) ← Manager.StopTask"
+	codeStop       = "Repository.StopTask ← Manager.stop（StopTask、StudioStop）"
 	codeDelete     = "Repository.DeleteTask ← Manager.DeleteTask（stopSessions 先停）"
 	codeRestart    = "Repository.InterruptRunning ← Manager.Recover"
 	codeRestartPM  = "Repository.InterruptRunning ← Manager.Recover；Manager.Start → doneAgain"
@@ -185,7 +185,6 @@ var TaskTransitions = []Transition{
 
 	{TaskStateAwaitingReport, TaskEventReport, TaskStateReview, "", codeReport},
 	{TaskStateAwaitingReport, TaskEventNoReport, TaskStateFailed, "", codeNoReport},
-	{TaskStateAwaitingReport, TaskEventStop, TaskStateStopped, "", codeStop},
 	{TaskStateAwaitingReport, TaskEventRestart, TaskStateAwaitingReport, "PM 再收到一次 done 事件", codeRestartPM},
 
 	{TaskStateWaitingNoWorker, TaskEventAnswer, TaskStateQueued, "", codeAnswerNone},
@@ -196,6 +195,9 @@ var TaskTransitions = []Transition{
 
 	{TaskStateInterrupted, TaskEventResume, TaskStateQueued, "中斷時沒有問題在等", codeResume},
 	{TaskStateInterrupted, TaskEventResume, TaskStateWaitingNoWorker, "中斷時有問題在等擁有者", codeResume},
+
+	{TaskStateStopped, TaskEventResume, TaskStateQueued, "停止時沒有問題在等", codeResume},
+	{TaskStateStopped, TaskEventResume, TaskStateWaitingNoWorker, "停止時有問題在等擁有者", codeResume},
 
 	{TaskStateQueued, TaskEventDelete, TaskStateDeleted, "", codeDelete},
 	{TaskStateRunning, TaskEventDelete, TaskStateDeleted, "", codeDelete},
@@ -210,7 +212,7 @@ var TaskTransitions = []Transition{
 }
 
 // NextTaskStates are the states event can take a task in from to; none when the table has no such move. Resume has two:
-// the queue, or waiting for the owner again when the interrupted worker had an open question.
+// the queue, or waiting for the owner again when the task had an open question when it was interrupted or stopped.
 func NextTaskStates(from TaskState, event TaskEvent) []TaskState {
 	var next []TaskState
 	for _, transition := range TaskTransitions {

@@ -106,7 +106,10 @@ type Options struct {
 	// ClaimHandover counts one handover of the running turn of the main conversation that an owner message started,
 	// citing the owner messages cited, or refuses it; nil refuses every handover.
 	ClaimHandover func(cited []int64) error
-	Limits        studio.Limits
+	// ClaimStop counts one stop of a task by that turn and returns what gives it back when nothing was stopped, or
+	// refuses it; nil refuses every stop.
+	ClaimStop func(cited []int64) (giveBack func(), err error)
+	Limits    studio.Limits
 	// Tick is how often the time limits and renewals are checked and the notices offered again; 0 checks only when asked.
 	Tick time.Duration
 }

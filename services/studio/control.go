@@ -154,28 +154,49 @@ func (manager *Manager) RenameTask(ctx context.Context, taskID int64, title stri
 }
 
 // StopTask stops the worker of a task and its sub-workers, deepest first, without any AI, marks the task stopped, tells
-// the PM and starts the next queued task. False for a task that has ended.
+// the PM and starts the next queued task. False for a task that has ended; studio.ErrAwaitingReport for one whose worker
+// ended done first.
 func (manager *Manager) StopTask(ctx context.Context, taskID int64) (bool, error) {
-	task, err := manager.deps.Repo.Task(ctx, taskID)
+	_, stopped, err := manager.stop(ctx, studio.StopDraft{TaskID: taskID})
+	return stopped, err
+}
+
+// stopResult is a task that was stopped: how far it was and the queued tasks that started in its place.
+type stopResult struct {
+	task     studio.Task
+	progress studio.Progress
+	started  []studio.Task
+}
+
+// stop is StopTask, for the owner messages of draft when the coordinator stops the task.
+func (manager *Manager) stop(ctx context.Context, draft studio.StopDraft) (stopResult, bool, error) {
+	task, err := manager.deps.Repo.Task(ctx, draft.TaskID)
 	if err != nil {
-		return false, err
+		return stopResult{}, false, err
 	}
 	if task.Status.Ended() {
-		return false, nil
+		return stopResult{}, false, nil
 	}
-	if err := manager.stopSessions(ctx, task, "被擁有者停止"); err != nil {
-		return false, err
+	if err := manager.stopSessions(ctx, task, studio.StoppedSummary); err != nil {
+		return stopResult{}, false, err
 	}
-	ended, err := manager.deps.Repo.EndTask(ctx, taskID, studio.TaskStopped, studio.Event{
-		StudioID: task.StudioID, Kind: studio.EventStopped, Summary: "被擁有者停止", CreatedAt: manager.now(),
-	}, manager.now())
-	if err != nil || !ended {
-		return ended, err
+	stopped, changed, err := manager.deps.Repo.StopTask(ctx, draft, manager.now())
+	if err != nil || !changed {
+		return stopResult{}, false, err
 	}
+	// a worker the queue started meanwhile
+	if err := manager.stopSessions(ctx, task, studio.StoppedSummary); err != nil {
+		slog.WarnContext(ctx, "could not stop the workers of a stopped studio task", "task", task.ID, "error", err)
+	}
+	sessions, err := manager.deps.Repo.TaskSessions(ctx, task.ID)
+	if err != nil {
+		slog.WarnContext(ctx, "could not read the workers of a stopped studio task", "task", task.ID, "error", err)
+	}
+	begun := len(sessions) > 0 || task.StartedAt != nil
 	manager.forgetTask(task)
-	manager.enqueue(task.StudioID, item{text: studio.StoppedNotice(task)})
-	manager.startQueued(task.StudioID)
-	return true, nil
+	manager.enqueue(task.StudioID, item{text: studio.StoppedNotice(stopped.Task, begun, stopped.Copies)})
+	started := manager.startQueued(task.StudioID)
+	return stopResult{task: stopped.Task, progress: studio.ProgressOf(stopped.Task, begun), started: started}, true, nil
 }
 
 // DeleteTask stops a task's sessions as StopTask does, then deletes the task with its sessions, events, steps and output;

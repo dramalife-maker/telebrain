@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -896,7 +897,7 @@ func Test_StudioRepository_OpenTaskQueriesUseIndexes(t *testing.T) {
 //	  When 各自接續，接續後開始，再被打斷一次後讓新 worker 失敗
 //	  Then 只有被打斷的放回佇列（queued、無開始與結束時間、步驟與文字不變）；新 worker 的 started 事件是「接續」；之後那次失敗的任務不能再接續
 //
-// spectra-scenario: studios / Only interrupted tasks resume
+// spectra-scenario: studios / Only interrupted and stopped tasks resume
 func Test_StudioRepository_ResumeTask(t *testing.T) {
 	ctx, repository := newStudioRepository(t)
 	_, interrupted := repository.mustRunningTask(ctx, t, "一", "整理 TODO")
@@ -951,13 +952,13 @@ func Test_StudioRepository_ResumeTask(t *testing.T) {
 
 // Feature: 停止排隊中的任務
 //
-//	Scenario: 排隊中的任務可以停止，開始與結束時間都是停止的時間；接續後在排隊時停止的任務不能再接續
+//	Scenario: 排隊中的任務可以停止，開始與結束時間都是停止的時間；接續後在排隊時停止的任務還可以再接續
 //	  Given 一件從沒開始的任務、一件被重啟打斷後接續而排隊的任務
 //	  When 停止兩件，再接續後者
-//	  Then 兩件都 stopped；第二件回 NotResumableError 帶 stopped、resumable 為 false
+//	  Then 兩件都 stopped；第二件 resumable 為 true，接續後回到 queued、沒有開始與結束時間
 //
-// spectra-scenario: studios / Only interrupted tasks resume
-func Test_StudioRepository_EndTask_Queued(t *testing.T) {
+// spectra-scenario: studios / Only interrupted and stopped tasks resume
+func Test_StudioRepository_StopTask_Queued(t *testing.T) {
 	ctx, repository := newStudioRepository(t)
 	opened, interrupted := repository.mustRunningTask(ctx, t, "一", "整理 TODO")
 	if _, err := repository.InterruptRunning(ctx, studioNow); err != nil {
@@ -971,7 +972,7 @@ func Test_StudioRepository_EndTask_Queued(t *testing.T) {
 	stoppedAt := studioNow.Add(time.Minute)
 
 	for _, task := range []studio.Task{fresh, resumed} {
-		ended, err := repository.EndTask(ctx, task.ID, studio.TaskStopped, studio.Event{StudioID: task.StudioID, Kind: studio.EventStopped, Summary: "擁有者停止", CreatedAt: stoppedAt}, stoppedAt)
+		_, ended, err := repository.StopTask(ctx, studio.StopDraft{TaskID: task.ID}, stoppedAt)
 		if err != nil || !ended {
 			t.Fatalf("stop task %d: %v, %v", task.ID, ended, err)
 		}
@@ -981,11 +982,57 @@ func Test_StudioRepository_EndTask_Queued(t *testing.T) {
 		}
 	}
 	can, canErr := repository.Resumable(ctx, resumed.ID)
-	_, again := repository.ResumeTask(ctx, resumed.ID, stoppedAt)
+	again, err := repository.ResumeTask(ctx, resumed.ID, stoppedAt)
 
-	var refused *studio.NotResumableError
-	if can || canErr != nil || !errors.As(again, &refused) || refused.Status != studio.TaskStopped {
-		t.Errorf("resumable %v %v, resume again %v", can, canErr, again)
+	if !can || canErr != nil || err != nil || again.Status != studio.TaskQueued || again.StartedAt != nil || again.EndedAt != nil {
+		t.Errorf("resumable %v %v, resumed again %+v %v", can, canErr, again, err)
+	}
+}
+
+// Feature: 協調者停止任務
+//
+//	Scenario: 停止帶擁有者的主場原話時，同一次寫入抄原話、加協調者訊息並停止；同一則原話不重抄；停不成或寫不進去時工作室對話沒有多一則
+//	  Given 同一個工作室兩件排隊中的任務、一件 worker 已做完等回報的任務、一則主場原話
+//	  When 帶同一則原話停兩件，再停第一件、停等回報的那件、帶空白原話停一件新的
+//	  Then 對話有一則原話、兩則協調者訊息（都指向那則原話）；再停第一件回 false；等回報的回 ErrAwaitingReport；空白原話回錯誤、任務不變；都沒有多寫
+//
+// spectra-scenario: studios / Owner asks for one running task to be stopped
+// spectra-scenario: studios / Worker finished first
+func Test_StudioRepository_StopTask_KeepsTheOwnersWords(t *testing.T) {
+	ctx, repository := newStudioRepository(t)
+	opened, done := repository.mustRunningTask(ctx, t, "一", "做完了")
+	if _, err := repository.EndSession(ctx, done.Worker.ID, studio.SessionDone, nil, studioNow); err != nil {
+		t.Fatal(err)
+	}
+	studioID := done.Task.StudioID
+	first, second := repository.mustTask(ctx, t, studioID, opened.ID, "整理圖片"), repository.mustTask(ctx, t, studioID, opened.ID, "整理文章")
+	third := repository.mustTask(ctx, t, studioID, opened.ID, "還在排")
+	words := []studio.HomeWords{{HomeMessageID: 21, Text: "圖片整理那件停掉", SaidAt: studioNow}}
+
+	one, stoppedOne, errOne := repository.StopTask(ctx, studio.StopDraft{TaskID: first.ID, Owner: words}, studioNow)
+	two, stoppedTwo, errTwo := repository.StopTask(ctx, studio.StopDraft{TaskID: second.ID, Owner: words}, studioNow)
+	_, again, againErr := repository.StopTask(ctx, studio.StopDraft{TaskID: first.ID, Owner: words}, studioNow)
+	_, _, awaiting := repository.StopTask(ctx, studio.StopDraft{TaskID: done.Task.ID, Owner: words}, studioNow)
+	_, _, blank := repository.StopTask(ctx, studio.StopDraft{TaskID: third.ID, Owner: []studio.HomeWords{{HomeMessageID: 22, SaidAt: studioNow}}}, studioNow)
+	_, _, missing := repository.StopTask(ctx, studio.StopDraft{TaskID: 999}, studioNow)
+
+	if !stoppedOne || errOne != nil || !stoppedTwo || errTwo != nil || again || againErr != nil {
+		t.Fatalf("stopped %v %v, %v %v, again %v %v", stoppedOne, errOne, stoppedTwo, errTwo, again, againErr)
+	}
+	if !errors.Is(awaiting, studio.ErrAwaitingReport) || !errors.Is(blank, studio.ErrMessage) || !errors.Is(missing, studio.ErrNotFound) {
+		t.Errorf("awaiting %v, blank %v, missing %v", awaiting, blank, missing)
+	}
+	messages, err := repository.Messages(ctx, studioID, 0, 50)
+	if err != nil || len(messages) != 3 || messages[0].Role != studio.MessageOwner || messages[0].Body != "圖片整理那件停掉" ||
+		messages[1].Role != studio.MessageCoordinator || messages[1].Body != fmt.Sprintf("停止任務 #%d「整理圖片」", first.ID) || !slices.Equal(messages[1].Quoted, []int64{messages[0].ID}) ||
+		!slices.Equal(messages[2].Quoted, []int64{messages[0].ID}) || one.Copies[0].ID != two.Copies[0].ID {
+		t.Fatalf("messages %+v %v", messages, err)
+	}
+	if task, _ := repository.Task(ctx, third.ID); task.Status != studio.TaskQueued {
+		t.Errorf("the task whose stop failed: %+v", task)
+	}
+	if task, _ := repository.Task(ctx, done.Task.ID); task.Status != studio.TaskRunning {
+		t.Errorf("the task that waits for its report: %+v", task)
 	}
 }
 
