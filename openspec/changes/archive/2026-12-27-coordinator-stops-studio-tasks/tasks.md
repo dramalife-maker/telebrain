@@ -22,5 +22,5 @@
 
 - [x] 5.1 [after: 3.3] 契約測試（假 agent）：擁有者在主場說要停 → 協調者 `studio_tasks` → `studio_stop` → 任務已停止、排隊的下一件開始、PM 收到帶步驟的通知 → 呼叫接續 → worker 收到擁有者停過的提示。放在 `contract-tests/studio_coordinator_test.go`。
 - [x] 5.2 [after: 4.1, 5.1] `docs/subsystems/studios.md`、`mcp.md`、`brain.md` 寫新規則；`CHANGELOG.md` 的 `[Unreleased]` 用白話寫三件事：協調者能停任務、停掉的能接續、做完等回報的不會被停掉。驗證：`go test .`（含 CHANGELOG 用字檢查）。
-- [ ] 5.3 [after: 5.2] `make test`、`make linter`、`make linter-new` 通過；`TZ=Asia/Taipei UI_TEST_FILTER=studios node scripts/test-views.cjs` 與契約測試在擁有者的 Windows 通過。
-- [ ] 5.4 [after: 5.3] 擁有者實際試：在 Telegram 請協調者停一件在跑的、一件排隊的，再到任務頁把其中一件接續起來。
+- [x] 5.3 [after: 5.2] `make test`、`make linter`、`make linter-new` 通過；`TZ=Asia/Taipei UI_TEST_FILTER=studios node scripts/test-views.cjs` 與契約測試在擁有者的 Windows 通過。
+- [x] 5.4 [after: 5.3] 擁有者實際試：在 Telegram 請協調者停一件在跑的、一件排隊的，再到任務頁把其中一件接續起來。

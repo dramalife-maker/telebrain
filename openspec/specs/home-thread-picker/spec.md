@@ -56,7 +56,7 @@ tests:
 ---
 ### Requirement: Home topic list API
 
-`GET /settings/api/chat/home-threads` SHALL return the recorded topics of the home group, most recently seen first, each with `thread_id`, `name` (null when unknown) and `last_seen_at`, followed by the topics of the home group that have a session record and were not recorded, with `name` and `last_seen_at` null. The General conversation SHALL be represented by `thread_id` null. When `chat.group_id` is not set the response SHALL be an empty list.
+`GET /settings/api/chat/home-threads` SHALL return the recorded topics of the home group, most recently seen first, each with `thread_id`, `name` (null when unknown) and `last_seen_at`, followed by the topics of the home group that have a session record and were not recorded, with `name` and `last_seen_at` null. Topics that telebrain created as home topics, the retired ones too, SHALL be left out. The General conversation SHALL be represented by `thread_id` null. When `chat.group_id` is not set the response SHALL be an empty list.
 
 #### Scenario: Recorded and session topics
 
@@ -64,36 +64,11 @@ tests:
 - **WHEN** the console requests the list
 - **THEN** the list is topic `99` with name `報價`, then topic `42` with name null
 
+#### Scenario: Home topics are not offered
 
-<!-- @trace
-source: home-thread-picker
-updated: 2026-12-03
-code:
-  - AGENTS.md
-  - CHANGELOG.md
-  - application/settings/query/list_home_topics.go
-  - cmd/server/onboarding.go
-  - cmd/server/providers.go
-  - cmd/server/wire.go
-  - cmd/server/wire_gen.go
-  - controllers/hometopics/controller.go
-  - docs/design/frontend.md
-  - domain/chat/topics.go
-  - routers/console.go
-  - scripts/test-views.cjs
-  - services/conversation/service.go
-  - services/telegram/allowlist.go
-  - services/telegram/client.go
-  - services/telegram/dispatcher.go
-  - views/css/pages.css
-  - views/index.html
-  - views/js/settings/home-topics.js
-  - views/js/settings/readfirst.js
-tests:
-  - controllers/hometopics/controller_test.go
-  - domain/chat/topics_test.go
-  - services/telegram/dispatcher_topics_test.go
--->
+- **GIVEN** topic `312` is the home topic `工作室回報` and topic `99` is one the owner opened
+- **WHEN** the owner has written in both and the console requests the list
+- **THEN** the list has topic `99` and not topic `312`
 
 ---
 ### Requirement: Home topic picker dialog

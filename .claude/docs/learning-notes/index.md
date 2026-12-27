@@ -68,6 +68,7 @@
 | 2026-12-14 | [race-condition: AI rewrite vs owner edit](./2026-12-14/race-condition.md) | 動到 AI 會改寫、擁有者也可能編輯的欄位時，寫入要 compare-and-set 比對上次自動寫入值；競態測試注入點要在讀與寫之間 |
 | 2026-12-24 | [race-condition: archive overwrites concurrent main-spec edit](./2026-12-24/race-condition.md) | 歸檔前逐字比對每個 MODIFIED 區塊與主規格現況；他人在變更開著時改過主規格，要併入後再歸檔 |
 | 2026-12-21 | [race-condition: stop before session exists](./2026-12-21/race-condition.md) | 狀態 running 不代表 session 已開；停止前等可觀察事件，用固定延遲重現，不以重跑次數當證據 |
+| 2026-12-27 | [race-condition: MODIFIED deletions vs stacked archive](./2026-12-27/race-condition.md) | MODIFIED 刪掉的文字要逐一判斷：proposal 宣告移除才算刻意，否則是覆寫要放回；堆疊變更依相依順序歸檔並重新模擬 |
 
 ## 遺留技術債 (Technical Debt)
 

@@ -24,5 +24,5 @@
 
 - [x] 5.1 [after: 1.3, 3.2, 4.1, 4.3] 契約測試：第一次啟動建五個主題 → 重啟不再建 → 在「工作室回報」打字得到同一段對話的回答 → 刪掉一個主題後補建 → 建立被拒時改送主聊天而且只送一次。
 - [x] 5.2 [after: 5.1] `docs/subsystems/telegram.md`、`brain.md`、`inbox.md`、`README.md`（BotFather 要先打開私聊主題、怎麼關）、`CHANGELOG.md` 的 `[Unreleased]` 白話說明。驗證：`go test .`。
-- [ ] 5.3 [after: 5.2] `make test`、`make linter`、`make linter-new`、`make wire` 通過；契約測試在擁有者的 Windows 通過。
-- [ ] 5.4 [after: 5.3] 擁有者部署後在自己的私聊試：先跑 `scripts/spike_private_chat_topics.ps1`；看到五個主題；在「工作室回報」打字得到回答；手動刪掉「收件匣」後，下一則收件匣訊息補建它；不帶主題的訊息在主聊天看得到。
+- [x] 5.3 [after: 5.2] `make test`、`make linter`、`make linter-new`、`make wire` 通過；契約測試在擁有者的 Windows 通過。
+- [x] 5.4 [after: 5.3] 擁有者部署後在自己的私聊試：先跑 `scripts/spike_private_chat_topics.ps1`；看到五個主題；在「工作室回報」打字得到回答；手動刪掉「收件匣」後，下一則收件匣訊息補建它；不帶主題的訊息在主聊天看得到。

@@ -1213,11 +1213,11 @@ tests:
 ---
 ### Requirement: Schedules to the home group fall back to the home thread
 
-When a schedule or followup targets the configured home group (`chat_id` equal to `chat.group_id`) without a topic (thread absent or `0`) and `chat.home_thread_id` is set (greater than 0), its delivery, its agent session key, and the files it sends SHALL use `chat.home_thread_id` as the topic instead of the group's General. The resolution SHALL happen when the schedule runs, using the current settings, so existing rows and rows created by tools with thread `0` are covered; schedules to other chats or with an explicit non-zero topic SHALL be unchanged. Creating or editing a schedule with thread `0` SHALL store it as no thread.
+When a schedule or followup targets the configured home group (`chat_id` equal to `chat.group_id`) without a topic (thread absent or `0`) and `chat.home_thread_id` is set (greater than 0), its delivery, its agent session key, and the files it sends SHALL use `chat.home_thread_id` as the topic instead of the group's General. The resolution SHALL happen when the schedule runs, using the current settings, so existing rows and rows created by tools with thread `0` are covered; schedules to other chats or with an explicit non-zero topic SHALL be unchanged. While home topics are on (see `telegram-home-topics`), the message and files of a schedule that targets the home chat without a topic, or with `chat.home_thread_id` as its topic, SHALL go to the home topic `待辦與提醒`, while its agent session key SHALL stay the one above; the result of a followup SHALL go to `跟協調者聊天`. Creating or editing a schedule with thread `0` SHALL store it as no thread.
 
 #### Scenario: Home group schedule without topic goes to the home thread
 
-- **GIVEN** `chat.group_id = -100123`, `chat.home_thread_id = 42`, and an active schedule with `chat_id = -100123` and thread `0`
+- **GIVEN** home topics are off, `chat.group_id = -100123`, `chat.home_thread_id = 42`, and an active schedule with `chat_id = -100123` and thread `0`
 - **WHEN** the schedule runs
 - **THEN** its message is sent to chat `-100123` topic `42`
 - **AND** its agent session uses the key for `(-100123, 42)`
@@ -1230,7 +1230,7 @@ When a schedule or followup targets the configured home group (`chat_id` equal t
 
 #### Scenario: No home thread configured keeps General
 
-- **GIVEN** `chat.home_thread_id` is not set and a schedule with `chat_id = -100123` and no thread
+- **GIVEN** home topics are off, `chat.home_thread_id` is not set, and a schedule with `chat_id = -100123` and no thread
 - **WHEN** the schedule runs
 - **THEN** its message is sent to the group without a topic
 
@@ -1239,33 +1239,12 @@ When a schedule or followup targets the configured home group (`chat_id` equal t
 - **WHEN** a schedule is created through `schedule_add` with thread `0`
 - **THEN** the stored schedule has no thread
 
-<!-- @trace
-source: schedule-home-thread-fallback
-updated: 2026-12-07
-code:
-  - AGENTS.md
-  - CHANGELOG.md
-  - application/followup/command/followup.go
-  - application/followup/query/followup.go
-  - application/schedule/command/schedule.go
-  - application/schedule/home_threads.go
-  - cmd/server/providers.go
-  - cmd/server/wire.go
-  - cmd/server/wire_gen.go
-  - domain/schedule/schedule.go
-  - domain/schedule/thread.go
-  - services/scheduler/followup.go
-  - services/scheduler/scheduler.go
-tests:
-  - application/followup/unit_test/command/command_test.go
-  - application/followup/unit_test/command/home_thread_test.go
-  - application/schedule/unit_test/command/thread_zero_test.go
-  - domain/schedule/thread_test.go
-  - services/brain/followup_test.go
-  - services/mcp/followup_tools_test.go
-  - services/scheduler/home_thread_test.go
-  - services/scheduler/scheduler_test.go
--->
+#### Scenario: Home schedule lands in the reminder topic
+
+- **GIVEN** home topics are on for private chat `1001`, `chat.home_thread_id` is not set and an active schedule targets that chat without a topic
+- **WHEN** the schedule runs
+- **THEN** its message is sent to the home topic `待辦與提醒`
+- **AND** its agent session uses the key for `(1001, none)`
 
 ---
 ### Requirement: Schedule draft prompt explains one-time times and standalone instructions

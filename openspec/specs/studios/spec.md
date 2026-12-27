@@ -150,7 +150,7 @@ tests:
 ---
 ### Requirement: Owner stops a studio session
 
-Stopping a task SHALL stop its worker and every sub-worker under it, deepest first: each stop SHALL cancel the turn, close the session, revoke its run token, set its status to `stopped` and write a `stopped` event, without involving any AI. The task SHALL become `stopped`, its slot SHALL be freed and the PM SHALL receive a notice that the owner stopped it. A session SHALL be found by stops, deletions and timeouts from the moment it is stored, also while its agent is still opening; a session stopped while its agent opens SHALL close that agent as soon as it is open, without giving it any prompt. Restarting the PM from the studio settings SHALL stop the PM session the same way without stopping any worker; the next need for a PM SHALL open a new one.
+Stopping a task SHALL stop its worker and every sub-worker under it, deepest first: each stop SHALL cancel the turn, close the session, revoke its run token, set its status to `stopped` and write a `stopped` event, without involving any AI. The task SHALL become `stopped`, its slot SHALL be freed and the PM SHALL receive a notice that the owner stopped it, with the step the task had reached (`做到第 <n> 步（共 <m> 步）` and the text of that step, inside an untrusted block; `還沒列步驟` when it has no steps; `還沒開始就停止` when no worker had started) and, when the coordinator stopped it, the owner's words it cited; the notice SHALL tell the PM to note where the task stopped and not to open another task for it on its own. A `queued` task SHALL be stopped the same way without any session. A task whose worker has ended with `done` and that waits for the PM's report SHALL NOT be stopped: the request SHALL fail with 409 saying the worker is done and the report is awaited, and the task SHALL stay as it is. When a stop and the end of the worker meet, the one that ended the worker session first SHALL decide. The task page SHALL offer `停止` while the task is `queued`, `needs_you` or has a running worker. A session SHALL be found by stops, deletions and timeouts from the moment it is stored, also while its agent is still opening; a session stopped while its agent opens SHALL close that agent as soon as it is open, without giving it any prompt. Restarting the PM from the studio settings SHALL stop the PM session the same way without stopping any worker; the next need for a PM SHALL open a new one.
 
 #### Scenario: Stop a task with a sub-worker
 
@@ -174,52 +174,23 @@ Stopping a task SHALL stop its worker and every sub-worker under it, deepest fir
 - **AND** the worker keeps running
 - **AND** the item the PM was handling and everything queued after it go to the next PM
 
+#### Scenario: Stop a queued task
 
-<!-- @trace
-source: studio-pm-layout
-updated: 2026-12-21
-code:
-  - application/studio/command/studios.go
-  - application/studio/query/studios.go
-  - application/studio/query/tasks.go
-  - controllers/studio/controller.go
-  - database/repository/studio_task.go
-  - docs/subsystems/studios.md
-  - domain/project/project.go
-  - domain/studio/access.go
-  - domain/studio/prompts.go
-  - domain/studio/repository.go
-  - domain/studio/resume.go
-  - domain/studio/state.go
-  - domain/studio/studio.go
-  - routers/console.go
-  - scripts/test-views.cjs
-  - services/brain/gate.go
-  - services/conversation/studio.go
-  - services/studio/manager.go
-  - services/studio/pm.go
-  - services/studio/publishing.go
-  - services/studio/service.go
-  - services/studio/worker.go
-  - telebrain.db-shm.bak-65adac57
-  - telebrain.db-wal.bak-65adac57
-  - views/css/pages.css
-  - views/index.html
-  - views/js/studios/studios.js
-tests:
-  - contract-tests/studio_test.go
-  - controllers/studio/controller_test.go
-  - database/repository/studio_task_test.go
-  - domain/project/project_test.go
-  - domain/studio/access_test.go
-  - domain/studio/report_test.go
-  - domain/studio/resume_test.go
-  - domain/studio/state_test.go
-  - routers/studio_routes_test.go
-  - services/studio/access_test.go
-  - services/studio/harness_test.go
-  - services/studio/resume_test.go
--->
+- **GIVEN** task `文章頁改版` of `W-2` is `queued`
+- **WHEN** the owner presses `停止` on its task page and confirms
+- **THEN** the task is `stopped`, no worker session was opened for it, and the PM's notice says `還沒開始就停止`
+
+#### Scenario: Stop after the worker is done
+
+- **GIVEN** the worker of task `整理舊文章的圖片` ended with `done` and the PM has not reported it
+- **WHEN** the owner's stop request for it arrives
+- **THEN** the request fails with 409, the task still waits for the report and `studio_report` for it is accepted
+
+#### Scenario: PM learns where the task stopped
+
+- **GIVEN** task `整理舊文章的圖片` has 6 steps, the first 3 done
+- **WHEN** the owner stops it
+- **THEN** the PM's notice says `做到第 4 步（共 6 步）` and holds the text of step 4 inside an untrusted block
 
 ---
 ### Requirement: Studio limits
@@ -577,7 +548,7 @@ tests:
 ---
 ### Requirement: PM opens tasks
 
-`studio_task_new` SHALL take a task of 1 to 2000 characters, an optional title of 1 to 60 characters and an optional model and effort; a model SHALL be one enabled for `claude-code` in the model catalog and an effort SHALL pass the same check as the effort setting, otherwise the call SHALL fail naming the rejected value. Without a title the title SHALL be the first 60 characters of the task's first non-blank line. The task SHALL be stored with an `assigned` event and with its source, the message whose PM turn opened it (an owner message or a coordinator handover), then started or queued under the studio limits. `studio_task_send` SHALL send a message of 1 to 2000 characters to the worker of a `running` or `needs_you` task as its next prompt, marked as the PM's own words that are not the owner's decision or approval. It SHALL take 0 to 3 `owner_message_ids`; each SHALL be an owner message of the same studio's conversation, otherwise the call SHALL fail, and each SHALL be added to the prompt word for word, marked as the owner's own words with its message number. Sent to a `needs_you` task it SHALL count as the answer, clear the question and return the task to `running` only when it carries an owner message that the owner said after the question was asked; for an owner message copied from the main conversation the time the owner said it SHALL be the time of the main-conversation message, not the time it was copied, and it SHALL count only when said after the coordinator was told of the question (the start of the home-session turn that delivered the question notice); a question the coordinator was not told of SHALL NOT be answered by main-conversation words. Otherwise the question SHALL stay open and the call SHALL say so. Sending to a task in any other status SHALL fail naming the status.
+`studio_task_new` SHALL take a task of 1 to 2000 characters, an optional title of 1 to 60 characters and an optional model and effort; a model SHALL be one enabled for `claude-code` in the model catalog and an effort SHALL pass the same check as the effort setting, otherwise the call SHALL fail naming the rejected value. Without a title the title SHALL be the first 60 characters of the task's first non-blank line. The task SHALL be stored with an `assigned` event and with its source, the message whose PM turn opened it (an owner message or a coordinator handover), then started or queued under the studio limits. `studio_task_send` SHALL send a message of 1 to 2000 characters to the worker of a `running` or `needs_you` task as its next prompt, marked as the PM's own words that are not the owner's decision or approval. It SHALL take 0 to 3 `owner_message_ids`; each SHALL be an owner message of the same studio's conversation, otherwise the call SHALL fail, and each SHALL be added to the prompt word for word, marked as the owner's own words with its message number. Sent to a `needs_you` task it SHALL count as the answer, clear the question and return the task to `running` only when it carries an owner message that the owner said after the question was asked; an owner message copied from the main conversation SHALL NOT answer a question, whenever the owner said it. Otherwise the question SHALL stay open and the call SHALL say so. Sending to a task in any other status SHALL fail naming the status.
 
 #### Scenario: PM opens a task
 
@@ -604,18 +575,12 @@ tests:
 - **THEN** the worker receives `不要合併` marked as the owner's own words
 - **AND** the question is cleared and the task is `running`
 
-#### Scenario: Older main-conversation words do not answer a newer question
+#### Scenario: Main-conversation words do not answer a question
 
-- **GIVEN** task `整理 TODO` was asked a question at 10:00 and the owner wrote `H-7` `先別合併` in the main conversation at 09:30
-- **WHEN** the coordinator hands `H-7` to `W-1` at 10:05 and the PM sends its copy to the task
-- **THEN** the task stays `needs_you` and the call says the question still waits for the owner
-
-#### Scenario: Main-conversation words said before the coordinator was told do not answer
-
-- **GIVEN** a worker of task `整理 TODO` asked a question at 10:00 and the coordinator was told of it at 10:05
-- **WHEN** the owner wrote `H-8` `那件別合併` at 10:02 about something else, the coordinator hands `H-8` to `W-1` and the PM sends its copy to the task
-- **THEN** the task stays `needs_you` and the call says the question still waits for the owner
-- **AND** a copy of `H-9` written at 10:06 and handed over the same way clears the question
+- **GIVEN** task `整理 TODO` was asked a question at 10:00 and the owner wrote `H-9` `全部保留` in the main conversation at 10:06
+- **WHEN** the coordinator hands `H-9` to `W-1` and the PM sends its copy to the task
+- **THEN** the worker receives `全部保留` marked as the owner's own words
+- **AND** the task stays `needs_you` and the call says the question still waits for the owner
 
 #### Scenario: Sending to a finished task is refused
 
@@ -926,7 +891,7 @@ tests:
 ---
 ### Requirement: PM reports each task to the coordinator
 
-`studio_report` SHALL take a task id, a conclusion of one line and 1 to 60 characters, a summary of 1 to 300 characters, a blocker of 0 to 100 characters, a needs-decision flag and 0 to 5 evidence items of at most 200 characters each; a value over its limit SHALL fail the call with an error naming the field, and nothing SHALL be truncated. A report SHALL be accepted only for a task whose worker has ended and that has no report since its worker last started. A valid report SHALL be stored as a `report` event of that task, the task SHALL wait for the owner to mark it complete as described in "Owner decides when a task is complete", and its page SHALL show the report as its result; the PM SHALL stay open. The report SHALL be delivered to the home session as a system notice with the report inside an untrusted block, telling the coordinator to ask the owner in the main chat when the needs-decision flag is true. Every studio notice to the coordinator (report, failure, interruption, handover, question) SHALL name the studio id `W-<n>` and the task id of each task it is about. Delivery SHALL be retried when the home session cannot take it, and the event SHALL record when it was delivered.
+`studio_report` SHALL take a task id, a conclusion of one line and 1 to 60 characters, a summary of 1 to 300 characters, a blocker of 0 to 100 characters, a needs-decision flag and 0 to 5 evidence items of at most 200 characters each; a value over its limit SHALL fail the call with an error naming the field, and nothing SHALL be truncated. A report SHALL be accepted only for a task whose worker has ended and that has no report since its worker last started. A valid report SHALL be stored as a `report` event of that task, the task SHALL wait for the owner to mark it complete as described in "Owner decides when a task is complete", and its page SHALL show the report as its result; the PM SHALL stay open. The report SHALL be delivered to the home session as a system notice with the report inside an untrusted block, telling the coordinator to ask the owner in the main chat when the needs-decision flag is true. Every studio notice to the coordinator (report, failure, interruption, handover) SHALL name the studio id `W-<n>` and the task id of each task it is about. Delivery SHALL be retried when the home session cannot take it, and the event SHALL record when it was delivered.
 
 #### Scenario: Report hands the task to the owner
 
@@ -1359,7 +1324,7 @@ tests:
 ---
 ### Requirement: Resuming a task a restart interrupted
 
-A task whose worker a restart interrupted (its last worker session ended with an `interrupted` event) SHALL offer `接續` on its task page, and `POST /api/studio-tasks/{id}/resume` SHALL resume it; any other task SHALL be refused with 409 naming its status. Resuming SHALL put the task back in the queue under the same limits and pause as a new task (it starts at once when the studio has room and is not paused), keep its text, steps, title, events and source, and start a new worker session of the task. The new worker SHALL first try to resume the interrupted worker's agent session with the prompt `你剛才被程式重啟中斷。請先看你的步驟與工作室資料夾、專案裡已經改過的東西，再接著做；做完一樣用 studio_event 回報 done。`, given the current run token and the studio's current folder and projects; when that session cannot be resumed it SHALL open a new session whose first prompt is the worker prompt of the task followed by its steps and the summary of its last event, stating it continues an interrupted task. Sub-workers SHALL NOT be resumed. The system SHALL write a `started` event with summary `接續`, or `接續（等擁有者回答）` when the task goes back to waiting for the owner, and queue one notice for the PM that the owner resumed the task. Resuming SHALL NOT need a database migration.
+A task whose worker a restart interrupted (its last worker session ended with an `interrupted` event) SHALL offer `接續` on its task page, and `POST /api/studio-tasks/{id}/resume` SHALL resume it; a `stopped` task SHALL resume as described in "Resuming a stopped task"; any other task SHALL be refused with 409 naming its status. Resuming SHALL put the task back in the queue under the same limits and pause as a new task (it starts at once when the studio has room and is not paused), keep its text, steps, title, events and source, and start a new worker session of the task. The new worker SHALL first try to resume the interrupted worker's agent session with the prompt `你剛才被程式重啟中斷。請先看你的步驟與工作室資料夾、專案裡已經改過的東西，再接著做；做完一樣用 studio_event 回報 done。`, given the current run token and the studio's current folder and projects; when that session cannot be resumed it SHALL open a new session whose first prompt is the worker prompt of the task followed by its steps and the summary of its last event, stating it continues an interrupted task. Sub-workers SHALL NOT be resumed. The system SHALL write a `started` event with summary `接續`, or `接續（等擁有者回答）` when the task goes back to waiting for the owner, and queue one notice for the PM that the owner resumed the task. Resuming SHALL NOT need a database migration.
 
 #### Scenario: Resume after a restart
 
@@ -1380,57 +1345,10 @@ A task whose worker a restart interrupted (its last worker session ended with an
 - **WHEN** the owner resumes interrupted task #3
 - **THEN** task #3 is queued and starts when a running task ends
 
-#### Scenario: Only interrupted tasks resume
+#### Scenario: Only interrupted and stopped tasks resume
 
-- **WHEN** the owner resumes a task that is done, stopped, or failed for another reason
+- **WHEN** the owner resumes a task that is queued, running, waiting for the owner, done, or failed for a reason other than a restart
 - **THEN** the request fails with 409 naming its status and nothing changes
-
-
-<!-- @trace
-source: studio-pm-layout
-updated: 2026-12-21
-code:
-  - application/studio/command/studios.go
-  - application/studio/query/studios.go
-  - application/studio/query/tasks.go
-  - controllers/studio/controller.go
-  - database/repository/studio_task.go
-  - docs/subsystems/studios.md
-  - domain/project/project.go
-  - domain/studio/access.go
-  - domain/studio/prompts.go
-  - domain/studio/repository.go
-  - domain/studio/resume.go
-  - domain/studio/state.go
-  - domain/studio/studio.go
-  - routers/console.go
-  - scripts/test-views.cjs
-  - services/brain/gate.go
-  - services/conversation/studio.go
-  - services/studio/manager.go
-  - services/studio/pm.go
-  - services/studio/publishing.go
-  - services/studio/service.go
-  - services/studio/worker.go
-  - telebrain.db-shm.bak-65adac57
-  - telebrain.db-wal.bak-65adac57
-  - views/css/pages.css
-  - views/index.html
-  - views/js/studios/studios.js
-tests:
-  - contract-tests/studio_test.go
-  - controllers/studio/controller_test.go
-  - database/repository/studio_task_test.go
-  - domain/project/project_test.go
-  - domain/studio/access_test.go
-  - domain/studio/report_test.go
-  - domain/studio/resume_test.go
-  - domain/studio/state_test.go
-  - routers/studio_routes_test.go
-  - services/studio/access_test.go
-  - services/studio/harness_test.go
-  - services/studio/resume_test.go
--->
 
 ---
 ### Requirement: Resuming a task that was waiting for the owner
@@ -1568,7 +1486,7 @@ tests:
 ---
 ### Requirement: Studio notices reach the owner
 
-After the main session has handled a studio notice (a report, a task that ended without a report, an interruption, a handled handover or a question), the system SHALL send what the coordinator said in that turn to the main conversation as one message of its own: the reply it queued with `send_message` for that conversation, else its streamed text. Only the text SHALL be sent; files SHALL NOT. When the coordinator said nothing, except for a quiet handover notice as below, the system SHALL send one fixed line naming the studio's `W-` id and name and, when the notice has a task, the task's id and title, that says there is news to see in the control panel. The turn SHALL show no placeholder and SHALL NOT be a turn of the owner, so it still cannot call `studio_send`.
+After the main session has handled a studio notice (a report, a task that ended without a report, an interruption or a handled handover), the system SHALL send what the coordinator said in that turn to the main conversation as one message of its own: the reply it queued with `send_message` for that conversation, else its streamed text. Only the text SHALL be sent; files SHALL NOT. When the coordinator said nothing, except for a quiet handover notice as below, the system SHALL send one fixed line naming the studio's `W-` id and name and, when the notice has a task, the task's id and title, that says there is news to see in the control panel. The turn SHALL show no placeholder and SHALL NOT be a turn of the owner, so it still cannot call `studio_send`.
 
 A notice of a handled handover SHALL be quiet when the owner has nothing to answer. When the PM only opened tasks or sent messages to tasks, said nothing and did not fail, the notice SHALL be given to the session and nothing SHALL be sent, whatever the coordinator says. When the PM said something and did not fail, the prompt SHALL tell the coordinator to speak only when the PM asks the owner something or needs something from the owner, and otherwise to answer exactly `NOTHING_TO_TELL`; for such a notice that answer or no text at all SHALL send nothing. A notice for which nothing is sent SHALL count as delivered when its turn ends without an error. When the PM failed, or neither opened a task, sent a message nor said anything, the owner SHALL be told as for any other notice. For every other kind of notice `NOTHING_TO_TELL` SHALL count as saying nothing, so the fixed line is sent.
 
@@ -1687,7 +1605,7 @@ The studios tool SHALL show the result of an action started in it inside the too
 ---
 ### Requirement: Coordinator studio tools by session
 
-The resident brain sessions (the main conversation and its topics) SHALL be offered `studio_list`, `studio_tasks` and `studio_send`. Advice discussions, short-lived agents of schedules and followups, heartbeat and briefing runs, coworker group sessions and studio sessions SHALL NOT be offered any of them. `studio_send` SHALL fail unless the main conversation is running a turn that an owner message with an `H-` id started; in a turn that telebrain started itself, such as a studio notice, it SHALL fail with `錯誤：系統通知的回合不能轉交工作室，先在主對話問擁有者`. Its `owner_message_ids` SHALL include the id of the owner message that started the running turn, otherwise the call SHALL fail naming that id, and one such turn SHALL make at most 2 handovers. The owner turn SHALL end when its prompt ends, also when the turn fails or panics. MCP calls carry no conversation, so a topic session calling during an owner turn of the main conversation is bound by the same id. The coordinator SHALL NOT be offered any tool that stops, pauses, resumes or deletes a studio or a task, or that answers a worker's question.
+The resident brain sessions (the main conversation and its topics) SHALL be offered `studio_list`, `studio_tasks`, `studio_send` and `studio_stop`. Advice discussions, short-lived agents of schedules and followups, heartbeat and briefing runs, coworker group sessions and studio sessions SHALL NOT be offered any of them. `studio_send` and `studio_stop` SHALL fail unless the main conversation is running a turn that an owner message with an `H-` id started; in a turn that telebrain started itself, such as a studio notice, `studio_send` SHALL fail with `錯誤：系統通知的回合不能轉交工作室，先在主對話問擁有者` and `studio_stop` with `錯誤：系統通知的回合不能停止任務，先在主對話問擁有者`. Their `owner_message_ids` SHALL include the id of the owner message that started the running turn, otherwise the call SHALL fail naming that id, and one such turn SHALL make at most 2 handovers and at most 5 stops. The owner turn SHALL end when its prompt ends, also when the turn fails or panics. MCP calls carry no conversation, so a topic session calling during an owner turn of the main conversation is bound by the same id. The coordinator SHALL NOT be offered any tool that pauses or deletes a studio, that resumes, deletes or completes a task, or that answers a worker's question.
 
 #### Scenario: Advice discussion cannot hand work over
 
@@ -1711,6 +1629,12 @@ The resident brain sessions (the main conversation and its topics) SHALL be offe
 - **GIVEN** the owner's message `H-21` started a turn that already handed work over twice
 - **WHEN** the coordinator calls `studio_send` a third time with `H-21`
 - **THEN** the call fails and nothing reaches any PM
+
+#### Scenario: A studio notice turn cannot stop a task
+
+- **GIVEN** the main session is reading a studio report in a silent turn
+- **WHEN** it calls `studio_stop` for a running task
+- **THEN** the call fails with `系統通知的回合不能停止任務` and the task keeps running
 
 ---
 ### Requirement: Coordinator lists studios
@@ -1798,29 +1722,6 @@ When the PM finishes the turn that handled a coordinator handover, the system SH
 - **THEN** the home session receives one notice that the PM's turn failed, naming `模型忙線`
 
 ---
-### Requirement: Questions on handed-over tasks reach the coordinator
-
-When a worker of a task whose source is a coordinator handover calls `studio_ask`, the `asked` event SHALL also be delivered to the home session as a studio notice naming the studio, the task id and title, with the question and its options inside an untrusted block, telling the coordinator to ask the owner in the main conversation and pass the owner's own words on with `studio_send`. Questions of tasks whose source is an owner message in the studio SHALL NOT be delivered to the coordinator. Studio notices SHALL be given only to the session of the main conversation itself (the group, in its home topic when one is set), never to another allowed group or topic.
-
-#### Scenario: Question on a handed-over task reaches the coordinator
-
-- **GIVEN** task `#12` came from a coordinator handover
-- **WHEN** its worker asks `3 項重複要合併還是保留` with options `合併重複的` and `全部保留`
-- **THEN** the home session receives a notice naming `W-1` and task `#12`, with the question and options inside an untrusted block
-
-#### Scenario: Owner's answer in the main conversation clears the question
-
-- **GIVEN** task `#12` has that open question
-- **WHEN** the coordinator was told of the question, the owner then writes `H-15` `全部保留`, the coordinator hands `H-15` to `W-1` and the PM sends its copy to task `#12`
-- **THEN** the question is cleared and the task is `running`
-
-#### Scenario: Question on a studio's own task stays in the console
-
-- **GIVEN** task `#13` came from an owner message written in the studio
-- **WHEN** its worker calls `studio_ask`
-- **THEN** the home session receives no notice for it
-
----
 ### Requirement: Handover shows in the studio conversation
 
 The studio conversation SHALL show a coordinator message on the left, apart from PM messages and labeled `協調者`, saying how many owner messages from the main conversation it passed on. An owner message copied from the main conversation SHALL be shown as an owner message labeled `主場` with the time the owner said it. The task page SHALL show a task's source: `協調者轉交 #<n>` or the studio.
@@ -1899,3 +1800,86 @@ An owner message on the task page of a `review` task SHALL ask the worker to go 
 - **GIVEN** task #1 of `W-1` was interrupted by a restart and has a result stored before this rule
 - **WHEN** the owner resumes it, its new worker ends with `done` and the PM calls `studio_report`
 - **THEN** the resumed task has no result, the report is accepted and the task is `可以標完成`
+
+---
+### Requirement: Coordinator stops a studio task
+
+`studio_stop` SHALL take one task id and 1 to 3 `owner_message_ids`, and SHALL stop that task the way the owner stops it on its task page, at once and without asking the worker to wrap up. Each owner message id SHALL be an `H-` id that exists and was sent in the last 24 hours, and the ids SHALL include the owner message that started the running turn; otherwise the call SHALL fail naming the id and nothing SHALL be stopped. One owner turn SHALL stop at most 5 tasks, counted apart from its handovers, and a call that stops nothing SHALL NOT count. The tool description SHALL tell the coordinator to stop at once without asking for confirmation when exactly one task matches what the owner said, and to ask which one when several match.
+
+When the task is stopped, the system SHALL, in the same transaction, copy each owner message into the studio's conversation as a handover does (one already copied into that studio SHALL be reused) and store a coordinator message `停止任務 #<id>「<title>」` that names the copies. The answer SHALL name the task, its studio, the step it had reached and each queued task that started in the freed slot, and SHALL say that the owner can press `接續` on the task page. When the task is not stopped, the answer SHALL say which case it is: no such task, already stopped, failed, marked complete, waiting for the owner to mark it complete, or finished by its worker and waiting for the PM's report; nothing SHALL be copied and the task SHALL NOT change. Titles and steps in the answer SHALL pass through the untrusted text sanitizer.
+
+#### Scenario: Owner asks for one running task to be stopped
+
+- **GIVEN** task `#42` `整理舊文章的圖片` of `W-2` is running at step 4 of 6 and the owner wrote `H-21` `圖片整理那件停掉，我想換個做法` in the main conversation
+- **WHEN** the coordinator calls `studio_stop` with task id `42` and `H-21` in the turn `H-21` started
+- **THEN** task `#42` is `stopped` and its worker session has ended
+- **AND** the conversation of `W-2` has the owner message of `H-21` and a coordinator message `停止任務 #42「整理舊文章的圖片」`
+- **AND** the answer names `#42`, step 4 of 6 and `接續`
+
+#### Scenario: Freed slot is reported
+
+- **GIVEN** `W-2` runs two tasks and task `#44` is the oldest queued one
+- **WHEN** the coordinator stops one of the running tasks
+- **THEN** task `#44` starts and the answer names `#44`
+
+#### Scenario: Worker finished first
+
+- **GIVEN** the worker of task `#42` ended with `done` a moment ago and its PM has not reported
+- **WHEN** the coordinator calls `studio_stop` for `#42`
+- **THEN** the task is not stopped and the answer says its worker is done and the PM's report is awaited
+- **AND** the PM's report for `#42` is accepted afterwards
+
+#### Scenario: Stop without the owner's words of this turn is refused
+
+- **GIVEN** the owner's message `H-21` started the running turn
+- **WHEN** the coordinator calls `studio_stop` with only `H-15`
+- **THEN** the call fails naming `H-21` and the task keeps running
+
+#### Scenario: Sixth stop of one owner turn is refused
+
+- **GIVEN** the turn `H-21` started has stopped 5 tasks and handed no work over
+- **WHEN** the coordinator calls `studio_stop` for a sixth running task
+- **THEN** the call fails and that task keeps running
+- **AND** `studio_send` in the same turn still works
+
+---
+### Requirement: Resuming a stopped task
+
+A `stopped` task SHALL offer `接續` on its task page, and `POST /api/studio-tasks/{id}/resume` SHALL resume it under the same limits and pause, with the same events and PM notice, as "Resuming a task a restart interrupted" describes. The first prompt of the resumed worker SHALL say that the owner had stopped the task and now wants it continued, and SHALL NOT say that a restart interrupted it; as for an interrupted task it SHALL tell the worker to look at its steps and at what was already changed first. A task that was waiting for the owner when it was stopped SHALL go back to `needs_you` with the same question and options, as "Resuming a task that was waiting for the owner" describes. A task that was stopped before a worker started SHALL go back to the queue and later start as a new task. Resuming SHALL be offered to the owner only; no tool of the coordinator or of the PM SHALL resume a task.
+
+#### Scenario: Continue a stopped task
+
+- **GIVEN** task `#42` of `W-2` was stopped at step 4 of 6 and `W-2` has room and is not paused
+- **WHEN** the owner presses `接續` on its task page
+- **THEN** task `#42` is `running` with its steps kept and a new worker session that resumed the stopped agent session
+- **AND** the worker's prompt says the owner had stopped the task, and the PM receives one notice that the owner resumed it
+
+#### Scenario: Stopped while waiting for the owner
+
+- **GIVEN** task `#43` had the open question `首頁大圖要用哪一張？` with two options when it was stopped
+- **WHEN** the owner presses `接續`
+- **THEN** task `#43` is `needs_you` with that question and both options, and no worker runs until the owner answers
+
+#### Scenario: Stopped while queued
+
+- **GIVEN** task `#45` was stopped while it was queued and `W-2` has room
+- **WHEN** the owner presses `接續`
+- **THEN** task `#45` starts with the ordinary worker prompt of its task text
+
+---
+### Requirement: Studio questions go to the owner without the coordinator
+
+A question a worker asks with `studio_ask` SHALL reach the owner through the notice and the pages described in `studio-decisions`, whatever the source of its task, and SHALL NOT be delivered to the home session; a question notice stored before this rule and not delivered yet SHALL NOT be delivered either. The coordinator SHALL still read the question with `studio_tasks`. The description of `studio_send` SHALL tell the coordinator that the owner answers a studio question in the Mini App or the control panel, and that when the owner writes an answer in the main conversation it SHALL point the owner to the button of the notice instead of handing the words over as the answer. Studio notices SHALL be given only to the session of the main conversation itself, never to another allowed group or topic.
+
+#### Scenario: Question on a handed-over task
+
+- **GIVEN** task `#12` came from a coordinator handover
+- **WHEN** its worker asks `3 項重複要合併還是保留`
+- **THEN** the home session receives no notice for it and no AI turn is run for it
+- **AND** the decision is in the Telegram notice of the waiting studio decisions
+
+#### Scenario: Coordinator looks up the question
+
+- **GIVEN** task `#12` has that open question
+- **WHEN** the owner asks the coordinator what the studio is waiting for and it calls `studio_tasks` with task id `12`
+- **THEN** the answer holds the question and its options inside an untrusted block

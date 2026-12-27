@@ -19,6 +19,6 @@
 
 - [x] 4.1 [after: 2.3, 3.2] 契約測試（假 agent）：worker 問問題 → 「工作室回報」有一則通知 → 第二題改同一則 → 經 `/mini/api` 回答第一題 → worker 接著做、通知變一項 → 控制台回答第二題 → 通知收掉。改寫 `contract-tests/studio_coordinator_test.go` 裡主場打字回答的段落。
 - [x] 4.2 [after: 4.1] `docs/subsystems/studios.md`、`telegram.md`、`brain.md`、`docs/design/frontend.md`；`CHANGELOG.md` 的 `[Unreleased]` 寫明主場打字不再算回答，要到 Mini App 或控制台。驗證：`go test .`。
-- [ ] 4.3 [after: 4.2] `make test`、`make linter`、`make linter-new`、`make wire` 通過；`node scripts/test-mini.cjs` 與契約測試在擁有者的 Windows 通過。
-- [ ] 4.4 [after: 4.3] 擁有者在手機上實際試：一件任務問問題，從通知按鈕打開那一項並回答；兩件同時問，確認第二件不響、按鈕打開清單。
-- [ ] 4.5 [after: 01-telegram-home-topics, 4.4] 封存前：確認 `01-telegram-home-topics` 已封存，`openspec/specs/telegram-home-topics/spec.md` 在 `main` 上，而且本變更 MODIFIED 與 REMOVED 的需求名稱跟 `openspec/specs/studios/spec.md`、`mini-app-ui/spec.md` 現在的一致。驗證：`spectra validate 02-studio-decisions-in-mini-app` 通過。（原 1.1；兩個變更疊著開 PR，所以移到最後。）
+- [x] 4.3 [after: 4.2] `make test`、`make linter`、`make linter-new`、`make wire` 通過；`node scripts/test-mini.cjs` 與契約測試在擁有者的 Windows 通過。
+- [x] 4.4 [after: 4.3] 擁有者在手機上實際試：一件任務問問題，從通知按鈕打開那一項並回答；兩件同時問，確認第二件不響、按鈕打開清單。
+- [x] 4.5 [after: 01-telegram-home-topics, 4.4] 封存前：確認 `01-telegram-home-topics` 已封存，`openspec/specs/telegram-home-topics/spec.md` 在 `main` 上，而且本變更 MODIFIED 與 REMOVED 的需求名稱跟 `openspec/specs/studios/spec.md`、`mini-app-ui/spec.md` 現在的一致。驗證：`spectra validate 02-studio-decisions-in-mini-app` 通過。（原 1.1；兩個變更疊著開 PR，所以移到最後。）
