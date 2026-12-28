@@ -55,7 +55,7 @@ func Test_StopTask_LeavesATaskThatWaitsForItsReport(t *testing.T) {
 // Feature: 停止任務
 //
 //	Scenario: 停止與 worker 做完同時發生：先結束 worker session 的算數，任務不會又是已停止又有等回報的 worker
-//	  Given 任務 #1 的 worker 在回合裡，放手後就交 done
+//	  Given 任務 #1 的 worker 在回合裡，放手後就交 done；PM 收到 done 後一直在回合裡，還沒交回報
 //	  When 同時放手與停止
 //	  Then 停成時任務 stopped、worker session 是 stopped；沒停成時回 ErrAwaitingReport、任務 running、worker session 是 done
 //
@@ -63,8 +63,13 @@ func Test_StopTask_LeavesATaskThatWaitsForItsReport(t *testing.T) {
 func Test_StopTask_MeetsTheEndOfTheWorker(t *testing.T) {
 	h := newHarness(t)
 	release := make(chan struct{})
-	h.useScripts(once("開一件", func(session *fakeSession) { h.call(session, "studio_task_new", `{"task":"任務一"}`) }),
-		func(session *fakeSession, ctx context.Context, _ string) error { return session.hold(ctx, release) }, nil)
+	openTask := once("開一件", func(session *fakeSession) { h.call(session, "studio_task_new", `{"task":"任務一"}`) })
+	h.useScripts(func(session *fakeSession, ctx context.Context, prompt string) error {
+		if strings.Contains(prompt, "worker 已結束") {
+			return session.hold(ctx, nil)
+		}
+		return openTask(session, ctx, prompt)
+	}, func(session *fakeSession, ctx context.Context, _ string) error { return session.hold(ctx, release) }, nil)
 	created := h.newStudio("整理")
 	h.say(created.ID, "開一件")
 	h.waitWorker("任務一")
