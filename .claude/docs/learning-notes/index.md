@@ -43,6 +43,7 @@
 | 2026-12-14 | [architecture-defect: untrusted candidate title](./2026-12-14/architecture-defect.md) | 不受信任來源的短標題只在 domain 單一函式清理一次，寫入與顯示都只信任它；上限要有測試綁定 |
 | 2026-12-24 | [architecture-defect: status transitions as one table](./2026-12-24/architecture-defect.md) | 多寫入者的狀態欄位要把所有狀態 × 寫入動作列成單一轉換表，並用測試逐格對照；逐條 review 會漏組合 |
 | 2026-12-21 | [architecture-defect: resolve by user-given name](./2026-12-21/architecture-defect.md) | 工作室以使用者自取的 agent 名稱解析，正式環境失效；改存 provider_id 依種類判斷；測試 agent 名稱不可與種類名稱相同 |
+| 2026-12-28 | [architecture-defect: silence option without fallback](./2026-12-28/architecture-defect.md) | 通知提示詞給 AI「沉默」選項，但 PM 直接回答的路徑沒有後續報告；沉默路徑要有非 AI 的固定退回訊息 |
 
 ## 需求誤解 (Requirement Misunderstanding)
 

@@ -6,5 +6,5 @@
 
 ## 2. 擁有者
 
-- [ ] 2.1 [after: 1.3] `spectra validate handover-answer-reaches-owner` 通過（雲端沒有 spectra CLI）。
-- [ ] 2.2 [after: 1.3] 擁有者實際試：請協調者叫工作室查一件小事再回報，答案出現在 Telegram 的「工作室回報」；再請它開一件任務，「開了」這句不會送來。
+- [x] 2.1 [after: 1.3] `spectra validate handover-answer-reaches-owner` 通過（雲端沒有 spectra CLI）。
+- [x] 2.2 [after: 1.3] 擁有者實際試：請協調者叫工作室查一件小事再回報，答案出現在 Telegram 的「工作室回報」；再請它開一件任務，「開了」這句不會送來。
