@@ -12,15 +12,13 @@ import (
 	"testing"
 	"time"
 
-	"telebrain/cmd/rdbms/migrate"
+	"telebrain/cmd/rdbms/migrate/migratetest"
 	"telebrain/database/repository"
 	"telebrain/domain/mcpclient"
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/services/mcp"
 	"telebrain/services/mcpgateway"
 	"telebrain/services/supervisor"
-
-	"pkg/rdbms"
 
 	"gorm.io/gorm"
 )
@@ -36,14 +34,7 @@ type externalFixture struct {
 func newExternalGatewayFixture(t *testing.T) (*externalFixture, func(*supervisor.Dependencies)) {
 	t.Helper()
 	ctx := context.Background()
-	db, err := rdbms.Open(ctx, filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = rdbms.Close(db) })
-	if err := migrate.Run(ctx, db, io.Discard); err != nil {
-		t.Fatal(err)
-	}
+	db := migratetest.Open(ctx, t, filepath.Join(t.TempDir(), "gateway.db"))
 	clients := repository.NewMCPClientRepository(db)
 	token, err := mcpclient.NewToken()
 	if err != nil {

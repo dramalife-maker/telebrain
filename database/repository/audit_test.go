@@ -2,14 +2,11 @@ package repository
 
 import (
 	"context"
-	"io"
 	"path/filepath"
 	"testing"
 	"time"
 
-	"telebrain/cmd/rdbms/migrate"
-
-	"pkg/rdbms"
+	"telebrain/cmd/rdbms/migrate/migratetest"
 )
 
 // Feature: 稽核紀錄儲存
@@ -21,14 +18,7 @@ import (
 func Test_AuditRepository_AddThenRecent(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
-	db, err := rdbms.Open(ctx, filepath.Join(t.TempDir(), "audit.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = rdbms.Close(db) })
-	if err := migrate.Run(ctx, db, io.Discard); err != nil {
-		t.Fatal(err)
-	}
+	db := migratetest.Open(ctx, t, filepath.Join(t.TempDir(), "audit.db"))
 	repository := NewAuditRepository(db)
 	for _, line := range []string{"first", "second", "third"} {
 		if err := repository.Add(ctx, line, time.Now()); err != nil {

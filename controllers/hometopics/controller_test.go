@@ -10,7 +10,7 @@ import (
 	"time"
 
 	settingsquery "telebrain/application/settings/query"
-	"telebrain/cmd/rdbms/migrate"
+	"telebrain/cmd/rdbms/migrate/migratetest"
 	"telebrain/controllers/handler"
 	"telebrain/controllers/hometopics"
 	"telebrain/controllers/middleware"
@@ -19,8 +19,6 @@ import (
 	"telebrain/domain/hometopic"
 	"telebrain/domain/session"
 	settingsdomain "telebrain/domain/settings"
-
-	"pkg/rdbms"
 
 	"github.com/gofiber/fiber/v3"
 )
@@ -38,14 +36,7 @@ func newFixture(t *testing.T) fixture {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
-	db, err := rdbms.Open(ctx, filepath.Join(t.TempDir(), "topics.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = rdbms.Close(db) })
-	if err := migrate.Run(ctx, db, io.Discard); err != nil {
-		t.Fatal(err)
-	}
+	db := migratetest.Open(ctx, t, filepath.Join(t.TempDir(), "topics.db"))
 	settings, sessions := repository.NewSettingsRepository(db), repository.NewSessionRepository(db)
 	topics := repository.NewHomeTopicRepository(db)
 	record := chat.NewTopicRecord(func() time.Time { return time.Date(2026, 12, 3, 1, 30, 0, 0, time.UTC) })

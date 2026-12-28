@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"path/filepath"
 	"slices"
@@ -13,13 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"telebrain/cmd/rdbms/migrate"
+	"telebrain/cmd/rdbms/migrate/migratetest"
 	"telebrain/database/repository"
 	"telebrain/domain/event"
 	"telebrain/domain/todo"
 	"telebrain/domain/todosync"
-
-	"pkg/rdbms"
 )
 
 var fetchTime = time.Date(2026, 12, 2, 10, 0, 0, 0, time.FixedZone("taipei", 8*3600))
@@ -111,14 +108,7 @@ func newOptionsFixture(t *testing.T, sources ...*todosync.OptionsSource) *option
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	t.Cleanup(cancel)
-	db, err := rdbms.Open(ctx, filepath.Join(t.TempDir(), "options.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = rdbms.Close(db) })
-	if err := migrate.Run(ctx, db, io.Discard); err != nil {
-		t.Fatal(err)
-	}
+	db := migratetest.Open(ctx, t, filepath.Join(t.TempDir(), "options.db"))
 	store := repository.NewSyncRepository(db)
 	remote := &scriptedRemote{results: map[string]todosync.ToolResult{}, errs: map[string]error{}}
 	id, err := store.Add(ctx, connectorWith("Notion", sources...))

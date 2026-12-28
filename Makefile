@@ -57,10 +57,15 @@ test: ## Run unit tests of the root and pkg modules
 	go test ./...
 	cd pkg && go test ./...
 
-# race 偵測需要 cgo（gcc）；SQLite 在 race 下慢約二十倍，逾時同 CI 放寬。
-test-race: ## Run unit tests of the root and pkg modules with the race detector in random order
-	go test -race -shuffle=on -timeout 40m ./...
-	cd pkg && go test -race -shuffle=on -timeout 10m ./...
+# race 偵測需要 cgo（gcc）；SQLite 在 race 下慢約二十倍，逾時放寬。
+# RACE_SHARDS 是共幾組，RACE_SHARD 是第幾組（從 0 起算），預設一組全跑。測試歸在「名稱長度除以組數的餘數」那一組：
+# 任何名稱都剛好屬於一組，新增的測試與 package 不必登記。
+RACE_SHARDS ?= 1
+RACE_SHARD ?= 0
+RACE_RUN = '^(.{$(RACE_SHARDS)})*.{$(RACE_SHARD)}$$'
+test-race: ## Run unit tests of the root and pkg modules with the race detector in random order (one shard with RACE_SHARD and RACE_SHARDS)
+	go test -race -shuffle=on -timeout 20m -run $(RACE_RUN) ./...
+	cd pkg && go test -race -shuffle=on -timeout 20m -run $(RACE_RUN) ./...
 
 # 契約測試是獨立 module（不在 go.work 內），GOWORK=off 只能套在 contract-run；build 要用 go.work。
 contract-test: build ## Build the executable, then run the contract tests against it

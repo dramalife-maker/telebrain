@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"telebrain/cmd/rdbms/migrate"
+	"telebrain/cmd/rdbms/migrate/migratetest"
 	"telebrain/database/repository"
 	"telebrain/domain/agent"
 	"telebrain/domain/project"
@@ -28,7 +28,6 @@ import (
 
 	"gorm.io/gorm"
 
-	"pkg/rdbms"
 	"pkg/taipei"
 
 	domainfiles "telebrain/domain/agenthome"
@@ -366,14 +365,7 @@ func newHarness(t *testing.T, options ...func(*harnessOptions)) *harness {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	t.Cleanup(cancel)
-	db, err := rdbms.Open(ctx, filepath.Join(t.TempDir(), "studio.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = rdbms.Close(db) })
-	if err := migrate.Run(ctx, db, io.Discard); err != nil {
-		t.Fatal(err)
-	}
+	db := migratetest.Open(ctx, t, filepath.Join(t.TempDir(), "studio.db"))
 	harness := &harness{
 		t: t, ctx: ctx, repo: repository.NewStudioRepository(db), runs: mcp.NewRunRegistry(), backend: &fakeBackend{}, notifier: &fakeNotifier{},
 		clock: &clock{now: time.Date(2026, 12, 18, 10, 0, 0, 0, taipei.Location)}, dataDir: filepath.Join(t.TempDir(), "data"), db: db, projects: &fakeProjects{},

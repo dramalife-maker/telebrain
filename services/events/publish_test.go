@@ -2,13 +2,12 @@ package events_test
 
 import (
 	"context"
-	"io"
 	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
-	"telebrain/cmd/rdbms/migrate"
+	"telebrain/cmd/rdbms/migrate/migratetest"
 	"telebrain/database/repository"
 	"telebrain/domain/event"
 	"telebrain/domain/inbox"
@@ -28,14 +27,7 @@ func publishingDatabase(t *testing.T) (context.Context, *gorm.DB, *recordingPubl
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
-	db, err := rdbms.Open(ctx, filepath.Join(t.TempDir(), "publish.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = rdbms.Close(db) })
-	if err := migrate.Run(ctx, db, io.Discard); err != nil {
-		t.Fatal(err)
-	}
+	db := migratetest.Open(ctx, t, filepath.Join(t.TempDir(), "publish.db"))
 	recorded := &recordingPublisher{}
 	if err := rdbms.Observe(db, events.PublishTableChanges(recorded)); err != nil {
 		t.Fatal(err)

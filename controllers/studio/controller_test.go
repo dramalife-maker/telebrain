@@ -17,7 +17,7 @@ import (
 
 	"telebrain/application/studio/command"
 	"telebrain/application/studio/query"
-	"telebrain/cmd/rdbms/migrate"
+	"telebrain/cmd/rdbms/migrate/migratetest"
 	"telebrain/controllers/handler"
 	"telebrain/controllers/middleware"
 	studioctrl "telebrain/controllers/studio"
@@ -25,7 +25,6 @@ import (
 	domainagent "telebrain/domain/agent"
 	"telebrain/domain/studio"
 
-	"pkg/rdbms"
 	"pkg/taipei"
 
 	"github.com/gofiber/fiber/v3"
@@ -153,14 +152,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
-	db, err := rdbms.Open(ctx, filepath.Join(t.TempDir(), "studio.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = rdbms.Close(db) })
-	if err := migrate.Run(ctx, db, io.Discard); err != nil {
-		t.Fatal(err)
-	}
+	db := migratetest.Open(ctx, t, filepath.Join(t.TempDir(), "studio.db"))
 	repo := repository.NewStudioRepository(db)
 	operator := &operatorFake{stopOK: true}
 	controller := studioctrl.NewController(query.NewListStudios(repo), query.NewGetStudio(repo), query.NewListMessages(repo), query.NewListTasks(repo),

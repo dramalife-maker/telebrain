@@ -15,7 +15,7 @@ import (
 
 	"telebrain/application/mcpclient/command"
 	"telebrain/application/mcpclient/query"
-	"telebrain/cmd/rdbms/migrate"
+	"telebrain/cmd/rdbms/migrate/migratetest"
 	mcpclientctrl "telebrain/controllers/mcpclient"
 	"telebrain/controllers/mcpclient/dto"
 	"telebrain/controllers/middleware"
@@ -23,8 +23,6 @@ import (
 	"telebrain/routers"
 	"telebrain/services/mcp"
 	"telebrain/services/mcpgateway"
-
-	"pkg/rdbms"
 
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/gorm"
@@ -42,14 +40,7 @@ type fixture struct {
 func newFixture(t *testing.T) fixture {
 	t.Helper()
 	ctx := context.Background()
-	db, err := rdbms.Open(ctx, filepath.Join(t.TempDir(), "console.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = rdbms.Close(db) })
-	if err := migrate.Run(ctx, db, io.Discard); err != nil {
-		t.Fatal(err)
-	}
+	db := migratetest.Open(ctx, t, filepath.Join(t.TempDir(), "console.db"))
 	clients := repository.NewMCPClientRepository(db)
 	controller := mcpclientctrl.NewController(query.NewListClients(clients), command.NewManageClients(clients, mcp.ExternalTools(), time.Now))
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})

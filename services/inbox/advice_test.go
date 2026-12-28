@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -18,7 +17,7 @@ import (
 	todocommand "telebrain/application/todo/command"
 	todofake "telebrain/application/todo/unit_test/fake"
 	"telebrain/application/userclient/unit_test/fake"
-	"telebrain/cmd/rdbms/migrate"
+	"telebrain/cmd/rdbms/migrate/migratetest"
 	"telebrain/database/models"
 	"telebrain/database/repository"
 	"telebrain/domain/agent"
@@ -28,8 +27,6 @@ import (
 	"telebrain/services/agent/acp"
 	"telebrain/services/inbox"
 	"telebrain/services/telegram"
-
-	"pkg/rdbms"
 )
 
 const (
@@ -204,14 +201,7 @@ func newAdviceFixture(t *testing.T) *adviceFixture {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	t.Cleanup(cancel)
-	db, err := rdbms.Open(ctx, filepath.Join(t.TempDir(), "advice.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = rdbms.Close(db) })
-	if err := migrate.Run(ctx, db, io.Discard); err != nil {
-		t.Fatal(err)
-	}
+	db := migratetest.Open(ctx, t, filepath.Join(t.TempDir(), "advice.db"))
 	config := settingsdomain.NewFirstRunConfig()
 	config.Chat.GroupID = homeChatID
 	config.Inbox.UserClientConfigured = true

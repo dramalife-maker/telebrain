@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -15,13 +14,11 @@ import (
 	"time"
 
 	"telebrain/application/userclient/unit_test/fake"
-	"telebrain/cmd/rdbms/migrate"
+	"telebrain/cmd/rdbms/migrate/migratetest"
 	"telebrain/database/repository"
 	domain "telebrain/domain/inbox"
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/services/inbox"
-
-	"pkg/rdbms"
 )
 
 var taipei = time.FixedZone("+08", 8*3600)
@@ -116,14 +113,7 @@ func newDigest(t *testing.T) *digestFixture {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	t.Cleanup(cancel)
-	db, err := rdbms.Open(ctx, filepath.Join(t.TempDir(), "digest.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = rdbms.Close(db) })
-	if err := migrate.Run(ctx, db, io.Discard); err != nil {
-		t.Fatal(err)
-	}
+	db := migratetest.Open(ctx, t, filepath.Join(t.TempDir(), "digest.db"))
 	config := settingsdomain.NewFirstRunConfig()
 	config.Inbox.UserClientConfigured = true
 	config.Inbox.DigestTimes = []string{"12:30", "20:00"}

@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"telebrain/cmd/rdbms/migrate"
+	"telebrain/cmd/rdbms/migrate/migratetest"
 	"telebrain/database/repository"
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/environment"
@@ -85,14 +85,12 @@ func storedSettingsDatabase(t *testing.T) string {
 	t.Helper()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "startup.db")
+	migratetest.Write(t, path)
 	db, err := rdbms.Open(ctx, path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = rdbms.Close(db) }()
-	if err := migrate.Run(ctx, db, io.Discard); err != nil {
-		t.Fatal(err)
-	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

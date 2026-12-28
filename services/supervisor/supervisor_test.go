@@ -19,7 +19,7 @@ import (
 
 	"telebrain/application/settings/command"
 	"telebrain/application/settings/query"
-	"telebrain/cmd/rdbms/migrate"
+	"telebrain/cmd/rdbms/migrate/migratetest"
 	settingsctrl "telebrain/controllers/settings"
 	setupctrl "telebrain/controllers/setup"
 	statusctrl "telebrain/controllers/status"
@@ -30,8 +30,6 @@ import (
 	"telebrain/routers"
 	"telebrain/services/conversation"
 	"telebrain/services/supervisor"
-
-	"pkg/rdbms"
 )
 
 const waitTimeout = 30 * time.Second
@@ -235,14 +233,7 @@ func startSupervisorBuilt(t *testing.T, telegramURL string, stored *settingsdoma
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*waitTimeout)
 	t.Cleanup(cancel)
-	db, err := rdbms.Open(ctx, filepath.Join(t.TempDir(), "supervisor.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = rdbms.Close(db) })
-	if err := migrate.Run(ctx, db, io.Discard); err != nil {
-		t.Fatal(err)
-	}
+	db := migratetest.Open(ctx, t, filepath.Join(t.TempDir(), "supervisor.db"))
 
 	settingsRepository := repository.NewSettingsRepository(db)
 	if stored != nil {

@@ -2,30 +2,20 @@ package repository
 
 import (
 	"context"
-	"io"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
-	"telebrain/cmd/rdbms/migrate"
+	"telebrain/cmd/rdbms/migrate/migratetest"
 	"telebrain/domain/schedule"
-
-	"pkg/rdbms"
 )
 
 func newScheduleFixture(t *testing.T) (context.Context, *ScheduleRepository) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
-	db, err := rdbms.Open(ctx, filepath.Join(t.TempDir(), "schedule.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = rdbms.Close(db) })
-	if err := migrate.Run(ctx, db, io.Discard); err != nil {
-		t.Fatal(err)
-	}
+	db := migratetest.Open(ctx, t, filepath.Join(t.TempDir(), "schedule.db"))
 	if err := db.WithContext(ctx).Exec(`INSERT INTO projects (id, name, path) VALUES (1, 'alpha', '/a')`).Error; err != nil {
 		t.Fatal(err)
 	}

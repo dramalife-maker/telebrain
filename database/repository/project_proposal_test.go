@@ -3,16 +3,13 @@ package repository
 import (
 	"context"
 	"errors"
-	"io"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"telebrain/application/project/command"
-	"telebrain/cmd/rdbms/migrate"
+	"telebrain/cmd/rdbms/migrate/migratetest"
 	"telebrain/domain/project"
-
-	"pkg/rdbms"
 )
 
 // Feature: 專案提議
@@ -24,14 +21,7 @@ import (
 func Test_ProposeProject(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
-	db, err := rdbms.Open(ctx, filepath.Join(t.TempDir(), "proposal.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = rdbms.Close(db) })
-	if err := migrate.Run(ctx, db, io.Discard); err != nil {
-		t.Fatal(err)
-	}
+	db := migratetest.Open(ctx, t, filepath.Join(t.TempDir(), "proposal.db"))
 	projects, proposals := NewProjectRepository(db), NewProjectProposalRepository(db)
 	at := time.Date(2026, 11, 22, 14, 0, 0, 0, time.FixedZone("+08", 8*3600))
 	for _, draft := range []project.Draft{{Name: "alpha", Path: t.TempDir(), Enabled: true}, {Name: "off", Path: t.TempDir(), Enabled: false}} {
