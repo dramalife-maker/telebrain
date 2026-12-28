@@ -369,6 +369,8 @@ func Test_Manager_AnswerDecision(t *testing.T) {
 	option := func(number int) studiodomain.DecisionAnswer { return studiodomain.DecisionAnswer{Option: &number} }
 
 	first := waiting(0)
+	// a question answered before its notice went out leaves no notice to close
+	h.waitNotice(false, "工作室有 1 項決定在等你")
 	answered, err := h.manager.AnswerDecision(h.ctx, first.ID, option(1))
 	if err != nil || answered.Status != studiodomain.TaskRunning {
 		t.Fatalf("answered %+v, %v", answered, err)
