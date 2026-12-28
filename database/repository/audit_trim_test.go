@@ -2,15 +2,12 @@ package repository
 
 import (
 	"context"
-	"io"
 	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
 
-	"telebrain/cmd/rdbms/migrate"
-
-	"pkg/rdbms"
+	"telebrain/cmd/rdbms/migrate/migratetest"
 )
 
 // Feature: 稽核紀錄修剪
@@ -22,14 +19,7 @@ import (
 func Test_AuditRepository_Trim(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
-	db, err := rdbms.Open(ctx, filepath.Join(t.TempDir(), "audit.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = rdbms.Close(db) })
-	if err := migrate.Run(ctx, db, io.Discard); err != nil {
-		t.Fatal(err)
-	}
+	db := migratetest.Open(ctx, t, filepath.Join(t.TempDir(), "audit.db"))
 	repository := NewAuditRepository(db)
 	for line := 1; line <= 25; line++ {
 		if err := repository.Add(ctx, "line "+strconv.Itoa(line), time.Now()); err != nil {

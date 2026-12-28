@@ -3,7 +3,6 @@ package hometopics_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,14 +16,12 @@ import (
 	"testing"
 	"time"
 
-	"telebrain/cmd/rdbms/migrate"
+	"telebrain/cmd/rdbms/migrate/migratetest"
 	"telebrain/database/repository"
 	"telebrain/domain/chat"
 	"telebrain/domain/hometopic"
 	"telebrain/services/hometopics"
 	"telebrain/services/telegram"
-
-	"pkg/rdbms"
 )
 
 const homeChat = int64(1001)
@@ -173,39 +170,9 @@ type fixture struct {
 	thread *int64
 }
 
-// migrated is an empty database file with every migration, made once for all tests.
-var migrated = sync.OnceValues(func() ([]byte, error) {
-	directory, err := os.MkdirTemp("", "hometopics")
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(directory)
-	path := filepath.Join(directory, "topics.db")
-	db, err := rdbms.Open(context.Background(), path)
-	if err != nil {
-		return nil, err
-	}
-	if err := errors.Join(migrate.Run(context.Background(), db, io.Discard), rdbms.Close(db)); err != nil {
-		return nil, err
-	}
-	return os.ReadFile(path)
-})
-
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	content, err := migrated()
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "topics.db")
-	if err := os.WriteFile(path, content, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	db, err := rdbms.Open(t.Context(), path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = rdbms.Close(db) })
+	db := migratetest.Open(t.Context(), t, filepath.Join(t.TempDir(), "topics.db"))
 	return &fixture{api: newBotAPI(t), store: repository.NewHomeTopicRepository(db), clock: &clock{at: atHour(10, 0)}}
 }
 

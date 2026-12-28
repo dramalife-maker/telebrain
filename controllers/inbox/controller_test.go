@@ -19,7 +19,7 @@ import (
 	"telebrain/application/inbox/query"
 	todofake "telebrain/application/todo/unit_test/fake"
 	"telebrain/application/userclient/unit_test/fake"
-	"telebrain/cmd/rdbms/migrate"
+	"telebrain/cmd/rdbms/migrate/migratetest"
 	"telebrain/controllers/handler"
 	controller "telebrain/controllers/inbox"
 	"telebrain/controllers/middleware"
@@ -34,7 +34,6 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 	"gorm.io/gorm"
-	"pkg/rdbms"
 )
 
 var taipei = time.FixedZone("+08", 8*3600)
@@ -97,14 +96,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	t.Cleanup(cancel)
-	db, err := rdbms.Open(ctx, filepath.Join(t.TempDir(), "inbox.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = rdbms.Close(db) })
-	if err := migrate.Run(ctx, db, io.Discard); err != nil {
-		t.Fatal(err)
-	}
+	db := migratetest.Open(ctx, t, filepath.Join(t.TempDir(), "inbox.db"))
 	// the todo sink answers todo 12, which has to exist to be linked
 	for range 12 {
 		if _, err := repository.NewTodoRepository(db).Create(ctx, todo.Draft{Title: "待辦", At: time.Now()}); err != nil {

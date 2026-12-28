@@ -15,13 +15,11 @@ import (
 	todocommand "telebrain/application/todo/command"
 	todoquery "telebrain/application/todo/query"
 	"telebrain/application/todo/unit_test/fake"
-	"telebrain/cmd/rdbms/migrate"
+	"telebrain/cmd/rdbms/migrate/migratetest"
 	"telebrain/database/repository"
 	"telebrain/domain/mcpclient"
 	"telebrain/domain/memory"
 	"telebrain/domain/todo"
-
-	"pkg/rdbms"
 
 	"gorm.io/gorm"
 )
@@ -207,14 +205,7 @@ func newExternalDatabaseFixture(t *testing.T) (http.Handler, *repository.TodoRep
 func newExternalStack(t *testing.T) (http.Handler, *repository.TodoRepository, mcpclient.Client, *gorm.DB) {
 	t.Helper()
 	ctx := context.Background()
-	db, err := rdbms.Open(ctx, filepath.Join(t.TempDir(), "external.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = rdbms.Close(db) })
-	if err := migrate.Run(ctx, db, io.Discard); err != nil {
-		t.Fatal(err)
-	}
+	db := migratetest.Open(ctx, t, filepath.Join(t.TempDir(), "external.db"))
 	clock := func() time.Time { return fixedNow }
 	todos, clients := repository.NewTodoRepository(db), repository.NewMCPClientRepository(db)
 	id, err := clients.Add(ctx, mcpclient.NewClient{Name: "claude", TokenSHA256: strings.Repeat("a", 64), CreatedAt: fixedNow})

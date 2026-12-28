@@ -3,7 +3,6 @@ package settings_test
 import (
 	"context"
 	"fmt"
-	"io"
 	"net/http"
 	"path/filepath"
 	"reflect"
@@ -13,7 +12,7 @@ import (
 
 	"telebrain/application/settings/command"
 	"telebrain/application/settings/query"
-	"telebrain/cmd/rdbms/migrate"
+	"telebrain/cmd/rdbms/migrate/migratetest"
 	"telebrain/controllers/middleware"
 	settingsctrl "telebrain/controllers/settings"
 	"telebrain/controllers/settings/dto"
@@ -23,8 +22,6 @@ import (
 	"telebrain/routers"
 
 	"github.com/gofiber/fiber/v3"
-
-	"pkg/rdbms"
 )
 
 // newStoredApp is the console on a temporary database that holds providers A (id 6) and B (id 7), each with a
@@ -33,14 +30,7 @@ func newStoredApp(t *testing.T) (*fiber.App, func() settingsdomain.Config) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
-	db, err := rdbms.Open(ctx, filepath.Join(t.TempDir(), "settings.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = rdbms.Close(db) })
-	if err := migrate.Run(ctx, db, io.Discard); err != nil {
-		t.Fatal(err)
-	}
+	db := migratetest.Open(ctx, t, filepath.Join(t.TempDir(), "settings.db"))
 	stored := repository.NewSettingsRepository(db)
 	controller := settingsctrl.NewController(query.NewGetConfig(stored), command.NewSaveConfig(stored, fakeRuntime{}), command.NewApplyConfig(fakeApplier{}), nil)
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})

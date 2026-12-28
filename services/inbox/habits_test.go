@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,14 +12,12 @@ import (
 
 	todofake "telebrain/application/todo/unit_test/fake"
 	"telebrain/application/userclient/unit_test/fake"
-	"telebrain/cmd/rdbms/migrate"
+	"telebrain/cmd/rdbms/migrate/migratetest"
 	"telebrain/database/repository"
 	domain "telebrain/domain/inbox"
 	"telebrain/domain/memory"
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/services/inbox"
-
-	"pkg/rdbms"
 
 	"gorm.io/gorm"
 )
@@ -55,14 +52,7 @@ type habitFixture struct {
 
 func newHabitFixture(t *testing.T) *habitFixture {
 	t.Helper()
-	db, err := rdbms.Open(t.Context(), filepath.Join(t.TempDir(), "habits.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = rdbms.Close(db) })
-	if err := migrate.Run(t.Context(), db, io.Discard); err != nil {
-		t.Fatal(err)
-	}
+	db := migratetest.Open(t.Context(), t, filepath.Join(t.TempDir(), "habits.db"))
 	config := settingsdomain.NewFirstRunConfig()
 	config.Chat.GroupID, config.Chat.AdminID = habitHome, habitOwner
 	config.Features.HabitLearning = true

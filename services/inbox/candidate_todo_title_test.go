@@ -1,18 +1,15 @@
 package inbox_test
 
 import (
-	"io"
 	"path/filepath"
 	"testing"
 	"time"
 
 	inboxcommand "telebrain/application/inbox/command"
-	"telebrain/cmd/rdbms/migrate"
+	"telebrain/cmd/rdbms/migrate/migratetest"
 	"telebrain/database/repository"
 	domain "telebrain/domain/inbox"
 	"telebrain/services/inbox"
-
-	"pkg/rdbms"
 )
 
 // Feature: 候選加入待辦的標題
@@ -38,14 +35,7 @@ func Test_AddCandidate_TitlesTheTodo_Table(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			db, err := rdbms.Open(t.Context(), filepath.Join(t.TempDir(), "title.db"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = rdbms.Close(db) })
-			if err := migrate.Run(t.Context(), db, io.Discard); err != nil {
-				t.Fatal(err)
-			}
+			db := migratetest.Open(t.Context(), t, filepath.Join(t.TempDir(), "title.db"))
 			candidates := repository.NewInboxCandidateRepository(db)
 			store := inbox.NewStore(inbox.Root(t.TempDir()))
 			record := domain.Record{Direction: domain.In, ChatID: -100123, MessageID: 5, ChatTitle: test.chatTitle, Text: str("明天會議改 3 點可以嗎"), Date: "2026-11-22T13:00:00+08:00"}

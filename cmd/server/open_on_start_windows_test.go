@@ -1,19 +1,16 @@
 package servercmd
 
 import (
-	"context"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"telebrain/cmd/rdbms/migrate"
+	"telebrain/cmd/rdbms/migrate/migratetest"
 	"telebrain/environment"
 	"telebrain/services/desktop"
 	"telebrain/services/supervisor"
-
-	"pkg/rdbms"
 )
 
 // windowState is the page a window shows, whether it is visible and how often it was maximized.
@@ -83,22 +80,10 @@ func waitShown(t *testing.T, window *shownWindow) windowState {
 // emptyDatabase is a migrated database without settings, so the server starts in setup mode.
 func emptyDatabase(t *testing.T) string {
 	t.Helper()
-	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "empty.db")
-	db, err := rdbms.Open(ctx, path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = rdbms.Close(db) }()
-	if err := migrate.Run(ctx, db, discard{}); err != nil {
-		t.Fatal(err)
-	}
+	migratetest.Write(t, path)
 	return path
 }
-
-type discard struct{}
-
-func (discard) Write(data []byte) (int, error) { return len(data), nil }
 
 // Feature: 啟動後打開視窗
 //

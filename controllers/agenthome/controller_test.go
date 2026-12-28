@@ -16,7 +16,7 @@ import (
 
 	"telebrain/application/agenthome/command"
 	"telebrain/application/agenthome/query"
-	"telebrain/cmd/rdbms/migrate"
+	"telebrain/cmd/rdbms/migrate/migratetest"
 	"telebrain/controllers/agenthome"
 	"telebrain/controllers/handler"
 	"telebrain/controllers/middleware"
@@ -24,8 +24,6 @@ import (
 	domain "telebrain/domain/agenthome"
 	settingsdomain "telebrain/domain/settings"
 	homeservice "telebrain/services/agenthome"
-
-	"pkg/rdbms"
 
 	"github.com/gofiber/fiber/v3"
 )
@@ -53,14 +51,7 @@ func newFixtureWithProvider(t *testing.T, custom string, providerID int64) fixtu
 	t.Cleanup(cancel)
 	data := t.TempDir()
 	database := filepath.Join(data, "agents.db")
-	db, err := rdbms.Open(ctx, database)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = rdbms.Close(db) })
-	if err := migrate.Run(ctx, db, io.Discard); err != nil {
-		t.Fatal(err)
-	}
+	db := migratetest.Open(ctx, t, database)
 	settings := repository.NewSettingsRepository(db)
 	config := settingsdomain.NewFirstRunConfig()
 	config.Chat.Token, config.Chat.GroupID, config.Chat.AdminID = "123456:TOKEN", 7, 7

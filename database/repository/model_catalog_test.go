@@ -2,16 +2,13 @@ package repository
 
 import (
 	"context"
-	"io"
 	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
-	"telebrain/cmd/rdbms/migrate"
+	"telebrain/cmd/rdbms/migrate/migratetest"
 	"telebrain/domain/modelcatalog"
-
-	"pkg/rdbms"
 )
 
 // Feature: 模型清單
@@ -25,14 +22,7 @@ import (
 func Test_ModelCatalogRepository_ReplaceCLIModels(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
-	db, err := rdbms.Open(ctx, filepath.Join(t.TempDir(), "models.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = rdbms.Close(db) })
-	if err := migrate.Run(ctx, db, io.Discard); err != nil {
-		t.Fatal(err)
-	}
+	db := migratetest.Open(ctx, t, filepath.Join(t.TempDir(), "models.db"))
 	for _, statement := range []string{
 		"INSERT INTO agent_models (profile, model_id, label, source, enabled, fetched_at) VALUES ('cursor', 'model-a', 'Old A', 'cli', 0, '2000-01-01 00:00:00')",
 		"INSERT INTO agent_models (profile, model_id, label, source, enabled) VALUES ('cursor', 'model-b', 'B', 'cli', 1)",
@@ -92,14 +82,7 @@ func Test_ModelCatalogRepository_ReplaceCLIModels(t *testing.T) {
 func Test_ModelCatalogRepository_ListAndSetEnabled(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
-	db, err := rdbms.Open(ctx, filepath.Join(t.TempDir(), "models.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = rdbms.Close(db) })
-	if err := migrate.Run(ctx, db, io.Discard); err != nil {
-		t.Fatal(err)
-	}
+	db := migratetest.Open(ctx, t, filepath.Join(t.TempDir(), "models.db"))
 	if err := db.WithContext(ctx).Exec("INSERT INTO agent_models (profile, model_id, label, source, enabled) VALUES ('agy', 'model-a', 'A', 'cli', 1)").Error; err != nil {
 		t.Fatal(err)
 	}

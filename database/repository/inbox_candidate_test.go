@@ -2,15 +2,12 @@ package repository
 
 import (
 	"context"
-	"io"
 	"path/filepath"
 	"testing"
 	"time"
 
-	"telebrain/cmd/rdbms/migrate"
+	"telebrain/cmd/rdbms/migrate/migratetest"
 	"telebrain/domain/inbox"
-
-	"pkg/rdbms"
 )
 
 // Feature: 收件匣已處理集合
@@ -22,14 +19,7 @@ import (
 func Test_InboxCandidateRepository_ListProcessed(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
-	db, err := rdbms.Open(ctx, filepath.Join(t.TempDir(), "inbox.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = rdbms.Close(db) })
-	if err := migrate.Run(ctx, db, io.Discard); err != nil {
-		t.Fatal(err)
-	}
+	db := migratetest.Open(ctx, t, filepath.Join(t.TempDir(), "inbox.db"))
 	insert := `INSERT INTO inbox_candidates (chat_id, thread_key, message_id, label, status) VALUES (?, ?, ?, 'x', ?)`
 	for _, row := range []struct {
 		chat      int64
@@ -65,14 +55,7 @@ func Test_InboxCandidateRepository_ListProcessed(t *testing.T) {
 func Test_InboxCandidateRepository_ListProcessed_Empty(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
-	db, err := rdbms.Open(ctx, filepath.Join(t.TempDir(), "inbox.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = rdbms.Close(db) })
-	if err := migrate.Run(ctx, db, io.Discard); err != nil {
-		t.Fatal(err)
-	}
+	db := migratetest.Open(ctx, t, filepath.Join(t.TempDir(), "inbox.db"))
 
 	got, err := NewInboxCandidateRepository(db).ListProcessed(ctx)
 
