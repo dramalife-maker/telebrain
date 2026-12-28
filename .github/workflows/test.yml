@@ -1,5 +1,5 @@
 # 每次推上 main、每個 PR 都在 Linux 與 Windows 上跑單元測試和 linter（同 make test 與 make linter）。
-# 單元測試以隨機順序跑；另有 race job 只在推上 main 後於 Linux 開 race 偵測（同 make test-race），PR 不跑；發版前要確認 main 最近一次 race 成功。SQLite 在 race 下慢約二十倍，所以逾時放寬。errcheck 與 nilerr 只檢查這次新增的程式（同 make linter-new）。
+# 單元測試以隨機順序跑；另有 race job 只在推上 main 後於 Linux 開 race 偵測，PR 不跑；發版前要確認 main 最近一次的每一組 race 都成功。race 分成幾組同時跑（每組同 make test-race RACE_SHARD=<第幾組> RACE_SHARDS=<共幾組>），分法見 Makefile。errcheck 與 nilerr 只檢查這次新增的程式（同 make linter-new）。
 # ui job 以 Playwright 的 Chromium 跑控制台與 Mini App 的瀏覽器測試（同 npm run test-views、test-mini），截圖一律上傳成 artifact；
 # 推上 main 每次都跑，PR 只在改到 views/、UI 測試腳本、package.json／package-lock.json 或本檔時跑。
 # contract job 在 Linux 上建置執行檔後跑契約測試（同 make contract-test），每次推上 main、每個 PR 都跑。
@@ -43,7 +43,13 @@ jobs:
 
   race:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # 組數就是 shard 的項數，值只用在 job 名稱；要多分幾組就多加一項。
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
@@ -53,11 +59,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: "**/go.sum"
-      - name: go test -race (root)
-        run: go test -race -shuffle=on -timeout 40m ./...
-      - name: go test -race (pkg)
-        working-directory: pkg
-        run: go test -race -shuffle=on -timeout 10m ./...
+      - name: go test -race
+        run: make test-race RACE_SHARD=${{ strategy.job-index }} RACE_SHARDS=${{ strategy.job-total }}
 
   contract:
     runs-on: ubuntu-latest
