@@ -98,7 +98,7 @@ func (brain *Brain) forgetUnsent(eventID int64) {
 
 // noticeMessage is what the owner gets of a notice: the reply the coordinator queued with send_message for the
 // conversation, else its streamed text, else the fixed line; false when nothing is to be sent. Files are not sent. A
-// handover notice that is quiet sends nothing, or only what the coordinator wrote when the PM said something; the
+// handover notice that is quiet sends nothing, or only what the coordinator wrote when the PM also said something; the
 // answer NothingToTell counts as writing nothing.
 func noticeMessage(notice studio.Notice, streamed string, reply relay.Reply, queued bool) (string, chat.Format, bool) {
 	quiet := studio.QuietOf(notice)

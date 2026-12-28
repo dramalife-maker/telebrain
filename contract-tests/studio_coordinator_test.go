@@ -18,6 +18,9 @@ const (
 	// the replies of the coordinator to the notices; the first is never to reach the owner
 	handoverNoticeReply = "NOTICE-HANDOVER 開了任務"
 	reportNoticeReply   = "REPORT-TOLD 整理好了"
+	// what the PM answers itself, and how the coordinator passes it on
+	lookupAnswer      = "逾時設定是 60 分鐘"
+	lookupNoticeReply = "LOOKUP-TOLD 逾時設定是 60 分鐘"
 )
 
 // coordinatorScript runs the whole way of a handover with one fake agent. The first owner message of the main
@@ -167,6 +170,47 @@ func Test_Studios_HandoverAndReportThroughTheMainConversation(t *testing.T) {
 	}
 	if promptWith(inst, "[系統通知｜工作室轉交]") == "" {
 		t.Fatalf("the coordinator was never told of a handover: %s", fmt.Sprint(inst.Agent.ListPrompts()))
+	}
+}
+
+// lookupScript has the coordinator hand a question over and the PM answer it itself with studio_say, without a task. The
+// coordinator does what the notice allows: it answers NOTHING_TO_TELL when the notice offers that, else it passes on the
+// answer.
+func lookupScript() harness.Script {
+	return harness.Script{Rules: []harness.Rule{
+		{Match: "只回 NOTHING_TO_TELL", Actions: []harness.Action{{Reply: "NOTHING_TO_TELL"}}},
+		{Match: "[系統通知｜工作室轉交]", Actions: []harness.Action{{Reply: lookupNoticeReply}}},
+		{Match: "[協調者轉交 #2]", Actions: []harness.Action{
+			{Call: &harness.Call{Tool: "studio_say", Args: map[string]any{"body": lookupAnswer}}},
+			{Reply: "回答了"},
+		}},
+		{Match: "msg=H-1]", Actions: []harness.Action{
+			{Call: &harness.Call{Tool: "studio_send", Args: map[string]any{"studio_id": "W-1", "owner_message_ids": []string{"H-1"}, "text": "請查了回報"}}},
+			{Reply: "已轉給工作室"},
+		}},
+	}}
+}
+
+// Feature: studios — the owner asks the coordinator to have a studio look something up; the PM answers without opening a
+// task and the answer reaches the owner in the main conversation, once
+func Test_Studios_AnswerOfThePMReachesTheOwner(t *testing.T) {
+	verifies(t, "studios", "Studio notices reach the owner")
+	verifies(t, "studios", "PM's handling of a handover goes back to the coordinator")
+	ctx, inst := startWith(t, harness.Options{AgentNames: []string{studioTestAgent}})
+	inst.Agent.SetScript(t, lookupScript())
+	id := createStudio(ctx, t, inst, "整理")
+
+	inst.Bot.SendText(inst.ChatID, inst.UserID, handoverMark+" 請工作室查逾時設定是多少，查完跟我說")
+
+	harness.Eventually(t, 3*eventTimeout, "the coordinator is told what the PM said", func() bool {
+		return promptWith(inst, "[系統通知｜工作室轉交]", "PM 說："+lookupAnswer) != ""
+	})
+	inst.Bot.WaitDelivered(t, inst.ChatID, lookupNoticeReply, 3*eventTimeout)
+	if count := deliveredTo(inst, lookupNoticeReply); count != 1 {
+		t.Fatalf("the answer reached the main conversation %d times, want once", count)
+	}
+	if tasks := studioTasks(ctx, t, inst, id); len(tasks) != 0 {
+		t.Fatalf("the PM opened tasks: %v", tasks)
 	}
 }
 

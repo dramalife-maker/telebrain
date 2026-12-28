@@ -232,10 +232,11 @@ func Test_NoticeFallback(t *testing.T) {
 // Feature: 工作室通知送到主場
 //
 //	Scenario: 轉交通知依 PM 做了什麼決定要不要告訴擁有者，提示詞照實說明；回報等其他通知一律要告訴
-//	  Given 只開任務、只轉話、有說話、出錯、什麼都沒做的轉交通知與一則回報通知
+//	  Given 只開任務、只轉話、開任務或轉話又說話、只說話、後來才回答、出錯、什麼都沒做的轉交通知與一則回報通知
 //	  When 判斷安靜程度並組提示詞
-//	  Then 只開任務或只轉話是 QuietAlways、提示詞說不會送給擁有者；有說話是 QuietUnlessAsked、提示詞要求沒事時只回 NOTHING_TO_TELL；出錯、什麼都沒做與回報是 QuietNever
+//	  Then 只開任務或只轉話是 QuietAlways、提示詞說不會送給擁有者；開任務或轉話又說話是 QuietUnlessAsked、提示詞要求沒事時只回 NOTHING_TO_TELL、PM 回答了擁有者問的事也要說；只說話是 QuietNever、提示詞要求轉述查到的結果；後來才回答也是；出錯、什麼都沒做與回報是 QuietNever
 //
+// spectra-scenario: studios / PM answers without opening a task
 // spectra-scenario: studios / Opened task is not announced
 // spectra-scenario: studios / PM only confirms
 // spectra-scenario: studios / Failed handover is told
@@ -254,7 +255,9 @@ func Test_QuietOf(t *testing.T) {
 		{"opened a task", handover(studio.HandoverDetail{MessageID: 1, Opened: ref}), studio.QuietAlways, "不會送給擁有者"},
 		{"sent a message", handover(studio.HandoverDetail{MessageID: 1, Sent: ref}), studio.QuietAlways, "不會送給擁有者"},
 		{"opened and said", handover(studio.HandoverDetail{MessageID: 1, Opened: ref, Said: []string{"開了"}}), studio.QuietUnlessAsked, studio.NothingToTell},
-		{"only said", handover(studio.HandoverDetail{MessageID: 1, Said: []string{"要合併嗎？"}}), studio.QuietUnlessAsked, studio.NothingToTell},
+		{"sent and said", handover(studio.HandoverDetail{MessageID: 1, Sent: ref, Said: []string{"轉過去了"}}), studio.QuietUnlessAsked, "擁有者問的事 PM 已經回答"},
+		{"only said", handover(studio.HandoverDetail{MessageID: 1, Said: []string{"逾時設定是 60 分鐘"}}), studio.QuietNever, "之後不會再有這次轉交的回報"},
+		{"answered later", handover(studio.HandoverDetail{MessageID: 1, Said: []string{"逾時設定是 60 分鐘"}, Later: true}), studio.QuietNever, "這是 PM 後來才給的回答"},
 		{"failed", handover(studio.HandoverDetail{MessageID: 1, Opened: ref, Said: []string{"x"}, Failed: "boom"}), studio.QuietNever, "直接以一則訊息送到主場給擁有者"},
 		{"did nothing", handover(studio.HandoverDetail{MessageID: 1}), studio.QuietNever, "直接以一則訊息送到主場給擁有者"},
 		{"a report", studio.Notice{Event: studio.Event{ID: 6, StudioID: 1, TaskID: ptrID(12), Kind: studio.EventReport, ReportJSON: ptr(studio.Report{Conclusion: "好"}.JSON())}, StudioName: "整理"}, studio.QuietNever, "直接以一則訊息送到主場給擁有者"},

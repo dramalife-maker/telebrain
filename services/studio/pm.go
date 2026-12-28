@@ -339,14 +339,9 @@ func (manager *Manager) handedOver(run *studioRun, pm *live, track *turnTrack, f
 	if failure != nil {
 		detail.Failed = failure.Error()
 	}
-	text := detail.JSON()
-	if _, err := manager.deps.Repo.AppendEvent(manager.store(), studio.Event{
-		StudioID: run.id, SessionID: pm.row.ID, Kind: studio.EventHandover, Summary: studio.HandoverSummary(detail), DetailJSON: &text, Notify: true, CreatedAt: manager.now(),
-	}); err != nil {
+	if err := manager.answerHandover(pm, detail); err != nil {
 		slog.WarnContext(manager.work(), "could not tell the coordinator what the PM did with a handover", "studio", run.id, "message", track.source, "error", err)
-		return
 	}
-	manager.notify()
 }
 
 // tracking adds what the PM did to the turn that runs in the studio of pm.
@@ -568,7 +563,8 @@ func (manager *Manager) pmClosed(session *live) string {
 	return ""
 }
 
-// say is studio_say of a PM.
+// say is studio_say of a PM. What it says in the turn of a handover goes back to the coordinator with that turn; an
+// answer to another handover, named by its number, goes back at once.
 func (manager *Manager) say(ctx context.Context, pm *live, arguments mcp.StudioSayArguments) string {
 	if refusal := manager.pmClosed(pm); refusal != "" {
 		return refusal
@@ -586,20 +582,61 @@ func (manager *Manager) say(ctx context.Context, pm *live, arguments mcp.StudioS
 			return refusal
 		}
 	}
+	if refusal := manager.handoverRefusal(ctx, pm, arguments.HandoverID); refusal != "" {
+		return refusal
+	}
 	if _, err := manager.deps.Repo.AppendMessage(context.WithoutCancel(ctx), studio.Message{
 		StudioID: pm.row.StudioID, Role: studio.MessagePM, Body: body, TaskIDs: ids, CreatedAt: manager.now(),
 	}); err != nil {
 		return "錯誤：訊息沒有存進去：" + err.Error()
 	}
-	handover := false
+	source, handover, later := int64(0), false, arguments.HandoverID != 0
 	manager.tracking(pm, func(track *turnTrack) {
-		track.said = append(track.said, body)
-		handover = track.handover
+		source, handover = track.source, track.handover
+		later = later && (!handover || source != arguments.HandoverID)
+		if !later {
+			track.said = append(track.said, body)
+		}
 	})
-	if handover {
+	switch {
+	case later:
+		if err := manager.answerHandover(pm, studio.HandoverDetail{MessageID: arguments.HandoverID, Said: []string{body}, Later: true}); err != nil {
+			return "錯誤：已顯示在工作室對話，但沒有送回協調者，請再說一次：" + err.Error()
+		}
+		return "已顯示在工作室對話，也送回協調者轉告擁有者。"
+	case handover:
 		return "已顯示給擁有者，回合結束後也會送回協調者。"
+	case source != 0:
+		return "已顯示給擁有者。"
 	}
-	return "已顯示給擁有者。"
+	return "已顯示在工作室對話，擁有者在主場不會收到。這則是在回答協調者轉交的事時，帶 handover_id 再說一次；任務的問題與回報另外會通知他，不用再說。"
+}
+
+// handoverRefusal is why studio_say cannot answer a handover: id is not a handover of the PM's studio; empty for 0.
+func (manager *Manager) handoverRefusal(ctx context.Context, pm *live, id int64) string {
+	if id == 0 {
+		return ""
+	}
+	known, err := manager.deps.Repo.HasHandover(ctx, pm.row.StudioID, id)
+	if err != nil {
+		return "錯誤：讀不到轉交：" + err.Error()
+	}
+	if !known {
+		return fmt.Sprintf("錯誤：這個工作室沒有協調者轉交 #%d。", id)
+	}
+	return ""
+}
+
+// answerHandover tells the coordinator what the PM did with a handover.
+func (manager *Manager) answerHandover(pm *live, detail studio.HandoverDetail) error {
+	text := detail.JSON()
+	if _, err := manager.deps.Repo.AppendEvent(manager.store(), studio.Event{
+		StudioID: pm.row.StudioID, SessionID: pm.row.ID, Kind: studio.EventHandover, Summary: studio.HandoverSummary(detail), DetailJSON: &text, Notify: true, CreatedAt: manager.now(),
+	}); err != nil {
+		return err
+	}
+	manager.notify()
+	return nil
 }
 
 // taskNew is studio_task_new of a PM.

@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -340,5 +342,79 @@ func Test_Coordinator_FailedHandoverTurnIsReported(t *testing.T) {
 	notice := studiodomain.NoticePrompt(studiodomain.Notice{Event: handover, StudioName: "整理"})
 	if handover.Summary != "PM 處理轉交時出錯" || !strings.Contains(notice, "出錯") || !strings.Contains(notice, "模型忙線") || strings.Contains(notice, "沒有開任務也沒有回話") {
 		t.Errorf("summary %q, notice:\n%s", handover.Summary, notice)
+	}
+}
+
+// handovers are the handover notices the coordinator has not been told of, oldest first.
+func (h *harness) handovers() []studiodomain.Notice {
+	h.t.Helper()
+	pending, err := h.notices.Pending(h.ctx)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	var found []studiodomain.Notice
+	for _, notice := range pending {
+		if notice.Event.Kind == studiodomain.EventHandover {
+			found = append(found, notice)
+		}
+	}
+	return found
+}
+
+// Feature: 協調者派工給工作室
+//
+//	Scenario: PM 在處理轉交的回合只說會去看，擁有者交代的事要到之後的回合才有答案：帶 handover_id 說的話會再送回協調者一次；不帶就只留在工作室對話，並告訴 PM 要帶；不是這個工作室的轉交編號被拒，什麼都沒存
+//	  Given 工作室 W-1、任務 #1 進行中，擁有者 1 分鐘前的主場訊息「逾時設定是多少」
+//	  When 協調者轉交，PM 說「我問 worker」；worker 推 blocked 後 PM 依序不帶編號、帶 #99、帶這次轉交的編號說「逾時設定是 60 分鐘」
+//	  Then 協調者收到兩則 handover 事件：「我問 worker」與後來的「逾時設定是 60 分鐘」；後面那則一定要告訴擁有者；帶 #99 的那次沒有留在對話
+//
+// spectra-scenario: studios / PM answers a handover in a later turn
+// spectra-scenario: studios / Answer to an unknown handover is refused
+func Test_Coordinator_AnswerInALaterTurnGoesBack(t *testing.T) {
+	h := newHarness(t)
+	got := &answers{}
+	var handoverID atomic.Int64
+	h.useScripts(func(session *fakeSession, _ context.Context, prompt string) error {
+		switch {
+		case strings.Contains(prompt, "[擁有者訊息") && strings.Contains(prompt, "開一件"):
+			h.call(session, "studio_task_new", `{"task":"讀設定"}`)
+		case strings.Contains(prompt, "\n擁有者在主場說的原話"):
+			_, rest, _ := strings.Cut(prompt, "[協調者轉交 #")
+			number, _, _ := strings.Cut(rest, "]\n")
+			id, _ := strconv.ParseInt(number, 10, 64)
+			handoverID.Store(id)
+			h.call(session, "studio_say", `{"body":"我問 worker"}`)
+		case strings.Contains(prompt, "blocked"):
+			got.add(h.call(session, "studio_say", `{"body":"沒帶編號"}`))
+			got.add(h.call(session, "studio_say", `{"body":"編號不對","handover_id":99}`))
+			got.add(h.call(session, "studio_say", `{"body":"逾時設定是 60 分鐘","handover_id":`+strconv.FormatInt(handoverID.Load(), 10)+`}`))
+		}
+		return nil
+	}, holdTurn, nil)
+	created := h.newStudio("整理")
+	h.say(created.ID, "開一件")
+	worker := h.waitRole(roleWorker, 1)
+	h.send(created.ID, "", h.homeSaid("800", "逾時設定是多少", time.Minute))
+	h.waitFor("the first handover event", func() bool { return len(h.handovers()) == 1 })
+
+	h.call(worker, "studio_event", `{"kind":"blocked","summary":"設定是 60 分鐘"}`)
+	h.waitFor("the later answer", func() bool { return len(h.handovers()) == 2 && len(got.all()) == 3 })
+
+	first, later := h.handovers()[0], h.handovers()[1]
+	if prompt := studiodomain.NoticePrompt(first); !strings.Contains(prompt, "PM 說：我問 worker") {
+		t.Errorf("first notice:\n%s", prompt)
+	}
+	prompt := studiodomain.NoticePrompt(later)
+	if studiodomain.QuietOf(later) != studiodomain.QuietNever || !strings.Contains(prompt, "PM 說：逾時設定是 60 分鐘") || !strings.Contains(prompt, "後來才給的回答") ||
+		strings.Contains(prompt, "沒帶編號") || strings.Contains(prompt, "編號不對") {
+		t.Errorf("later notice:\n%s", prompt)
+	}
+	if all := got.all(); !strings.Contains(all[0], "帶 handover_id 再說一次") || !strings.Contains(all[1], "錯誤：這個工作室沒有協調者轉交 #99") || !strings.Contains(all[2], "送回協調者") {
+		t.Errorf("PM answers %q", all)
+	}
+	for _, message := range h.messages(created.ID) {
+		if message.Body == "編號不對" {
+			t.Error("the refused message is in the conversation")
+		}
 	}
 }

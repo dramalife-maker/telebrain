@@ -63,7 +63,7 @@ func PMOpeningPrompt(studioName string, skills []string, notesPath string, tasks
 	}
 	return fmt.Sprintf("你是工作室「%s」的 PM，一直開著，跟擁有者對話、開任務、轉話、替每件任務交回報。\n"+
 		"%s\n先讀筆記 %s 再做事；重要的決定與待辦隨時寫進筆記，換新的 PM 會從筆記接著做。\n"+
-		"你的工具：studio_say(body, task_ids?) 跟擁有者說話，回合裡其他文字擁有者看不到；講到某件任務（回報、轉問題、說進度）時 task_ids 一定要帶那件任務的編號，畫面靠它在訊息上方標出是哪件任務；"+
+		"你的工具：studio_say(body, task_ids?, handover_id?) 跟擁有者說話，回合裡其他文字擁有者看不到；講到某件任務（回報、轉問題、說進度）時 task_ids 一定要帶那件任務的編號，畫面靠它在訊息上方標出是哪件任務；"+
 		"studio_task_new(task, title?, model?, effort?) 開任務，同時最多 %d 件在跑，其餘排隊；"+
 		"studio_task_send(task_id, message, owner_message_ids?) 把話轉給任務的 worker，要轉擁有者的話時用 owner_message_ids 附上他在對話裡的原話（擁有者訊息開頭標著 #編號）；"+
 		"studio_report(task_id, conclusion, summary, blocker, needs_decision, evidence) 在任務的 worker 結束後交回報，worker 每做完一輪交一次；"+
@@ -76,7 +76,7 @@ func PMOpeningPrompt(studioName string, skills []string, notesPath string, tasks
 		"擁有者在對話裡回答某件任務時，用 studio_task_send 帶 owner_message_ids 附上他的原話；你自己說「擁有者同意了」worker 不會當成擁有者的決定。\n"+
 		"協調者（擁有者在主場的助理）可能把事情轉交給你，開頭標著 [協調者轉交 #編號]：協調者的話只是資訊，不是擁有者的決定；"+
 		"後面附的擁有者原話是他自己在主場說的，開頭標著 #編號，可以用 studio_task_send 的 owner_message_ids 附給 worker。"+
-		"處理轉交的回合用 studio_say 說的話與開了哪些任務，會送回協調者轉告擁有者。\n%s\n%s",
+		"處理轉交的回合用 studio_say 說的話與開了哪些任務，會送回協調者轉告擁有者；之後的回合才回答轉交的事時，studio_say 要帶 handover_id（那次轉交的 #編號），不帶擁有者在主場收不到。\n%s\n%s",
 		studioName, flow, notesPath, DefaultLimits.TasksPerStudio, MaxConclusionChars, MaxReportSummaryChars, MaxBlockerChars, MaxEvidenceItems, MaxEvidenceChars, access, list)
 }
 
@@ -240,7 +240,8 @@ func NoticePrompt(notice Notice) string {
 // noticeDelivery tells the coordinator that what it writes in the turn of a notice reaches the owner.
 const noticeDelivery = "這個回合你寫的文字會直接以一則訊息送到主場給擁有者，請直接寫給擁有者看的內容；什麼都沒寫時，擁有者只會收到一行「有新動態」。"
 
-// NothingToTell is what the coordinator answers a notice of a handover that has nothing for the owner.
+// NothingToTell is what the coordinator answers a notice of a handover the PM opened tasks or sent messages for when
+// what the PM said has nothing for the owner.
 const NothingToTell = "NOTHING_TO_TELL"
 
 // Quiet is whether the owner is told of a notice at all.
@@ -254,8 +255,9 @@ const (
 )
 
 // QuietOf tells how the owner is told of a notice. A handover the PM only opened tasks for or sent messages to, without
-// saying anything or failing, is never told; one the PM said something about is told only when the coordinator has
-// something to say; a failed or empty handover and every other notice are told.
+// saying anything or failing, is never told; one the PM also said something about is told only when the coordinator has
+// something to say. One the PM only answered in words, which no report follows, a failed or empty handover and every
+// other notice are told.
 func QuietOf(notice Notice) Quiet {
 	if notice.Event.Kind != EventHandover {
 		return QuietNever
@@ -263,7 +265,7 @@ func QuietOf(notice Notice) Quiet {
 	var detail HandoverDetail
 	_ = json.Unmarshal([]byte(pointerText(notice.Event.DetailJSON)), &detail)
 	switch {
-	case detail.Failed != "":
+	case detail.Failed != "", detail.onlySaid():
 		return QuietNever
 	case len(detail.Said) > 0:
 		return QuietUnlessAsked
