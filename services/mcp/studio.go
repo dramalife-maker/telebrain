@@ -11,10 +11,12 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// StudioSayArguments are the arguments of studio_say.
+// StudioSayArguments are the arguments of studio_say; HandoverID is the handover of the coordinator the message
+// answers, 0 when omitted.
 type StudioSayArguments struct {
-	Body    string  `json:"body"`
-	TaskIDs []int64 `json:"task_ids"`
+	Body       string  `json:"body"`
+	TaskIDs    []int64 `json:"task_ids"`
+	HandoverID int64   `json:"handover_id"`
 }
 
 // StudioTaskNewArguments are the arguments of studio_task_new; a nil title, model or effort was omitted.
@@ -165,7 +167,8 @@ func studioPMServer(version string, run StudioPMRun) *sdkmcp.Server {
 			objectSchema([]string{"body"},
 				property{"body", stringSchema(fmt.Sprintf("要說的話，1 到 %d 字，可用粗體、清單、程式碼、連結與引言。", studiodomain.MaxMessageChars))},
 				property{"task_ids", &jsonschema.Schema{Type: "array", Items: &jsonschema.Schema{Type: "integer"},
-					Description: fmt.Sprintf("這則訊息講到的任務編號，最多 %d 個，只能是這個工作室的任務；講到某件任務時一定要帶，畫面會在訊息上方標出這些任務。", studiodomain.MaxMessageTasks)}}),
+					Description: fmt.Sprintf("這則訊息講到的任務編號，最多 %d 個，只能是這個工作室的任務；講到某件任務時一定要帶，畫面會在訊息上方標出這些任務。", studiodomain.MaxMessageTasks)}},
+				property{"handover_id", integerSchema("可選；這則是在回答哪一次協調者轉交（[協調者轉交 #編號] 的編號）。處理那次轉交的回合裡說的話本來就會送回，不用帶；之後的回合才回答時要帶，擁有者才會在主場收到。任務的結果用 studio_report 交，不要帶。")}),
 			run.Say)
 	}
 	if run.TaskNew != nil {

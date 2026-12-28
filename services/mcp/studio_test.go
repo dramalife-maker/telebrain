@@ -151,7 +151,7 @@ func Test_Studio_ToolsPassTheArgumentsOn(t *testing.T) {
 	sub, _ := fixture.subWorker()
 
 	answers := []string{
-		postAs(t, fixture.handler, pm, callRequest("studio_say", `{"body":"開好了","task_ids":[3,4]}`)),
+		postAs(t, fixture.handler, pm, callRequest("studio_say", `{"body":"開好了","task_ids":[3,4],"handover_id":8}`)),
 		postAs(t, fixture.handler, pm, callRequest("studio_task_new", `{"task":"列出 TODO","title":"TODO","model":"sonnet","effort":"low"}`)),
 		postAs(t, fixture.handler, pm, callRequest("studio_task_new", `{"task":"再一個"}`)),
 		postAs(t, fixture.handler, pm, callRequest("studio_task_send", `{"task_id":3,"message":"也看 docs","owner_message_ids":[7]}`)),
@@ -170,7 +170,7 @@ func Test_Studio_ToolsPassTheArgumentsOn(t *testing.T) {
 			t.Errorf("answer %d is %s, want %s", position, answers[position], want)
 		}
 	}
-	if len(fixture.said) != 1 || fixture.said[0].Body != "開好了" || !slices.Equal(fixture.said[0].TaskIDs, []int64{3, 4}) {
+	if len(fixture.said) != 1 || fixture.said[0].Body != "開好了" || !slices.Equal(fixture.said[0].TaskIDs, []int64{3, 4}) || fixture.said[0].HandoverID != 8 {
 		t.Errorf("said %+v", fixture.said)
 	}
 	if len(fixture.opened) != 2 || fixture.opened[0].Task != "列出 TODO" || fixture.opened[0].Title == nil || *fixture.opened[0].Title != "TODO" ||

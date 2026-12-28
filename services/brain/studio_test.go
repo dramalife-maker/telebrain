@@ -404,7 +404,7 @@ func Test_DeliverStudio_NothingPendingOpensNothing(t *testing.T) {
 
 // Feature: 工作室通知送到主場
 //
-//	Scenario: 轉交通知的安靜規則：PM 只開任務或轉話時不送、不管協調者說什麼；PM 有說話時協調者回 NOTHING_TO_TELL 或沒說話就不送，有要問擁有者的才送；PM 出錯照常送固定一行；其他種類的通知回 NOTHING_TO_TELL 也算沒說話。不送的通知回合成功就標為已送達
+//	Scenario: 轉交通知的安靜規則：PM 只開任務或轉話時不送、不管協調者說什麼；PM 開了任務又說話時協調者回 NOTHING_TO_TELL 或沒說話就不送，有要問或要回答擁有者的才送；PM 沒開任務、直接說話時一定送，協調者沒轉述就送固定一行；PM 出錯照常送固定一行；其他種類的通知回 NOTHING_TO_TELL 也算沒說話。不送的通知回合成功就標為已送達
 //	  Given 主對話已有 live session；各種轉交通知與一則回報通知
 //	  When 協調者分別以串流文字回答
 //	  Then 如各案所列：送出的訊息數、內容，而且通知都標為已送達、協調者各 1 個回合
@@ -412,6 +412,8 @@ func Test_DeliverStudio_NothingPendingOpensNothing(t *testing.T) {
 // spectra-scenario: studios / Opened task is not announced
 // spectra-scenario: studios / PM only confirms
 // spectra-scenario: studios / PM asks the owner something
+// spectra-scenario: studios / PM answers without opening a task
+// spectra-scenario: studios / Coordinator leaves out the PM's answer
 // spectra-scenario: studios / Failed handover is told
 func Test_DeliverStudio_QuietHandoverNotices(t *testing.T) {
 	opened := []studio.TaskRef{{ID: 12, Title: "整理 TODO", Status: studio.TaskRunning}}
@@ -436,6 +438,15 @@ func Test_DeliverStudio_QuietHandoverNotices(t *testing.T) {
 		{"the PM asks the owner something", func(n *studioNotices) {
 			n.addHandover(41, 3, "整理", studio.HandoverDetail{MessageID: 1, Said: []string{"要合併重複的項目嗎？"}})
 		}, "PM 想問：重複的要合併嗎？", []string{"PM 想問：重複的要合併嗎？"}},
+		{"the PM answered without a task and the coordinator passes it on", func(n *studioNotices) {
+			n.addHandover(41, 3, "整理", studio.HandoverDetail{MessageID: 1, Said: []string{"逾時設定是 60 分鐘"}})
+		}, "查到了：逾時設定是 60 分鐘", []string{"查到了：逾時設定是 60 分鐘"}},
+		{"the PM answered without a task and the coordinator says the marker", func(n *studioNotices) {
+			n.addHandover(41, 3, "整理", studio.HandoverDetail{MessageID: 1, Said: []string{"逾時設定是 60 分鐘"}})
+		}, studio.NothingToTell, []string{"W-3", "整理"}},
+		{"the PM opened a task and answered the owner", func(n *studioNotices) {
+			n.addHandover(41, 3, "整理", studio.HandoverDetail{MessageID: 1, Opened: opened, Said: []string{"逾時設定是 60 分鐘，另外開了一件整理"}})
+		}, "逾時設定是 60 分鐘", []string{"逾時設定是 60 分鐘"}},
 		{"the PM failed", func(n *studioNotices) {
 			n.addHandover(41, 3, "整理", studio.HandoverDetail{MessageID: 1, Opened: opened, Failed: "boom"})
 		}, studio.NothingToTell, []string{"W-3", "整理"}},

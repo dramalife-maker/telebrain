@@ -924,6 +924,16 @@ func (repository *StudioRepository) OwnerMessages(ctx context.Context, studioID 
 	return messages, nil
 }
 
+// HasHandover implements studio.Repository.
+func (repository *StudioRepository) HasHandover(ctx context.Context, studioID, messageID int64) (bool, error) {
+	var count int64
+	if err := repository.db.WithContext(ctx).Raw(`SELECT COUNT(*) FROM studio_messages WHERE id = ? AND studio_id = ? AND role = 'coordinator'`,
+		messageID, studioID).Scan(&count).Error; err != nil {
+		return false, fmt.Errorf("look for handover %d of studio %d: %w", messageID, studioID, err)
+	}
+	return count > 0, nil
+}
+
 // AppendLog implements studio.Repository.
 func (repository *StudioRepository) AppendLog(ctx context.Context, entry studio.LogEntry) (studio.LogEntry, error) {
 	stored, err := repository.AppendLogs(ctx, []studio.LogEntry{entry})

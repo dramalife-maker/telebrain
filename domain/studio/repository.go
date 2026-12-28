@@ -154,6 +154,8 @@ type Repository interface {
 	PMWaiting(ctx context.Context) (map[int64]int, error)
 	// OwnerMessages are the owner's messages of a studio's PM chat among ids, oldest first; other ids are left out.
 	OwnerMessages(ctx context.Context, studioID int64, ids []int64) ([]Message, error)
+	// HasHandover tells whether messageID is a handover of the coordinator in the studio's PM chat.
+	HasHandover(ctx context.Context, studioID, messageID int64) (bool, error)
 	// Handover stores a handover of the coordinator in one write: each owner message copied into the studio's PM chat
 	// (one copied before is reused), the coordinator message and the prompt for the PM. ErrHandoverText,
 	// ErrHandoverOwner, ErrMessage for an owner text that cannot be copied, or ErrNotFound for a studio that does not
