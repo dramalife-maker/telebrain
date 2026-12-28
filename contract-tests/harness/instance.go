@@ -2,6 +2,7 @@ package harness
 
 import (
 	"context"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -420,18 +422,33 @@ func (instance *Instance) failIfExited(t *testing.T, phase string) {
 	}
 }
 
+// Ports of the instances, both included: below the ranges Linux (32768 up) and Windows (49152 up) take the ports of
+// ":0" listeners and outgoing connections from, so neither setup mode nor a connection gets the port of an instance.
+const (
+	instancePortMin = 20000
+	instancePortMax = 29999
+)
+
+// instancePorts counts the ports tried; it starts at a random one, so test processes at the same time rarely meet.
+var instancePorts atomic.Uint32
+
+func init() { instancePorts.Store(rand.Uint32N(instancePortMax - instancePortMin + 1)) }
+
+// reservePort returns a port for an instance that can be bound now and that no other instance of this process got.
 func reservePort(t testing.TB) int {
 	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("reserve port: %v", err)
+	const count = instancePortMax - instancePortMin + 1
+	for range count {
+		port := instancePortMin + int(instancePorts.Add(1)%count)
+		listener, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
+		if err != nil {
+			continue
+		}
+		_ = listener.Close()
+		return port
 	}
-	defer listener.Close()
-	address, isTCP := listener.Addr().(*net.TCPAddr)
-	if !isTCP {
-		t.Fatalf("unexpected listener address %v", listener.Addr())
-	}
-	return address.Port
+	t.Fatalf("no port from %d to %d can be bound", instancePortMin, instancePortMax)
+	return 0
 }
 
 // buildIsolatedEnv keeps the parent environment minus anything that could
