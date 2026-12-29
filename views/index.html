@@ -422,11 +422,13 @@
             <p id="studio-replying" class="studio-replying" role="status" hidden>正在回覆…</p>
           </div>
           <form id="studio-compose" class="studio-compose">
-            <textarea id="studio-message" rows="1" maxlength="4000" aria-label="跟 PM 說" placeholder="補充某件任務，或交代一件新的"></textarea>
-            <p id="studio-compose-error" class="field-error" role="alert" hidden></p>
-            <div class="studio-compose-actions">
-              <button type="submit" id="studio-send" class="btn-icon studio-send" aria-label="送出" data-tip="送出"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-send"/></svg></button>
+            <div class="chat-composer">
+              <textarea id="studio-message" class="chat-composer-input" rows="1" maxlength="4000" aria-label="跟 PM 說" placeholder="補充某件任務，或交代一件新的"></textarea>
+              <div class="chat-composer-actions">
+                <button type="submit" id="studio-send" class="btn-icon chat-composer-send" aria-label="送出" data-tip="送出"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-send"/></svg></button>
+              </div>
             </div>
+            <p id="studio-compose-error" class="field-error" role="alert" hidden></p>
           </form>
         </div>
       </div>
@@ -493,13 +495,15 @@
             </section>
           </div>
           <form id="studio-task-compose" class="studio-compose studio-task-compose">
-            <textarea id="studio-task-message" rows="1" maxlength="2000" aria-label="跟這件任務的 worker 說" placeholder="跟這件任務說"></textarea>
             <p id="studio-task-compose-note" class="studio-hint" hidden></p>
-            <p id="studio-task-compose-error" class="field-error" role="alert" hidden></p>
-            <div class="studio-compose-actions">
-              <button type="button" id="studio-task-stop" class="btn-icon tone-danger studio-stop" aria-label="停止" data-tip="停止" hidden><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-stop"/></svg></button>
-              <button type="submit" id="studio-task-send" class="btn-icon studio-send" aria-label="送出" data-tip="送出"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-send"/></svg></button>
+            <div class="chat-composer">
+              <textarea id="studio-task-message" class="chat-composer-input" rows="1" maxlength="2000" aria-label="跟這件任務的 worker 說" placeholder="跟這件任務說"></textarea>
+              <div class="chat-composer-actions">
+                <button type="button" id="studio-task-stop" class="btn-icon tone-danger studio-stop" aria-label="停止" data-tip="停止" hidden><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-stop"/></svg></button>
+                <button type="submit" id="studio-task-send" class="btn-icon chat-composer-send" aria-label="送出" data-tip="送出"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-send"/></svg></button>
+              </div>
             </div>
+            <p id="studio-task-compose-error" class="field-error" role="alert" hidden></p>
           </form>
         </div>
       </aside>
@@ -1585,6 +1589,7 @@
 <script src="/static/js/shared/advice-send.js"></script>
 <script src="/static/js/shared/todo-params.js"></script>
 <script src="/static/js/shared/markdown.js"></script>
+<script src="/static/js/shared/chat-composer.js"></script>
 <script src="/static/js/core/dom.js"></script>
 <script src="/static/js/core/request.js"></script>
 <script src="/static/js/core/assistant-name.js"></script>

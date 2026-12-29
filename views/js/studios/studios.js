@@ -617,15 +617,6 @@ async function submitStudioMessage(event) {
   }
 }
 
-// Enter 送出、Shift+Enter 換行；選字中的 Enter 不送。
-function studioSubmitOnEnter(form) {
-  return event => {
-    if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
-    event.preventDefault();
-    form.requestSubmit();
-  };
-}
-
 // ── 任務面板 ──
 
 function setStudioPanelOpen(open) {
@@ -1366,7 +1357,7 @@ el('studio-panel-toggle').addEventListener('click', () => setStudioPanelOpen(!st
 el('studio-panel-close').addEventListener('click', () => setStudioPanelOpen(false));
 el('studio-older').addEventListener('click', loadOlderStudioMessages);
 el('studio-compose').addEventListener('submit', submitStudioMessage);
-el('studio-message').addEventListener('keydown', studioSubmitOnEnter(el('studio-compose')));
+setupChatComposer(el('studio-message').closest('.chat-composer'), { onSubmit: () => el('studio-compose').requestSubmit(), isDisabled: () => el('studio-send').disabled });
 el('studio-panel-handle').addEventListener('pointerdown', startStudioPanelDrag);
 el('studio-panel-handle').addEventListener('keydown', onStudioPanelHandleKey);
 el('studio-panel-handle').addEventListener('dblclick', resetStudioPanelWidth);
@@ -1378,7 +1369,7 @@ el('studio-task-rename-form').addEventListener('submit', submitStudioTaskRename)
 el('studio-task-rename-cancel').addEventListener('click', cancelStudioTaskRename);
 el('studio-steps-toggle').addEventListener('click', toggleStudioSteps);
 el('studio-task-compose').addEventListener('submit', submitStudioTaskMessage);
-el('studio-task-message').addEventListener('keydown', studioSubmitOnEnter(el('studio-task-compose')));
+setupChatComposer(el('studio-task-message').closest('.chat-composer'), { onSubmit: () => el('studio-task-compose').requestSubmit(), isDisabled: () => el('studio-task-send').disabled });
 el('studio-task-stop').addEventListener('click', confirmStopStudioTask);
 el('studio-task-resume').addEventListener('click', resumeStudioTask);
 el('studio-task-complete').addEventListener('click', completeStudioTask);

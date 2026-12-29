@@ -59,6 +59,16 @@
 | --- | --- | --- | --- |
 | `renderMarkdown(text)` | 有限的 Markdown 轉 DOM 節點，原文一律當文字（不是 HTML） | `shared/markdown.js` | 控制台（Mini 沒載入它） |
 
+### 跟 AI agent 對話的輸入框
+
+| 函式 | 用途 | 檔案 | 用在 |
+| --- | --- | --- | --- |
+| `createChatComposer({ inputId, label, placeholder, maxLength })` | 做出一條對話輸入框（`.chat-composer`：textarea 加按鈕列）的節點；按鈕由呼叫端放進 `actions` | `shared/chat-composer.js` | 兩邊 |
+| `setupChatComposer(bar, { onSubmit, isDisabled, beforeKey })` | 接上自動長高、一行／多行排版、Enter 送出、Shift+Enter 換行（選字中的 Enter 不送、空白與 `isDisabled()` 為真時不送）；靜態寫在 HTML 的輸入框也用它 | `shared/chat-composer.js` | 兩邊 |
+| `chatComposerSync(bar)` | 重算長高與一行／多行；程式寫入 `textarea.value` 時已自動呼叫 | `shared/chat-composer.js` | 兩邊 |
+
+四個跟 AI agent 對話的輸入框（工作室跟 PM 說、任務頁跟 worker 說、收件匣建議討論、Mini App 建議討論）一律用它，樣式是 `pages.css` 與 `mini.css` 各一組同名的 `.chat-composer*`，送出鈕用 `.chat-composer-send`（圓角方形、accent 底、只有圖示）；錯誤行、提示行與指令選單放在長條外面。
+
 ### 待辦：資料、改狀態、新增、參數表
 
 | 函式 | 用途 | 檔案 | 用在 |
@@ -143,7 +153,8 @@ views/
     │   ├── advice-memo.js # isInformationalAdvice、isTrackedAdvice、adviceHeading（建議的顯示標題）、adoptedAdviceTitle（採用提議後的標題）、adviceKindLabel、ADVICE_KINDS／adviceOtherKinds（類型選單）、adviceDueLabel／adviceWaitedDays／adviceTrackingLine（追蹤中的第二行）、memoDraftOf（建議的記憶草稿預填）、adviceGroups（清單的待處理、追蹤中、已轉待辦、已過期）、ADVICE_PROPOSAL_FIELDS／adviceProposalText／adviceProposalChanges（討論提議與目前內容的差異欄位）、adviceTrackingRequest（追蹤區輸入整理與空白檢查）、memoryExpiryLabel、adviceMemoSavedNotice、adviceAutoAskLabel、adviceTodoIds／adviceHasTodo／adviceTodoLabel（建議連著的全部待辦，todo_ids 優先、退回 todo_ref）
     │   ├── advice-send.js # 建議一鍵代發的共用邏輯：advicePlaceholderCount、adviceQuestionAnswered（這一題已有答案就不顯示「代問」）、adviceSendProblem（空白、超過 4096 字、還有 [請填入…]）、newAdviceSendKey、adviceThreadEntries（討論與代發紀錄依時間合併）、adviceOutboundLabel、adviceOutboundFailure（失敗那一則的原因行）、ADVICE_WAITING_LABEL（對方已回覆、等你確認的字樣）、adviceSendTargetParts、adviceSendDestinationNodes（確認框的目的地說明）、adviceSendFailureText、ADVICE_SEND_UNSURE_TEXT、adviceOutboundMeta（代發紀錄的時間行）、ADVICE_THREAD_COMMANDS（討論輸入框的指令；控制台另配各指令的 API）
     │   ├── todo-params.js # 待辦的參數表格（key／value）：控制台的待辦編輯與手機版共用。renderTodoParamTable 畫表格（連接器定義的 key 固定、其他 key 可改名／刪除／新增、看 JSON），todoParamRows／todoParamValues／todoParamError（空白與重複的 key）／todoParamPatch（只含變更的 key，刪除或清空送空字串）讀 DOM 狀態，todoParamShowError 在表格下顯示錯誤
-    │   └── markdown.js # 有限的 Markdown（粗體、斜體、清單、行內與區塊程式碼、引言、http／https 連結）：renderMarkdown 把原文轉成 DOM 節點，原文一律當文字，工作室 PM 對話與任務頁用
+    │   ├── markdown.js # 有限的 Markdown（粗體、斜體、清單、行內與區塊程式碼、引言、http／https 連結）：renderMarkdown 把原文轉成 DOM 節點，原文一律當文字，工作室 PM 對話與任務頁用
+    │   └── chat-composer.js # 跟 AI agent 對話的輸入框（createChatComposer、setupChatComposer、chatComposerSync）：自動長高、一行／多行排版、Enter 送出與 Shift+Enter 換行（選字中不送）；樣式在 pages.css 與 mini.css 的 .chat-composer*
     ├── core/           # 基礎 DOM 工具、跨檔全域狀態、全域 banner、即時事件
     │   ├── dom.js      # el, setText, setMessage（寫入錯誤／提示列，空白時藏起來）, val, setVal, num, optStr, optNum, parseIdList, parseThreadList, formatThreadList, escapeHtml
     │   ├── request.js  # requestJSON（對自家 API 的 JSON 請求：本文以 JSON 送出；非 2xx 或 ok 為 false 時丟 RequestError，訊息取 errors[0].message 或 error，status 連不上時為 0）；各工具的請求一律用它或包它
@@ -227,7 +238,7 @@ views/
 - **不使用模組語法**：所有腳本不得使用 `import`、`export` 陳述式。
 - **不使用非同步屬性**：所有 `<script>` 標籤一律置於 `</body>` 之前，不得加上 `async`、`defer` 或 `type="module"` 屬性。
 - **依賴順序載入**：瀏覽器依 HTML 標籤順序同步解析並執行。
-  1. `js/shared/` 最先載入：控制台與手機版共用的純邏輯，只依賴同在 `shared/` 的檔案（`element.js → timezone.js → date.js → icons.js → todo-store.js → draft-diff.js → entity-ref.js → advice-memo.js → advice-send.js → todo-params.js → markdown.js`），不讀頁面狀態，也不呼叫 API；新增共用函式必須符合這一條。
+  1. `js/shared/` 最先載入：控制台與手機版共用的純邏輯，只依賴同在 `shared/` 的檔案（`element.js → timezone.js → date.js → icons.js → todo-store.js → draft-diff.js → entity-ref.js → advice-memo.js → advice-send.js → todo-params.js → markdown.js → chat-composer.js`），不讀頁面狀態，也不呼叫 API；新增共用函式必須符合這一條。
   2. `js/core/` 緊接在後：包含基礎工具（`el()`、`requestJSON()`）、頂層狀態宣告與 `events.js`（`onLiveEvent`／`startLiveEvents`）。
   3. 各功能工具腳本：頂層程式碼僅能存取 `shared/`、`core/` 與所屬檔案內的識別字；跨工具呼叫必須延遲至函式或事件回呼中。其中自動化工具腳本依 `rule.js → list.js → automation.js → rule-editor.js → detail.js → create.js` 依序載入；收件匣工具依 `list.js → photos.js → detail.js → memo.js → thread.js → send.js` 依序載入。
   4. `js/app.js` 必須最後載入：註冊頁首／日誌等即時事件、呼叫 `startLiveEvents()`、初次 `refreshShell` 以及初始資料載入。

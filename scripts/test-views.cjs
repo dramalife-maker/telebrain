@@ -9351,6 +9351,143 @@ const { check, start, finish } = createRunner(__filename);
       await context.close();
     });
 
+    // spectra-scenario: agent-chat-composer / Four inputs use the composer
+    // spectra-scenario: agent-chat-composer / One line stays in one row
+    // spectra-scenario: agent-chat-composer / A new line moves the buttons down
+    // spectra-scenario: agent-chat-composer / Long text scrolls inside
+    // spectra-scenario: agent-chat-composer / Sending brings back one row
+    await check('studio inputs are one bar: one row, Shift+Enter moves the buttons down, 80 lines scroll inside, Enter sends and the bar shrinks back', async () => {
+      const server = studiosServer({
+        studios: [studioRow(1, '整理', { state: 'working', running_tasks: 1 })],
+        messages: { 1: [studioMessage(1, 'owner', '你好')] },
+        tasks: [studioTask(1, '整理 TODO', 'running', { summary: '進行中' })],
+        details: { 1: { worker_running: true } },
+      });
+      const { context, page, errors } = await fixture(browser, { projects: studioProjectsFixture });
+      await server.routes(context);
+      await page.goto('http://telebrain.test/?view=studios&section=W-1');
+      await page.locator('#studio-messages .studio-msg').first().waitFor();
+      const layout = (inputId, sendId) => page.evaluate(([input, send]) => {
+        const field = document.getElementById(input);
+        const bar = field.closest('.chat-composer');
+        const rect = node => { const box = node.getBoundingClientRect(); return { top: box.top, bottom: box.bottom, left: box.left, right: box.right, height: box.height }; };
+        return {
+          tag: field.tagName, bar: rect(bar), input: rect(field), send: rect(document.getElementById(send)), multiline: bar.dataset.multiline || '',
+          scrolls: field.scrollHeight > field.clientHeight + 1, viewport: innerHeight, overflow: document.documentElement.scrollWidth > innerWidth,
+        };
+      }, [inputId, sendId]);
+      const posted = () => server.calls.filter(call => call[0] === 'POST' && call[1].endsWith('/messages'));
+      const input = page.locator('#studio-message');
+
+      // 一行：文字與送出鈕同列，長條只有一行高
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await input.fill('11');
+      let box = await layout('studio-message', 'studio-send');
+      assert.equal(box.tag, 'TEXTAREA');
+      assert.equal(box.multiline, '');
+      assert(box.send.top >= box.input.top - 1 && box.send.bottom <= box.input.bottom + 1 + 12, `the send button is not in the text row: ${JSON.stringify(box)}`);
+      assert(box.bar.height <= 56, `one line takes ${box.bar.height}px`);
+      assert.equal(await page.locator('#studio-send').evaluate(node => [node.getAttribute('aria-label'), node.querySelector('use')?.getAttribute('href'), node.innerText.trim()]).then(list => list.join('|')), '送出|#i-send|');
+      await page.screenshot({ path: path.join(output, 'composer-studio-one-1440.png') });
+
+      // Shift+Enter：兩行，按鈕在文字下面、靠右，沒有送出
+      await input.press('Shift+Enter');
+      await page.keyboard.type('222');
+      box = await layout('studio-message', 'studio-send');
+      assert.equal(box.multiline, 'true');
+      assert(box.send.top >= box.input.bottom - 1, `the send button is not under the text: ${JSON.stringify(box)}`);
+      assert(box.bar.right - box.send.right < 16, 'the send button is not at the right end');
+      assert.equal(await input.inputValue(), '11\n222');
+      assert.deepEqual(posted(), [], 'Shift+Enter sends nothing');
+      await page.screenshot({ path: path.join(output, 'composer-studio-two-1440.png') });
+
+      // Enter 送出，清空後回到一行
+      await input.press('Enter');
+      await expectCall(() => posted().length === 1);
+      assert.deepEqual(JSON.parse(posted()[0][2]), { body: '11\n222' });
+      await page.waitForFunction(() => document.getElementById('studio-message').value === '');
+      box = await layout('studio-message', 'studio-send');
+      assert.equal(box.multiline, '');
+      assert(box.bar.height <= 56, `the bar did not shrink back: ${box.bar.height}px`);
+
+      // 選字中的 Enter、空白內容的 Enter 都不送
+      await input.fill('ab');
+      await input.evaluate(node => node.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, isComposing: true, bubbles: true, cancelable: true })));
+      assert.equal(await input.inputValue(), 'ab');
+      await input.fill('   ');
+      await input.press('Enter');
+      assert.equal(posted().length, 1, 'composition Enter and blank Enter send nothing');
+      await input.fill('');
+
+      // 任務頁：停止鈕與送出鈕同列；80 行在框內捲動，不超過視窗高度的 40%（390 寬為 25%）
+      await page.locator('#studio-panel-toggle').click();
+      await page.locator('#studio-task-groups [data-task="1"]').click();
+      await page.locator('#studio-task-stop').waitFor();
+      const eighty = Array.from({ length: 80 }, (_, index) => `第 ${index + 1} 行`).join('\n');
+      for (const [width, share] of [[1440, 0.4], [390, 0.25]]) {
+        await page.setViewportSize({ width, height: 900 });
+        await settleLayout(page);
+        await page.locator('#studio-task-message').fill('一行');
+        box = await layout('studio-task-message', 'studio-task-send');
+        const stop = await page.locator('#studio-task-stop').boundingBox();
+        assert(Math.abs(stop.y - box.send.top) < 2 && stop.x < box.send.left, `the stop button is not beside the send button at ${width}`);
+        assert.equal(box.multiline, '', `one line at ${width}`);
+        await page.locator('#studio-task-message').fill(eighty);
+        box = await layout('studio-task-message', 'studio-task-send');
+        assert.equal(box.multiline, 'true');
+        assert(box.input.height <= 900 * share + 1, `80 lines make the input ${box.input.height}px at ${width}`);
+        assert.equal(box.scrolls, true, `80 lines scroll inside at ${width}`);
+        assert.equal(box.overflow, false, `horizontal overflow at ${width}`);
+        assert(box.bar.bottom <= 900, `the task input is off screen at ${width}`);
+        await page.screenshot({ path: path.join(output, `composer-task-80-${width}.png`) });
+        await page.locator('#studio-task-message').fill('');
+        assert.equal((await layout('studio-task-message', 'studio-task-send')).multiline, '', `emptying brings back one row at ${width}`);
+      }
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: agent-chat-composer / Enter sends in the advice discussion
+    await check('inbox advice discussion is a composer: Enter sends one message, Shift+Enter adds a line', async () => {
+      const sent = [];
+      const { context, page, errors } = await fixture(browser, {
+        inbox: { ok: true, enabled: true, pending_count: 1, candidates: [], advice: [{ id: 20, chat_title: '窗口', summary: '摘要', next_step: '步驟', questions: [], reply_draft: '草稿', expired: false }] },
+        thread: { ok: true, messages: [], proposal: null, answers: {}, reply_draft: '草稿', busy: false },
+        write: async route => {
+          const url = new URL(route.request().url());
+          if (url.pathname === '/api/inbox/advice/20/messages') {
+            sent.push(route.request().postDataJSON());
+            return route.fulfill({ status: 202, contentType: 'application/json', body: '{"ok":true,"message_id":98765}' });
+          }
+          return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
+        },
+      });
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
+      await page.waitForSelector('section[aria-label="和助理討論"]');
+      const input = page.locator('#inbox-thread-input');
+      assert.equal(await input.evaluate(node => [node.tagName, Boolean(node.closest('.chat-composer'))]).then(list => list.join('|')), 'TEXTAREA|true');
+      assert.equal(await page.locator('#inbox-thread-send').evaluate(node => [node.getAttribute('aria-label'), node.innerText.trim()]).then(list => list.join('|')), '送出|');
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        await settleLayout(page);
+        await input.fill('第一行');
+        await input.press('Shift+Enter');
+        await page.keyboard.type('第二行');
+        assert.equal(await input.locator('xpath=ancestor::*[contains(@class,"chat-composer")][1]').getAttribute('data-multiline'), 'true');
+        assert.deepEqual(sent, [], 'Shift+Enter sends nothing');
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `the discussion overflows at ${width}`);
+        await page.screenshot({ path: path.join(output, `composer-inbox-${width}.png`) });
+        await input.fill('');
+      }
+      await input.fill('改短一點');
+      await input.press('Enter');
+      await expectCall(() => sent.length === 1);
+      assert.deepEqual(sent, [{ text: '改短一點' }]);
+      await page.waitForFunction(() => document.getElementById('inbox-thread-input').value === '');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
     await check('context list groups overview, global, projects and chats with search', async () => {
       const { context, page, errors } = await openContext(browser, 'memories');
       assert(await contextReady(page), 'context page renders');
@@ -13804,9 +13941,9 @@ const { check, start, finish } = createRunner(__filename);
       await page.locator('#schedule-nav, nav.tools').first().waitFor();
       const order = await page.evaluate(() => [...document.scripts].map(script => new URL(script.src).pathname).filter(Boolean));
       const shared = order.filter(name => name.startsWith('/static/js/shared/'));
-      assert.deepEqual(shared, ['element', 'timezone', 'date', 'icons', 'todo-store', 'draft-diff', 'entity-ref', 'advice-memo', 'advice-send', 'todo-params', 'markdown'].map(name => `/static/js/shared/${name}.js`));
+      assert.deepEqual(shared, ['element', 'timezone', 'date', 'icons', 'todo-store', 'draft-diff', 'entity-ref', 'advice-memo', 'advice-send', 'todo-params', 'markdown', 'chat-composer'].map(name => `/static/js/shared/${name}.js`));
       assert.deepEqual(order.slice(0, shared.length), shared, 'the shared files come first');
-      const missing = await page.evaluate(() => ['makeEl', 'scheduleTimeText', 'ymd', 'parseYmd', 'monthGridWeeks', 'monthRange', 'weekDays', 'memoryToday', 'memoryExtended', 'iconSvg', 'decorateButton', 'todoRecord', 'todoStoreSet', 'todoStoreReload', 'diffDraftProposal', 'memoDraftOf', 'adviceKindLabel', 'isInformationalAdvice', 'advicePlaceholderCount', 'adviceSendProblem', 'adviceThreadEntries', 'adviceGroups', 'adviceProposalChanges', 'adviceTrackingRequest', 'memoryExpiryLabel', 'adviceSendDestinationNodes', 'adviceOutboundMeta']
+      const missing = await page.evaluate(() => ['makeEl', 'scheduleTimeText', 'ymd', 'parseYmd', 'monthGridWeeks', 'monthRange', 'weekDays', 'memoryToday', 'memoryExtended', 'iconSvg', 'decorateButton', 'todoRecord', 'todoStoreSet', 'todoStoreReload', 'diffDraftProposal', 'memoDraftOf', 'adviceKindLabel', 'isInformationalAdvice', 'advicePlaceholderCount', 'adviceSendProblem', 'adviceThreadEntries', 'adviceGroups', 'adviceProposalChanges', 'adviceTrackingRequest', 'memoryExpiryLabel', 'adviceSendDestinationNodes', 'adviceOutboundMeta', 'setupChatComposer', 'createChatComposer', 'chatComposerSync']
         .filter(name => typeof window[name] !== 'function').concat(typeof TAIWAN_TIMEZONE === 'string' && TAIWAN_TIMEZONE === 'Asia/Taipei' ? [] : ['TAIWAN_TIMEZONE']));
       assert.deepEqual(missing, []);
       assert.deepEqual(errors, []);

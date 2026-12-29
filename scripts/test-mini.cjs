@@ -1452,7 +1452,7 @@ async function goto(page, hash) {
       assert.equal(await page.locator('.cmds .cmd').innerText(), '/reset · 重開這則建議的討論 session');
       await shot(page, 'discussion');
       await page.locator('#mini-thread-input').fill('改成週五前回覆');
-      await page.locator('#mini-sheet .sendbtn').click();
+      await page.locator('#mini-sheet .chat-composer-send').click();
       await page.locator('#mini-thinking').waitFor({ state: 'visible' });
       assert.deepEqual(apiCalls(state, 'POST', '/inbox/advice/213/messages').map(call => call.body), [{ text: '改成週五前回覆' }]);
       assert.equal((await page.locator('.chat .b.me').innerText()).split('\n')[0], '改成週五前回覆');
@@ -1468,12 +1468,68 @@ async function goto(page, hash) {
       await context.close();
     });
 
+    // spectra-scenario: agent-chat-composer / Four inputs use the composer
+    // spectra-scenario: agent-chat-composer / Enter while choosing a character does not send
+    await check('mini discussion input is a composer: Enter while composing does not send, Shift+Enter adds a line, Enter sends', async () => {
+      const { context, page, state, errors } = await openMini(browser);
+      await goto(page, 'inbox/213');
+      await page.locator('#mini-actions [aria-label="討論"]').click();
+      const input = page.locator('#mini-thread-input');
+      const sent = () => apiCalls(state, 'POST', '/inbox/advice/213/messages').map(call => call.body);
+      assert.equal(await input.evaluate(node => [node.tagName, Boolean(node.closest('.chat-composer')), node.type].join('|')), 'TEXTAREA|true|textarea');
+      const bar = input.locator('xpath=ancestor::*[contains(@class,"chat-composer")][1]');
+
+      await input.fill('ㄏㄠˇ');
+      await input.evaluate(node => node.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, isComposing: true, bubbles: true, cancelable: true })));
+      assert.equal(await input.inputValue(), 'ㄏㄠˇ', 'the character stays in the input');
+      assert.deepEqual(sent(), [], 'Enter that confirms a character sends nothing');
+
+      for (const width of [390, 1440]) {
+        await page.setViewportSize({ width, height: 780 });
+        await input.fill('第一行');
+        const one = await page.evaluate(() => {
+          const field = document.getElementById('mini-thread-input');
+          const send = document.querySelector('#mini-sheet .chat-composer-send');
+          const box = node => node.getBoundingClientRect();
+          return { multiline: field.closest('.chat-composer').dataset.multiline || '', sameRow: box(send).top >= box(field).top - 1 && box(send).bottom <= box(field).bottom + 12, bar: box(field.closest('.chat-composer')).height };
+        });
+        assert.deepEqual([one.multiline, one.sameRow], ['', true], `one line shares the row at ${width}`);
+        await input.press('Shift+Enter');
+        await page.keyboard.type('第二行');
+        const two = await page.evaluate(() => {
+          const field = document.getElementById('mini-thread-input');
+          const send = document.querySelector('#mini-sheet .chat-composer-send');
+          const bar = field.closest('.chat-composer');
+          return { multiline: bar.dataset.multiline, below: send.getBoundingClientRect().top >= field.getBoundingClientRect().bottom - 1, right: bar.getBoundingClientRect().right - send.getBoundingClientRect().right, overflow: document.documentElement.scrollWidth > innerWidth };
+        });
+        assert.equal(two.multiline, 'true');
+        assert.equal(two.below, true, `the send button is under the text at ${width}`);
+        assert(two.right < 16, `the send button is not at the right end at ${width}`);
+        assert.equal(two.overflow, false);
+        assert.equal(await input.inputValue(), '第一行\n第二行');
+        assert.deepEqual(sent(), [], 'Shift+Enter sends nothing');
+        await shot(page, `composer-${width}`);
+        await input.fill('');
+        assert.equal(await bar.getAttribute('data-multiline'), null, `emptying brings back one row at ${width}`);
+      }
+
+      await input.fill('改成週五前回覆');
+      await input.press('Enter');
+      for (let tries = 0; tries < 100 && sent().length < 1; tries++) await new Promise(resolve => setTimeout(resolve, 20));
+      assert.deepEqual(sent(), [{ text: '改成週五前回覆' }]);
+      await page.waitForFunction(() => document.getElementById('mini-thread-input').value === '');
+      await input.fill('   ');
+      await input.press('Enter');
+      assert.equal(sent().length, 1, 'a blank Enter sends nothing');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
     await check('mini discussion sheet resets the session with the /reset command', async () => {
       const { context, page, state } = await openMini(browser);
       await goto(page, 'inbox/213');
       await page.locator('#mini-actions [aria-label="討論"]').click();
       await page.locator('#mini-thread-input').fill('/reset');
-      await page.locator('#mini-sheet .sendbtn').click();
+      await page.locator('#mini-sheet .chat-composer-send').click();
       await page.locator('#mini-sheet .note').waitFor({ state: 'visible' });
       assert.equal(apiCalls(state, 'POST', '/inbox/advice/213/session/reset').length, 1);
       assert.equal(apiCalls(state, 'POST', '/inbox/advice/213/messages').length, 0, 'a command is not sent as a message');

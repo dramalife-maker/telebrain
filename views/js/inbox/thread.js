@@ -253,20 +253,18 @@ async function renderAdviceThread(adviceId) {
   label.className = 'visually-hidden';
   label.textContent = `回覆建議 ${formatEntityRef('advice', adviceId)}`;
 
-  const textarea = document.createElement('textarea');
-  textarea.id = 'inbox-thread-input';
-  textarea.className = 'inbox-thread-input';
-  textarea.rows = 2;
-  textarea.placeholder = '回答問題或要求改草稿…（Enter 送出，Shift+Enter 換行）';
+  const composer = createChatComposer({ inputId: 'inbox-thread-input', placeholder: '回答問題或要求改草稿…（Enter 送出，Shift+Enter 換行）' });
+  const textarea = composer.input;
 
   const sendBtn = document.createElement('button');
   sendBtn.type = 'submit';
   sendBtn.id = 'inbox-thread-send';
-  sendBtn.className = 'inbox-thread-send-btn';
-  decorateButton(sendBtn, { icon: 'send', label: '送出', withText: true });
+  sendBtn.className = 'chat-composer-send';
+  decorateButton(sendBtn, { icon: 'send', label: '送出' });
+  composer.actions.append(sendBtn);
 
   const commandMenu = createThreadCommandMenu(textarea);
-  footer.append(commandMenu.element, label, textarea, sendBtn);
+  footer.append(commandMenu.element, label, composer.bar);
 
   panel.append(head, messagesArea, errorBox, noticeBox, footer);
   root.appendChild(panel);
@@ -324,15 +322,7 @@ async function renderAdviceThread(adviceId) {
     doSend();
   });
 
-  textarea.addEventListener('keydown', (e) => {
-    // 輸入法組字中的按鍵屬於輸入法
-    if (e.isComposing || e.keyCode === 229) return;
-    if (commandMenu.handleKey(e)) return;
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      doSend();
-    }
-  });
+  setupChatComposer(composer.bar, { onSubmit: doSend, isDisabled: () => sendBtn.disabled, beforeKey: (e) => commandMenu.handleKey(e) });
 
   await refreshAdviceThread();
 }

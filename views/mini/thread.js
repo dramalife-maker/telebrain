@@ -32,20 +32,16 @@ async function miniThreadOpen(advice) {
   notice.hidden = true;
   const error = makeEl('p', 'form-error');
   error.hidden = true;
-  const input = makeEl('input');
-  input.type = 'text';
-  input.id = 'mini-thread-input';
-  input.placeholder = '輸入訊息，/ 看指令';
-  input.setAttribute('aria-label', '討論訊息');
-  const send = miniButton('', 'sendbtn');
+  const composer = createChatComposer({ inputId: 'mini-thread-input', label: '討論訊息', placeholder: '輸入訊息，/ 看指令' });
+  const input = composer.input;
+  const send = miniButton('', 'chat-composer-send');
   send.setAttribute('aria-label', '送出');
   send.appendChild(iconSvg('send'));
+  composer.actions.append(send);
   const menu = makeEl('div', 'cmds');
   menu.hidden = true;
-  const row = makeEl('div', 'inp');
-  row.append(input, send);
   const body = makeEl('div');
-  body.append(list, thinking, notice, error, menu, row);
+  body.append(list, thinking, notice, error, menu, composer.bar);
 
   const render = () => {
     const nodes = [];
@@ -134,12 +130,7 @@ async function miniThreadOpen(advice) {
     }
   };
   send.addEventListener('click', submit);
-  input.addEventListener('keydown', event => {
-    if (event.key === 'Enter' && !event.isComposing) {
-      event.preventDefault();
-      submit();
-    }
-  });
+  setupChatComposer(composer.bar, { onSubmit: submit, isDisabled: () => send.disabled });
 
   miniOpenSheet('討論 · 建議 ' + formatEntityRef('advice', advice.id), body, () => {
     thread.closed = true;

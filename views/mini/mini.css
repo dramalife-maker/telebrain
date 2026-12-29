@@ -181,9 +181,13 @@ mark { background: color-mix(in srgb, var(--warn) 25%, transparent); color: inhe
 .b.a { background: var(--sec); align-self: flex-start; border-bottom-left-radius: 4px; }
 .b.me { background: var(--btn); color: var(--btnt); align-self: flex-end; border-bottom-right-radius: 4px; }
 .thinking { color: var(--hint); font-size: 13px; margin-bottom: 8px; }
-.inp { display: flex; gap: 8px; }
-.inp input { flex: 1; font: inherit; font-size: 15px; background: var(--sec); color: var(--text); border: 0; border-radius: 18px; padding: 9px 14px; }
-.sendbtn { border: 0; background: var(--btn); color: var(--btnt); border-radius: 50%; width: 38px; height: 38px; display: grid; place-items: center; cursor: pointer; }
+.chat-composer { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 4px 8px; padding: 5px 6px 5px 14px; box-sizing: border-box; background: var(--sec); border-radius: 22px; }
+.chat-composer-input { flex: 1 1 0; min-width: 0; box-sizing: border-box; min-height: 0; max-height: 25vh; margin: 0; padding: 8px 0; border: 0; outline: none; resize: none; background: transparent; color: var(--text); font: inherit; font-size: 15px; line-height: 22px; }
+.chat-composer-input:focus-visible { outline: none; }
+.chat-composer-actions { flex: none; display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.chat-composer[data-multiline="true"] .chat-composer-input { flex: 1 0 100%; }
+.chat-composer-send { border: 0; background: var(--btn); color: var(--btnt); border-radius: 10px; width: 34px; height: 34px; display: grid; place-items: center; cursor: pointer; }
+.chat-composer-send:disabled { opacity: 0.5; cursor: not-allowed; }
 .cmds { margin-bottom: 8px; background: var(--sec); border-radius: 10px; overflow: hidden; }
 .cmd { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 9px 12px; cursor: pointer; }
 
