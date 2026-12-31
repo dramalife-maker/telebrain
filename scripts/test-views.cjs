@@ -249,6 +249,8 @@ const studioTask = (id, title, status, extra = {}) => ({
 const studioMessage = (id, role, body, taskIds = [], extra = {}) => ({ id, role, body, task_ids: taskIds, created_at: '2026-12-18T09:20:00+08:00', ...extra });
 const studioQuestion = { question: '3 項重複要合併還是保留', options: [{ label: '合併重複的', desc: '留最新的一筆' }, { label: '全部保留', desc: '' }] };
 // settleLayout 等改變寬度後的事件處理與重排完成。
+// inboxSaved 等監聽清單的儲存全部結束；saving 在勾選當下就設為 true，存完、失敗還原後才清掉。
+const inboxSaved = page => page.waitForFunction(() => !inboxWatch.saving);
 const settleLayout = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 // expectCall 等 done 成立：頁面送出的請求是非同步的。
 const expectCall = async done => {
@@ -1659,7 +1661,7 @@ const { check, start, finish } = createRunner(__filename);
       await page.locator('#inbox-watch-groups .inbox-watch-row[data-chat-id="333"] input').check();
       await page.waitForFunction(() => document.getElementById('inbox-watch-count').textContent === '已勾選 2 個');
       assert.equal(await page.locator('#tab-inbox-group').innerText(), '群組 2', 'the tab label follows the tick');
-      await page.waitForFunction(() => settingsChanges().length === 1);
+      await inboxSaved(page);
       const saves = () => calls.filter(c => c.path === '/settings/api/setup/inbox');
       assert.deepEqual(saves().at(-1).body, { dm_whitelist: [{ chat_id: 111, label: '小美' }], group_whitelist: [{ chat_id: 222, label: '工作組' }, { chat_id: 333, label: '讀書會' }], advice_enabled: false });
       assert.equal(await page.evaluate(() => settingsChanges().join(',')), 'inbox.raw_retention_days', 'saving chats leaves the other unsaved edit alone');
@@ -1670,24 +1672,26 @@ const { check, start, finish } = createRunner(__filename);
       await page.locator('#inbox-watch-search').fill('');
       await page.locator('#tab-inbox-digest').click();
       await page.locator('[id="f-inbox.advice_enabled"]').check();
-      await page.waitForFunction(() => document.querySelector('[id="f-inbox.advice_enabled"]').checked);
-      await page.waitForFunction(count => count === 2, saves().length);
+      await inboxSaved(page);
+      assert.equal(saves().length, 2);
       assert.equal(saves().at(-1).body.advice_enabled, true);
 
-      // quick ticks end in one consistent state
+      // quick ticks end in one consistent state: the first save is held until both ticks are made
+      let answerFirst;
+      const bothTicked = new Promise(resolve => { answerFirst = resolve; });
       await context.route('**/settings/api/setup/inbox', async route => {
         calls.push({ path: '/settings/api/setup/inbox', method: 'PUT', body: route.request().postDataJSON() });
-        await new Promise(resolve => setTimeout(resolve, 150));
+        await bothTicked;
         return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
       });
       const before = saves().length;
       await page.locator('#tab-inbox-dm').click();
       await page.locator('#inbox-watch-dms .inbox-watch-row[data-chat-id="444"] input').check();
       await page.locator('#inbox-watch-dms .inbox-watch-row[data-chat-id="111"] input').uncheck();
-      await page.waitForFunction(count => count >= 2, saves().length - before).catch(() => {});
-      await page.waitForTimeout(500);
+      answerFirst();
+      await inboxSaved(page);
       assert.deepEqual(saves().at(-1).body.dm_whitelist, [{ chat_id: 444, label: '阿明' }], 'the last request carries both ticks');
-      assert(saves().length - before <= 2, 'quick ticks are queued, not sent one request each at the same time');
+      assert.equal(saves().length - before, 2, 'the tick made during a save goes out in one save after it');
 
       // a refused save puts the ticks back
       await context.route('**/settings/api/setup/inbox', route => route.fulfill({ status: 500, contentType: 'application/json', body: '{"ok":false,"error":"資料庫忙碌"}' }));
@@ -1752,7 +1756,7 @@ const { check, start, finish } = createRunner(__filename);
       await page.locator('#inbox-watch-groups .inbox-watch-row[data-chat-id="-100555"] input').check();
       await page.waitForFunction(() => document.getElementById('inbox-watch-count').textContent === '已勾選 2 個');
       assert.equal(await page.locator('#inbox-watch-dms .inbox-watch-row[data-chat-id="-100555"]').count(), 0, 'a found group is not a direct chat');
-      await page.waitForFunction(count => count >= 1, fx.saves().length);
+      await inboxSaved(page);
       assert.deepEqual(fx.saves().at(-1).body.group_whitelist, [{ chat_id: -100123, label: '客戶群' }, { chat_id: -100555, label: '舊同事群' }]);
       await fx.context.close();
     });
@@ -1788,7 +1792,7 @@ const { check, start, finish } = createRunner(__filename);
       await page.locator('#inbox-manual-label').fill('新客戶群');
       await page.locator('#inbox-manual-add').click();
       await page.locator('#inbox-watch-groups .inbox-watch-row[data-chat-id="-100999"]').waitFor();
-      await page.waitForFunction(count => count >= 1, fx.saves().length);
+      await inboxSaved(page);
       assert.deepEqual(fx.saves().at(-1).body.group_whitelist, [{ chat_id: -100123, label: '客戶群' }, { chat_id: -100999, label: '新客戶群' }]);
       assert.deepEqual(await watchRows(page, '#inbox-watch-groups'), [['-100123', '客戶群', true], ['-100999', '新客戶群', true], ['333', '讀書會', false]]);
       assert.equal(await page.locator('#inbox-watch-search').inputValue(), '');
@@ -1839,13 +1843,20 @@ const { check, start, finish } = createRunner(__filename);
       assert.match(await card.innerText(), /主動建議[\s\S]*立即生效/);
       const toggle = page.locator('[id="f-inbox.advice_enabled"]');
       await toggle.check();
-      await page.waitForFunction(count => count >= 1, fx.saves().length);
+      await inboxSaved(page);
       assert.deepEqual(fx.saves().at(-1).body, { dm_whitelist: [{ chat_id: 111, label: '小美' }], group_whitelist: [{ chat_id: -100123, label: '客戶群' }], advice_enabled: true });
       assert.equal(fx.calls.filter(call => call.path === '/settings/api/config').length, 0, 'no save and apply');
       await page.waitForFunction(() => !settingsDirty());
 
-      await fx.context.route('**/settings/api/setup/inbox', route => route.fulfill({ status: 500, contentType: 'application/json', body: '{"ok":false,"error":"資料庫忙碌"}' }));
+      // the refusal is held until the switch is seen off
+      let refuse;
+      const switchedOff = new Promise(resolve => { refuse = resolve; });
+      await fx.context.route('**/settings/api/setup/inbox', async route => {
+        await switchedOff;
+        return route.fulfill({ status: 500, contentType: 'application/json', body: '{"ok":false,"error":"資料庫忙碌"}' });
+      });
       await toggle.uncheck();
+      refuse();
       await page.locator('#inbox-advice-error').waitFor({ state: 'visible' });
       assert.match(await page.locator('#inbox-advice-error').textContent(), /沒有儲存：資料庫忙碌/);
       assert.equal(await toggle.isChecked(), true, 'the refused change is undone');
@@ -7931,7 +7942,7 @@ const { check, start, finish } = createRunner(__filename);
       const lines = async () => (await card.innerText()).split('\n').map(line => line.trim()).filter(Boolean);
       const show = async range => {
         await page.locator(`#usage-ranges [data-usage-range="${range}"]`).click();
-        await page.waitForResponse(response => response.url().includes('range=' + range));
+        await page.waitForFunction(() => !toolLoadingTimers.usage);
         await settleLayout(page);
       };
       await page.goto('http://telebrain.test/?view=usage&section=7d');
@@ -13732,8 +13743,7 @@ const { check, start, finish } = createRunner(__filename);
       assert.equal(await control.evaluate(node => node.classList.contains('off')), false, 'live once the feature is on');
 
       await control.locator('input').uncheck();
-      await page.waitForFunction(() => document.querySelector('.inbox-watch-auto input')?.checked === false);
-      await page.waitForTimeout(150);
+      await inboxSaved(page);
       const saves = calls.filter(call => call.path === '/settings/api/setup/inbox');
       assert.deepEqual(saves.at(-1).body.group_whitelist, [{ chat_id: 222, label: '業務群', allow_auto_ask: false }], 'turning the permission off is said out loud');
       assert.deepEqual(saves.at(-1).body.dm_whitelist, [{ chat_id: 111, label: '小美' }], 'a chat that was never allowed carries nothing');
@@ -13748,8 +13758,7 @@ const { check, start, finish } = createRunner(__filename);
       await page.locator('[data-section="inbox"]').click();
       await page.locator('#tab-inbox-group').click();
       await page.locator('#inbox-watch-groups .inbox-watch-auto[data-chat-id="222"] input').check();
-      await page.waitForFunction(() => document.querySelector('.inbox-watch-auto input')?.checked === true);
-      await page.waitForTimeout(150);
+      await inboxSaved(page);
       const saves = calls.filter(call => call.path === '/settings/api/setup/inbox');
       assert.deepEqual(saves.at(-1).body.group_whitelist, [{ chat_id: 222, label: '業務群', allow_auto_ask: true }]);
       assert.equal(await page.evaluate(() => settingsChanges().length), 0, 'the saved permission is no unsaved change');
