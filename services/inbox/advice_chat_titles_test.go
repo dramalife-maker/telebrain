@@ -58,7 +58,7 @@ func Test_AdviceRunner_NamesAnUntitledChatBeforeDelivery(t *testing.T) {
 
 	notices := fixture.chat.notices()
 	active := fixture.active(t)
-	if delivered != 1 || len(notices) != 1 || !strings.Contains(notices[0].text, "來源：小美") {
+	if delivered != 1 || len(notices) != 1 || !strings.Contains(notices[0].text, "\n小美 · A-") {
 		t.Fatalf("delivered %d, notices %+v", delivered, notices)
 	}
 	if len(active) != 1 || active[0].SourceChatTitle == nil || *active[0].SourceChatTitle != "小美" {
@@ -89,14 +89,14 @@ func Test_AdviceRunner_ChatTitleNotFoundKeepsTheIDLabel_AndSentAdviceIsUnchanged
 	titled.tick(t)
 
 	notices := missing.chat.notices()
-	if len(notices) != 1 || !strings.Contains(notices[0].text, "來源：Chat -100777（名稱暫時無法取得）") || unknown.count() != 1 {
+	if len(notices) != 1 || !strings.Contains(notices[0].text, "\nChat -100777（名稱暫時無法取得） · A-") || unknown.count() != 1 {
 		t.Fatalf("notices %+v, asks %d", notices, unknown.count())
 	}
 	if batches := missing.active(t); len(batches) != 1 || batches[0].SourceChatTitle != nil {
 		t.Fatalf("batches %+v", batches)
 	}
 	titledNotices := titled.chat.notices()
-	if len(titledNotices) != 1 || !strings.Contains(titledNotices[0].text, "來源：工作群") || known.count() != 0 {
+	if len(titledNotices) != 1 || !strings.Contains(titledNotices[0].text, "\n工作群 · A-") || known.count() != 0 {
 		t.Fatalf("titled notices %+v, asks %d", titledNotices, known.count())
 	}
 }

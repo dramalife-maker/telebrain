@@ -219,10 +219,10 @@ const NudgePrefix = autoAskFormerPrefix
 // trackingWeekdays are the weekday names of a due date, Sunday first.
 var trackingWeekdays = [...]string{"日", "一", "二", "三", "四", "五", "六"}
 
-// NoticeLines are the lines of a tracking under the summary of a notification: 等誰, 等什麼 and, with a due date, 期限
+// NoticeLines are the lines of a tracking above the summary of a notification: 等誰, 等什麼 and, with a due date, 期限
 // with its weekday.
 func (t AdviceTracking) NoticeLines() string {
-	lines := "\n等誰：" + t.WaitingOn + "\n等什麼：" + t.WaitingFor
+	lines := "等誰：" + t.WaitingOn + "\n等什麼：" + t.WaitingFor
 	if due, ok := t.Due(); ok {
 		lines += fmt.Sprintf("\n期限：%d/%d（%s）", int(due.Month()), due.Day(), trackingWeekdays[due.Weekday()])
 	}

@@ -124,6 +124,8 @@ type sentNotice struct {
 	keyboard telegram.InlineKeyboardMarkup
 	// topic is the home topic the message is marked with.
 	topic hometopic.Kind
+	// html is true for a message sent or edited as Telegram HTML.
+	html bool
 }
 
 // adviceChat is the bot: it records every message and edit.
@@ -148,6 +150,25 @@ func (chat *adviceChat) SendInlineKeyboard(ctx context.Context, chatID int64, th
 	chat.nextID++
 	chat.sent = append(chat.sent, sentNotice{chatID: chatID, threadID: threadID, id: 900 + chat.nextID, text: text, keyboard: keyboard, topic: hometopic.Of(ctx)})
 	return 900 + chat.nextID, nil
+}
+
+func (chat *adviceChat) SendInlineKeyboardHTML(ctx context.Context, chatID int64, threadID *int64, text string, keyboard telegram.InlineKeyboardMarkup) (int64, error) {
+	id, err := chat.SendInlineKeyboard(ctx, chatID, threadID, text, keyboard)
+	chat.mutex.Lock()
+	defer chat.mutex.Unlock()
+	for index := range chat.sent {
+		if err == nil && chat.sent[index].id == id {
+			chat.sent[index].html = true
+		}
+	}
+	return id, err
+}
+
+func (chat *adviceChat) EditMessageHTML(_ context.Context, chatID, messageID int64, text string, keyboard telegram.InlineKeyboardMarkup) error {
+	chat.mutex.Lock()
+	defer chat.mutex.Unlock()
+	chat.edits = append(chat.edits, sentNotice{chatID: chatID, id: messageID, text: text, keyboard: keyboard, html: true})
+	return chat.editFailure
 }
 
 func (chat *adviceChat) EditMessageText(_ context.Context, chatID, messageID int64, text string, keyboard telegram.InlineKeyboardMarkup) error {
@@ -290,7 +311,7 @@ func (fixture *adviceFixture) delivered(t *testing.T) domain.AdviceBatch {
 //	Scenario: 分析一次、送到主場一次，來源標籤與按鈕帶上，第二次 tick 不重送（go-inbox-advice: Proactive advice parity）
 //	  Given 白名單群組的一則請求，建議已啟用
 //	  When tick 兩次
-//	  Then 主場只收到一則通知：文字含「Inbox 建議 A-」「來源：」「工作群」，按鈕為 advice:add:<id>，送到主場聊天；分析只跑一次；批次為 sent，帶訊息 id
+//	  Then 主場只收到一則通知：以 HTML 送出，文字含「工作群 · A-」與頁尾，按鈕為 advice:add:<id>，送到主場聊天；分析只跑一次；批次為 sent，帶訊息 id
 //
 // spectra-scenario: inbox-proactive-advice / Request needs clarification
 func Test_AdviceRunner_DeliversOnceToTheHome(t *testing.T) {
@@ -307,7 +328,7 @@ func Test_AdviceRunner_DeliversOnceToTheHome(t *testing.T) {
 		t.Fatalf("delivered %d then %d, notices %d, analyzed %d, active %d", first, second, len(notices), analyzed, len(active))
 	}
 	notice := notices[0]
-	if !strings.Contains(notice.text, "Inbox 建議 A-") || !strings.Contains(notice.text, "來源：") || !strings.Contains(notice.text, "工作群") || notice.chatID != homeChatID {
+	if !notice.html || !strings.Contains(notice.text, "工作群 · A-") || !strings.HasSuffix(notice.text, "（直接回覆此訊息以接續討論）") || notice.chatID != homeChatID {
 		t.Fatalf("notice = %+v", notice)
 	}
 	wantData := fmt.Sprintf("advice:add:%d", active[0].ID)

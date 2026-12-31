@@ -37,7 +37,9 @@ const (
 // AdviceChat is the part of the bot the advice sends through; *telegram.Client implements it.
 type AdviceChat interface {
 	SendInlineKeyboard(ctx context.Context, chatID int64, threadID *int64, text string, keyboard telegram.InlineKeyboardMarkup) (int64, error)
-	EditMessageText(ctx context.Context, chatID, messageID int64, text string, keyboard telegram.InlineKeyboardMarkup) error
+	// SendInlineKeyboardHTML and EditMessageHTML take text as Telegram HTML.
+	SendInlineKeyboardHTML(ctx context.Context, chatID int64, threadID *int64, text string, keyboard telegram.InlineKeyboardMarkup) (int64, error)
+	EditMessageHTML(ctx context.Context, chatID, messageID int64, text string, keyboard telegram.InlineKeyboardMarkup) error
 	EditReplyMarkup(ctx context.Context, chatID, messageID int64, keyboard telegram.InlineKeyboardMarkup) error
 	SendReply(ctx context.Context, chatID int64, threadID *int64, replyTo int64, text string) (int64, error)
 }
@@ -499,7 +501,7 @@ func (runner *AdviceRunner) deliverBatch(ctx context.Context, setup adviceSetup,
 	runner.delivering.Lock()
 	defer runner.delivering.Unlock()
 	text := domain.FormatInboxAdviceNotification(batch, suggestion, noticeLimit)
-	messageID, err := runner.chat.SendInlineKeyboard(hometopic.To(ctx, hometopic.Inbox), batch.HomeChatID, batch.HomeThreadID, text, adviceKeyboard(batch))
+	messageID, err := runner.chat.SendInlineKeyboardHTML(hometopic.To(ctx, hometopic.Inbox), batch.HomeChatID, batch.HomeThreadID, text, adviceKeyboardFor(batch, suggestion))
 	if err != nil {
 		slog.WarnContext(ctx, "inbox advice delivery failed", "batch", batch.ID, "error", err)
 		_, recordErr := runner.Repo.RecordDeliveryFailure(ctx, batch.ID, err.Error(), domain.MaxAttempts, runner.Now())
@@ -677,14 +679,23 @@ func joinLines(lines []string) string {
 	return text
 }
 
-// adviceKeyboard is the keyboard under the notice of a delivered advice; none once it is dismissed or resolved.
+// adviceKeyboard is the keyboard under the notice of a delivered advice as it is stored.
 func adviceKeyboard(batch domain.AdviceBatch) telegram.InlineKeyboardMarkup {
+	return adviceKeyboardFor(batch, domain.StoredSuggestion(batch.ResultJSON))
+}
+
+// adviceKeyboardFor is the keyboard under the notice of an advice that shows suggestion, which may be newer than the
+// result batch carries; none once the advice is dismissed or resolved.
+func adviceKeyboardFor(batch domain.AdviceBatch, suggestion domain.AdviceAnalysisResult) telegram.InlineKeyboardMarkup {
+	if batch.DismissedAt != nil || batch.ResolvedAt != nil {
+		return noKeyboard()
+	}
 	var label *string
 	if batch.HasTodo() {
 		text := domain.TodoLabel(batch.TodoIDs)
 		label = &text
 	}
-	return adviceKeyboardOf(batch.ID, label, batch.DismissedAt != nil || batch.ResolvedAt != nil)
+	return adviceKeyboardOf(batch.ID, suggestion, label)
 }
 
 // InboxActive reports whether the inbox is active for config.

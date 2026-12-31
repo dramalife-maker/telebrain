@@ -57,7 +57,7 @@ func Test_AdviceRunner_LooksUpAMissingTopicName(t *testing.T) {
 
 	notices := fixture.chat.notices()
 	active := fixture.active(t)
-	if delivered != 1 || len(notices) != 1 || !strings.Contains(notices[0].text, "來源：工作群 › 報價") {
+	if delivered != 1 || len(notices) != 1 || !strings.Contains(notices[0].text, "\n工作群 › 報價 · A-") {
 		t.Fatalf("delivered %d, notices %+v", delivered, notices)
 	}
 	if len(active) != 1 || active[0].SourceThreadTitle == nil || *active[0].SourceThreadTitle != "報價" || lookup.count() != 1 {
@@ -94,7 +94,7 @@ func Test_AdviceRunner_TopicLookupFallsBackAndSkipsWhatItDoesNotNeed(t *testing.
 	named.tick(t)
 
 	missingNotices := missing.chat.notices()
-	if len(missingNotices) != 1 || !strings.Contains(missingNotices[0].text, "來源：工作群 › 話題 6（名稱暫時無法取得）") {
+	if len(missingNotices) != 1 || !strings.Contains(missingNotices[0].text, "\n工作群 › 話題 6（名稱暫時無法取得） · A-") {
 		t.Fatalf("missing notices %+v", missingNotices)
 	}
 	if batches := missing.active(t); len(batches) != 1 || batches[0].SourceThreadTitle != nil {

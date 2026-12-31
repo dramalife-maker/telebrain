@@ -25,18 +25,23 @@ type AdviceSender interface {
 
 var _ TrackingPresser = (*AdviceRunner)(nil)
 
-// answerOwnerOnly refuses a tracking button to anyone but the owner.
+// answerOwnerOnly refuses a button that acts only for the owner to anyone but the owner.
 const answerOwnerOnly = "只有擁有者可以操作這個按鈕"
 
-// handleTracking answers a press of a button under a tracking reminder or a nudge draft; it acts only for the owner
-// (chat.admin_id), and any other press leaves the advice, the keyboard and the held draft as they are.
+// pressedByOwner reports whether the owner (chat.admin_id) pressed the button; Settings must be set.
+func (buttons *Buttons) pressedByOwner(ctx context.Context, query telegram.CallbackQuery) bool {
+	stored, err := buttons.Settings.Load(ctx)
+	return err == nil && stored.State == settingsdomain.LoadStateLoaded && query.From.ID != 0 && query.From.ID == stored.Config.Chat.AdminID
+}
+
+// handleTracking answers a press of a button under a tracked advice, a tracking reminder or a nudge draft; it acts only
+// for the owner (chat.admin_id), and any other press leaves the advice, the keyboard and the held draft as they are.
 func (buttons *Buttons) handleTracking(ctx context.Context, bot BotAnswerer, query telegram.CallbackQuery, press TrackingPress) {
 	if buttons.Tracking == nil || buttons.Advice == nil || buttons.Settings == nil {
 		answer(ctx, bot, query.ID, answerNotRunning, false)
 		return
 	}
-	stored, err := buttons.Settings.Load(ctx)
-	if err != nil || stored.State != settingsdomain.LoadStateLoaded || query.From.ID == 0 || query.From.ID != stored.Config.Chat.AdminID {
+	if !buttons.pressedByOwner(ctx, query) {
 		answer(ctx, bot, query.ID, answerOwnerOnly, false)
 		return
 	}

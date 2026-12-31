@@ -188,6 +188,18 @@ func cleanTitle(title string) (string, int) {
 	return strings.TrimSpace(takeRunes(line, MaxTitleChars)), runeCount(line)
 }
 
+// OffersMemo reports whether the notification of the result shows a memo to save: only an informational one does.
+func (r AdviceAnalysisResult) OffersMemo() bool { return r.Kind == KindFYI && r.Memo != nil }
+
+// StoredSuggestion is the result stored as resultJSON; the zero result when there is none or it cannot be read.
+func StoredSuggestion(resultJSON *string) AdviceAnalysisResult {
+	var stored AdviceAnalysisResult
+	if resultJSON == nil || json.Unmarshal([]byte(*resultJSON), &stored) != nil {
+		return AdviceAnalysisResult{}
+	}
+	return stored
+}
+
 // Heading is the displayed title of a result: its title, or its summary when it has none.
 func (r AdviceAnalysisResult) Heading() string {
 	if !blank(r.Title) {

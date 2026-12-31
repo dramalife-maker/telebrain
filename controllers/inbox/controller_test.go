@@ -135,7 +135,7 @@ func newFixture(t *testing.T) *fixture {
 		command.NewResetAdviceSession(f.advice, f.advice, f.port),
 		query.NewAdvicePhotos(f.advice, services.NewPhotoStore(f.media)),
 		command.NewSaveAdviceMemo(f.advice, &todofake.Publisher{}, silentNotices{}, clock),
-		command.NewSetAdviceKind(f.advice, recordsFake{}, clock),
+		command.NewSetAdviceKind(f.advice, recordsFake{}, &services.AdviceRunner{}, clock),
 		query.NewRelatedAdvice(f.advice, f.memories, clock),
 		f.runtime,
 	)

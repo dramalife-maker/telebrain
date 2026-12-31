@@ -48,7 +48,7 @@ func Test_Inbox_Advice_InformationalMemoIsSaved(t *testing.T) {
 		"title": memo["title"], "content": memo["content"], "tag": memo["tag"], "expires_at": memo["expires_at"],
 	}).DecodeObject(t)
 
-	if !strings.HasPrefix(notice, "【知會】") || item["kind"] != "fyi" || memo["tag"] != "工作群" {
+	if !strings.HasPrefix(notice, "<b>【知會】") || item["kind"] != "fyi" || memo["tag"] != "工作群" {
 		t.Fatalf("notice %q, item %v", notice, item)
 	}
 	if saved["dismissed"] != true || len(listAdvice(ctx, t, inst)) != 0 {

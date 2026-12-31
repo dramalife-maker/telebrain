@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"telebrain/application/inbox/command"
+	todofake "telebrain/application/todo/unit_test/fake"
 	"telebrain/application/userclient/unit_test/fake"
 	"telebrain/database/repository"
 	domain "telebrain/domain/inbox"
@@ -349,9 +350,11 @@ func (fixture *adviceFixture) trackingButtons() (*inbox.Buttons, *autoSender) {
 	config := settingsdomain.NewFirstRunConfig()
 	config.Chat.AdminID = 42
 	return &inbox.Buttons{
-		Settings: &fake.Settings{Result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: config}},
-		Advice:   fixture.repository, AdviceDismiss: command.NewDismissAdvice(fixture.repository, repository.NewInboxCandidateRepository(fixture.db), clock),
-		Tracking: fixture.runner, TrackingSend: command.NewSendAdviceOutbound(fixture.repository, fixture.outbound, sender, clock),
+		AdviceMemo: command.NewSaveAdviceMemo(fixture.repository, &todofake.Publisher{}, silentMemoryNotice{}, clock),
+		Settings:   &fake.Settings{Result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: config}},
+		Advice:     fixture.repository, AdviceDismiss: command.NewDismissAdvice(fixture.repository, repository.NewInboxCandidateRepository(fixture.db), clock),
+		AdviceAccept: &adviceAcceptFake{},
+		Tracking:     fixture.runner, TrackingSend: command.NewSendAdviceOutbound(fixture.repository, fixture.outbound, sender, clock),
 	}, sender
 }
 
@@ -598,7 +601,7 @@ func Test_AdviceRunner_AnalysisStartsTracking(t *testing.T) {
 	fixture.tick(t)
 
 	notices := fixture.chat.notices()
-	if len(notices) != 1 || !strings.HasPrefix(notices[0].text, "【追蹤】") || !strings.Contains(notices[0].text, "等誰：王小明\n等什麼：報價單\n期限：12/19（六）") {
+	if len(notices) != 1 || !strings.HasPrefix(notices[0].text, "<b>【追蹤】") || !strings.Contains(notices[0].text, "等誰：王小明\n等什麼：報價單\n期限：12/19（六）") {
 		t.Fatalf("notices %+v", notices)
 	}
 	batch := fixture.active(t)[0]

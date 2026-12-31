@@ -23,7 +23,7 @@ func Test_Inbox_Advice_DeliveredOnceToHome(t *testing.T) {
 	)
 
 	notice := waitAdviceNotice(t, inst)
-	if !strings.Contains(notice.Text(), "來源：") {
+	if !strings.Contains(notice.Text(), " · A-") {
 		t.Fatalf("notice missing source label: %q", notice.Text())
 	}
 	if !strings.Contains(notice.Text(), "工作群") {

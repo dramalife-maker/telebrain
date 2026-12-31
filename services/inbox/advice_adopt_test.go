@@ -37,7 +37,7 @@ func Test_AdviceRunner_AdoptRewritesTheNotice(t *testing.T) {
 				t.Fatalf("edits %d, notices %d, replies %d", len(fixture.chat.edits), len(fixture.chat.notices()), len(fixture.chat.replies))
 			}
 			edit := fixture.chat.edits[0]
-			if edit.id != *advice.SentMessageID || !strings.Contains(edit.text, "下一步建議："+next) || len(edit.keyboard.InlineKeyboard) == 0 {
+			if edit.id != *advice.SentMessageID || !strings.Contains(edit.text, "👉 "+next) || !edit.html || len(edit.keyboard.InlineKeyboard) == 0 {
 				t.Fatalf("edit %+v", edit)
 			}
 		})

@@ -234,10 +234,10 @@ func Test_AdviceTracking_TrackingStatus(t *testing.T) {
 
 // Feature: 追蹤建議的通知
 //
-//	Scenario: 追蹤類的通知以【追蹤】開頭，摘要後列等誰、等什麼與期限（含星期）；沒有期限不列期限
+//	Scenario: 追蹤類的通知以【追蹤】開頭，摘要前列等誰、等什麼與期限（含星期）；沒有期限不列期限
 //	  Given 等王小明報價單、期限 2026-12-19 的追蹤建議與沒有期限的同一則
 //	  When 格式化通知與 NoticeLines
-//	  Then 通知開頭是「【追蹤】💡 [Inbox 建議 A-20] 等王小明報價」，摘要後是「等誰：王小明」「等什麼：報價單」「期限：12/19（六）」
+//	  Then 標題是「【追蹤】等王小明報價」，摘要前是「等誰：王小明」「等什麼：報價單」「期限：12/19（六）」
 //
 // spectra-scenario: inbox-proactive-advice / Tracking Advice is labelled in Telegram
 func Test_FormatInboxAdviceNotification_Tracking(t *testing.T) {
@@ -248,11 +248,11 @@ func Test_FormatInboxAdviceNotification_Tracking(t *testing.T) {
 
 	got := inbox.FormatInboxAdviceNotification(testBatch(20, 500), result, 4096)
 
-	if !strings.HasPrefix(got, "【追蹤】💡 [Inbox 建議 A-20] 等王小明報價\n") || !strings.Contains(got, "摘要：王小明答應週五前提供報價。\n等誰：王小明\n等什麼：報價單\n期限：12/19（六）") ||
-		strings.Contains(got, "下一步建議") {
+	if !strings.HasPrefix(got, "<b>【追蹤】等王小明報價</b>\n") || !strings.Contains(got, "\n\n等誰：王小明\n等什麼：報價單\n期限：12/19（六）\n\n王小明答應週五前提供報價。") ||
+		strings.Contains(got, "👉") {
 		t.Fatalf("notification =\n%s", got)
 	}
-	if lines := undated.NoticeLines(); lines != "\n等誰：王小明\n等什麼：報價單" {
+	if lines := undated.NoticeLines(); lines != "等誰：王小明\n等什麼：報價單" {
 		t.Fatalf("undated lines %q", lines)
 	}
 }

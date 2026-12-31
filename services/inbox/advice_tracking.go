@@ -40,12 +40,20 @@ const (
 	answerNudgeDrafting = "正在擬催促訊息"
 )
 
+func nudgeButton(id int64) telegram.InlineKeyboardButton {
+	return telegram.InlineKeyboardButton{Text: "催", CallbackData: fmt.Sprintf("track:nudge:%d", id)}
+}
+
+func closeButton(id int64) telegram.InlineKeyboardButton {
+	return telegram.InlineKeyboardButton{Text: "結案", CallbackData: fmt.Sprintf("track:close:%d", id)}
+}
+
 // trackingKeyboard is the row of buttons under a tracking reminder: 催, 再等 and 結案.
 func trackingKeyboard(id int64) telegram.InlineKeyboardMarkup {
 	return telegram.InlineKeyboardMarkup{InlineKeyboard: [][]telegram.InlineKeyboardButton{{
-		{Text: "催", CallbackData: fmt.Sprintf("track:nudge:%d", id)},
+		nudgeButton(id),
 		{Text: "再等", CallbackData: fmt.Sprintf("track:wait:%d", id)},
-		{Text: "結案", CallbackData: fmt.Sprintf("track:close:%d", id)},
+		closeButton(id),
 	}}}
 }
 
@@ -270,7 +278,7 @@ func (runner *AdviceRunner) runCounterpart(ctx context.Context, id int64, replie
 	case commit.Resolved:
 		runner.noticeResolved(ctx, batch, now)
 	case commit.Change != nil:
-		runner.editNotice(ctx, batch, domain.FormatInboxAdviceNotification(batch, outcome.Update.WithStoredTitle(batch.ResultJSON), noticeLimit))
+		runner.showUpdate(ctx, batch, outcome.Update.WithStoredTitle(batch.ResultJSON))
 	}
 	return nil
 }

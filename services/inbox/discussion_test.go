@@ -79,10 +79,10 @@ type blockingChat struct {
 	release chan struct{}
 }
 
-func (chat *blockingChat) SendInlineKeyboard(ctx context.Context, chatID int64, threadID *int64, text string, keyboard telegram.InlineKeyboardMarkup) (int64, error) {
+func (chat *blockingChat) SendInlineKeyboardHTML(ctx context.Context, chatID int64, threadID *int64, text string, keyboard telegram.InlineKeyboardMarkup) (int64, error) {
 	close(chat.entered)
 	<-chat.release
-	return chat.adviceChat.SendInlineKeyboard(ctx, chatID, threadID, text, keyboard)
+	return chat.adviceChat.SendInlineKeyboardHTML(ctx, chatID, threadID, text, keyboard)
 }
 
 // Feature: 建議討論

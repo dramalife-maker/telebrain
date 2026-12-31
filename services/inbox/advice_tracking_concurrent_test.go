@@ -24,7 +24,7 @@ func (fixture *adviceFixture) ownerEdits(t *testing.T, id int64, waitingOn, wait
 // ownerSetsKind changes the kind of the advice as the owner does.
 func (fixture *adviceFixture) ownerSetsKind(t *testing.T, id int64, kind domain.AdviceKind) {
 	t.Helper()
-	set := command.NewSetAdviceKind(fixture.repository, fixture.store, func() time.Time { return fixture.now })
+	set := command.NewSetAdviceKind(fixture.repository, fixture.store, fixture.runner, func() time.Time { return fixture.now })
 	if err := set.Handle(t.Context(), id, kind); err != nil {
 		t.Errorf("set the kind: %v", err)
 	}
@@ -60,7 +60,7 @@ func groupAnswer(owner int64, suggestions ...string) string {
 //	Scenario: 評估進行中擁有者改了等誰、等什麼、期限、類型，或改掉類型又改回追蹤，這一則的結果丟棄
 //	  Given 追蹤中的建議，對方在同一話題送來新訊息
 //	  When 分析途中擁有者修改，分析回 update 或 resolved
-//	  Then 擁有者的值保留、摘要不變、建議未結案、通知不改；watermark 不動、不算一次嘗試；下一個 tick 再評估
+//	  Then 擁有者的值保留、摘要不變、建議未結案、評估不改通知；watermark 不動、不算一次嘗試；下一個 tick 再評估
 //
 // spectra-scenario: inbox-tracking / Owner edit during an evaluation is kept
 // spectra-scenario: inbox-tracking / Kind changed during an evaluation is kept
@@ -103,12 +103,13 @@ func Test_AdviceRunner_GroupResultIsDroppedAfterAnOwnerChange_Table(t *testing.T
 				fixture := newAdviceFixture(t)
 				id := fixture.tracked(t, 600, due, fixture.now.Add(-2*time.Hour), fixture.now.Add(48*time.Hour))
 				fixture.capture(t, domain.In, 610, 1, "報價單如附件")
-				calls := 0
+				calls, ownerNotices := 0, 0
 				before, _, _ := fixture.watermarkAndAttempts(t, id)
 				fixture.script.group = func(context.Context, string, bool) (string, error) {
 					calls++
 					if calls == 1 {
 						testCase.owner(t, fixture, id)
+						ownerNotices = len(fixture.chat.edits)
 						return groupAnswer(id, trackedSuggestion(id, decision, due)), nil
 					}
 					return groupAnswer(id, trackedSuggestion(id, "unchanged", due)), nil
@@ -123,7 +124,7 @@ func Test_AdviceRunner_GroupResultIsDroppedAfterAnOwnerChange_Table(t *testing.T
 					t.Fatalf("batch open %v, result %s", batch.Open(), *batch.ResultJSON)
 				}
 				watermark, attempts, waiting := fixture.watermarkAndAttempts(t, id)
-				if watermark != before || attempts != 0 || waiting || len(fixture.chat.edits) != 0 {
+				if watermark != before || attempts != 0 || waiting || len(fixture.chat.edits) != ownerNotices {
 					t.Fatalf("watermark %d, attempts %d, waiting %v, edits %+v", watermark, attempts, waiting, fixture.chat.edits)
 				}
 				fixture.tick(t)

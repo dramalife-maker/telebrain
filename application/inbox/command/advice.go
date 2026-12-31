@@ -203,21 +203,37 @@ func (command *DismissAdvice) sourceAdding(ctx context.Context, id int64, now ti
 type SetAdviceKind struct {
 	advice  inbox.AdviceRepository
 	records inbox.RecordFinder
+	notices AdviceNotices
 	now     func() time.Time
 }
 
 // NewSetAdviceKind creates the command.
-func NewSetAdviceKind(advice inbox.AdviceRepository, records inbox.RecordFinder, now func() time.Time) *SetAdviceKind {
-	return &SetAdviceKind{advice: advice, records: records, now: now}
+func NewSetAdviceKind(advice inbox.AdviceRepository, records inbox.RecordFinder, notices AdviceNotices, now func() time.Time) *SetAdviceKind {
+	return &SetAdviceKind{advice: advice, records: records, notices: notices, now: now}
 }
 
 // Handle sets the kind; inbox.ErrAdviceKind, inbox.ErrAdviceNotFound or inbox.ErrAdviceInvalidState otherwise. An
 // advice made tracked waits on the sender of its newest owned inbound message for its title, unless it carries a
-// tracking already; an advice that is tracked already is left as it is.
+// tracking already; an advice that is tracked already is left as it is. The delivered notice then shows the new kind.
 func (command *SetAdviceKind) Handle(ctx context.Context, id int64, kind inbox.AdviceKind) error {
 	if !kind.Valid() {
 		return inbox.ErrAdviceKind
 	}
+	if err := command.set(ctx, id, kind); err != nil {
+		return err
+	}
+	batch, err := command.advice.Get(ctx, id)
+	if err != nil {
+		slog.WarnContext(ctx, "inbox advice notice could not follow the kind", "advice", id, "error", err)
+		return nil
+	}
+	if batch.Open() && batch.ResultJSON != nil {
+		command.notices.RewriteNotice(context.WithoutCancel(ctx), batch, inbox.StoredSuggestion(batch.ResultJSON))
+	}
+	return nil
+}
+
+func (command *SetAdviceKind) set(ctx context.Context, id int64, kind inbox.AdviceKind) error {
 	now := command.now()
 	if kind != inbox.KindTrack {
 		return command.advice.SetKind(ctx, id, kind, now)

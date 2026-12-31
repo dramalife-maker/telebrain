@@ -210,3 +210,33 @@ func Test_Client_WebAppButtonAndGoneMessage(t *testing.T) {
 		t.Errorf("unchanged: %v", err)
 	}
 }
+
+// Feature: 行內鍵盤與按鈕回呼
+//
+//	Scenario: HTML 版本的送出與編輯帶 parse_mode，純文字版本不帶
+//	  Given 會回 message_id 的 Bot API
+//	  When 用 HTML 與純文字各送出、編輯一則帶按鈕的訊息
+//	  Then HTML 的請求 parse_mode 為 HTML、文字原樣；純文字的請求沒有 parse_mode
+func Test_Client_InlineKeyboardHTML(t *testing.T) {
+	api := newInlineAPI(t, map[string]string{"sendMessage": `{"ok":true,"result":{"message_id":79}}`})
+	client := telegram.NewClient(api.server.URL, "token")
+	keyboard := telegram.InlineKeyboardMarkup{InlineKeyboard: [][]telegram.InlineKeyboardButton{{{Text: "加入待辦", CallbackData: "advice:add:3"}}}}
+
+	id, sendErr := client.SendInlineKeyboardHTML(t.Context(), -100777, nil, "<b>標題</b>", keyboard)
+	_, plainErr := client.SendInlineKeyboard(t.Context(), -100777, nil, "標題", keyboard)
+	editErr := client.EditMessageHTML(t.Context(), -100777, 79, "<b>新</b>", keyboard)
+	plainEditErr := client.EditMessageText(t.Context(), -100777, 79, "新", keyboard)
+
+	if sendErr != nil || plainErr != nil || editErr != nil || plainEditErr != nil || id != 79 {
+		t.Fatalf("errors %v %v %v %v, id %d", sendErr, plainErr, editErr, plainEditErr, id)
+	}
+	for method, html := range map[string]string{"sendMessage": "<b>標題</b>", "editMessageText": "<b>新</b>"} {
+		calls := api.calls(method)
+		if len(calls) != 2 || calls[0]["parse_mode"] != "HTML" || calls[0]["text"] != html || calls[0]["reply_markup"] == nil {
+			t.Fatalf("%s = %v", method, calls)
+		}
+		if _, carries := calls[1]["parse_mode"]; carries {
+			t.Fatalf("plain %s carries parse_mode: %v", method, calls[1])
+		}
+	}
+}

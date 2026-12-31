@@ -81,7 +81,7 @@ func (runner *AdviceRunner) noticeResolved(ctx context.Context, batch domain.Adv
 		return
 	}
 	batch.ResolvedAt = &at
-	runner.editNotice(ctx, batch, domain.FormatResolvedAdviceNotice(batch, noticeLimit))
+	runner.editNotice(ctx, batch, domain.FormatResolvedAdviceNotice(batch, noticeLimit), noKeyboard())
 }
 
 // operatorRepliedSinceSent reads the captured chat for a message of the operator as themselves in the source topic after

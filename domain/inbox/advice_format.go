@@ -2,6 +2,7 @@ package inbox
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"telebrain/domain/entityref"
@@ -45,64 +46,124 @@ func sourceLabel(batch AdviceBatch) string {
 	return chat + " › " + topic
 }
 
-// informationalLabel starts the notification of an advice of kind fyi.
+// informationalLabel starts the title of the notification of an advice of kind fyi.
 const informationalLabel = "【知會】"
 
-// trackingLabel starts the notification of an advice of kind track.
+// trackingLabel starts the title of the notification of an advice of kind track.
 const trackingLabel = "【追蹤】"
 
-// FormatInboxAdviceNotification is the home notification of an advice, at most maxLen runes. A text that is too long
-// keeps its header and footer and has its body cut and followed by " [TRUNCATED]"; when header and footer alone do not
-// fit, the first maxLen runes of the whole text.
-func FormatInboxAdviceNotification(batch AdviceBatch, suggestion AdviceAnalysisResult, maxLen int) string {
-	var questions string
-	if len(suggestion.Questions) > 0 {
-		lines := make([]string, len(suggestion.Questions))
-		for index, question := range suggestion.Questions {
-			lines[index] = "• " + question
-		}
-		questions = "\n待釐清問題：\n" + strings.Join(lines, "\n")
-	}
-	var draft string
-	if suggestion.ReplyDraft != nil && !blank(*suggestion.ReplyDraft) {
-		draft = "\n\n回覆草稿：\n" + *suggestion.ReplyDraft
-	}
+// noticeRun is a piece of a notification in one HTML element; tag is empty for plain text. text is not escaped.
+type noticeRun struct{ tag, text string }
 
-	first := fmt.Sprintf("💡 [Inbox 建議 %s]", entityref.Format(entityref.Advice, batch.ID))
-	heading := suggestion.Heading()
-	if title, ok := DisplayTitle(&heading); ok {
-		first += " " + title
-	}
-	header := fmt.Sprintf("%s\n來源：%s\n\n", first, sourceLabel(batch))
-	tracking := ""
-	switch suggestion.Kind {
-	case KindFYI:
-		header = informationalLabel + header
-	case KindTrack:
-		header = trackingLabel + header
-		if suggestion.Tracking != nil {
-			tracking = suggestion.Tracking.NoticeLines()
+var noticeEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+
+// renderNotice is the Telegram HTML of the runs.
+func renderNotice(runs []noticeRun) string {
+	html := ""
+	for _, run := range runs {
+		text := noticeEscaper.Replace(run.text)
+		if run.tag != "" && text != "" {
+			text = "<" + run.tag + ">" + text + "</" + run.tag + ">"
 		}
+		html += text
 	}
-	nextStep := ""
-	if !blank(suggestion.NextStep) {
-		nextStep = "\n\n下一步建議：" + suggestion.NextStep
-	}
-	body := "摘要：" + suggestion.Summary + tracking + nextStep + questions + draft
-	full := header + body + noticeFooter
-	if runeCount(full) <= maxLen {
-		return full
-	}
-	reserved := runeCount(header) + runeCount(noticeTruncatedMarker) + runeCount(noticeFooter)
-	if reserved > maxLen {
-		return takeRunes(full, maxLen)
-	}
-	return header + takeRunes(body, maxLen-reserved) + noticeTruncatedMarker + noticeFooter
+	return html
 }
 
-// FormatResolvedAdviceNotice is the short home notice of a finished advice, at most maxLen runes. It names the advice id
-// and the source, not the advice content.
+// takeNotice is the first limit runes of the displayed text of the runs.
+func takeNotice(runs []noticeRun, limit int) []noticeRun {
+	taken := make([]noticeRun, 0, len(runs))
+	for _, run := range runs {
+		run.text = takeRunes(run.text, limit)
+		limit -= runeCount(run.text)
+		taken = append(taken, run)
+	}
+	return taken
+}
+
+func noticeLength(runs []noticeRun) int {
+	length := 0
+	for _, run := range runs {
+		length += runeCount(run.text)
+	}
+	return length
+}
+
+// noticeSource is the line under the title: the source and the reference of the advice.
+func noticeSource(batch AdviceBatch) string {
+	return sourceLabel(batch) + " · " + entityref.Format(entityref.Advice, batch.ID)
+}
+
+// memoLines are the lines of a memo in a notification: all that saving it would keep.
+func memoLines(memo AdviceMemo) string {
+	lines := "要記的內容：\n" + memo.Title + "\n" + memo.Content
+	if memo.Tag != "" {
+		lines += "\n標籤：" + memo.Tag
+	}
+	if memo.ExpiresAt != "" {
+		lines += "\n有效到：" + memo.ExpiresAt
+	}
+	return lines
+}
+
+// noticeBody is the parts of a notification between its source line and its footer, a blank line apart; an empty part is
+// left out.
+func noticeBody(suggestion AdviceAnalysisResult) []noticeRun {
+	var parts []string
+	if suggestion.Kind == KindTrack && suggestion.Tracking != nil {
+		parts = append(parts, suggestion.Tracking.NoticeLines())
+	}
+	if !blank(suggestion.NextStep) {
+		parts = append(parts, "👉 "+suggestion.NextStep)
+	}
+	if !blank(suggestion.Summary) {
+		parts = append(parts, suggestion.Summary)
+	}
+	if suggestion.OffersMemo() {
+		parts = append(parts, memoLines(*suggestion.Memo))
+	}
+	if len(suggestion.Questions) > 0 {
+		parts = append(parts, "待釐清：\n• "+strings.Join(suggestion.Questions, "\n• "))
+	}
+	var draft []noticeRun
+	if suggestion.ReplyDraft != nil && !blank(*suggestion.ReplyDraft) {
+		parts = append(parts, "回覆草稿（點一下複製）：\n")
+		draft = append(draft, noticeRun{tag: "pre", text: *suggestion.ReplyDraft})
+	}
+	return append([]noticeRun{{text: strings.Join(parts, "\n\n")}}, draft...)
+}
+
+// FormatInboxAdviceNotification is the home notification of an advice as Telegram HTML, with at most maxLen displayed
+// runes. A text that is too long keeps its header and footer and has its body cut and followed by " [TRUNCATED]"; when
+// header and footer alone do not fit, the first maxLen runes of the whole text.
+func FormatInboxAdviceNotification(batch AdviceBatch, suggestion AdviceAnalysisResult, maxLen int) string {
+	label := ""
+	switch suggestion.Kind {
+	case KindFYI:
+		label = informationalLabel
+	case KindTrack:
+		label = trackingLabel
+	}
+	heading := suggestion.Heading()
+	title, _ := DisplayTitle(&heading)
+	header := []noticeRun{{tag: "b", text: label + title}, {text: "\n" + noticeSource(batch) + "\n\n"}}
+	body := noticeBody(suggestion)
+	footer := noticeRun{text: noticeFooter}
+
+	full := append(slices.Concat(header, body), footer)
+	if noticeLength(full) <= maxLen {
+		return renderNotice(full)
+	}
+	marker := noticeRun{text: noticeTruncatedMarker}
+	reserved := noticeLength(header) + noticeLength([]noticeRun{marker, footer})
+	if reserved > maxLen {
+		return renderNotice(takeNotice(full, maxLen))
+	}
+	return renderNotice(append(slices.Concat(header, takeNotice(body, maxLen-reserved)), marker, footer))
+}
+
+// FormatResolvedAdviceNotice is the short home notice of a finished advice as Telegram HTML, with at most maxLen
+// displayed runes. It names the advice id and the source, not the advice content.
 func FormatResolvedAdviceNotice(batch AdviceBatch, maxLen int) string {
-	text := fmt.Sprintf("💡 [Inbox 建議 %s]\n來源：%s\n\n這則建議已結束，因為你已在來源聊天處理。", entityref.Format(entityref.Advice, batch.ID), sourceLabel(batch))
-	return takeRunes(text, maxLen)
+	return renderNotice(takeNotice([]noticeRun{{tag: "b", text: "已結束"}, {text: "：你已在來源聊天處理\n" + noticeSource(batch)}}, maxLen))
 }

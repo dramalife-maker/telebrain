@@ -132,6 +132,8 @@ type Buttons struct {
 	Advice        AdviceReader
 	AdviceAccept  AdviceAcceptor
 	AdviceDismiss AdviceDismisser
+	// AdviceMemo answers the button that saves the memo of an advice; without it that press is answered as not running.
+	AdviceMemo AdviceMemoSaver
 	// AutoAsk answers the button that pauses automatic asking; without it that press is answered as not running.
 	AutoAsk AutoAskPauser
 	// Habits answers the buttons of the habit proposals; without it those presses are answered as not running.
@@ -140,7 +142,8 @@ type Buttons struct {
 	// them those presses are answered as not running.
 	Tracking     TrackingPresser
 	TrackingSend AdviceSender
-	// Settings names the owner, the one presser the tracking buttons act for; without it they are answered as not running.
+	// Settings names the owner, the one presser the tracking and memo buttons act for; without it they are answered as
+	// not running.
 	Settings settingsdomain.Repository
 }
 

@@ -337,7 +337,7 @@ func (instance *Instance) WaitAdviceAbsent(t testing.TB, getListing func() map[s
 func (instance *Instance) CountAdviceNotices(chatID int64) int {
 	count := 0
 	for _, req := range instance.Bot.ListDelivered(chatID) {
-		if req.Method == "sendMessage" && strings.Contains(req.Text(), "Inbox 建議 A-") {
+		if req.Method == "sendMessage" && strings.Contains(req.Text(), "（直接回覆此訊息以接續討論）") {
 			count++
 		}
 	}

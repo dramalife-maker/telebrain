@@ -5,11 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 
 	"telebrain/application/inbox/command"
+	"telebrain/domain/entityref"
 	domain "telebrain/domain/inbox"
+	"telebrain/domain/memory"
 	"telebrain/services/telegram"
 )
 
@@ -25,6 +28,10 @@ const (
 	answerNotAdded     = "尚未加入待辦"
 	answerDismissed    = "這則建議已略過"
 	answerResolved     = "這則建議已結案"
+	answerMemoSaved    = "已記下"
+	answerNoMemo       = "這則沒有要記的內容"
+	answerMemoFailed   = "記下失敗，請到控制台查看"
+	answerMemoryFull   = "記憶筆數已達上限，請先到控制台的情境頁整理"
 	adviceDataPrefix   = "advice:"
 )
 
@@ -43,21 +50,39 @@ type AdviceReader interface {
 	Get(ctx context.Context, id int64) (domain.AdviceBatch, error)
 }
 
-// adviceKeyboardOf is the keyboard under the notice of an advice: a row with add to the todos, or the todo it became,
-// and a row with the two dismiss reasons; none when clear.
-func adviceKeyboardOf(id int64, todoRef *string, clear bool) telegram.InlineKeyboardMarkup {
-	if clear {
-		return telegram.InlineKeyboardMarkup{InlineKeyboard: [][]telegram.InlineKeyboardButton{}}
+// AdviceMemoSaver keeps the memo of an advice as a long-term memory; *command.SaveAdviceMemo implements it.
+type AdviceMemoSaver interface {
+	Handle(ctx context.Context, input command.SaveMemoInput) (domain.SavedMemo, error)
+}
+
+// noKeyboard removes the buttons of a message.
+func noKeyboard() telegram.InlineKeyboardMarkup {
+	return telegram.InlineKeyboardMarkup{InlineKeyboard: [][]telegram.InlineKeyboardButton{}}
+}
+
+// adviceKeyboardOf is the keyboard under the notice of an open advice, by the kind of the suggestion it shows. A tracked
+// advice has 催 and 結案 over 不需要. Any other has add to the todos, or the todo it became, over the two dismiss
+// reasons, and an informational one with a memo has 記下來 first.
+func adviceKeyboardOf(id int64, suggestion domain.AdviceAnalysisResult, todoRef *string) telegram.InlineKeyboardMarkup {
+	dismiss := func(reason domain.DismissReason) telegram.InlineKeyboardButton {
+		return telegram.InlineKeyboardButton{Text: reason.Label(), CallbackData: fmt.Sprintf("advice:%s:%d", reason, id)}
 	}
-	button := telegram.InlineKeyboardButton{Text: "加入待辦", CallbackData: fmt.Sprintf("advice:add:%d", id)}
+	if suggestion.Kind == domain.KindTrack {
+		return telegram.InlineKeyboardMarkup{InlineKeyboard: [][]telegram.InlineKeyboardButton{
+			{nudgeButton(id), closeButton(id)},
+			{dismiss(domain.DismissNotNeeded)},
+		}}
+	}
+	var first []telegram.InlineKeyboardButton
+	if suggestion.OffersMemo() {
+		first = append(first, telegram.InlineKeyboardButton{Text: "記下來", CallbackData: fmt.Sprintf("advice:memo:%d", id)})
+	}
 	if todoRef != nil {
-		button = telegram.InlineKeyboardButton{Text: "已加入待辦 " + displayReference(*todoRef), CallbackData: fmt.Sprintf("advice:done:%d", id)}
+		first = append(first, telegram.InlineKeyboardButton{Text: "已加入待辦 " + displayReference(*todoRef), CallbackData: fmt.Sprintf("advice:done:%d", id)})
+	} else {
+		first = append(first, telegram.InlineKeyboardButton{Text: "加入待辦", CallbackData: fmt.Sprintf("advice:add:%d", id)})
 	}
-	dismiss := make([]telegram.InlineKeyboardButton, 0, 2)
-	for _, reason := range []domain.DismissReason{domain.DismissHandled, domain.DismissNotNeeded} {
-		dismiss = append(dismiss, telegram.InlineKeyboardButton{Text: reason.Label(), CallbackData: fmt.Sprintf("advice:%s:%d", reason, id)})
-	}
-	return telegram.InlineKeyboardMarkup{InlineKeyboard: [][]telegram.InlineKeyboardButton{{button}, dismiss}}
+	return telegram.InlineKeyboardMarkup{InlineKeyboard: [][]telegram.InlineKeyboardButton{first, {dismiss(domain.DismissHandled), dismiss(domain.DismissNotNeeded)}}}
 }
 
 // adviceReply is the answer to a press of an advice button; Keyboard nil leaves the keyboard, an empty one removes it.
@@ -71,7 +96,8 @@ func replaceKeyboard(keyboard telegram.InlineKeyboardMarkup) *telegram.InlineKey
 	return &keyboard
 }
 
-// parseAdviceData reads advice:add:<id>, advice:done:<id>, advice:handled:<id> and advice:not_needed:<id>.
+// parseAdviceData reads advice:add:<id>, advice:done:<id>, advice:memo:<id>, advice:saved:<id>, advice:handled:<id> and
+// advice:not_needed:<id>.
 func parseAdviceData(data string) (action string, id int64, ok bool) {
 	rest, isAdvice := strings.CutPrefix(data, adviceDataPrefix)
 	if !isAdvice {
@@ -79,7 +105,7 @@ func parseAdviceData(data string) (action string, id int64, ok bool) {
 	}
 	action, text, found := strings.Cut(rest, ":")
 	parsed, err := strconv.ParseInt(text, 10, 64)
-	if !found || err != nil || (action != "add" && action != "done" && !domain.DismissReason(action).Valid()) {
+	if !found || err != nil || (!slices.Contains([]string{"add", "done", "memo", "saved"}, action) && !domain.DismissReason(action).Valid()) {
 		return "", 0, false
 	}
 	return action, parsed, true
@@ -108,8 +134,13 @@ func (buttons *Buttons) adviceReply(ctx context.Context, query telegram.Callback
 	if err != nil || batch.HomeChatID != query.Message.Chat.ID || batch.SentMessageID == nil || *batch.SentMessageID != query.Message.MessageID {
 		return adviceReply{text: answerStaleNotice}
 	}
-	if action == "done" {
+	switch action {
+	case "done":
 		return adviceStatus(batch)
+	case "saved":
+		return adviceReply{text: answerMemoSaved}
+	case "memo":
+		return buttons.memoReply(ctx, query, batch)
 	}
 	if reason := domain.DismissReason(action); reason.Valid() {
 		return buttons.dismissReply(ctx, batch, reason)
@@ -132,7 +163,7 @@ func (buttons *Buttons) adviceReply(ctx context.Context, query telegram.Callback
 // dismissReply sets the advice aside with reason and removes the keyboard; an advice that is no longer open is only
 // answered with its state.
 func (buttons *Buttons) dismissReply(ctx context.Context, batch domain.AdviceBatch, reason domain.DismissReason) adviceReply {
-	cleared := replaceKeyboard(adviceKeyboardOf(batch.ID, nil, true))
+	cleared := replaceKeyboard(noKeyboard())
 	if buttons.AdviceDismiss == nil {
 		return adviceReply{text: answerNotRunning}
 	}
@@ -157,9 +188,50 @@ func (buttons *Buttons) dismissReply(ctx context.Context, batch domain.AdviceBat
 	}
 }
 
+// memoReply saves the memo the suggestion of the advice carries, for the owner only. The keyboard becomes the id of the
+// memory when the advice was dismissed with it.
+func (buttons *Buttons) memoReply(ctx context.Context, query telegram.CallbackQuery, batch domain.AdviceBatch) adviceReply {
+	if buttons.AdviceMemo == nil || buttons.Settings == nil {
+		return adviceReply{text: answerNotRunning}
+	}
+	if !buttons.pressedByOwner(ctx, query) {
+		return adviceReply{text: answerOwnerOnly}
+	}
+	if !batch.Open() {
+		return adviceClosedReply(batch)
+	}
+	memo := domain.StoredSuggestion(batch.ResultJSON).Memo
+	if memo == nil {
+		return adviceReply{text: answerNoMemo, keyboard: replaceKeyboard(adviceKeyboard(batch))}
+	}
+	saved, err := buttons.AdviceMemo.Handle(ctx, command.SaveMemoInput{AdviceID: batch.ID, Memo: *memo})
+	switch {
+	case err == nil:
+		label := answerMemoSaved + " " + entityref.Format(entityref.Memory, saved.MemoryID)
+		if !saved.Dismissed {
+			return adviceReply{text: label, keyboard: replaceKeyboard(adviceKeyboard(batch))}
+		}
+		return adviceReply{text: label, keyboard: &telegram.InlineKeyboardMarkup{InlineKeyboard: [][]telegram.InlineKeyboardButton{{
+			{Text: label, CallbackData: fmt.Sprintf("advice:saved:%d", batch.ID)},
+		}}}}
+	case errors.Is(err, domain.ErrAdviceNotFound):
+		return adviceReply{text: answerNoAdvice, keyboard: replaceKeyboard(noKeyboard())}
+	case errors.Is(err, domain.ErrAdviceInvalidState):
+		if current, readErr := buttons.Advice.Get(ctx, batch.ID); readErr == nil && !current.Open() {
+			return adviceClosedReply(current)
+		}
+		return adviceReply{text: answerInvalidState, keyboard: replaceKeyboard(noKeyboard())}
+	case errors.Is(err, memory.ErrAtLimit):
+		return adviceReply{text: answerMemoryFull, alert: true}
+	default:
+		slog.ErrorContext(ctx, "advice memo could not be saved from the notice", "advice", batch.ID, "error", err)
+		return adviceReply{text: answerMemoFailed, alert: true}
+	}
+}
+
 // adviceClosedReply says why an advice can no longer be acted on and removes the keyboard.
 func adviceClosedReply(batch domain.AdviceBatch) adviceReply {
-	cleared := replaceKeyboard(adviceKeyboardOf(batch.ID, nil, true))
+	cleared := replaceKeyboard(noKeyboard())
 	switch {
 	case batch.DismissedAt != nil:
 		return adviceReply{text: answerDismissed, keyboard: cleared}
@@ -178,16 +250,17 @@ func adviceStatus(batch domain.AdviceBatch) adviceReply {
 	case batch.HasTodo():
 		return adviceAcceptReply(context.Background(), batch.ID, command.AdviceAccepted{Outcome: command.AdviceAlreadyAdded, Ref: domain.TodoLabel(batch.TodoIDs)})
 	default:
-		return adviceReply{text: answerNotAdded, keyboard: replaceKeyboard(adviceKeyboardOf(batch.ID, nil, false))}
+		return adviceReply{text: answerNotAdded, keyboard: replaceKeyboard(adviceKeyboard(batch))}
 	}
 }
 
 func adviceAcceptReply(ctx context.Context, id int64, accepted command.AdviceAccepted) adviceReply {
-	cleared := replaceKeyboard(adviceKeyboardOf(id, nil, true))
+	cleared := replaceKeyboard(noKeyboard())
 	switch accepted.Outcome {
 	case command.AdviceAdded, command.AdviceAlreadyAdded:
+		// adding to the todos makes the advice an action
 		reference := accepted.Ref
-		return adviceReply{text: "已加入待辦 " + displayReference(reference), keyboard: replaceKeyboard(adviceKeyboardOf(id, &reference, false))}
+		return adviceReply{text: "已加入待辦 " + displayReference(reference), keyboard: replaceKeyboard(adviceKeyboardOf(id, domain.AdviceAnalysisResult{Kind: domain.KindAction}, &reference))}
 	case command.AdviceProcessing:
 		return adviceReply{text: answerAdding}
 	case command.AdviceInvalidState:

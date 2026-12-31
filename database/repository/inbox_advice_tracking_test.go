@@ -273,7 +273,7 @@ func newTrackingCommands(t *testing.T) trackingCommands {
 	}}
 	return trackingCommands{
 		decisionFixture: fixture,
-		setKind:         command.NewSetAdviceKind(fixture.advice, records, adviceClock),
+		setKind:         command.NewSetAdviceKind(fixture.advice, records, noNotices{}, adviceClock),
 		save:            command.NewSaveAdviceTracking(fixture.advice, adviceClock),
 	}
 }
@@ -356,7 +356,7 @@ func Test_SetAdviceKind_TrackReusesAStoredTracking(t *testing.T) {
 		t.Fatal(err)
 	}
 	later := adviceNow.AddDate(0, 0, 1)
-	setKind := command.NewSetAdviceKind(fixture.advice, recordsFake{}, func() time.Time { return later })
+	setKind := command.NewSetAdviceKind(fixture.advice, recordsFake{}, noNotices{}, func() time.Time { return later })
 
 	reused := setKind.Handle(fixture.ctx, earlier, inbox.KindTrack)
 	ended := setKind.Handle(fixture.ctx, dismissed, inbox.KindTrack)

@@ -11,6 +11,7 @@ import (
 	"telebrain/domain/hometopic"
 	domain "telebrain/domain/inbox"
 	"telebrain/domain/untrusted"
+	"telebrain/services/telegram"
 )
 
 // dueReeval is a re-evaluation that is due: of one delivered advice, or of the group a topic holds.
@@ -307,8 +308,7 @@ func (runner *AdviceRunner) runGroup(ctx context.Context, members []domain.Advic
 			continue
 		}
 		if result, isChanged := changed[member.ID]; isChanged {
-			text := domain.FormatInboxAdviceNotification(member, result, noticeLimit)
-			runner.editNotice(ctx, member, text)
+			runner.showUpdate(ctx, member, result)
 			if pinged[member.ID] {
 				runner.sendProgressPing(ctx, member, result.Summary, now)
 			}
@@ -419,7 +419,7 @@ func (runner *AdviceRunner) runSingle(ctx context.Context, batch domain.AdviceBa
 		if err != nil || !committed {
 			return stale(err)
 		}
-		runner.editNotice(ctx, batch, domain.FormatInboxAdviceNotification(batch, outcome.Update.WithStoredTitle(batch.ResultJSON), noticeLimit))
+		runner.showUpdate(ctx, batch, outcome.Update.WithStoredTitle(batch.ResultJSON))
 	case domain.ReevalSeparate:
 		committed, err := runner.Repo.CommitReevalSeparate(ctx, batch.ID, state, highest, runner.Now())
 		if err != nil || !committed {
@@ -447,7 +447,7 @@ func (runner *AdviceRunner) RewriteNotice(ctx context.Context, batch domain.Advi
 		return
 	}
 	text := domain.FormatInboxAdviceNotification(batch, suggestion, noticeLimit)
-	if err := chat.EditMessageText(ctx, batch.HomeChatID, *batch.SentMessageID, text, adviceKeyboard(batch)); err != nil {
+	if err := chat.EditMessageHTML(ctx, batch.HomeChatID, *batch.SentMessageID, text, adviceKeyboardFor(batch, suggestion)); err != nil {
 		slog.ErrorContext(ctx, "inbox advice home notification edit failed", "batch", batch.ID, "error", err)
 	}
 }
@@ -466,8 +466,13 @@ func (runner *AdviceRunner) RestoreKeyboard(ctx context.Context, batch domain.Ad
 	}
 }
 
+// showUpdate rewrites the notice of a delivered advice with the text and the buttons of suggestion.
+func (runner *AdviceRunner) showUpdate(ctx context.Context, batch domain.AdviceBatch, suggestion domain.AdviceAnalysisResult) {
+	runner.editNotice(ctx, batch, domain.FormatInboxAdviceNotification(batch, suggestion, noticeLimit), adviceKeyboardFor(batch, suggestion))
+}
+
 // editNotice rewrites the notice of a delivered advice; a failure is logged and does not stop the tick.
-func (runner *AdviceRunner) editNotice(ctx context.Context, batch domain.AdviceBatch, text string) {
+func (runner *AdviceRunner) editNotice(ctx context.Context, batch domain.AdviceBatch, text string, keyboard telegram.InlineKeyboardMarkup) {
 	if runner.chat == nil {
 		return
 	}
@@ -475,7 +480,7 @@ func (runner *AdviceRunner) editNotice(ctx context.Context, batch domain.AdviceB
 		slog.ErrorContext(ctx, "inbox advice re-evaluation has no sent message id", "batch", batch.ID)
 		return
 	}
-	if err := runner.chat.EditMessageText(ctx, batch.HomeChatID, *batch.SentMessageID, text, adviceKeyboard(batch)); err != nil {
+	if err := runner.chat.EditMessageHTML(ctx, batch.HomeChatID, *batch.SentMessageID, text, keyboard); err != nil {
 		slog.ErrorContext(ctx, "inbox advice home notification edit failed", "batch", batch.ID, "error", err)
 	}
 }
