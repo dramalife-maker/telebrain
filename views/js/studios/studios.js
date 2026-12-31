@@ -110,6 +110,7 @@ async function refreshStudios() {
   const body = await requestJSON('/api/studios');
   if (request !== studiosRequest) return;
   studiosList = body.studios || [];
+  updateStudiosBadge(studiosList);
   if (!studiosList.some(row => row.id === selectedStudioId)) {
     const next = studiosList.length ? studiosList[0].id : null;
     if (next !== selectedStudioId) resetStudioView();
@@ -121,9 +122,12 @@ async function refreshStudios() {
   writeView();
 }
 
-// 即時事件 studios：只在工作室工具開著時重讀。
+// 即時事件 studios：工作室工具開著時重讀整頁，其他工具只重讀頂端列的件數。
 function refreshVisibleStudios() {
-  if (activeTool !== 'studios') return;
+  if (activeTool !== 'studios') {
+    refreshStudiosBadge();
+    return;
+  }
   refreshStudios().catch(err => toolLoadFailure('studios', err));
 }
 

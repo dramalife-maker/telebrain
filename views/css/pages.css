@@ -249,7 +249,7 @@
   .source-badge {
     font-size: var(--font-small); border: 1px solid var(--border); border-radius: var(--radius-pill); padding: 1px 6px; color: var(--muted);
   }
-  .inbox-badge {
+  .tool-badge {
     display: inline-block;
     margin-left: 6px;
     padding: 1px 6px;
@@ -261,11 +261,11 @@
     line-height: 1.2;
     vertical-align: middle;
   }
-  .top-bar nav.tools button.active .inbox-badge {
+  .top-bar nav.tools button.active .tool-badge {
     background: rgba(255, 255, 255, 0.2);
     color: #FFFFFF;
   }
-  .inbox-badge[hidden] {
+  .tool-badge[hidden] {
     display: none !important;
   }
   #view-inbox.list-detail {

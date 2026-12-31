@@ -32,10 +32,11 @@ async function refreshBrain() {
   }
 }
 
-function updateInboxBadge(pendingCount) {
-  const badge = el('inbox-badge');
+// updateToolBadge 寫頂端列工具按鈕上的件數，0 件時藏起來。
+function updateToolBadge(id, value) {
+  const badge = el(id);
   if (!badge) return;
-  const count = Number(pendingCount);
+  const count = Number(value);
   if (count > 0) {
     badge.textContent = String(count);
     badge.hidden = false;
@@ -43,6 +44,29 @@ function updateInboxBadge(pendingCount) {
     badge.textContent = '';
     badge.hidden = true;
   }
+}
+
+function updateInboxBadge(pendingCount) {
+  updateToolBadge('inbox-badge', pendingCount);
+}
+
+let studiosBadgeRequest = 0;
+
+// updateStudiosBadge 顯示所有工作室「需要你」的合計；studios 是 GET /api/studios 的清單。
+function updateStudiosBadge(studios) {
+  studiosBadgeRequest++;
+  updateToolBadge('studios-badge', studios.reduce((sum, row) => sum + (row.needs_you || 0), 0));
+}
+
+// refreshStudiosBadge 讀取失敗時保留原本的件數。
+async function refreshStudiosBadge() {
+  const request = ++studiosBadgeRequest;
+  try {
+    const res = await fetch('/api/studios');
+    if (!res.ok) return;
+    const body = await res.json();
+    if (request === studiosBadgeRequest) updateStudiosBadge(body.studios || []);
+  } catch (_) {}
 }
 
 async function refreshInboxBadge() {
@@ -172,7 +196,7 @@ async function refreshUpdatePill() {
 }
 
 async function refreshShell() {
-  const tasks = [refreshStatus(), refreshBrain(), refreshInboxBadge()];
+  const tasks = [refreshStatus(), refreshBrain(), refreshInboxBadge(), refreshStudiosBadge()];
   if (typeof refreshAdviceThread === 'function') tasks.push(refreshAdviceThread());
   await Promise.allSettled(tasks);
 }

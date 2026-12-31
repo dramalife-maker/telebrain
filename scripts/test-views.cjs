@@ -10235,6 +10235,40 @@ const { check, start, finish } = createRunner(__filename);
       await context.close();
     });
 
+    await check('top bar: the studios button counts the tasks that need the owner across studios', async () => {
+      const server = studiosServer({ studios: [studioRow(1, '整理', { needs_you: 1 }), studioRow(2, '研究', { needs_you: 2, unread: 4 }), studioRow(3, '客服')] });
+      const { context, page, errors } = await fixture(browser);
+      await server.routes(context);
+      const shows = text => page.waitForFunction(want => {
+        const badge = document.getElementById('studios-badge');
+        return badge.textContent === want && badge.hidden === (want === '');
+      }, text);
+      await page.goto('http://telebrain.test/?view=settings&section=models');
+      await shows('3');
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `no page overflow at ${width}`);
+        await page.screenshot({ path: path.join(output, `studios-badge-${width}.png`) });
+      }
+      server.refuse['GET /api/studios'] = '讀取失敗';
+      const failed = page.waitForResponse('**/api/studios');
+      await page.evaluate(() => window.__emitLiveEvent('studios'));
+      await failed;
+      await shows('3');
+      delete server.refuse['GET /api/studios'];
+      server.studios = server.studios.map(row => ({ ...row, needs_you: 0 }));
+      await page.evaluate(() => window.__emitLiveEvent('studios'));
+      await shows('');
+      await page.setViewportSize({ width: 1440, height: 844 });
+      await page.locator('[data-tool="studios"]').click();
+      await page.locator('#studios-items [data-studio="1"]').waitFor();
+      server.studios = [studioRow(1, '整理', { needs_you: 1 })];
+      await page.evaluate(() => window.__emitLiveEvent('studios'));
+      await shows('1');
+      assert.deepEqual(errors.filter(text => !text.includes('409')), []);
+      await context.close();
+    });
+
     await check('live events: todos topic refreshes overview list', async () => {
       const liveTodos = [];
       const { context, page } = await fixture(browser);
